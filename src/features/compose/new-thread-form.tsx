@@ -1,7 +1,9 @@
 "use client";
 
+import { TITLE_MAX_WORDS } from "@/domain/rules";
 import type { Form, Signature } from "@/domain/types";
 import {
+  cx,
   Field,
   FieldLabel,
   Input,
@@ -10,7 +12,7 @@ import {
   SegmentedControlItem,
   Textarea,
 } from "@/ui";
-import { SeedHint, SignatureControl, WordCounts } from "./controls";
+import { SeedHint, SignatureControl, WordCounts, ZeroWordsHint } from "./controls";
 
 /** The fields of the new-thread sheet. All values are controlled by the caller, so a draft survives closing the sheet. */
 export function NewThreadForm({
@@ -18,11 +20,13 @@ export function NewThreadForm({
   onFormChange,
   title,
   onTitleChange,
-  titleOver,
+  titleCount,
   text,
   onTextChange,
   seed,
   count,
+  limit,
+  limitReason,
   wordsLeft,
   signature,
   onSignatureChange,
@@ -32,16 +36,27 @@ export function NewThreadForm({
   onFormChange: (form: Form) => void;
   title: string;
   onTitleChange: (title: string) => void;
-  titleOver: boolean;
+  titleCount: number;
   text: string;
   onTextChange: (text: string) => void;
   seed: string;
   count: number;
+  limit: number;
+  limitReason: string | null;
   wordsLeft: number;
   signature: Signature;
   onSignatureChange: (signature: Signature) => void;
   penName: string;
 }) {
+  const titleOver = titleCount > TITLE_MAX_WORDS;
+  const titlePunctuationOnly = title.trim() !== "" && titleCount === 0;
+  const titleError = titleOver
+    ? "Titles are up to 6 words."
+    : titlePunctuationOnly
+      ? "words need a letter or a number"
+      : undefined;
+  const punctuationOnly = text.trim() !== "" && count === 0;
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap">
@@ -54,13 +69,22 @@ export function NewThreadForm({
         </SegmentedControl>
       </div>
 
-      <Field>
+      <Field
+        count={
+          title.trim() !== "" ? (
+            <span className={cx(titleOver ? "text-danger" : undefined)}>
+              {titleCount} / {TITLE_MAX_WORDS} words
+            </span>
+          ) : undefined
+        }
+        error={titleError}
+      >
         <FieldLabel>Title</FieldLabel>
         <Input
           placeholder="title (optional, up to 6 words)"
           value={title}
           onValueChange={onTitleChange}
-          aria-invalid={titleOver || undefined}
+          aria-invalid={titleError !== undefined || undefined}
         />
       </Field>
 
@@ -68,18 +92,22 @@ export function NewThreadForm({
         <Textarea
           aria-label="Opening stitch"
           placeholder="begin the thread…"
-          rows={4}
+          autosize
           value={text}
           onValueChange={onTextChange}
         />
-        <SeedHint seed={seed} />
+        {punctuationOnly ? <ZeroWordsHint /> : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
-        <div className="ml-auto">
-          <WordCounts count={count} wordsLeft={wordsLeft} />
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
+          <SeedHint seed={seed} />
+          <div className="ml-auto">
+            <WordCounts count={count} limit={limit} wordsLeft={wordsLeft} />
+          </div>
         </div>
+        {limitReason !== null ? <p className="font-mono text-meta text-ink-faint">{limitReason}</p> : null}
       </div>
     </div>
   );

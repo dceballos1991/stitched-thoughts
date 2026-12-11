@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
+import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
 import { countWords } from "@/domain/rules";
 import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
@@ -283,10 +284,10 @@ describe("StitchComposer blocked reasons", () => {
     const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("Sign in to add a stitch.")).toBeTruthy();
+    expect(screen.getByText("sign in to add a stitch.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread…")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.click(screen.getByRole("button", { name: "sign in" }));
     expect(await screen.findByText("Sign in dialog")).toBeTruthy();
   });
 
@@ -295,7 +296,7 @@ describe("StitchComposer blocked reasons", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("This thread is knotted.")).toBeTruthy();
+    expect(screen.getByText("this thread is knotted.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread…")).toBeNull();
   });
 
@@ -304,7 +305,7 @@ describe("StitchComposer blocked reasons", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("Your stitch is the latest. Wait for another hand.")).toBeTruthy();
+    expect(screen.getByText("your stitch is the latest. wait for another hand.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread…")).toBeNull();
   });
 
@@ -320,7 +321,7 @@ describe("StitchComposer blocked reasons", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("You've added your two stitches here.")).toBeTruthy();
+    expect(screen.getByText("you've added your two stitches here.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread…")).toBeNull();
   });
 
@@ -365,10 +366,10 @@ describe("StitchComposer", () => {
     );
 
     expect(screen.getByText("51 / 50").className).toContain("text-danger");
-    expect((screen.getByRole("button", { name: "add stitch" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("turns the spool count to danger and disables publish over words left today", async () => {
+  it("caps the limit at the spool, shows over by, and disables publish past it", async () => {
     const user = userEvent.setup();
     const thread = makeThread();
     const { client } = makeFakeClient(
@@ -378,9 +379,51 @@ describe("StitchComposer", () => {
 
     await user.type(screen.getByPlaceholderText("continue the thread…"), "one two three four five six seven eight nine ten eleven");
 
-    expect(screen.getByText("-1 left today").className).toContain("text-danger");
-    expect(screen.getByText("11 / 50").className).not.toContain("text-danger");
-    expect((screen.getByRole("button", { name: "add stitch" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("11 / 10").className).toContain("text-danger");
+    expect(screen.getByText("over by 1").className).toContain("text-danger");
+    expect(screen.queryByText("-1 left today")).toBeNull();
+    expect(screen.getByText("your spool has 10 words left today")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("caps the limit at the room left in the thread and says so", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread({ stitches: [makeStitch({ text: "word ".repeat(459).trim() })] });
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread…"), "word ".repeat(23).trim());
+
+    expect(screen.getByText("23 / 41")).toBeTruthy();
+    expect(screen.getByText("the thread has 41 words of room")).toBeTruthy();
+    expect(screen.getByText("77 left today")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("turns the count to danger and disables publish past the room left in the thread", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread({ stitches: [makeStitch({ text: "word ".repeat(459).trim() })] });
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread…"), "word ".repeat(42).trim());
+
+    expect(screen.getByText("42 / 41").className).toContain("text-danger");
+    expect(screen.getByText("58 left today").className).not.toContain("text-danger");
+    expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("hints that words need a letter or a number when the writing counts none", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread…"), "— — — …");
+
+    expect(screen.getByText("words need a letter or a number")).toBeTruthy();
+    expect(screen.getByText("0 / 50")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("disables publish when empty", () => {
@@ -388,10 +431,10 @@ describe("StitchComposer", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect((screen.getByRole("button", { name: "add stitch" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("publishes with the client, clears, and toasts Stitched.", async () => {
+  it("publishes with the client, clears, and toasts stitched.", async () => {
     const user = userEvent.setup();
     const thread = makeThread();
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
@@ -399,14 +442,14 @@ describe("StitchComposer", () => {
 
     const box = screen.getByPlaceholderText("continue the thread…") as HTMLTextAreaElement;
     await user.type(box, "the tide turns ");
-    await user.click(screen.getByRole("button", { name: "add stitch" }));
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
     expect(client.addStitch).toHaveBeenCalledWith({
       threadId: "t1",
       text: "the tide turns",
       signature: "anonymous",
     });
-    expect(await screen.findByText("Stitched.")).toBeTruthy();
+    expect(await screen.findByText("stitched.")).toBeTruthy();
     expect(box.value).toBe("");
   });
 
@@ -423,7 +466,7 @@ describe("StitchComposer", () => {
 
     await user.click(screen.getByRole("radio", { name: "anonymous" }));
     await user.type(screen.getByPlaceholderText("continue the thread…"), "quiet water");
-    await user.click(screen.getByRole("button", { name: "add stitch" }));
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
     expect(client.addStitch).toHaveBeenCalledWith({
       threadId: "t1",
@@ -449,7 +492,7 @@ describe("StitchComposer", () => {
     expect(screen.getByText("signing as anonymous, like before")).toBeTruthy();
 
     await user.type(screen.getByPlaceholderText("continue the thread…"), "and then the harbour lights");
-    await user.click(screen.getByRole("button", { name: "add stitch" }));
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
     expect(client.addStitch).toHaveBeenCalledWith({
       threadId: "t1",
@@ -472,7 +515,7 @@ describe("StitchComposer", () => {
     expect(screen.getByText("signing as moth light, like before")).toBeTruthy();
 
     await user.type(screen.getByPlaceholderText("continue the thread…"), "the light held");
-    await user.click(screen.getByRole("button", { name: "add stitch" }));
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
     expect(client.addStitch).toHaveBeenCalledWith({
       threadId: "t1",
@@ -491,24 +534,39 @@ describe("StitchComposer", () => {
     renderWith(client, <StitchComposer thread={thread} />);
 
     await user.type(screen.getByPlaceholderText("continue the thread…"), "the last word lands");
-    await user.click(screen.getByRole("button", { name: "add stitch" }));
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
-    expect(await screen.findByText("Stitched. The thread is knotted — 10 hands.")).toBeTruthy();
+    expect(await screen.findByText("stitched. the thread is knotted — 10 hands.")).toBeTruthy();
   });
 
-  it("toasts the client error message and keeps the draft", async () => {
+  it("maps the error code to quiet copy, never the client message, and keeps the draft", async () => {
     const user = userEvent.setup();
     const thread = makeThread();
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
-    vi.mocked(client.addStitch).mockRejectedValueOnce(new Error("This thread was knotted by another hand."));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(new StitchedError("knotted", "raw client words"));
     renderWith(client, <StitchComposer thread={thread} />);
 
     const box = screen.getByPlaceholderText("continue the thread…") as HTMLTextAreaElement;
     await user.type(box, "the tide turns");
-    await user.click(screen.getByRole("button", { name: "add stitch" }));
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
-    expect(await screen.findByText("This thread was knotted by another hand.")).toBeTruthy();
+    expect(await screen.findByText("this thread is knotted.")).toBeTruthy();
+    expect(screen.queryByText("raw client words")).toBeNull();
     expect(box.value).toBe("the tide turns");
+  });
+
+  it("maps an unrecognized rejection to a generic line, never its message", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(new Error("raw client words"));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread…"), "the tide turns");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+
+    expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
+    expect(screen.queryByText("raw client words")).toBeNull();
   });
 });
 
@@ -519,8 +577,7 @@ describe("NewThreadButton", () => {
     renderWith(client, <NewThreadButton variant="header" />);
 
     const trigger = screen.getByRole("button", { name: "write" });
-    expect(trigger.className).toContain("bg-ink");
-    expect(trigger.className).toContain("h-8");
+    expect((trigger as HTMLButtonElement).disabled).toBe(false);
 
     await user.click(trigger);
 
@@ -529,15 +586,30 @@ describe("NewThreadButton", () => {
     expect(screen.getByRole("radio", { name: "fragment" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("radio", { name: "anonymous" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(`today's seed: ${SEED}`)).toBeTruthy();
-    expect(mediaQueries).toContain("(pointer: coarse), (max-width: 639px)");
+    expect(mediaQueries).toContain("(max-width: 639px), (pointer: coarse)");
   });
 
-  it("inline variant is a quiet Start a thread. link", () => {
+  it("inline variant opens the sheet from its quiet link", async () => {
+    const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="inline" />);
 
-    const trigger = screen.getByRole("button", { name: "Start a thread." });
-    expect(trigger.className).toContain("underline-offset-4");
+    await user.click(screen.getByRole("button", { name: "Start a thread." }));
+
+    expect(await screen.findByPlaceholderText("begin the thread…")).toBeTruthy();
+  });
+
+  it("at 0 words left write explains instead of opening the sheet", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState({ me: makeMe({ wordsUsedToday: 100 }) }));
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "write" }));
+
+    expect(await screen.findByText("No words left today. Your spool refills at midnight.")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("begin the thread…")).toBeNull();
+    expect(document.querySelector('[data-slot="dialog-content"]')).toBeNull();
+    expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
   });
 
   it("signed out opens the sign-in dialog instead of the sheet", async () => {
@@ -569,7 +641,7 @@ describe("NewThreadButton", () => {
       text: "the signal failed north of the river",
       signature: "named",
     });
-    expect(await screen.findByText("Thread opened. Others can stitch to it now.")).toBeTruthy();
+    expect(await screen.findByText("thread opened. others can stitch to it now.")).toBeTruthy();
     expect(nav.push).toHaveBeenCalledWith("/t/t-new");
   });
 
@@ -602,16 +674,49 @@ describe("NewThreadButton", () => {
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("disables open thread when the title passes six words", async () => {
+  it("shows the title count and error and disables open thread past six words", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "write" }));
-    await user.type(screen.getByPlaceholderText("title (optional, up to 6 words)"), "one two three four five six seven");
+    const titleInput = screen.getByPlaceholderText("title (optional, up to 6 words)") as HTMLInputElement;
+    await user.type(titleInput, "one two three four five six seven");
     await user.type(screen.getByPlaceholderText("begin the thread…"), "some opening words");
 
+    expect(screen.getByText("7 / 6 words").className).toContain("text-danger");
+    expect(screen.getByText("Titles are up to 6 words.")).toBeTruthy();
+    expect(titleInput.getAttribute("aria-invalid")).toBe("true");
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows a 0 / 6 count and the letter-or-number hint for a punctuation-only title", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "write" }));
+    await user.type(screen.getByPlaceholderText("title (optional, up to 6 words)"), "!!! ???");
+    await user.type(screen.getByPlaceholderText("begin the thread…"), "some opening words");
+
+    expect(screen.getByText("0 / 6 words")).toBeTruthy();
+    /* The SDK announcer repeats field errors for assistive tech, so allow both copies. */
+    expect(screen.getAllByText("words need a letter or a number").length).toBeGreaterThan(0);
+    expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("caps the opening limit at the spool and says so", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState({ me: makeMe({ wordsUsedToday: 90 }) }));
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "write" }));
+    await user.type(await screen.findByPlaceholderText("begin the thread…"), "one two three");
+
+    expect(screen.getByText("3 / 10")).toBeTruthy();
+    expect(screen.getByText("your spool has 10 words left today")).toBeTruthy();
+    expect(screen.getByText("7 left today")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("keeps the draft for the session after closing and reopening", async () => {
@@ -647,17 +752,18 @@ describe("NewThreadButton", () => {
     expect(box.value).toBe("draft held by escape");
   });
 
-  it("toasts the client error and keeps the sheet open", async () => {
+  it("maps the error code to quiet copy, never the client message, and keeps the sheet open", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
-    vi.mocked(client.openThread).mockRejectedValueOnce(new Error("No words left today."));
+    vi.mocked(client.openThread).mockRejectedValueOnce(new StitchedError("no-words", "raw client words"));
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "write" }));
     await user.type(await screen.findByPlaceholderText("begin the thread…"), "an opening");
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
-    expect(await screen.findByText("No words left today.")).toBeTruthy();
+    expect(await screen.findByText("No words left today. Your spool refills at midnight.")).toBeTruthy();
+    expect(screen.queryByText("raw client words")).toBeNull();
     expect(screen.getByPlaceholderText("begin the thread…")).toBeTruthy();
     expect(nav.push).not.toHaveBeenCalled();
   });
@@ -672,6 +778,6 @@ describe("NewThreadButton", () => {
 
     expect(await screen.findByPlaceholderText("title (optional, up to 6 words)")).toBeTruthy();
     expect(document.querySelector('[data-slot="drawer-content"]')).not.toBeNull();
-    expect(mediaQueries).toContain("(pointer: coarse), (max-width: 639px)");
+    expect(mediaQueries).toContain("(max-width: 639px), (pointer: coarse)");
   });
 });

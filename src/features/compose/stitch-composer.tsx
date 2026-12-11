@@ -6,21 +6,31 @@ import {
   canAddStitch,
   countWords,
   isFull,
-  STITCH_MAX_WORDS,
+  stitchWordLimit,
+  THREAD_MAX_WORDS,
+  threadWords,
   wordsLeftToday,
   type StitchBlock,
 } from "@/domain/rules";
 import type { Signature, Thread } from "@/domain/types";
 import { SignInDialog } from "@/features/me";
 import { Button, Textarea, useToast } from "@/ui";
-import { SeedHint, SignatureControl, WordCounts } from "./controls";
+import {
+  composeErrorCopy,
+  NO_WORDS_COPY,
+  SeedHint,
+  SignatureControl,
+  stitchLimitReason,
+  WordCounts,
+  ZeroWordsHint,
+} from "./controls";
 
 const BLOCKED_COPY: Record<StitchBlock, string> = {
-  "signed-out": "Sign in to add a stitch.",
-  knotted: "This thread is knotted.",
-  "twice-in-row": "Your stitch is the latest. Wait for another hand.",
-  "max-per-hand": "You've added your two stitches here.",
-  "no-words": "No words left today. Your spool refills at midnight.",
+  "signed-out": "sign in to add a stitch.",
+  knotted: "this thread is knotted.",
+  "twice-in-row": "your stitch is the latest. wait for another hand.",
+  "max-per-hand": "you've added your two stitches here.",
+  "no-words": NO_WORDS_COPY,
 };
 
 /** Inline composer at the end of a full thread view. Renders the reason instead when canAddStitch is not ok. */
@@ -42,7 +52,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         {gate.reason === "signed-out" ? (
           <>
             <Button type="button" variant="quiet" onClick={() => setSignInOpen(true)}>
-              Sign in
+              sign in
             </Button>
             <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
           </>
@@ -56,8 +66,10 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const signature: Signature = lockedSignature ?? signatureChoice ?? me?.lastSignature ?? "anonymous";
   const count = countWords(text);
   const left = wordsLeftToday(me);
-  const overLimit = count > STITCH_MAX_WORDS || count > left;
-  const canPublish = count > 0 && !overLimit && !publishing;
+  const limit = stitchWordLimit(thread, me);
+  const reason = stitchLimitReason(limit, THREAD_MAX_WORDS - threadWords(thread), left);
+  const punctuationOnly = text.trim() !== "" && count === 0;
+  const canPublish = count > 0 && count <= limit && !publishing;
 
   async function publish() {
     if (!canPublish || me === null) {
@@ -70,12 +82,12 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       setText("");
       if (isFull(updated)) {
         const hands = new Set(updated.stitches.map((entry) => entry.hand)).size;
-        toast(`Stitched. The thread is knotted — ${hands} hands.`);
+        toast(`stitched. the thread is knotted — ${hands === 1 ? "1 hand" : `${hands} hands`}.`);
       } else {
-        toast("Stitched.");
+        toast("stitched.");
       }
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Could not add the stitch.");
+      toast(composeErrorCopy(error));
     } finally {
       setPublishing(false);
     }
@@ -86,25 +98,31 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       <Textarea
         aria-label="Add a stitch"
         placeholder="continue the thread…"
-        rows={3}
+        autosize
         value={text}
         onValueChange={setText}
       />
-      <SeedHint seed={seed} />
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 pt-1">
-        {lockedSignature !== undefined ? (
-          <p className="font-mono text-meta text-ink-soft">
-            signing as {lockedSignature === "named" ? (me?.penName ?? "anonymous") : "anonymous"}, like before
-          </p>
-        ) : (
-          <SignatureControl value={signature} onChange={setSignatureChoice} penName={me?.penName ?? ""} />
-        )}
-        <div className="ml-auto">
-          <WordCounts count={count} wordsLeft={left} />
+      {punctuationOnly ? <ZeroWordsHint /> : null}
+      <div className="flex flex-col gap-3 pt-1">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {lockedSignature !== undefined ? (
+            <p className="font-mono text-meta text-ink-soft">
+              signing as {lockedSignature === "named" ? (me?.penName ?? "anonymous") : "anonymous"}, like before
+            </p>
+          ) : (
+            <SignatureControl value={signature} onChange={setSignatureChoice} penName={me?.penName ?? ""} />
+          )}
+          <SeedHint seed={seed} />
+          <div className="ml-auto">
+            <WordCounts count={count} limit={limit} wordsLeft={left} />
+          </div>
         </div>
-        <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
-          add stitch
-        </Button>
+        {reason !== null ? <p className="font-mono text-meta text-ink-faint">{reason}</p> : null}
+        <div className="flex justify-end">
+          <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
+            add a stitch
+          </Button>
+        </div>
       </div>
     </div>
   );
