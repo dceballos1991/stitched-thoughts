@@ -1,0 +1,64 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StitchedProvider } from "@/data/provider";
+import { localDate } from "@/domain/rules";
+import { createSimClient, type SimClient } from "./client";
+import { SimPanel } from "./panel";
+
+let client: SimClient;
+
+function renderPanel(): void {
+  render(
+    <StitchedProvider client={client}>
+      <SimPanel />
+    </StitchedProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 5, 10, 12, 0, 0));
+  globalThis.localStorage?.clear();
+  client = createSimClient();
+  client.hydrate();
+});
+
+afterEach(() => {
+  cleanup();
+  client.dispose();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+
+describe("SimPanel", () => {
+  it("opens from the launcher and signs in as a random pen name", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /simulator/i }));
+    expect(screen.getByText("auto activity")).toBeTruthy();
+    fireEvent.click(screen.getByText("sign in as a random pen name"));
+    expect(client.getSnapshot().me).not.toBeNull();
+    expect(screen.getByText(/signed in as/)).toBeTruthy();
+  });
+
+  it("runs the world controls", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /simulator/i }));
+    fireEvent.click(screen.getByText("sign in as a random pen name"));
+
+    const threadCount = client.getSnapshot().threads.length;
+    fireEvent.click(screen.getByText("a new thread arrives"));
+    expect(client.getSnapshot().threads).toHaveLength(threadCount + 1);
+
+    const toggle = screen.getByRole("button", { name: "auto activity" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(toggle);
+    expect(client.isAutoActivityOn()).toBe(false);
+
+    fireEvent.click(screen.getByText("skip to tomorrow"));
+    expect(localDate(client.getSnapshot().now)).toBe("2026-06-11");
+
+    fireEvent.click(screen.getByText("reset all simulator data"));
+    expect(client.getSnapshot().me).toBeNull();
+    expect(screen.getByText("sign in as a random pen name")).toBeTruthy();
+  });
+});
