@@ -80,6 +80,11 @@ export function SimPanel() {
                 disabled={me === null}
                 onClick={() => client.knotRandomOpenThreadImIn()}
               />
+              <PanelButton
+                label="give me a writing history"
+                disabled={me === null}
+                onClick={() => client.giveWritingHistory()}
+              />
             </div>
             <Separator />
             <div className="flex flex-col gap-1">

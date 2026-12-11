@@ -1,9 +1,9 @@
 // Fake in-memory StitchedClient for local testing. Deleted with src/sim one day.
 import type { StitchedClient } from "@/data/client";
+import { StitchedError } from "@/data/errors";
 import type { ClientState, Form, HandId, Me, Notification, Signature, Stitch, Thread } from "@/domain/types";
 import {
   MAX_STITCHES_PER_HAND,
-  SPOOL_WORDS,
   STITCH_MAX_WORDS,
   THREAD_MAX_WORDS,
   TITLE_MAX_WORDS,
@@ -12,15 +12,16 @@ import {
   countWords,
   isFull,
   localDate,
-  myHand,
   threadWords,
+  validatePenName,
+  wordsLeftToday,
 } from "@/domain/rules";
 import { SEED_THREADS } from "./seed/threads";
 import { WRITERS } from "./seed/writers";
 import { SEED_WORDS } from "./seed/seeds";
 import { INCOMING, OPENINGS } from "./seed/incoming";
 
-export const SIM_STORAGE_KEY = "st-sim-v1";
+export const SIM_STORAGE_KEY = "st-sim-v2";
 
 export type SimClient = StitchedClient & {
   hydrate(): void;
@@ -32,6 +33,7 @@ export type SimClient = StitchedClient & {
   stitchLatestMineNow(): boolean;
   newThreadArrivesNow(): boolean;
   knotRandomOpenThreadImIn(): boolean;
+  giveWritingHistory(): void;
   skipToTomorrow(): void;
   skipDayWithoutWriting(): void;
   refillSpool(): void;
@@ -43,6 +45,34 @@ export function randomPenName(except?: string | null): string {
   return list[Math.floor(Math.random() * list.length)] ?? "quiet_writer";
 }
 
+// ---------- internal state: stitches carry their owning pen name ----------
+
+type InternalStitch = Stitch & { ownerPenName?: string | null };
+type InternalThread = Omit<Thread, "stitches"> & { stitches: InternalStitch[] };
+type InternalState = Omit<ClientState, "threads"> & { threads: InternalThread[] };
+
+type Identity = { me: Me; notifications: Notification[]; day: string };
+
+type StoredSim = {
+  version: 2;
+  state: InternalState;
+  seq: number;
+  dayOffsetDays: number;
+  autoActivity: boolean;
+  identities: Record<string, Identity>;
+  openingsIndex: number;
+};
+
+const BLOCK_MESSAGES: Record<string, string> = {
+  "signed-out": "signed out",
+  knotted: "thread is knotted",
+  "twice-in-row": "cannot add a stitch twice in a row",
+  "max-per-hand": "already two stitches by this hand in this thread",
+  "no-words": "no words left today",
+};
+
+const FORMS: Form[] = ["story", "poem", "lyric", "fragment"];
+
 // ---------- date helpers (local calendar days) ----------
 
 function formatLocalDate(date: Date): string {
@@ -50,6 +80,12 @@ function formatLocalDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function minuteKey(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${formatLocalDate(date)}T${hh}:${mm}`;
 }
 
 function shiftLocalDate(dateStr: string, deltaDays: number): string {
@@ -68,29 +104,54 @@ function seedForDate(date: Date): string {
   return SEED_WORDS[index] ?? "";
 }
 
-function cloneState(state: ClientState): ClientState {
-  return JSON.parse(JSON.stringify(state)) as ClientState;
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** Snapshot threads hide ownership and derive isMine for the signed-in identity. */
+function toSnapshot(internal: InternalState): ClientState {
+  const me = internal.me;
+  return {
+    ready: internal.ready,
+    me: me === null ? null : clone(me),
+    threads: internal.threads.map((thread) => ({
+      id: thread.id,
+      form: thread.form,
+      title: thread.title,
+      createdAt: thread.createdAt,
+      knottedAt: thread.knottedAt,
+      stitches: thread.stitches.map((stitch) => ({
+        id: stitch.id,
+        threadId: stitch.threadId,
+        hand: stitch.hand,
+        signature: stitch.signature,
+        penName: stitch.penName,
+        isMine: me !== null && stitch.ownerPenName === me.penName,
+        text: stitch.text,
+        createdAt: stitch.createdAt,
+      })),
+    })),
+    notifications: clone(internal.notifications),
+    seed: internal.seed,
+    now: internal.now,
+  };
 }
 
 // ---------- seed state ----------
 
-type Built = { state: ClientState; handOwners: Record<string, string> };
-
-function buildSeedState(now: Date): Built {
-  const handOwners: Record<string, string> = {};
-  const threads: Thread[] = SEED_THREADS.map((seedThread, threadIndex) => {
+function buildSeedState(now: Date): InternalState {
+  const threads: InternalThread[] = SEED_THREADS.map((seedThread, threadIndex) => {
     const threadId = `seed-thread-${threadIndex + 1}`;
     const handByWriter = new Map<string, HandId>();
     let handSeq = 0;
     let cursor = now.getTime() - seedThread.openedHoursAgo * 3_600_000;
-    const stitches: Stitch[] = seedThread.stitches.map((seedStitch, stitchIndex) => {
+    const stitches: InternalStitch[] = seedThread.stitches.map((seedStitch, stitchIndex) => {
       cursor += seedStitch.minutesAfterPrevious * 60_000;
       let hand = handByWriter.get(seedStitch.by);
       if (hand === undefined) {
         handSeq += 1;
         hand = `hand-seed-${threadIndex + 1}-${handSeq}`;
         handByWriter.set(seedStitch.by, hand);
-        handOwners[`${threadId}\u0000${hand}`] = seedStitch.by;
       }
       return {
         id: `stitch-seed-${threadIndex + 1}-${stitchIndex + 1}`,
@@ -99,11 +160,12 @@ function buildSeedState(now: Date): Built {
         signature: seedStitch.anonymous ? "anonymous" : "named",
         penName: seedStitch.anonymous ? null : seedStitch.by,
         isMine: false,
+        ownerPenName: seedStitch.by,
         text: seedStitch.text,
         createdAt: new Date(cursor).toISOString(),
       };
     });
-    const thread: Thread = {
+    const thread: InternalThread = {
       id: threadId,
       form: seedThread.form,
       title: seedThread.title,
@@ -117,61 +179,67 @@ function buildSeedState(now: Date): Built {
     return thread;
   });
   return {
-    state: {
-      ready: false,
-      me: null,
-      threads,
-      notifications: [],
-      seed: seedForDate(now),
-      now: now.toISOString(),
-    },
-    handOwners,
+    ready: false,
+    me: null,
+    threads,
+    notifications: [],
+    seed: seedForDate(now),
+    now: now.toISOString(),
   };
 }
 
 // Fixed epoch for the server snapshot, so server and first client render agree.
 const SERVER_EPOCH = new Date(2026, 0, 15, 12, 0, 0);
+let serverInternal: InternalState | null = null;
 let serverSnapshot: ClientState | null = null;
+function getServerInternal(): InternalState {
+  if (serverInternal === null) {
+    serverInternal = buildSeedState(SERVER_EPOCH);
+  }
+  return serverInternal;
+}
 function getServerState(): ClientState {
   if (serverSnapshot === null) {
-    serverSnapshot = buildSeedState(SERVER_EPOCH).state;
+    serverSnapshot = toSnapshot(getServerInternal());
   }
   return serverSnapshot;
 }
 
-// ---------- persisted shape ----------
+// ---------- persisted shape validation ----------
 
-type StoredSim = {
-  version: 1;
-  state: ClientState;
-  seq: number;
-  dayOffsetDays: number;
-  autoActivity: boolean;
-  savedMe: Me | null;
-  savedMeDay: string | null;
-  handOwners: Record<string, string>;
-  openingsIndex: number;
-};
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
 
-const BLOCK_MESSAGES: Record<string, string> = {
-  "signed-out": "signed out",
-  knotted: "thread is knotted",
-  "twice-in-row": "cannot add a stitch twice in a row",
-  "max-per-hand": "already two stitches by this hand in this thread",
-  "no-words": "no words left today",
-};
-
-const FORMS: Form[] = ["story", "poem", "lyric", "fragment"];
+function isValidState(value: unknown): value is InternalState {
+  if (!isRecord(value)) return false;
+  if (typeof value.now !== "string" || typeof value.ready !== "boolean") return false;
+  if (!Array.isArray(value.notifications) || !Array.isArray(value.threads)) return false;
+  const me = value.me;
+  if (me !== null) {
+    if (!isRecord(me) || typeof me.penName !== "string") return false;
+    if (!Array.isArray(me.keptDates) || !Array.isArray(me.blockedHands)) return false;
+    if (!Array.isArray(me.following) || !Array.isArray(me.keeps)) return false;
+  }
+  for (const thread of value.threads) {
+    if (!isRecord(thread) || !Array.isArray(thread.stitches)) return false;
+    for (const stitch of thread.stitches) {
+      if (!isRecord(stitch)) return false;
+      if (typeof stitch.id !== "string" || typeof stitch.hand !== "string") return false;
+      if (typeof stitch.text !== "string") return false;
+    }
+  }
+  return true;
+}
 
 export function createSimClient(): SimClient {
-  let state: ClientState = getServerState();
+  let state: InternalState = clone(getServerInternal());
+  let snapshot: ClientState = getServerState();
   let seq = 1;
   let dayOffsetDays = 0;
   let autoActivity = true;
   let hydrated = false;
-  let savedMe: Me | null = null;
-  let savedMeDay: string | null = null;
-  let handOwners: Record<string, string> = {};
+  let identities: Record<string, Identity> = {};
   let openingsIndex = 0;
 
   const listeners = new Set<() => void>();
@@ -195,8 +263,7 @@ export function createSimClient(): SimClient {
     return formatLocalDate(nowDate());
   }
 
-  /** Bring a draft's clock, seed and spool in line with the real (offset) day. */
-  function applyNow(target: ClientState): boolean {
+  function applyNow(target: InternalState): boolean {
     const current = nowDate();
     const previousDate = localDate(target.now);
     const currentDate = formatLocalDate(current);
@@ -208,8 +275,8 @@ export function createSimClient(): SimClient {
     return previousDate !== currentDate;
   }
 
-  function freshDraft(): ClientState {
-    const draft = cloneState(state);
+  function freshDraft(): InternalState {
+    const draft = clone(state);
     applyNow(draft);
     return draft;
   }
@@ -217,14 +284,12 @@ export function createSimClient(): SimClient {
   function persist(): void {
     try {
       const stored: StoredSim = {
-        version: 1,
+        version: 2,
         state,
         seq,
         dayOffsetDays,
         autoActivity,
-        savedMe,
-        savedMeDay,
-        handOwners,
+        identities,
         openingsIndex,
       };
       globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(stored));
@@ -238,23 +303,16 @@ export function createSimClient(): SimClient {
       const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<StoredSim>;
-      if (
-        parsed.version !== 1 ||
-        !parsed.state ||
-        !Array.isArray(parsed.state.threads) ||
-        typeof parsed.state.now !== "string"
-      ) {
+      if (parsed.version !== 2 || !isValidState(parsed.state)) {
         return null;
       }
       return {
-        version: 1,
+        version: 2,
         state: parsed.state,
         seq: typeof parsed.seq === "number" ? parsed.seq : 10_000,
         dayOffsetDays: typeof parsed.dayOffsetDays === "number" ? parsed.dayOffsetDays : 0,
         autoActivity: parsed.autoActivity !== false,
-        savedMe: parsed.savedMe ?? null,
-        savedMeDay: parsed.savedMeDay ?? null,
-        handOwners: parsed.handOwners ?? {},
+        identities: isRecord(parsed.identities) ? (parsed.identities as Record<string, Identity>) : {},
         openingsIndex: typeof parsed.openingsIndex === "number" ? parsed.openingsIndex : 0,
       };
     } catch {
@@ -262,8 +320,9 @@ export function createSimClient(): SimClient {
     }
   }
 
-  function commit(next: ClientState): void {
+  function commit(next: InternalState): void {
     state = next;
+    snapshot = toSnapshot(state);
     persist();
     for (const listener of [...listeners]) listener();
   }
@@ -272,32 +331,37 @@ export function createSimClient(): SimClient {
     for (const listener of [...listeners]) listener();
   }
 
-  function ownerKey(threadId: string, hand: HandId): string {
-    return `${threadId}\u0000${hand}`;
-  }
-
-  function ownerOf(threadId: string, stitch: Stitch): string | null {
-    return handOwners[ownerKey(threadId, stitch.hand)] ?? stitch.penName;
-  }
-
-  function requireMe(target: ClientState): Me {
-    if (target.me === null) throw new Error("signed out");
+  function requireMe(target: InternalState): Me {
+    if (target.me === null) throw new StitchedError("signed-out", "signed out");
     return target.me;
   }
 
-  function findThread(target: ClientState, threadId: string): Thread {
+  function findThread(target: InternalState, threadId: string): InternalThread {
     const thread = target.threads.find((entry) => entry.id === threadId);
-    if (!thread) throw new Error("thread not found");
+    if (!thread) throw new StitchedError("not-found", "thread not found");
     return thread;
   }
 
-  function validateStitchWords(text: string, wordsLeft: number): number {
+  function snapshotThread(target: InternalState, thread: InternalThread): Thread {
+    return toSnapshot({ ...target, threads: [thread] }).threads[0] as Thread;
+  }
+
+  function threadHasMine(thread: InternalThread, penName: string | null): boolean {
+    return penName !== null && thread.stitches.some((stitch) => stitch.ownerPenName === penName);
+  }
+
+  function validateStitchWords(text: string, me: Me, thread: Thread | null): number {
     const words = countWords(text);
-    if (words < 1) throw new Error("a stitch is at least 1 word");
+    if (words < 1) throw new StitchedError("empty", "a stitch is at least 1 word");
     if (words > STITCH_MAX_WORDS) {
-      throw new Error(`a stitch is at most ${STITCH_MAX_WORDS} words`);
+      throw new StitchedError("too-long", `a stitch is at most ${STITCH_MAX_WORDS} words`);
     }
-    if (words > wordsLeft) throw new Error("not enough words left today");
+    if (thread !== null && words > THREAD_MAX_WORDS - threadWords(thread)) {
+      throw new StitchedError("thread-full", "not enough words left in this thread");
+    }
+    if (words > wordsLeftToday(me)) {
+      throw new StitchedError("no-words", "not enough words left today");
+    }
     return words;
   }
 
@@ -311,7 +375,7 @@ export function createSimClient(): SimClient {
   }
 
   function pushNotification(
-    target: ClientState,
+    target: InternalState,
     kind: Notification["kind"],
     threadId: string,
     penName: string | null,
@@ -329,36 +393,36 @@ export function createSimClient(): SimClient {
     ];
   }
 
-  function threadHasMine(thread: Thread): boolean {
-    return thread.stitches.some((stitch) => stitch.isMine);
-  }
-
-  function maybeNotifyKnotted(target: ClientState, thread: Thread): void {
-    if (target.me !== null && threadHasMine(thread)) {
+  /** No knotted notification for a knot I caused myself; actorPenName is the knotting hand. */
+  function maybeNotifyKnotted(
+    target: InternalState,
+    thread: InternalThread,
+    actorPenName: string | null,
+  ): void {
+    if (target.me === null) return;
+    if (actorPenName !== null && actorPenName === target.me.penName) return;
+    if (threadHasMine(thread, target.me.penName)) {
       pushNotification(target, "knotted", thread.id, null);
     }
   }
 
   // ---------- fake writers ----------
 
-  function handOfWriter(thread: Thread, penName: string): HandId | null {
+  function handOfWriter(thread: InternalThread, penName: string): HandId | null {
     for (const stitch of thread.stitches) {
-      if (ownerOf(thread.id, stitch) === penName) return stitch.hand;
+      if (stitch.ownerPenName === penName) return stitch.hand;
     }
     return null;
   }
 
-  function pickWriter(target: ClientState, thread: Thread): string | null {
+  function pickWriter(target: InternalState, thread: InternalThread): string | null {
     const last = thread.stitches[thread.stitches.length - 1];
-    const myHands = new Set(
-      thread.stitches.filter((stitch) => stitch.isMine).map((stitch) => stitch.hand),
-    );
+    const myName = target.me?.penName ?? null;
     const candidates = WRITERS.map((writer) => writer.penName).filter((penName) => {
-      if (target.me !== null && penName === target.me.penName) return false;
+      if (penName === myName) return false;
       const hand = handOfWriter(thread, penName);
-      if (hand !== null && myHands.has(hand)) return false;
       if (hand !== null && last !== undefined && hand === last.hand) return false;
-      if (last !== undefined && ownerOf(thread.id, last) === penName) return false;
+      if (last !== undefined && last.ownerPenName === penName) return false;
       if (hand !== null) {
         const count = thread.stitches.filter((stitch) => stitch.hand === hand).length;
         if (count >= MAX_STITCHES_PER_HAND) return false;
@@ -369,20 +433,20 @@ export function createSimClient(): SimClient {
     return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
   }
 
-  function pickIncomingText(thread: Thread): string | null {
+  function pickIncomingText(thread: InternalThread): string | null {
     const pool = INCOMING.filter((entry) => entry.form === thread.form);
     if (pool.length === 0) return null;
     const used = new Set(thread.stitches.map((stitch) => stitch.text));
-    const unused = pool.filter((entry) => !used.has(entry.text));
     const total = threadWords(thread);
-    const fits = unused.filter(
-      (entry) => total + countWords(entry.text) <= THREAD_MAX_WORDS,
+    const fits = pool.filter(
+      (entry) =>
+        !used.has(entry.text) && total + countWords(entry.text) <= THREAD_MAX_WORDS,
     );
-    const list = fits.length > 0 ? fits : unused.length > 0 ? unused : pool;
-    return list[Math.floor(Math.random() * list.length)]?.text ?? null;
+    if (fits.length === 0) return null;
+    return fits[Math.floor(Math.random() * fits.length)]?.text ?? null;
   }
 
-  function addFakeStitch(target: ClientState, thread: Thread): boolean {
+  function addFakeStitch(target: InternalState, thread: InternalThread): boolean {
     if (thread.knottedAt !== null || isFull(thread)) return false;
     const penName = pickWriter(target, thread);
     if (penName === null) return false;
@@ -396,33 +460,33 @@ export function createSimClient(): SimClient {
     }
     if (hand === null) {
       hand = `hand-${nextSeq()}`;
-      handOwners[ownerKey(thread.id, hand)] = penName;
     }
     if (signature === null) {
       signature = Math.random() < 0.6 ? "named" : "anonymous";
     }
-    const stitch: Stitch = {
+    const stitch: InternalStitch = {
       id: `stitch-${nextSeq()}`,
       threadId: thread.id,
       hand,
       signature,
       penName: signature === "named" ? penName : null,
       isMine: false,
+      ownerPenName: penName,
       text,
       createdAt: target.now,
     };
     thread.stitches.push(stitch);
-    if (target.me !== null && threadHasMine(thread)) {
+    if (target.me !== null && threadHasMine(thread, target.me.penName)) {
       pushNotification(target, "stitched", thread.id, stitch.penName);
     }
     if (isFull(thread)) {
       thread.knottedAt = target.now;
-      maybeNotifyKnotted(target, thread);
+      maybeNotifyKnotted(target, thread, penName);
     }
     return true;
   }
 
-  function addNewThread(target: ClientState): boolean {
+  function addNewThread(target: InternalState): boolean {
     if (OPENINGS.length === 0) return false;
     const opening = OPENINGS[openingsIndex % OPENINGS.length];
     openingsIndex += 1;
@@ -435,7 +499,6 @@ export function createSimClient(): SimClient {
     const threadId = `thread-${nextSeq()}`;
     const hand = `hand-${nextSeq()}`;
     const signature: Signature = Math.random() < 0.6 ? "named" : "anonymous";
-    handOwners[ownerKey(threadId, hand)] = penName;
     target.threads.push({
       id: threadId,
       form: opening.form,
@@ -450,6 +513,7 @@ export function createSimClient(): SimClient {
           signature,
           penName: signature === "named" ? penName : null,
           isMine: false,
+          ownerPenName: penName,
           text: opening.text,
           createdAt: target.now,
         },
@@ -485,7 +549,7 @@ export function createSimClient(): SimClient {
     const timer = setTimeout(() => {
       replyTimers.delete(timer);
       if (!autoActivity) return;
-      const draft = cloneState(state);
+      const draft = clone(state);
       applyNow(draft);
       const thread = draft.threads.find((entry) => entry.id === threadId);
       if (!thread) return;
@@ -504,7 +568,7 @@ export function createSimClient(): SimClient {
       const visible =
         typeof document === "undefined" || !document.hidden;
       if (visible) {
-        const draft = cloneState(state);
+        const draft = clone(state);
         applyNow(draft);
         let did = false;
         if (Math.random() < 0.5) {
@@ -530,16 +594,19 @@ export function createSimClient(): SimClient {
   function startTick(): void {
     clearTick();
     tickTimer = setInterval(() => {
-      const draft = cloneState(state);
+      // Only commit when the minute changes (which includes day rollover);
+      // an idle tick must not clone, persist, or rerender.
+      if (minuteKey(nowDate()) === minuteKey(new Date(state.now))) return;
+      const draft = clone(state);
       applyNow(draft);
-      if (draft.now !== state.now) commit(draft);
+      commit(draft);
     }, 30_000);
   }
 
   function fakeHistory(today: string): string[] {
-    const gaps = new Set([3, 8, 14, 19, 23]);
+    const gaps = new Set([3, 8, 14, 19]);
     const dates: string[] = [];
-    for (let daysAgo = 24; daysAgo >= 1; daysAgo -= 1) {
+    for (let daysAgo = 21; daysAgo >= 1; daysAgo -= 1) {
       if (!gaps.has(daysAgo)) dates.push(shiftLocalDate(today, -daysAgo));
     }
     return dates;
@@ -553,7 +620,7 @@ export function createSimClient(): SimClient {
       };
     },
     getSnapshot() {
-      return state;
+      return snapshot;
     },
     getServerSnapshot() {
       return getServerState();
@@ -561,70 +628,87 @@ export function createSimClient(): SimClient {
 
     async signIn({ penName }) {
       const name = penName.trim();
-      if (name.length < 3 || name.length > 20) {
-        throw new Error("pen name must be 3 to 20 characters");
+      if (validatePenName(name) !== null) {
+        throw new StitchedError(
+          "invalid-pen-name",
+          "pen name must be 3 to 20 characters with at least one letter or digit",
+        );
       }
-      if (state.me !== null) throw new Error("already signed in");
+      if (state.me !== null) throw new StitchedError("not-allowed", "already signed in");
       const draft = freshDraft();
+      const saved = identities[name];
       let me: Me;
-      if (savedMe !== null && savedMe.penName === name) {
-        me = JSON.parse(JSON.stringify(savedMe)) as Me;
-        if (savedMeDay !== todayString()) me.wordsUsedToday = 0;
+      let notifications: Notification[];
+      if (saved !== undefined) {
+        me = clone(saved.me);
+        notifications = clone(saved.notifications);
+        if (saved.day !== todayString()) me.wordsUsedToday = 0;
       } else {
         me = {
           id: `me-${nextSeq()}`,
           penName: name,
-          keptDates: fakeHistory(todayString()),
+          keptDates: [],
           wordsUsedToday: 0,
           lastSignature: null,
-          following: WRITERS.map((writer) => writer.penName)
-            .slice(0, 2)
-            .filter((entry) => entry !== name),
+          following: [],
           keeps: [],
           blockedHands: [],
         };
+        notifications = [];
       }
       draft.me = me;
+      draft.notifications = notifications;
       commit(draft);
     },
 
     async signOut() {
       if (state.me === null) return;
-      savedMe = JSON.parse(JSON.stringify(state.me)) as Me;
-      savedMeDay = todayString();
-      const draft = cloneState(state);
+      const draft = freshDraft();
+      const me = requireMe(draft);
+      identities[me.penName] = {
+        me: clone(me),
+        notifications: clone(draft.notifications),
+        day: todayString(),
+      };
       draft.me = null;
+      draft.notifications = [];
       commit(draft);
     },
 
     async openThread({ form, title, text, signature }) {
       const draft = freshDraft();
       const me = requireMe(draft);
-      if (!FORMS.includes(form)) throw new Error("unknown form");
+      if (!FORMS.includes(form)) throw new StitchedError("unknown", "unknown form");
       const trimmedTitle = title === null ? null : title.trim();
       let finalTitle: string | null = null;
       if (trimmedTitle !== null && trimmedTitle !== "") {
-        if (countWords(trimmedTitle) > TITLE_MAX_WORDS) {
-          throw new Error(`a title is at most ${TITLE_MAX_WORDS} words`);
+        const titleWords = countWords(trimmedTitle);
+        if (titleWords < 1) {
+          throw new StitchedError("title-too-long", "a title needs at least one real word");
+        }
+        if (titleWords > TITLE_MAX_WORDS) {
+          throw new StitchedError(
+            "title-too-long",
+            `a title is at most ${TITLE_MAX_WORDS} words`,
+          );
         }
         finalTitle = trimmedTitle;
       }
-      const wordsLeft = Math.max(0, SPOOL_WORDS - me.wordsUsedToday);
-      const words = validateStitchWords(text, wordsLeft);
+      const words = validateStitchWords(text, me, null);
       const threadId = `thread-${nextSeq()}`;
       const hand = `hand-${nextSeq()}`;
-      handOwners[ownerKey(threadId, hand)] = me.penName;
-      const stitch: Stitch = {
+      const stitch: InternalStitch = {
         id: `stitch-${nextSeq()}`,
         threadId,
         hand,
         signature,
         penName: signature === "named" ? me.penName : null,
         isMine: true,
+        ownerPenName: me.penName,
         text,
         createdAt: draft.now,
       };
-      const thread: Thread = {
+      const thread: InternalThread = {
         id: threadId,
         form,
         title: finalTitle,
@@ -636,35 +720,37 @@ export function createSimClient(): SimClient {
       recordPublish(me, words, signature);
       commit(draft);
       scheduleReply(threadId);
-      return thread;
+      const returned = snapshot.threads.find((entry) => entry.id === threadId);
+      if (!returned) throw new StitchedError("unknown", "thread not found");
+      return returned;
     },
 
     async addStitch({ threadId, text, signature }) {
       const draft = freshDraft();
       const me = requireMe(draft);
       const thread = findThread(draft, threadId);
-      const check = canAddStitch(thread, me);
+      const snapThread = snapshotThread(draft, thread);
+      const check = canAddStitch(snapThread, me);
       if (!check.ok) {
-        throw new Error(BLOCK_MESSAGES[check.reason] ?? check.reason);
+        throw new StitchedError(check.reason, BLOCK_MESSAGES[check.reason] ?? check.reason);
       }
-      const mine = thread.stitches.find((stitch) => stitch.isMine);
+      const mine = thread.stitches.find((stitch) => stitch.ownerPenName === me.penName);
       if (mine && mine.signature !== signature) {
-        throw new Error("signature is locked for this thread");
+        throw new StitchedError("not-allowed", "signature is locked for this thread");
       }
-      const wordsLeft = Math.max(0, SPOOL_WORDS - me.wordsUsedToday);
-      const words = validateStitchWords(text, wordsLeft);
-      let hand = myHand(thread);
+      const words = validateStitchWords(text, me, snapThread);
+      let hand = mine?.hand ?? null;
       if (hand === null) {
         hand = `hand-${nextSeq()}`;
-        handOwners[ownerKey(thread.id, hand)] = me.penName;
       }
-      const stitch: Stitch = {
+      const stitch: InternalStitch = {
         id: `stitch-${nextSeq()}`,
         threadId: thread.id,
         hand,
         signature,
         penName: signature === "named" ? me.penName : null,
         isMine: true,
+        ownerPenName: me.penName,
         text,
         createdAt: draft.now,
       };
@@ -672,20 +758,26 @@ export function createSimClient(): SimClient {
       recordPublish(me, words, signature);
       if (isFull(thread)) {
         thread.knottedAt = draft.now;
-        maybeNotifyKnotted(draft, thread);
+        maybeNotifyKnotted(draft, thread, me.penName);
       }
       commit(draft);
       if (thread.knottedAt === null) scheduleReply(thread.id);
-      return stitch;
+      const returned = snapshot.threads
+        .find((entry) => entry.id === thread.id)
+        ?.stitches.find((entry) => entry.id === stitch.id);
+      if (!returned) throw new StitchedError("unknown", "stitch not found");
+      return returned;
     },
 
     async knot(threadId) {
       const draft = freshDraft();
       const me = requireMe(draft);
       const thread = findThread(draft, threadId);
-      if (!canKnot(thread, me)) throw new Error("cannot knot this thread");
+      if (!canKnot(snapshotThread(draft, thread), me)) {
+        throw new StitchedError("not-allowed", "cannot knot this thread");
+      }
       thread.knottedAt = draft.now;
-      maybeNotifyKnotted(draft, thread);
+      maybeNotifyKnotted(draft, thread, me.penName);
       commit(draft);
     },
 
@@ -703,7 +795,10 @@ export function createSimClient(): SimClient {
       const draft = freshDraft();
       const me = requireMe(draft);
       const name = penName.trim();
-      if (name === "") throw new Error("pen name is empty");
+      if (name === "") throw new StitchedError("invalid-pen-name", "pen name is empty");
+      if (name === me.penName) {
+        throw new StitchedError("not-allowed", "you cannot follow yourself");
+      }
       me.following = me.following.includes(name)
         ? me.following.filter((entry) => entry !== name)
         : [...me.following, name];
@@ -713,7 +808,14 @@ export function createSimClient(): SimClient {
     async block({ threadId, hand }) {
       const draft = freshDraft();
       const me = requireMe(draft);
-      findThread(draft, threadId);
+      const thread = findThread(draft, threadId);
+      const handStitches = thread.stitches.filter((stitch) => stitch.hand === hand);
+      if (handStitches.length === 0) {
+        throw new StitchedError("not-allowed", "no such hand in this thread");
+      }
+      if (handStitches.some((stitch) => stitch.ownerPenName === me.penName)) {
+        throw new StitchedError("not-allowed", "you cannot block your own hand");
+      }
       const exists = me.blockedHands.some(
         (entry) => entry.threadId === threadId && entry.hand === hand,
       );
@@ -727,12 +829,12 @@ export function createSimClient(): SimClient {
       const found = draft.threads.some((thread) =>
         thread.stitches.some((stitch) => stitch.id === stitchId),
       );
-      if (!found) throw new Error("stitch not found");
+      if (!found) throw new StitchedError("not-found", "stitch not found");
     },
 
     async markNotificationsRead() {
       if (!state.notifications.some((entry) => !entry.read)) return;
-      const draft = cloneState(state);
+      const draft = clone(state);
       draft.notifications = draft.notifications.map((entry) => ({
         ...entry,
         read: true,
@@ -749,26 +851,26 @@ export function createSimClient(): SimClient {
         seq = loaded.seq;
         dayOffsetDays = loaded.dayOffsetDays;
         autoActivity = loaded.autoActivity;
-        savedMe = loaded.savedMe;
-        savedMeDay = loaded.savedMeDay;
-        handOwners = loaded.handOwners;
+        identities = loaded.identities;
         openingsIndex = loaded.openingsIndex;
-        if (Object.keys(handOwners).length === 0) {
-          for (const thread of state.threads) {
-            for (const stitch of thread.stitches) {
-              if (stitch.penName !== null) {
-                handOwners[ownerKey(thread.id, stitch.hand)] = stitch.penName;
-              }
+        for (const thread of state.threads) {
+          for (const stitch of thread.stitches) {
+            if (stitch.ownerPenName === undefined) {
+              stitch.ownerPenName = stitch.penName;
             }
           }
         }
-        const draft = cloneState(state);
+        state.ready = true;
+        const draft = clone(state);
         applyNow(draft);
+        draft.ready = true;
         state = draft;
+        snapshot = toSnapshot(state);
       } else {
-        const built = buildSeedState(nowDate());
-        state = built.state;
-        handOwners = built.handOwners;
+        state = buildSeedState(nowDate());
+        identities = {};
+        state.ready = true;
+        snapshot = toSnapshot(state);
       }
       startTick();
       scheduleAmbient();
@@ -795,12 +897,11 @@ export function createSimClient(): SimClient {
       seq = 1;
       dayOffsetDays = 0;
       autoActivity = true;
-      savedMe = null;
-      savedMeDay = null;
+      identities = {};
       openingsIndex = 0;
-      const built = buildSeedState(nowDate());
-      state = built.state;
-      handOwners = built.handOwners;
+      state = buildSeedState(nowDate());
+      state.ready = hydrated;
+      snapshot = toSnapshot(state);
       persist();
       emit();
       if (hydrated) {
@@ -830,11 +931,12 @@ export function createSimClient(): SimClient {
 
     stitchLatestMineNow() {
       if (state.me === null) return false;
-      let target: Thread | null = null;
+      const myName = state.me.penName;
+      let target: InternalThread | null = null;
       let targetTime = -Infinity;
       for (const thread of state.threads) {
         for (const stitch of thread.stitches) {
-          if (stitch.isMine) {
+          if (stitch.ownerPenName === myName) {
             const time = Date.parse(stitch.createdAt);
             if (time >= targetTime) {
               targetTime = time;
@@ -844,7 +946,7 @@ export function createSimClient(): SimClient {
         }
       }
       if (target === null) return false;
-      const draft = cloneState(state);
+      const draft = clone(state);
       applyNow(draft);
       const draftThread = draft.threads.find((entry) => entry.id === target.id);
       if (!draftThread) return false;
@@ -854,7 +956,7 @@ export function createSimClient(): SimClient {
     },
 
     newThreadArrivesNow() {
-      const draft = cloneState(state);
+      const draft = clone(state);
       applyNow(draft);
       if (!addNewThread(draft)) return false;
       commit(draft);
@@ -863,40 +965,52 @@ export function createSimClient(): SimClient {
 
     knotRandomOpenThreadImIn() {
       if (state.me === null) return false;
+      const myName = state.me.penName;
       const candidates = state.threads.filter(
         (thread) =>
-          thread.knottedAt === null && !isFull(thread) && threadHasMine(thread),
+          thread.knottedAt === null && !isFull(thread) && threadHasMine(thread, myName),
       );
       if (candidates.length === 0) return false;
       const picked =
         candidates[Math.floor(Math.random() * candidates.length)] ?? candidates[0];
-      const draft = cloneState(state);
+      const draft = clone(state);
       applyNow(draft);
       const thread = draft.threads.find((entry) => entry.id === picked.id);
       if (!thread) return false;
       thread.knottedAt = draft.now;
-      maybeNotifyKnotted(draft, thread);
+      maybeNotifyKnotted(draft, thread, null);
       commit(draft);
       return true;
     },
 
+    giveWritingHistory() {
+      if (state.me === null) return;
+      const draft = clone(state);
+      applyNow(draft);
+      if (draft.me === null) return;
+      draft.me.keptDates = [
+        ...new Set([...draft.me.keptDates, ...fakeHistory(todayString())]),
+      ].sort();
+      commit(draft);
+    },
+
     skipToTomorrow() {
       dayOffsetDays += 1;
-      const draft = cloneState(state);
+      const draft = clone(state);
       applyNow(draft);
       commit(draft);
     },
 
     skipDayWithoutWriting() {
       dayOffsetDays += 2;
-      const draft = cloneState(state);
+      const draft = clone(state);
       applyNow(draft);
       commit(draft);
     },
 
     refillSpool() {
       if (state.me === null) return;
-      const draft = cloneState(state);
+      const draft = clone(state);
       if (draft.me !== null) draft.me.wordsUsedToday = 0;
       commit(draft);
     },

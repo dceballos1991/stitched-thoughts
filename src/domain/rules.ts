@@ -162,22 +162,30 @@ export function keptDays(keptDates: string[], todayIso: string): {
         earliest = date;
       }
     }
-    // Freezes are spent walking back from today, so the current run stays as long as possible.
+    // Freezes are allocated chronologically: walking forward from the first
+    // kept day, the earliest missed days of a month take that month's freezes.
+    // A past day's state therefore never changes as time passes. Frozen days
+    // count toward the run. Today, not yet kept, never breaks the run.
+    const end = keptToday ? today : shiftDate(today, -1);
     const freezesByMonth = new Map<string, number>();
-    let cursor = keptToday ? today : shiftDate(today, -1);
-    while (cursor >= earliest) {
+    let cursor = earliest;
+    while (cursor <= end) {
       if (kept.has(cursor)) {
         currentRun += 1;
-      } else {
+      } else if (currentRun > 0) {
         const monthKey = cursor.slice(0, 7);
         const used = freezesByMonth.get(monthKey) ?? 0;
-        if (used >= FREEZES_PER_MONTH) {
-          break;
+        if (used < FREEZES_PER_MONTH) {
+          freezesByMonth.set(monthKey, used + 1);
+          frozen.add(cursor);
+          currentRun += 1;
+        } else {
+          currentRun = 0;
         }
-        freezesByMonth.set(monthKey, used + 1);
-        frozen.add(cursor);
+      } else {
+        currentRun = 0;
       }
-      cursor = shiftDate(cursor, -1);
+      cursor = shiftDate(cursor, 1);
     }
   }
 
@@ -221,46 +229,47 @@ export function keptDays(keptDates: string[], todayIso: string): {
 
 /** null if valid. 3–20 chars, letters/digits/space/._- , at least one letter or digit. */
 export function validatePenName(name: string): "length" | "characters" | null {
-  void name;
-  throw new Error("todo");
+  const trimmed = name.trim();
+  if (trimmed.length < 3 || trimmed.length > 20) {
+    return "length";
+  }
+  if (!/^[\p{L}\p{N} ._-]+$/u.test(trimmed) || !hasLetterOrDigit(trimmed)) {
+    return "characters";
+  }
+  return null;
 }
 /** words allowed in the next stitch: min(STITCH_MAX_WORDS, words left today, THREAD_MAX_WORDS - thread words), floored at 0 */
 export function stitchWordLimit(thread: Thread, me: Me | null): number {
-  void thread; void me;
-  throw new Error("todo");
+  return Math.max(
+    0,
+    Math.min(STITCH_MAX_WORDS, wordsLeftToday(me), THREAD_MAX_WORDS - threadWords(thread)),
+  );
 }
 export function isHandBlocked(me: Me | null, threadId: string, hand: HandId): boolean {
-  void me; void threadId; void hand;
-  throw new Error("todo");
+  if (me === null) {
+    return false;
+  }
+  return me.blockedHands.some((entry) => entry.threadId === threadId && entry.hand === hand);
 }
 /** stitches minus blocked hands' (for display) */
 export function visibleStitches(thread: Thread, me: Me | null): Thread["stitches"] {
-  void thread; void me;
-  throw new Error("todo");
+  return thread.stitches.filter((stitch) => !isHandBlocked(me, thread.id, stitch.hand));
+}
+
+/** A thread leaves every feed only when its opening stitch is by a blocked hand. */
+function openingBlocked(thread: Thread, me: Me | null): boolean {
+  const opening = thread.stitches[0];
+  return opening !== undefined && isHandBlocked(me, thread.id, opening.hand);
 }
 
 export function openFeed(state: ClientState): Thread[] {
   const seedDate = localDate(state.now);
-  const blocked = new Set<string>();
-  if (state.me !== null) {
-    for (const entry of state.me.blockedHands) {
-      blocked.add(`${entry.threadId}\u0000${entry.hand}`);
-    }
-  }
-  const eligible = state.threads.filter((thread) => {
-    if (thread.knottedAt !== null || isFull(thread)) {
-      return false;
-    }
-    if (state.me !== null && !canAddStitch(thread, state.me).ok) {
-      return false;
-    }
-    for (const stitch of thread.stitches) {
-      if (blocked.has(`${thread.id}\u0000${stitch.hand}`)) {
-        return false;
-      }
-    }
-    return true;
-  });
+  // Reading is always free: list every open, not-full thread regardless of
+  // canAddStitch. Only a blocked opening hand removes a thread.
+  const eligible = state.threads.filter(
+    (thread) =>
+      thread.knottedAt === null && !isFull(thread) && !openingBlocked(thread, state.me),
+  );
   const hashes = new Map<string, number>();
   for (const thread of eligible) {
     hashes.set(thread.id, hashSeed(`${seedDate}:${thread.id}`));
@@ -286,7 +295,9 @@ export function openFeed(state: ClientState): Thread[] {
 }
 
 export function knottedFeed(state: ClientState): Thread[] {
-  const knotted = state.threads.filter((thread) => thread.knottedAt !== null);
+  const knotted = state.threads.filter(
+    (thread) => thread.knottedAt !== null && !openingBlocked(thread, state.me),
+  );
   knotted.sort((a, b) => {
     const timeA = Date.parse(a.knottedAt ?? "");
     const timeB = Date.parse(b.knottedAt ?? "");
@@ -303,13 +314,15 @@ export function followingFeed(state: ClientState): Thread[] {
     return [];
   }
   const following = new Set(state.me.following);
-  const matched = state.threads.filter((thread) =>
-    thread.stitches.some(
-      (stitch) =>
-        stitch.signature === "named" &&
-        stitch.penName !== null &&
-        following.has(stitch.penName),
-    ),
+  const matched = state.threads.filter(
+    (thread) =>
+      !openingBlocked(thread, state.me) &&
+      thread.stitches.some(
+        (stitch) =>
+          stitch.signature === "named" &&
+          stitch.penName !== null &&
+          following.has(stitch.penName),
+      ),
   );
   matched.sort((a, b) => {
     const lastA = a.stitches[a.stitches.length - 1];
