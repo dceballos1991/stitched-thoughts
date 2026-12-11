@@ -1,6 +1,25 @@
 // Small pure helpers for reading: labels, relative time, word truncation.
-import { countWords, threadWords } from "@/domain/rules";
+import { errorCode } from "@/data/errors";
+import { countWords } from "@/domain/rules";
 import type { Form, Stitch, Thread } from "@/domain/types";
+
+/** UI copy for a rejected client call. Codes map to copy; `error.message` is never shown. */
+export function errorToastCopy(error: unknown): string {
+  switch (errorCode(error)) {
+    case "signed-out":
+      return "sign in to do that.";
+    case "not-found":
+      return "that isn't here anymore.";
+    case "not-allowed":
+      return "that isn't allowed here.";
+    case "knotted":
+      return "this thread is already knotted.";
+    case "thread-full":
+      return "this thread is full.";
+    default:
+      return "something went wrong. try again.";
+  }
+}
 
 export const FORM_LABELS: Record<Form, string> = {
   story: "Story",
@@ -90,29 +109,35 @@ export function openingWords(thread: Thread): string {
 
 export type DisplayStitch = { stitch: Stitch; index: number };
 
-/** Stitches to show in a card: whole stitches up to the word limit, the last one cut. */
-export function cardStitches(thread: Thread, maxWords = 90): { stitches: DisplayStitch[]; hasMore: boolean } {
+/**
+ * Stitches to show in a card: whole stitches only, up to the word limit.
+ * `source` is the visible stitch list; index is the position within it.
+ * A first stitch longer than the limit still shows whole (stitches cap at 50 words).
+ */
+export function cardStitches(
+  thread: Thread,
+  source: Stitch[] = thread.stitches,
+  maxWords = 90,
+): { stitches: DisplayStitch[]; hasMore: boolean; moreCount: number } {
   const stitches: DisplayStitch[] = [];
   let used = 0;
-  for (let index = 0; index < thread.stitches.length; index += 1) {
-    const stitch = thread.stitches[index];
+  for (let index = 0; index < source.length; index += 1) {
+    const stitch = source[index];
     if (stitch === undefined) {
       continue;
     }
-    const remaining = maxWords - used;
-    if (remaining <= 0) {
-      break;
-    }
     const words = countWords(stitch.text);
-    if (words <= remaining) {
+    if (words <= maxWords - used || stitches.length === 0) {
       stitches.push({ stitch, index });
       used += words;
-    } else {
-      const cut = truncateWords(stitch.text, remaining);
-      stitches.push({ stitch: { ...stitch, text: cut.text }, index });
-      used = maxWords;
+    }
+    if (used >= maxWords) {
+      break;
+    }
+    if (words > maxWords - used) {
       break;
     }
   }
-  return { stitches, hasMore: threadWords(thread) > maxWords };
+  const moreCount = source.length - stitches.length;
+  return { stitches, hasMore: moreCount > 0, moreCount };
 }

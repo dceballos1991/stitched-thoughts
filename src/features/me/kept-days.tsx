@@ -33,11 +33,29 @@ function DayMark({ day, today }: { day: MonthDay; today: string }): ReactNode {
         data-date={day.date}
         data-state={day.state}
         title={day.date}
-        className="h-px w-2 bg-ink-faint"
+        className="h-px w-2 bg-ink-soft"
       />
     );
   }
-  return <span data-date={day.date} data-state={day.state} className="size-2" />;
+  return (
+    <span
+      data-date={day.date}
+      data-state={day.state}
+      title={day.date}
+      className="size-2 rounded-full bg-ink-ghost"
+    />
+  );
+}
+
+function dayLabel(day: MonthDay): string {
+  const year = Number(day.date.slice(0, 4));
+  const monthNumber = Number(day.date.slice(5, 7));
+  const dayNumber = Number(day.date.slice(8, 10));
+  const spoken = new Date(year, monthNumber - 1, dayNumber).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+  });
+  return `${spoken}, ${day.state}`;
 }
 
 /** One month of kept days: ink dots, hollow rings for freezes, faint dashes for misses. */
@@ -54,23 +72,30 @@ export function KeptDays({ month, today }: { month: MonthDay[]; today: string })
   return (
     <div className="flex w-full max-w-64 flex-col gap-3">
       <Text variant="micro">{monthLabel}</Text>
-      <div className="grid grid-cols-7 gap-2" aria-hidden="true">
-        {WEEKDAYS.map((day, index) => (
-          <span key={`${day}-${index}`} className="text-center font-mono text-micro text-ink-faint">
-            {day}
-          </span>
-        ))}
+      <div aria-hidden="true">
+        <div className="grid grid-cols-7 gap-2">
+          {WEEKDAYS.map((day, index) => (
+            <span key={`${day}-${index}`} className="text-center font-mono text-micro text-ink-faint">
+              {day}
+            </span>
+          ))}
+        </div>
+        <div className="grid grid-cols-7 gap-2">
+          {Array.from({ length: offset }, (_, index) => (
+            <span key={`blank-${index}`} className="size-2 justify-self-center" />
+          ))}
+          {month.map((day) => (
+            <span key={day.date} className="flex items-center justify-center">
+              <DayMark day={day} today={today} />
+            </span>
+          ))}
+        </div>
       </div>
-      <div className="grid grid-cols-7 gap-2">
-        {Array.from({ length: offset }, (_, index) => (
-          <span key={`blank-${index}`} aria-hidden="true" className="size-2 justify-self-center" />
-        ))}
+      <ul className="sr-only">
         {month.map((day) => (
-          <span key={day.date} className="flex items-center justify-center">
-            <DayMark day={day} today={today} />
-          </span>
+          <li key={day.date}>{dayLabel(day)}</li>
         ))}
-      </div>
+      </ul>
     </div>
   );
 }

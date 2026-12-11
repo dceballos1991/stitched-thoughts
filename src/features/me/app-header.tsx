@@ -18,8 +18,10 @@ import {
   PopoverContent,
   PopoverTrigger,
   Text,
+  useToast,
 } from "@/ui";
 import { NewThreadButton } from "@/features/compose";
+import { truncateWords } from "../reading/format";
 import { SignInDialog } from "./sign-in-dialog";
 
 function threadLabel(thread: Thread | undefined): string {
@@ -30,7 +32,11 @@ function threadLabel(thread: Thread | undefined): string {
     return thread.title;
   }
   const opening = thread.stitches[0];
-  return opening === undefined ? "this thread" : opening.text;
+  if (opening === undefined) {
+    return "this thread";
+  }
+  const { text, hasMore } = truncateWords(opening.text.trim(), 5);
+  return hasMore ? `${text}…` : text;
 }
 
 function notificationLabel(notification: Notification, thread: Thread | undefined): string {
@@ -42,22 +48,42 @@ function notificationLabel(notification: Notification, thread: Thread | undefine
   if (notification.penName !== null) {
     return `${notification.penName} added a stitch to ${title}`;
   }
-  return `Someone added a stitch to ${title}`;
+  return `someone added a stitch to ${title}`;
+}
+
+function spoolCopy(wordsLeft: number): { wide: string; narrow: string } {
+  if (wordsLeft === 0) {
+    return { wide: "no words left", narrow: "no words left" };
+  }
+  if (wordsLeft === 1) {
+    return { wide: "1 word left", narrow: "1 word left" };
+  }
+  return { wide: `${wordsLeft} words left`, narrow: `${wordsLeft} left` };
 }
 
 function NotificationsButton(): ReactNode {
   const client = useClient();
+  const toast = useToast();
   const notifications = useStitched((state) => state.notifications);
   const threads = useStitched((state) => state.threads);
   const [open, setOpen] = useState(false);
 
   const threadsById = useMemo(() => new Map(threads.map((thread) => [thread.id, thread])), [threads]);
+  const visible = useMemo(
+    () =>
+      [...notifications]
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+        .slice(0, 20),
+    [notifications],
+  );
   const hasUnread = notifications.some((notification) => !notification.read);
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (next) {
-      void client.markNotificationsRead();
+      void client.markNotificationsRead().catch(() => {
+        toast("Something went wrong. Try again.");
+      });
     }
   };
 
@@ -65,27 +91,27 @@ function NotificationsButton(): ReactNode {
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         render={
-          <IconButton aria-label="notifications" variant="quiet" className="relative size-11 sm:size-9">
-            <Bell className="size-4" strokeWidth={1.25} aria-hidden="true" />
+          <IconButton aria-label="notifications" variant="quiet" className="relative size-11 shrink-0">
+            <Bell className="size-4" aria-hidden="true" />
             {hasUnread ? (
-              <span aria-hidden="true" className="absolute right-2 top-2 size-1.5 rounded-full bg-seal" />
+              <span aria-hidden="true" className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-seal" />
             ) : null}
           </IconButton>
         }
       />
-      <PopoverContent align="end" sideOffset={8} className="w-80">
+      <PopoverContent variant="plain" align="end" sideOffset={8} className="w-80">
         <div className="flex flex-col gap-2">
           <Text variant="micro">notifications</Text>
-          {notifications.length === 0 ? (
+          {visible.length === 0 ? (
             <Text variant="meta">Nothing yet.</Text>
           ) : (
-            <ul className="flex flex-col">
-              {notifications.map((notification) => (
+            <ul className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
+              {visible.map((notification) => (
                 <li key={notification.id}>
                   <Link
                     href={`/t/${notification.threadId}`}
                     onClick={() => setOpen(false)}
-                    className="block rounded-xs px-2 py-2 font-mono text-ui text-ink transition-colors duration-calm ease-ink hover:bg-ink-ghost"
+                    className="flex min-h-11 items-center rounded-xs px-2 py-2 font-mono text-ui text-ink transition-colors duration-calm ease-ink hover:bg-ink-ghost"
                   >
                     {notificationLabel(notification, threadsById.get(notification.threadId))}
                   </Link>
@@ -102,43 +128,47 @@ function NotificationsButton(): ReactNode {
 /** Sticky app header: wordmark, words left today, write button (from compose), notifications, account menu / sign in. */
 export function AppHeader(): ReactNode {
   const client = useClient();
+  const toast = useToast();
   const me = useStitched((state) => state.me);
+  const ready = useStitched((state) => state.ready);
   const [signInOpen, setSignInOpen] = useState(false);
 
   const wordsLeft = wordsLeftToday(me);
-  const wordsLeftWide = wordsLeft === 0 ? "no words left today" : `${wordsLeft} words left`;
+  const spool = spoolCopy(wordsLeft);
 
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
-      <div className="mx-auto flex max-w-column items-center justify-between gap-3 px-6 py-2">
+      <div className="flex w-full items-center justify-between gap-2 px-4 py-2 sm:gap-3 sm:px-6">
         <Link
           href="/"
-          className="flex min-h-11 items-center font-serif text-title text-ink"
+          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-ui text-ink sm:text-title"
         >
           Stitched Thoughts
         </Link>
-        {me === null ? (
-          <div className="flex items-center gap-3">
-            <Button variant="quiet" className="min-h-11" onClick={() => setSignInOpen(true)}>
+        {!ready ? null : me === null ? (
+          <div className="flex min-w-0 items-center gap-3">
+            <Button variant="quiet" className="min-h-11 shrink-0" onClick={() => setSignInOpen(true)}>
               sign in
             </Button>
           </div>
         ) : (
-          <div className="flex items-center gap-1 sm:gap-3">
-            <span className="flex min-h-11 items-center font-mono text-meta text-ink-soft">
-              <span className="hidden sm:inline">{wordsLeftWide}</span>
-              <span className="sm:hidden">{wordsLeft}</span>
+          <div className="flex min-w-0 items-center gap-1 sm:gap-3">
+            <span className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-mono text-micro text-ink-soft sm:text-meta">
+              <span className="hidden sm:inline">{spool.wide}</span>
+              <span className="sm:hidden">{spool.narrow}</span>
             </span>
             <NewThreadButton variant="header" />
             <NotificationsButton />
             <Menu
               onAction={(value) => {
                 if (value === "sign-out") {
-                  void client.signOut();
+                  void client.signOut().catch(() => {
+                    toast("Something went wrong. Try again.");
+                  });
                 }
               }}
             >
-              <MenuTrigger variant="quiet" className="max-w-44 min-h-11 truncate px-2">
+              <MenuTrigger variant="quiet" className="min-h-11 min-w-11 max-w-44 truncate px-2">
                 {me.penName}
               </MenuTrigger>
               <MenuContent align="end" sideOffset={8}>
