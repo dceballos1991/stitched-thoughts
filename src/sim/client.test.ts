@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canAddStitch, localDate, wordsLeftToday } from "@/domain/rules";
+import { canAddStitch, localDate, validatePenName, wordsLeftToday } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
-import { SIM_STORAGE_KEY, createSimClient, type SimClient } from "./client";
+import {
+  SIM_STORAGE_KEY,
+  TESTER_PEN_NAMES,
+  createSimClient,
+  randomPenName,
+  type SimClient,
+} from "./client";
 import { SEED_THREADS } from "./seed/threads";
 import { SEED_WORDS } from "./seed/seeds";
+import { WRITERS } from "./seed/writers";
 
 const clients: SimClient[] = [];
 
@@ -140,6 +147,47 @@ describe("sign in and out", () => {
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(5);
     expect(client.getSnapshot().me?.keptDates).toContain(
       localDate(client.getSnapshot().now),
+    );
+  });
+});
+
+describe("random tester pen names", () => {
+  it("stay disjoint from seed writers and seed authors, and are valid pen names", () => {
+    expect(TESTER_PEN_NAMES.length).toBeGreaterThanOrEqual(20);
+    expect(new Set(TESTER_PEN_NAMES).size).toBe(TESTER_PEN_NAMES.length);
+    const writerNames = new Set(WRITERS.map((writer) => writer.penName));
+    const seedAuthors = new Set(
+      SEED_THREADS.flatMap((thread) => thread.stitches.map((stitch) => stitch.by)),
+    );
+    for (const name of TESTER_PEN_NAMES) {
+      expect(writerNames.has(name)).toBe(false);
+      expect(seedAuthors.has(name)).toBe(false);
+      expect(validatePenName(name)).toBeNull();
+    }
+  });
+
+  it("randomPenName always picks a tester name and honours except", () => {
+    const except = TESTER_PEN_NAMES[0] ?? "";
+    for (let i = 0; i < 500; i += 1) {
+      const picked = randomPenName(except);
+      expect(TESTER_PEN_NAMES).toContain(picked);
+      expect(picked).not.toBe(except);
+    }
+    for (let i = 0; i < 100; i += 1) {
+      expect(TESTER_PEN_NAMES).toContain(randomPenName(null));
+    }
+    expect(TESTER_PEN_NAMES).toContain(randomPenName("not a tester"));
+  });
+
+  it("signInRandom signs in a tester who owns no seed stitches", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signInRandom();
+    const snapshot = client.getSnapshot();
+    expect(snapshot.me).not.toBeNull();
+    expect(TESTER_PEN_NAMES).toContain(snapshot.me?.penName);
+    expect(snapshot.threads.some((thread) => thread.stitches.some((s) => s.isMine))).toBe(
+      false,
     );
   });
 });

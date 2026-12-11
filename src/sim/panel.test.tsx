@@ -54,7 +54,8 @@ describe("SimPanel", () => {
     fireEvent.click(toggle);
     expect(client.isAutoActivityOn()).toBe(false);
 
-    expect((screen.getByText("give me a writing history") as HTMLButtonElement).disabled).toBe(false);
+    const historyRow = screen.getByText("give me a writing history").closest("button");
+    expect((historyRow as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByText("give me a writing history"));
     expect((client.getSnapshot().me?.keptDates.length ?? 0)).toBeGreaterThan(0);
 
@@ -64,5 +65,22 @@ describe("SimPanel", () => {
     fireEvent.click(screen.getByText("reset all simulator data"));
     expect(client.getSnapshot().me).toBeNull();
     expect(screen.getByText("sign in as a random pen name")).toBeTruthy();
+  });
+
+  it("shows group headings and sign-in hints on disabled rows only", async () => {
+    renderPanel();
+    expect(screen.getByText("sim")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /simulator/i }));
+    for (const heading of ["identity", "world", "time", "settings"]) {
+      expect(screen.getByText(heading)).toBeTruthy();
+    }
+    expect(screen.getAllByText("sign in first")).toHaveLength(4);
+    const stitchRow = screen.getByText("someone stitches my thread").closest("button");
+    expect((stitchRow as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByText("sign in as a random pen name"));
+    expect(screen.queryByText("sign in first")).toBeNull();
+    const enabledRow = screen.getByText("someone stitches my thread").closest("button");
+    expect((enabledRow as HTMLButtonElement).disabled).toBe(false);
   });
 });
