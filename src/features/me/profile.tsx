@@ -21,11 +21,15 @@ function Section({
   children: ReactNode;
 }): ReactNode {
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-6 border-t border-rule pt-8">
       <Text as="h2" variant="micro">
         {title}
       </Text>
-      {isEmpty ? <Text variant="meta">{emptyText}</Text> : children}
+      {isEmpty ? (
+        <Text variant="meta" className="font-serif italic text-ink-soft">
+          {emptyText}
+        </Text>
+      ) : children}
     </section>
   );
 }
@@ -93,11 +97,11 @@ export function MePage(): ReactNode {
         <div className="flex flex-col gap-4">
           <KeptDays month={kept.month} today={today} />
           <div className="flex flex-col gap-2">
+            <Text variant="meta" className="text-ink-faint">
+              {freezesText}
+            </Text>
             <Text variant="meta">
               {runText} · {totalText}
-            </Text>
-            <Text variant="micro" className="text-ink-faint">
-              {freezesText}
             </Text>
           </div>
         </div>

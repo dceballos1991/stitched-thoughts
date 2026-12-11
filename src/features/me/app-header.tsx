@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Bell } from "lucide-react";
+import { Bell, User } from "lucide-react";
 import { useClient, useStitched } from "@/data/provider";
 import { wordsLeftToday } from "@/domain/rules";
 import type { Notification, Thread } from "@/domain/types";
@@ -18,6 +18,7 @@ import {
   PopoverContent,
   PopoverTrigger,
   Text,
+  useMediaQuery,
   useToast,
 } from "@/ui";
 import { NewThreadButton } from "@/features/compose";
@@ -51,14 +52,14 @@ function notificationLabel(notification: Notification, thread: Thread | undefine
   return `someone added a stitch to ${title}`;
 }
 
-function spoolCopy(wordsLeft: number): { wide: string; narrow: string } {
+function spoolCopy(wordsLeft: number): string {
   if (wordsLeft === 0) {
-    return { wide: "no words left", narrow: "no words left" };
+    return "no words left";
   }
   if (wordsLeft === 1) {
-    return { wide: "1 word left", narrow: "1 word left" };
+    return "1 word left";
   }
-  return { wide: `${wordsLeft} words left`, narrow: `${wordsLeft} left` };
+  return `${wordsLeft} words left`;
 }
 
 function NotificationsButton(): ReactNode {
@@ -132,16 +133,18 @@ export function AppHeader(): ReactNode {
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
   const [signInOpen, setSignInOpen] = useState(false);
+  /* Below 640px the wordmark keeps its size and the right cluster collapses instead. */
+  const isPhone = useMediaQuery("(max-width: 639px)");
 
   const wordsLeft = wordsLeftToday(me);
   const spool = spoolCopy(wordsLeft);
 
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
-      <div className="flex w-full items-center justify-between gap-2 px-4 py-2 sm:gap-3 sm:px-6">
+      <div className="mx-auto flex w-full max-w-column items-center justify-between gap-2 px-6 py-2 sm:gap-3">
         <Link
           href="/"
-          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-ui text-ink sm:text-title"
+          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-title text-ink"
         >
           Stitched Thoughts
         </Link>
@@ -153,12 +156,13 @@ export function AppHeader(): ReactNode {
           </div>
         ) : (
           <div className="flex min-w-0 items-center gap-1 sm:gap-3">
-            <span className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-mono text-micro text-ink-soft sm:text-meta">
-              <span className="hidden sm:inline">{spool.wide}</span>
-              <span className="sm:hidden">{spool.narrow}</span>
+            <span className="hidden min-h-11 items-center whitespace-nowrap font-mono text-meta text-ink-soft sm:flex">
+              {spool}
             </span>
             <NewThreadButton variant="header" />
-            <NotificationsButton />
+            <span className="hidden shrink-0 sm:block">
+              <NotificationsButton />
+            </span>
             <Menu
               onAction={(value) => {
                 if (value === "sign-out") {
@@ -168,9 +172,19 @@ export function AppHeader(): ReactNode {
                 }
               }}
             >
-              <MenuTrigger variant="quiet" className="min-h-11 min-w-11 max-w-44 truncate px-2">
-                {me.penName}
-              </MenuTrigger>
+              {isPhone ? (
+                <MenuTrigger
+                  render={
+                    <IconButton aria-label={me.penName} variant="quiet" className="size-11 shrink-0">
+                      <User className="size-4" aria-hidden="true" />
+                    </IconButton>
+                  }
+                />
+              ) : (
+                <MenuTrigger variant="quiet" className="min-h-11 min-w-11 max-w-44 truncate px-2">
+                  {me.penName}
+                </MenuTrigger>
+              )}
               <MenuContent align="end" sideOffset={8}>
                 <MenuItem render={<Link href="/me" />}>your page</MenuItem>
                 <MenuSeparator />

@@ -144,7 +144,6 @@ describe("AppHeader words left", () => {
   it("shows the words left today for a signed-in user", () => {
     renderHeader(makeClient(baseState()));
     expect(screen.getByText("77 words left")).toBeTruthy();
-    expect(screen.getByText("77 left")).toBeTruthy();
     expect(screen.getByText("Stitched Thoughts")).toBeTruthy();
   });
 

@@ -58,7 +58,7 @@ function dayLabel(day: MonthDay): string {
   return `${spoken}, ${day.state}`;
 }
 
-/** One month of kept days: ink dots, hollow rings for freezes, faint dashes for misses. */
+/** One month of kept days: ink dots, hollow rings for freezes, faint dashes for misses. Cells are 2rem; only the weeks of the month render. */
 export function KeptDays({ month, today }: { month: MonthDay[]; today: string }): ReactNode {
   const first = month[0];
   const year = first === undefined ? 0 : Number(first.date.slice(0, 4));
@@ -69,27 +69,42 @@ export function KeptDays({ month, today }: { month: MonthDay[]; today: string })
     year: "numeric",
   });
 
+  const cells: Array<MonthDay | null> = [
+    ...Array.from({ length: offset }, () => null),
+    ...month,
+  ];
+  const weeks: Array<Array<MonthDay | null>> = [];
+  for (let index = 0; index < cells.length; index += 7) {
+    weeks.push(cells.slice(index, index + 7));
+  }
+
   return (
-    <div className="flex w-full max-w-64 flex-col gap-3">
+    <div className="flex w-fit flex-col gap-3">
       <Text variant="micro">{monthLabel}</Text>
-      <div aria-hidden="true">
-        <div className="grid grid-cols-7 gap-2">
+      <div aria-hidden="true" className="flex flex-col gap-1">
+        <div className="flex gap-1">
           {WEEKDAYS.map((day, index) => (
-            <span key={`${day}-${index}`} className="text-center font-mono text-micro text-ink-faint">
+            <span
+              key={`${day}-${index}`}
+              className="flex size-8 items-center justify-center font-mono text-micro text-ink-faint"
+            >
               {day}
             </span>
           ))}
         </div>
-        <div className="grid grid-cols-7 gap-2">
-          {Array.from({ length: offset }, (_, index) => (
-            <span key={`blank-${index}`} className="size-2 justify-self-center" />
-          ))}
-          {month.map((day) => (
-            <span key={day.date} className="flex items-center justify-center">
-              <DayMark day={day} today={today} />
-            </span>
-          ))}
-        </div>
+        {weeks.map((week, weekIndex) => (
+          <div key={weekIndex} className="flex gap-1">
+            {week.map((day, dayIndex) =>
+              day === null ? (
+                <span key={`blank-${dayIndex}`} className="size-8" />
+              ) : (
+                <span key={day.date} className="flex size-8 items-center justify-center">
+                  <DayMark day={day} today={today} />
+                </span>
+              ),
+            )}
+          </div>
+        ))}
       </div>
       <ul className="sr-only">
         {month.map((day) => (
