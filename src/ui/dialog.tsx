@@ -1,0 +1,83 @@
+"use client";
+
+import type { ComponentProps } from "react";
+import {
+  Dialog as SdkDialog,
+  DialogBackdrop as SdkDialogBackdrop,
+  DialogClose as SdkDialogClose,
+  DialogContent as SdkDialogContent,
+  DialogDescription as SdkDialogDescription,
+  DialogTitle as SdkDialogTitle,
+  DialogTrigger as SdkDialogTrigger,
+  DialogViewport as SdkDialogViewport,
+} from "@ui-sdk/react/dialog";
+import type { ButtonSize, ButtonVariant } from "./button";
+import { buttonClassName } from "./button";
+import { cx } from "./cx";
+
+export type DialogProps = ComponentProps<typeof SdkDialog>;
+export type DialogBackdropProps = Omit<ComponentProps<typeof SdkDialogBackdrop>, "className"> & { className?: string };
+export type DialogViewportProps = Omit<ComponentProps<typeof SdkDialogViewport>, "className"> & { className?: string };
+export type DialogContentProps = Omit<ComponentProps<typeof SdkDialogContent>, "className"> & { className?: string };
+export type DialogTitleProps = Omit<ComponentProps<typeof SdkDialogTitle>, "className"> & { className?: string };
+export type DialogDescriptionProps = Omit<ComponentProps<typeof SdkDialogDescription>, "className"> & { className?: string };
+export type DialogTriggerProps = Omit<ComponentProps<typeof SdkDialogTrigger>, "className"> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  className?: string;
+};
+export type DialogCloseProps = Omit<ComponentProps<typeof SdkDialogClose>, "className"> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  className?: string;
+};
+
+export function Dialog(props: DialogProps) {
+  return <SdkDialog {...props} />;
+}
+
+export function DialogTrigger({ variant = "secondary", size = "md", className, ...props }: DialogTriggerProps) {
+  return <SdkDialogTrigger {...props} className={buttonClassName(variant, size, className)} />;
+}
+
+export function DialogBackdrop({ className, ...props }: DialogBackdropProps) {
+  return (
+    <SdkDialogBackdrop
+      {...props}
+      className={cx(
+        "fixed inset-0 bg-ink/20 transition-opacity duration-calm ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        className,
+      )}
+    />
+  );
+}
+
+export function DialogViewport({ className, ...props }: DialogViewportProps) {
+  return <SdkDialogViewport {...props} className={cx("fixed inset-0 flex items-center justify-center p-4", className)} />;
+}
+
+export function DialogContent({ className, ...props }: DialogContentProps) {
+  return (
+    <SdkDialogContent
+      {...props}
+      className={cx(
+        "fixed inset-x-4 inset-y-0 z-50 m-auto flex h-fit max-h-dvh w-auto max-w-sheet flex-col gap-4 overflow-y-auto rounded-xs border border-rule bg-paper-raised p-6 text-ink shadow-sheet outline-none transition-opacity duration-calm ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        className,
+      )}
+    />
+  );
+}
+
+export function DialogTitle({ className, ...props }: DialogTitleProps) {
+  return <SdkDialogTitle {...props} className={cx("font-serif text-title text-ink", className)} />;
+}
+
+export function DialogDescription({ className, ...props }: DialogDescriptionProps) {
+  return (
+    <SdkDialogDescription {...props} className={cx("font-mono text-ui text-ink-soft", className)} />
+  );
+}
+
+export function DialogClose({ variant = "secondary", size = "md", className, ...props }: DialogCloseProps) {
+  return <SdkDialogClose {...props} className={buttonClassName(variant, size, className)} />;
+}

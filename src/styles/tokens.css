@@ -124,4 +124,16 @@
   --duration-quick: 140ms;
   --duration-calm: 260ms;
   --duration-slow: 520ms;
+
+  --animate-toast-progress: toast-progress var(--toast-duration, 5000ms) linear forwards;
+  @keyframes toast-progress {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+  }
+}
+
+/* Inline so bg-thread and friends resolve --st-thread on the element inside
+   a data-thread subtree, instead of at :root where it falls back to ink. */
+@theme inline {
+  --color-thread: var(--st-thread, var(--st-ink));
 }

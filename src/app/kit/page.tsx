@@ -1,0 +1,584 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { Bookmark, Plus, X } from "lucide-react";
+import {
+  Button,
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+  Drawer,
+  DrawerBackdrop,
+  DrawerClose,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHandle,
+  DrawerTitle,
+  DrawerTrigger,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+  IconButton,
+  Input,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+  Separator,
+  Sheet,
+  Tabs,
+  TabsIndicator,
+  TabsList,
+  TabsPanel,
+  TabsTab,
+  Text,
+  Textarea,
+  Toaster,
+  Toggle,
+  ToggleGroup,
+  ToggleIcon,
+  Tooltip,
+  TooltipArrow,
+  TooltipContent,
+  TooltipTrigger,
+  useToast,
+} from "@/ui";
+
+const pieceSample =
+  "The ferry was late again, so we walked the harbour wall and watched the gulls settle on the posts, one by one, as if the day had finally told them where to land.";
+const titleSample = "Notes from the last train north";
+const displaySample = "The tide was already turning";
+const stitchSample =
+  "She kept the letter in her apron pocket all winter, folded down to the size of a postage stamp, and read it only when the house was quiet.";
+
+const colourTokens = [
+  "bg-paper",
+  "bg-paper-raised",
+  "bg-paper-sunken",
+  "bg-ink",
+  "bg-ink-soft",
+  "bg-ink-faint",
+  "bg-ink-ghost",
+  "bg-rule",
+  "bg-rule-strong",
+  "bg-seal",
+  "bg-seal-ink",
+  "bg-danger",
+  "bg-transparent",
+  "bg-thread-1",
+  "bg-thread-2",
+  "bg-thread-3",
+  "bg-thread-4",
+  "bg-thread-5",
+  "bg-thread-6",
+];
+
+const threads = [
+  { n: 1, name: "indigo" },
+  { n: 2, name: "madder" },
+  { n: 3, name: "moss" },
+  { n: 4, name: "ochre" },
+  { n: 5, name: "plum" },
+  { n: 6, name: "storm teal" },
+];
+
+function Section({ title, note, children }: { title: string; note: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <Text as="h2" variant="title">
+          {title}
+        </Text>
+        <Text variant="meta">{note}</Text>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Swatch({ token }: { token: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className={`${token} h-14 w-full rounded-xs border border-rule`} />
+      <Text variant="meta" className="truncate">
+        {token.replace("bg-", "")}
+      </Text>
+    </div>
+  );
+}
+
+export default function KitPage() {
+  return (
+    <Toaster>
+      <Kit />
+    </Toaster>
+  );
+}
+
+function Kit() {
+  const toast = useToast();
+  const [draft, setDraft] = useState("");
+  const [menuNote, setMenuNote] = useState("Nothing chosen yet.");
+  const wordCount = draft.trim() === "" ? 0 : draft.trim().split(/\s+/).length;
+
+  return (
+    <main className="mx-auto flex w-full max-w-5xl flex-col gap-12 px-6 py-16">
+      <header className="flex flex-col gap-3">
+        <Text variant="micro">Design system</Text>
+        <Text as="h1" variant="display">
+          Washi and sumi
+        </Text>
+        <Text variant="ui" className="max-w-column text-ink-soft">
+          The living reference for Stitched Thoughts. Every control here is a themed wrapper over the UI SDK, set
+          only in the tokens from src/styles/tokens.css.
+        </Text>
+      </header>
+
+      <Separator />
+
+      <Section title="Type" note="Serif for the writing itself, mono for everything else.">
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-1">
+            <Text variant="micro">display · serif</Text>
+            <Text as="h2" variant="display">
+              {displaySample}
+            </Text>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Text variant="micro">title · serif</Text>
+            <Text as="h3" variant="title">
+              {titleSample}
+            </Text>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Text variant="micro">piece · serif</Text>
+            <Text variant="piece" className="max-w-column">
+              {pieceSample}
+            </Text>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Text variant="micro">ui · mono</Text>
+            <Text variant="ui">87 words left today</Text>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Text variant="micro">meta · mono</Text>
+            <Text variant="meta">stitch 3 of 7 · 42 words · 2h</Text>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Text variant="micro">micro · mono uppercase</Text>
+            <Text variant="micro">Open threads</Text>
+          </div>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Colour tokens" note="Only token utilities. Paper, ink, the seal, danger, and the six threads.">
+        <div className="grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-7">
+          {colourTokens.map((token) => (
+            <Swatch key={token} token={token} />
+          ))}
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Threads" note="One dye per hand in a piece, set with data-thread. Colour is never the only signal.">
+        <div className="flex flex-col gap-3">
+          {threads.map((thread) => (
+            <div key={thread.n} data-thread={String(thread.n)} className="flex items-center gap-4">
+              <span className="size-2.5 shrink-0 rounded-full bg-thread" />
+              <Text variant="meta" className="w-24 shrink-0 text-thread">
+                {thread.name}
+              </Text>
+              <span className="h-8 flex-1 rounded-xs bg-thread/10" />
+              <Text variant="meta" className="shrink-0">
+                thread {thread.n}
+              </Text>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Buttons" note="Primary presses to the seal. Quiet underlines on hover. Disabled drops colour and border emphasis.">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary">Add a stitch</Button>
+            <Button variant="secondary">Keep</Button>
+            <Button variant="quiet">Report</Button>
+            <Button variant="primary" disabled>
+              Knotted
+            </Button>
+            <Button variant="secondary" disabled>
+              Keep
+            </Button>
+            <Button variant="quiet" disabled>
+              Report
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary" size="sm">
+              Add a stitch
+            </Button>
+            <Button variant="secondary" size="sm">
+              Keep
+            </Button>
+            <Button variant="quiet" size="sm">
+              Report
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <IconButton variant="primary" aria-label="Add a stitch">
+              <Plus className="size-4" strokeWidth={1.25} aria-hidden="true" />
+            </IconButton>
+            <IconButton variant="secondary" aria-label="Keep this thread">
+              <Bookmark className="size-4" strokeWidth={1.25} aria-hidden="true" />
+            </IconButton>
+            <IconButton variant="quiet" size="sm" aria-label="Close">
+              <X className="size-4" strokeWidth={1.25} aria-hidden="true" />
+            </IconButton>
+          </div>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Tabs" note="Mono labels, no pills. The selected tab takes the ink underline.">
+        <Tabs defaultValue="open">
+          <TabsList aria-label="Threads">
+            <TabsTab value="open">Open</TabsTab>
+            <TabsTab value="knotted">Knotted</TabsTab>
+            <TabsTab value="following">Following</TabsTab>
+            <TabsIndicator />
+          </TabsList>
+          <TabsPanel value="open">
+            <Text variant="piece" className="max-w-column">
+              {stitchSample}
+            </Text>
+            <Text variant="meta" className="mt-2">
+              3 stitches · 96 words
+            </Text>
+          </TabsPanel>
+          <TabsPanel value="knotted">
+            <Text variant="piece" className="max-w-column">
+              The last stitch ends mid-sentence, on purpose, and the thread rests there.
+            </Text>
+            <Text variant="meta" className="mt-2">
+              Knotted. 7 hands.
+            </Text>
+          </TabsPanel>
+          <TabsPanel value="following">
+            <Text variant="piece" className="max-w-column">
+              A thread you are in comes back when someone adds a stitch to it.
+            </Text>
+            <Text variant="meta" className="mt-2">
+              Quiet, and only when there is something to read.
+            </Text>
+          </TabsPanel>
+        </Tabs>
+      </Section>
+
+      <Separator />
+
+      <Section title="Segmented control and toggle" note="Mono labels. The selected one is ink-filled, inside a hairline group border.">
+        <div className="flex flex-col gap-5">
+          <div className="flex flex-wrap items-center gap-4">
+            <SegmentedControl aria-label="Sign as" defaultValue="anonymous">
+              <SegmentedControlIndicator />
+              <SegmentedControlItem value="named">Named</SegmentedControlItem>
+              <SegmentedControlItem value="anonymous">Anonymous</SegmentedControlItem>
+            </SegmentedControl>
+            <Text variant="meta">Sign as · locks with your first stitch in a thread</Text>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <SegmentedControl aria-label="Form" defaultValue="fragment">
+              <SegmentedControlIndicator />
+              <SegmentedControlItem value="story">Story</SegmentedControlItem>
+              <SegmentedControlItem value="poem">Poem</SegmentedControlItem>
+              <SegmentedControlItem value="lyric">Lyric</SegmentedControlItem>
+              <SegmentedControlItem value="fragment">Fragment</SegmentedControlItem>
+            </SegmentedControl>
+            <Text variant="meta">Form · locked when the thread opens</Text>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <Toggle>
+              <ToggleIcon>
+                <Bookmark className="size-4" strokeWidth={1.25} aria-hidden="true" />
+              </ToggleIcon>
+              Keep
+            </Toggle>
+            <ToggleGroup aria-label="Keep state" defaultValue={[]}>
+              <Toggle value="keep">Keep</Toggle>
+              <Toggle value="seed">Seed</Toggle>
+              <Toggle value="knot">Knot it</Toggle>
+            </ToggleGroup>
+          </div>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Fields" note="Label, description, and error. Input sits in a sunken well with a hairline border.">
+        <div className="grid gap-6 sm:grid-cols-2">
+          <Field>
+            <FieldLabel>Pen name</FieldLabel>
+            <Input placeholder="moth light" autoComplete="off" />
+            <FieldDescription>3 to 20 characters. It signs your stitches when you choose Named.</FieldDescription>
+          </Field>
+          <Field invalid>
+            <FieldLabel>Pen name</FieldLabel>
+            <Input defaultValue="a" aria-invalid="true" autoComplete="off" />
+            <FieldDescription>3 to 20 characters.</FieldDescription>
+            <FieldError>Pen names need at least 3 characters.</FieldError>
+          </Field>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Composer" note="Borderless serif writing on a floating sheet. The count turns to danger only when over.">
+        <Sheet float className="max-w-2xl p-5">
+          <Field>
+            <div className="flex items-baseline justify-between gap-4">
+              <FieldLabel>Add a stitch</FieldLabel>
+              <Text variant="meta">
+                seed · <span className="font-serif text-piece italic">harbour</span>
+              </Text>
+            </div>
+            <Textarea
+              rows={4}
+              value={draft}
+              onValueChange={(value) => setDraft(value)}
+              placeholder="The tide was already turning when we reached the wall…"
+            />
+            <div className="flex items-center justify-between gap-4">
+              <Text variant="meta">87 words left today</Text>
+              <Text variant="meta">
+                <span className={wordCount > 50 ? "text-danger" : undefined}>{wordCount} of 50 words</span>
+              </Text>
+            </div>
+          </Field>
+        </Sheet>
+      </Section>
+
+      <Separator />
+
+      <Section title="Sheet" note="Raised paper with a hairline rule. Float raises the shadow for overlays.">
+        <div className="flex flex-wrap gap-4 bg-paper-sunken p-4">
+          <Sheet className="p-4">
+            <Text variant="ui">A sheet at rest</Text>
+            <Text variant="meta" className="mt-1">
+              shadow-sheet · border-rule
+            </Text>
+          </Sheet>
+          <Sheet float className="p-4">
+            <Text variant="ui">A floating sheet</Text>
+            <Text variant="meta" className="mt-1">
+              shadow-float · border-rule
+            </Text>
+          </Sheet>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Popover, hover card, and tooltip" note="Stitch notes take the thread colour down the left edge and float on shadow-float.">
+        <div className="flex flex-wrap items-start gap-6">
+          <div data-thread="2">
+            <Popover>
+              <PopoverTrigger>Stitch note</PopoverTrigger>
+              <PopoverContent sideOffset={8}>
+                <div className="flex flex-col gap-2">
+                  <PopoverTitle>Stitch 3</PopoverTitle>
+                  <PopoverDescription>
+                    <span className="text-thread">madder hand</span>
+                  </PopoverDescription>
+                  <Text variant="meta">stitch 3 of 7 · 42 words · 2h</Text>
+                  <Text variant="piece">{stitchSample}</Text>
+                  <div className="flex items-center gap-3">
+                    <PopoverClose>Report</PopoverClose>
+                    <PopoverClose>Block</PopoverClose>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+          </div>
+
+          <div data-thread="5" className="max-w-column pt-2">
+            <HoverCard>
+              <Text variant="piece">
+                {"Her stitch rests beside "}
+                <HoverCardTrigger href="#kit">a plum hand</HoverCardTrigger>
+                {", left there for whoever reads the thread next."}
+              </Text>
+              <HoverCardContent sideOffset={8}>
+                <div className="flex flex-col gap-2">
+                  <Text variant="meta" className="text-thread">
+                    plum hand · Anonymous
+                  </Text>
+                  <Text variant="meta">stitch 5 of 7 · 38 words · 1h</Text>
+                  <Text variant="piece">{stitchSample}</Text>
+                </div>
+              </HoverCardContent>
+            </HoverCard>
+          </div>
+
+          <Tooltip>
+            <TooltipTrigger
+              aria-label="Keep this thread"
+              className="size-9 rounded-xs border border-rule-strong text-ink-soft transition-colors duration-calm ease-ink hover:bg-ink-ghost hover:text-ink"
+            >
+              <Bookmark className="size-4" strokeWidth={1.25} aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipContent sideOffset={6}>
+              Keep
+              <TooltipArrow />
+            </TooltipContent>
+          </Tooltip>
+        </div>
+        <Text variant="meta">Rest on the plum hand link for the hover card. Rest on the bookmark for the tooltip.</Text>
+      </Section>
+
+      <Separator />
+
+      <Section title="Dialog and drawer" note="A sheet on dimmed paper. On a phone the drawer comes from the bottom edge.">
+        <div className="flex flex-wrap items-center gap-3">
+          <Dialog>
+            <DialogTrigger>Knot this thread</DialogTrigger>
+            <DialogBackdrop />
+            <DialogContent>
+              <DialogTitle>Knot this thread</DialogTitle>
+              <DialogDescription>
+                Seven hands have written here. Knotting closes the thread to new stitches, and it stays under
+                Knotted to read.
+              </DialogDescription>
+              <Text variant="piece" className="max-w-column">
+                The last stitch ends mid-sentence, on purpose, and the thread rests there.
+              </Text>
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <DialogClose variant="quiet">Keep writing</DialogClose>
+                <DialogClose variant="primary">Knot it</DialogClose>
+              </div>
+            </DialogContent>
+          </Dialog>
+
+          <Drawer>
+            <DrawerTrigger>Thread options</DrawerTrigger>
+            <DrawerBackdrop />
+            <DrawerContent>
+              <DrawerHandle aria-label="Resize sheet" />
+              <DrawerTitle>Thread options</DrawerTitle>
+              <DrawerDescription>Kept threads stay private, under your own list.</DrawerDescription>
+              <div className="flex flex-col items-stretch gap-2">
+                <DrawerClose>Keep this thread</DrawerClose>
+                <DrawerClose variant="quiet">Report a stitch</DrawerClose>
+                <DrawerClose variant="quiet">Block this hand</DrawerClose>
+              </div>
+            </DrawerContent>
+          </Drawer>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Menu" note="Hairline sheet, ghost hover fill, danger only for the closing action.">
+        <div className="flex flex-col items-start gap-3">
+          <Menu
+            onAction={(value) => {
+              setMenuNote(
+                value === "keep"
+                  ? "Kept. Find it under your kept threads."
+                  : value === "stitch"
+                    ? "Composer would open here."
+                    : value === "report"
+                      ? "Report noted. Nothing else changes."
+                      : "Blocked. Their stitches rest out of sight.",
+              );
+            }}
+          >
+            <MenuTrigger>Thread actions</MenuTrigger>
+            <MenuContent sideOffset={8}>
+              <MenuItem value="keep">Keep</MenuItem>
+              <MenuItem value="stitch">Add a stitch</MenuItem>
+              <MenuSeparator />
+              <MenuItem value="report">Report</MenuItem>
+              <MenuItem value="block" destructive>
+                Block this hand
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+          <Text variant="meta">{menuNote}</Text>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Toast" note="Small mono sheet, bottom centre, no icons. It dismisses on its own.">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="primary"
+            onClick={() =>
+              toast("Knotted. 7 hands.", { description: "Readers will still find it under Knotted." })
+            }
+          >
+            Knot it
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              toast("Stitch published. 42 words, Anonymous.", {
+                description: "It sits at the end of the thread now.",
+                action: { label: "Undo", onAction: () => setMenuNote("Publish undone.") },
+              })
+            }
+          >
+            Publish stitch
+          </Button>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section title="Separator" note="A hairline rule, horizontal or vertical, with no role when it is only decoration.">
+        <div className="flex flex-col gap-4">
+          <Separator decorative />
+          <div className="flex h-10 items-center gap-4">
+            <Text variant="meta">left</Text>
+            <Separator orientation="vertical" decorative />
+            <Text variant="meta">right</Text>
+          </div>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <footer className="flex flex-col gap-2 pb-4">
+        <div className="flex items-center gap-3">
+          <span className="size-2.5 rounded-full bg-seal" />
+          <Text variant="ui">Today is kept.</Text>
+        </div>
+        <Text variant="meta">87 words left today · the seal marks one thing per screen</Text>
+      </footer>
+    </main>
+  );
+}
