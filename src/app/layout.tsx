@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Shippori_Mincho } from "next/font/google";
 import "./globals.css";
+import { Providers } from "./providers";
 
 const mono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 const serif = Shippori_Mincho({
@@ -24,7 +25,9 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${mono.variable} ${serif.variable}`}>
-      <body>{children}</body>
+      <body>
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }
