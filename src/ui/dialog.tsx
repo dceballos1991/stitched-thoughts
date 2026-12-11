@@ -36,8 +36,15 @@ export function Dialog(props: DialogProps) {
   return <SdkDialog {...props} />;
 }
 
-export function DialogTrigger({ variant = "secondary", size = "md", className, ...props }: DialogTriggerProps) {
-  return <SdkDialogTrigger {...props} className={buttonClassName(variant, size, className)} />;
+export function DialogTrigger({ variant = "secondary", size = "md", className, render, ...props }: DialogTriggerProps) {
+  /* A render element owns its styling; never stack button classes on it (code#4). */
+  return (
+    <SdkDialogTrigger
+      {...props}
+      render={render}
+      className={render ? className : buttonClassName(variant, size, className)}
+    />
+  );
 }
 
 export function DialogBackdrop({ className, ...props }: DialogBackdropProps) {
@@ -45,7 +52,7 @@ export function DialogBackdrop({ className, ...props }: DialogBackdropProps) {
     <SdkDialogBackdrop
       {...props}
       className={cx(
-        "fixed inset-0 bg-ink/20 transition-opacity duration-calm ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "fixed inset-0 bg-scrim transition-opacity duration-calm ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />
@@ -78,6 +85,12 @@ export function DialogDescription({ className, ...props }: DialogDescriptionProp
   );
 }
 
-export function DialogClose({ variant = "secondary", size = "md", className, ...props }: DialogCloseProps) {
-  return <SdkDialogClose {...props} className={buttonClassName(variant, size, className)} />;
+export function DialogClose({ variant = "secondary", size = "md", className, render, ...props }: DialogCloseProps) {
+  return (
+    <SdkDialogClose
+      {...props}
+      render={render}
+      className={render ? className : buttonClassName(variant, size, className)}
+    />
+  );
 }

@@ -1,4 +1,5 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { Plus } from "lucide-react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -10,10 +11,26 @@ import {
   DialogDescription,
   DialogTitle,
   DialogTrigger,
+  Drawer,
+  DrawerBackdrop,
+  DrawerContent,
+  DrawerTitle,
   Field,
   FieldLabel,
   IconButton,
   Input,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  ResponsiveDialog,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogTitle,
+  ResponsiveDialogTrigger,
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
@@ -25,7 +42,12 @@ import {
   TabsPanel,
   TabsTab,
   Text,
+  Textarea,
   Toggle,
+  Toaster,
+  useIsNarrow,
+  useMediaQuery,
+  useToast,
 } from "./index";
 
 afterEach(() => {
@@ -41,8 +63,32 @@ beforeAll(() => {
       disconnect() {}
     },
   );
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class IntersectionObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
   if (typeof Element.prototype.scrollIntoView !== "function") {
     Element.prototype.scrollIntoView = () => {};
+  }
+  if (typeof Element.prototype.animate !== "function") {
+    Element.prototype.animate = () =>
+      ({
+        finished: Promise.resolve(),
+        cancel: () => {},
+        finish: () => {},
+        play: () => {},
+        pause: () => {},
+        onfinish: null,
+        currentTime: 0,
+        playState: "finished",
+      }) as unknown as Animation;
   }
 });
 
@@ -180,5 +226,329 @@ describe("Text, Sheet, and Separator", () => {
   it("Separator exposes the separator role", () => {
     render(<Separator aria-label="Between sections" />);
     expect(screen.getByRole("separator")).toBeTruthy();
+  });
+});
+
+describe("coarse-pointer touch targets (design#4)", () => {
+  it("raises every control to 44px on coarse pointers, label size unchanged", async () => {
+    render(
+      <>
+        <Button size="sm">small button</Button>
+        <Button size="md">medium button</Button>
+        <IconButton aria-label="icon button">+</IconButton>
+        <Toggle>toggle button</Toggle>
+        <Tabs defaultValue="open">
+          <TabsList aria-label="Threads">
+            <TabsTab value="open">Open</TabsTab>
+          </TabsList>
+          <TabsPanel value="open">panel</TabsPanel>
+        </Tabs>
+        <SegmentedControl aria-label="Sign as" defaultValue="anonymous">
+          <SegmentedControlIndicator />
+          <SegmentedControlItem value="anonymous">Anonymous</SegmentedControlItem>
+        </SegmentedControl>
+        <Menu open onOpenChange={() => {}}>
+          <MenuTrigger>menu trigger</MenuTrigger>
+          <MenuContent>
+            <MenuItem value="keep">keep</MenuItem>
+          </MenuContent>
+        </Menu>
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "small button" }).className).toContain("pointer-coarse:h-11");
+    expect(screen.getByRole("button", { name: "medium button" }).className).toContain("pointer-coarse:h-11");
+    expect(screen.getByRole("button", { name: "icon button" }).className).toContain("pointer-coarse:size-11");
+    expect(screen.getByRole("button", { name: "toggle button" }).className).toContain("pointer-coarse:h-11");
+    expect(screen.getByRole("tab", { name: "Open" }).className).toContain("pointer-coarse:min-h-11");
+    expect(screen.getByRole("radio", { name: "Anonymous" }).className).toContain("pointer-coarse:h-11");
+    expect((await screen.findByText("keep")).className).toContain("pointer-coarse:min-h-11");
+  });
+});
+
+describe("render-prop triggers (code#4)", () => {
+  it("does not stack button classes on a rendered IconButton", () => {
+    render(
+      <Popover>
+        <PopoverTrigger
+          render={
+            <IconButton aria-label="notifications" variant="quiet" className="relative size-11 sm:size-9">
+              <span aria-hidden="true">bell</span>
+            </IconButton>
+          }
+        />
+        <PopoverContent>notes</PopoverContent>
+      </Popover>,
+    );
+    const bell = screen.getByRole("button", { name: "notifications" });
+    expect(bell.className).toContain("size-11");
+    expect(bell.className.split(" ")).not.toContain("px-4");
+    expect(bell.className.split(" ")).not.toContain("h-9");
+    expect(bell.className).not.toContain("border-rule-strong");
+  });
+
+  it("does not stack button classes on a rendered plain element", async () => {
+    const user = userEvent.setup();
+    render(
+      <Dialog>
+        <DialogTrigger render={<button type="button" className="mine">open mine</button>} />
+        <DialogBackdrop />
+        <DialogContent>
+          <DialogTitle>mine</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    );
+    const trigger = screen.getByRole("button", { name: "open mine" });
+    expect(trigger.className).toBe("mine");
+    await user.click(trigger);
+    expect(await screen.findByRole("dialog", { hidden: true })).toBeTruthy();
+  });
+});
+
+describe("useToast (code#1)", () => {
+  function ToastProbe() {
+    useToast();
+    return null;
+  }
+
+  it("throws in development when no Toaster is above it", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "development");
+    expect(() => render(<ToastProbe />)).toThrow(/no <Toaster> above it/);
+    vi.unstubAllEnvs();
+    errorSpy.mockRestore();
+  });
+
+  it("warns and falls back outside development instead of crashing the tree", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => render(<ToastProbe />)).not.toThrow();
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("no <Toaster> above it"));
+    errorSpy.mockRestore();
+  });
+
+  it("resolves inside a Toaster", () => {
+    render(
+      <Toaster>
+        <ToastProbe />
+      </Toaster>,
+    );
+  });
+});
+
+describe("focus framing (design#15)", () => {
+  it("bordered inputs focus by border-ink with no outline ring", () => {
+    render(<Input aria-label="Pen name" />);
+    const input = screen.getByLabelText("Pen name");
+    expect(input.className).toContain("focus:border-ink");
+    expect(input.className).toContain("focus:outline-none");
+    expect(input.className).not.toContain("outline-offset-3");
+  });
+
+  it("the borderless textarea shows no outline, only a firmer placeholder", () => {
+    render(<Textarea aria-label="Opening stitch" placeholder="begin…" />);
+    const textarea = screen.getByLabelText("Opening stitch");
+    expect(textarea.className).toContain("focus:outline-none");
+    expect(textarea.className).toContain("focus:placeholder:text-ink-soft");
+    expect(textarea.className).not.toContain("outline-offset-3");
+  });
+});
+
+describe("backdrops use the scrim token (design#7)", () => {
+  it("Dialog and Drawer backdrops are bg-scrim", async () => {
+    render(
+      <>
+        <Dialog defaultOpen>
+          <DialogBackdrop />
+          <DialogContent>
+            <DialogTitle>dialog</DialogTitle>
+          </DialogContent>
+        </Dialog>
+        <Drawer defaultOpen>
+          <DrawerBackdrop />
+          <DrawerContent>
+            <DrawerTitle>drawer</DrawerTitle>
+          </DrawerContent>
+        </Drawer>
+      </>,
+    );
+    await waitFor(() =>
+      expect(document.querySelectorAll('[data-slot*="backdrop"]').length).toBeGreaterThanOrEqual(2),
+    );
+    const backdrops = document.querySelectorAll('[data-slot*="backdrop"]');
+    backdrops.forEach((backdrop) => {
+      expect(backdrop.className).toContain("bg-scrim");
+      expect(backdrop.className).not.toContain("bg-ink/20");
+    });
+  });
+});
+
+describe("Popover variants (design#14)", () => {
+  it("plain has no thread accent; note carries the 2px thread border", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Popover>
+          <PopoverTrigger variant="quiet">plain notes</PopoverTrigger>
+          <PopoverContent>
+            <p>plain body</p>
+          </PopoverContent>
+        </Popover>
+        <div data-thread="2">
+          <Popover>
+            <PopoverTrigger variant="quiet">stitch note</PopoverTrigger>
+            <PopoverContent variant="note">
+              <p>note body</p>
+            </PopoverContent>
+          </Popover>
+        </div>
+      </>,
+    );
+    await user.click(screen.getByRole("button", { name: "plain notes" }));
+    const plain = (await screen.findByText("plain body")).closest('[data-slot="popover-content"]') as HTMLElement;
+    expect(plain.className).not.toContain("border-l-thread");
+    expect(plain.className).not.toContain("border-l-2");
+    await user.click(screen.getByRole("button", { name: "stitch note" }));
+    const note = (await screen.findByText("note body")).closest('[data-slot="popover-content"]') as HTMLElement;
+    expect(note.className).toContain("border-l-2");
+    expect(note.className).toContain("border-l-thread");
+  });
+});
+
+describe("SegmentedControl casing (design#23)", () => {
+  it('casing="none" keeps the caller casing; the default uppercases', () => {
+    render(
+      <SegmentedControl aria-label="Sign as" defaultValue="named">
+        <SegmentedControlIndicator />
+        <SegmentedControlItem value="named" casing="none">
+          moth light
+        </SegmentedControlItem>
+        <SegmentedControlItem value="anonymous">Anonymous</SegmentedControlItem>
+      </SegmentedControl>,
+    );
+    const named = screen.getByRole("radio", { name: "moth light" });
+    expect(named.className).toContain("normal-case");
+    expect(named.className.split(" ")).not.toContain("uppercase");
+    const anonymous = screen.getByRole("radio", { name: "Anonymous" });
+    expect(anonymous.className).toContain("uppercase");
+  });
+});
+
+describe("IconButton glyphs (design#18)", () => {
+  it("defaults to text-ink and strokes child icons at 1.5 unless chosen", () => {
+    render(
+      <>
+        <IconButton aria-label="add">
+          <Plus aria-hidden="true" />
+        </IconButton>
+        <IconButton aria-label="keep">
+          <Plus aria-hidden="true" strokeWidth={2} />
+        </IconButton>
+      </>,
+    );
+    const add = screen.getByRole("button", { name: "add" });
+    expect(add.className).toContain("text-ink");
+    expect(add.className.split(" ")).not.toContain("text-ink-soft");
+    expect(add.querySelector("svg")?.getAttribute("stroke-width")).toBe("1.5");
+    const keep = screen.getByRole("button", { name: "keep" });
+    expect(keep.querySelector("svg")?.getAttribute("stroke-width")).toBe("2");
+  });
+});
+
+describe("Textarea autosize and Field count/error (design#22, design#13)", () => {
+  it("autosize grows with field-sizing-content from 3 lines", () => {
+    render(<Textarea aria-label="Opening stitch" autosize placeholder="begin…" />);
+    const textarea = screen.getByLabelText("Opening stitch") as HTMLTextAreaElement;
+    expect(textarea.className).toContain("field-sizing-content");
+    expect(textarea.rows).toBe(3);
+  });
+
+  it("renders the count right-aligned and the error text in the footer row", () => {
+    render(
+      <Field count="7 / 6 words" error="Titles are up to 6 words.">
+        <FieldLabel>Title</FieldLabel>
+        <Input aria-label="Title" aria-invalid="true" />
+      </Field>,
+    );
+    expect(screen.getByText("Titles are up to 6 words.")).toBeTruthy();
+    const count = screen.getByText("7 / 6 words");
+    expect(count.className).toContain("ml-auto");
+  });
+});
+
+describe("media queries and ResponsiveDialog (code#15)", () => {
+  const originalMatchMedia = window.matchMedia;
+
+  function stubMedia(matches: (query: string) => boolean) {
+    window.matchMedia = ((query: string) => ({
+      matches: matches(query),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => true),
+    })) as typeof window.matchMedia;
+  }
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  function NarrowProbe() {
+    return <span>{useIsNarrow() ? "narrow" : "wide"}</span>;
+  }
+
+  function WideQueryProbe() {
+    return <span>{useMediaQuery("(min-width: 700px)") ? "matches" : "no match"}</span>;
+  }
+
+  it("useIsNarrow follows the one narrow query and is SSR-safe without matchMedia", () => {
+    stubMedia((query) => query.includes("pointer") || query.includes("639px"));
+    render(<NarrowProbe />);
+    expect(screen.getByText("narrow")).toBeTruthy();
+    cleanup();
+    window.matchMedia = undefined as unknown as typeof window.matchMedia;
+    render(<NarrowProbe />);
+    expect(screen.getByText("wide")).toBeTruthy();
+  });
+
+  it("useMediaQuery tracks an arbitrary query", () => {
+    stubMedia((query) => query.includes("700px"));
+    render(<WideQueryProbe />);
+    expect(screen.getByText("matches")).toBeTruthy();
+  });
+
+  it("ResponsiveDialog renders a Dialog when wide", async () => {
+    const user = userEvent.setup();
+    stubMedia(() => false);
+    render(
+      <ResponsiveDialog>
+        <ResponsiveDialogTrigger>open sheet</ResponsiveDialogTrigger>
+        <ResponsiveDialogContent>
+          <ResponsiveDialogTitle>Open a thread</ResponsiveDialogTitle>
+          <ResponsiveDialogDescription>wide body</ResponsiveDialogDescription>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>,
+    );
+    await user.click(screen.getByRole("button", { name: "open sheet" }));
+    expect(await screen.findByText("wide body")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resize sheet" })).toBeNull();
+  });
+
+  it("ResponsiveDialog renders the bottom Drawer when narrow", async () => {
+    const user = userEvent.setup();
+    stubMedia((query) => query.includes("pointer") || query.includes("639px"));
+    render(
+      <ResponsiveDialog>
+        <ResponsiveDialogTrigger>open sheet</ResponsiveDialogTrigger>
+        <ResponsiveDialogContent>
+          <ResponsiveDialogTitle>Open a thread</ResponsiveDialogTitle>
+          <ResponsiveDialogDescription>narrow body</ResponsiveDialogDescription>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>,
+    );
+    await user.click(screen.getByRole("button", { name: "open sheet" }));
+    expect(await screen.findByText("narrow body")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resize sheet" })).toBeTruthy();
   });
 });

@@ -36,7 +36,7 @@ export function TabsTab({ className, ...props }: TabsTabProps) {
     <SdkTabsTab
       {...props}
       className={cx(
-        "inline-flex cursor-pointer items-center gap-2 px-3 py-2 font-mono text-meta tracking-wider whitespace-nowrap text-ink-faint uppercase transition-colors duration-calm ease-ink hover:text-ink-soft data-disabled:text-ink-faint data-disabled:opacity-60 data-selected:text-ink",
+        "inline-flex cursor-pointer items-center gap-2 px-3 py-2 font-mono text-meta tracking-wider whitespace-nowrap text-ink-faint uppercase transition-colors duration-calm ease-ink pointer-coarse:min-h-11 hover:text-ink-soft data-disabled:text-ink-faint data-disabled:opacity-60 data-selected:text-ink",
         className,
       )}
     />

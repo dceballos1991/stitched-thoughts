@@ -36,8 +36,15 @@ export function Drawer(props: DrawerProps) {
   return <SdkDrawer {...props} />;
 }
 
-export function DrawerTrigger({ variant = "secondary", size = "md", className, ...props }: DrawerTriggerProps) {
-  return <SdkDrawerTrigger {...props} className={buttonClassName(variant, size, className)} />;
+export function DrawerTrigger({ variant = "secondary", size = "md", className, render, ...props }: DrawerTriggerProps) {
+  /* A render element owns its styling; never stack button classes on it (code#4). */
+  return (
+    <SdkDrawerTrigger
+      {...props}
+      render={render}
+      className={render ? className : buttonClassName(variant, size, className)}
+    />
+  );
 }
 
 export function DrawerBackdrop({ className, ...props }: DrawerBackdropProps) {
@@ -45,7 +52,7 @@ export function DrawerBackdrop({ className, ...props }: DrawerBackdropProps) {
     <SdkDrawerBackdrop
       {...props}
       className={cx(
-        "fixed inset-0 bg-ink/20 transition-opacity duration-calm ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "fixed inset-0 bg-scrim transition-opacity duration-calm ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />
@@ -83,6 +90,12 @@ export function DrawerDescription({ className, ...props }: DrawerDescriptionProp
   );
 }
 
-export function DrawerClose({ variant = "secondary", size = "md", className, ...props }: DrawerCloseProps) {
-  return <SdkDrawerClose {...props} className={buttonClassName(variant, size, className)} />;
+export function DrawerClose({ variant = "secondary", size = "md", className, render, ...props }: DrawerCloseProps) {
+  return (
+    <SdkDrawerClose
+      {...props}
+      render={render}
+      className={render ? className : buttonClassName(variant, size, className)}
+    />
+  );
 }

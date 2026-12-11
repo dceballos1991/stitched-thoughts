@@ -1,4 +1,20 @@
 export { cx } from "./cx";
+export { NARROW_MEDIA_QUERY, useIsNarrow, useMediaQuery } from "./media-query";
+
+export {
+  ResponsiveDialog,
+  ResponsiveDialogClose,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogTitle,
+  ResponsiveDialogTrigger,
+  type ResponsiveDialogCloseProps,
+  type ResponsiveDialogContentProps,
+  type ResponsiveDialogDescriptionProps,
+  type ResponsiveDialogProps,
+  type ResponsiveDialogTitleProps,
+  type ResponsiveDialogTriggerProps,
+} from "./responsive-dialog";
 
 export { Sheet, type SheetProps } from "./sheet";
 export { Text, type TextProps, type TextTag, type TextVariant } from "./text";
@@ -14,12 +30,14 @@ export {
 
 export {
   Field,
+  FieldCount,
   FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
   FieldSet,
+  type FieldCountProps,
   type FieldDescriptionProps,
   type FieldErrorProps,
   type FieldGroupProps,
@@ -59,6 +77,7 @@ export {
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
+  type SegmentedControlItemCasing,
   type SegmentedControlIndicatorProps,
   type SegmentedControlItemProps,
   type SegmentedControlProps,
@@ -81,6 +100,7 @@ export {
   PopoverDescription,
   PopoverTitle,
   PopoverTrigger,
+  type PopoverVariant,
   type PopoverArrowProps,
   type PopoverCloseProps,
   type PopoverContentProps,

@@ -11,7 +11,12 @@ import { cx } from "./cx";
 export type SegmentedControlProps = Omit<ComponentProps<typeof SdkSegmentedControl>, "className"> & {
   className?: string;
 };
+
+/** `uppercase` (default) for short labels; `none` keeps the caller's casing, e.g. a pen name. */
+export type SegmentedControlItemCasing = "uppercase" | "none";
+
 export type SegmentedControlItemProps = Omit<ComponentProps<typeof SdkSegmentedControlItem>, "className"> & {
+  casing?: SegmentedControlItemCasing;
   className?: string;
 };
 export type SegmentedControlIndicatorProps = Omit<
@@ -31,12 +36,13 @@ export function SegmentedControl({ className, ...props }: SegmentedControlProps)
   );
 }
 
-export function SegmentedControlItem({ className, ...props }: SegmentedControlItemProps) {
+export function SegmentedControlItem({ casing = "uppercase", className, ...props }: SegmentedControlItemProps) {
   return (
     <SdkSegmentedControlItem
       {...props}
       className={cx(
-        "relative z-10 inline-flex h-8 cursor-pointer items-center justify-center rounded-xs px-3 font-mono text-meta tracking-wider text-ink-soft uppercase transition-colors duration-calm ease-ink hover:text-ink data-checked:text-paper data-disabled:text-ink-faint",
+        "relative z-10 inline-flex h-8 cursor-pointer items-center justify-center rounded-xs px-3 font-mono text-meta text-ink-soft transition-colors duration-calm ease-ink pointer-coarse:h-11 hover:text-ink data-checked:text-paper data-disabled:text-ink-faint",
+        casing === "none" ? "normal-case tracking-normal" : "tracking-wider uppercase",
         className,
       )}
     />

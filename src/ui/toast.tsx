@@ -61,12 +61,24 @@ export function ToastDescription({ className, ...props }: ToastDescriptionProps)
   );
 }
 
-export function ToastAction({ className, ...props }: ToastActionProps) {
-  return <SdkToastAction {...props} className={buttonClassName("quiet", "sm", cx("shrink-0", className))} />;
+export function ToastAction({ className, render, ...props }: ToastActionProps) {
+  return (
+    <SdkToastAction
+      {...props}
+      render={render}
+      className={render ? className : buttonClassName("quiet", "sm", cx("shrink-0", className))}
+    />
+  );
 }
 
-export function ToastClose({ className, ...props }: ToastCloseProps) {
-  return <SdkToastClose {...props} className={buttonClassName("quiet", "sm", cx("shrink-0", className))} />;
+export function ToastClose({ className, render, ...props }: ToastCloseProps) {
+  return (
+    <SdkToastClose
+      {...props}
+      render={render}
+      className={render ? className : buttonClassName("quiet", "sm", cx("shrink-0", className))}
+    />
+  );
 }
 
 export function ToastProgress({ className, ...props }: ToastProgressProps) {
@@ -117,6 +129,22 @@ export function Toaster({ toaster: toasterProp, className, side = "bottom", alig
 
 export const ToastProvider = Toaster;
 
+/*
+ * No silent fallback (code#1): without a <Toaster> above, toasts fired on the
+ * SDK global queue have no mounted region and vanish. Throw in development so
+ * the miswiring is loud where it is introduced; elsewhere, log and keep the
+ * global queue rather than crash the tree.
+ */
 export function useToast(): ToasterApi {
-  return useContext(ToastContext) ?? globalToast;
+  const toaster = useContext(ToastContext);
+  if (toaster) {
+    return toaster;
+  }
+  if (process.env.NODE_ENV === "development") {
+    throw new Error(
+      "useToast() has no <Toaster> above it. Wrap the app tree in <Toaster>...</Toaster> so toasts mount in a region instead of vanishing.",
+    );
+  }
+  console.error("useToast() has no <Toaster> above it; falling back to the global toast queue.");
+  return globalToast;
 }
