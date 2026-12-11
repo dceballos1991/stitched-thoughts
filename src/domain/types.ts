@@ -50,10 +50,12 @@ export type Notification = {
 };
 
 export type ClientState = {
+  /** false until the client has loaded real state (e.g. after hydration); don't 404 or show empty states before */
+  ready: boolean;
   me: Me | null;
   threads: Thread[];
   notifications: Notification[];
   seed: string;
-  /** ISO time; the client's notion of "now" so the simulator can move time */
+  /** ISO time of the last state update from the source of truth. Don't tick it locally; format relative times from it. */
   now: string;
 };

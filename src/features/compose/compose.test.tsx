@@ -173,6 +173,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 
 function makeState(overrides: Partial<ClientState> = {}): ClientState {
   return {
+    ready: true,
     me: makeMe(),
     threads: [],
     notifications: [],

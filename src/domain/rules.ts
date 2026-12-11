@@ -219,6 +219,26 @@ export function keptDays(keptDates: string[], todayIso: string): {
   };
 }
 
+/** null if valid. 3–20 chars, letters/digits/space/._- , at least one letter or digit. */
+export function validatePenName(name: string): "length" | "characters" | null {
+  void name;
+  throw new Error("todo");
+}
+/** words allowed in the next stitch: min(STITCH_MAX_WORDS, words left today, THREAD_MAX_WORDS - thread words), floored at 0 */
+export function stitchWordLimit(thread: Thread, me: Me | null): number {
+  void thread; void me;
+  throw new Error("todo");
+}
+export function isHandBlocked(me: Me | null, threadId: string, hand: HandId): boolean {
+  void me; void threadId; void hand;
+  throw new Error("todo");
+}
+/** stitches minus blocked hands' (for display) */
+export function visibleStitches(thread: Thread, me: Me | null): Thread["stitches"] {
+  void thread; void me;
+  throw new Error("todo");
+}
+
 export function openFeed(state: ClientState): Thread[] {
   const seedDate = localDate(state.now);
   const blocked = new Set<string>();

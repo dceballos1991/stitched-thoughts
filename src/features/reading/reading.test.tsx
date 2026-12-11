@@ -109,6 +109,7 @@ function makeMe(partial: Partial<Me> = {}): Me {
 
 function makeState(partial: Partial<ClientState> = {}): ClientState {
   return {
+    ready: true,
     me: makeMe(),
     threads: [openThread, knottedThread, longThread, followingThread],
     notifications: [],

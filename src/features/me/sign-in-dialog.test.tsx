@@ -53,6 +53,7 @@ beforeAll(() => {
 
 function makeClient() {
   let state: ClientState = {
+    ready: true,
     me: null,
     threads: [],
     notifications: [],

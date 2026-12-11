@@ -127,6 +127,7 @@ function renderHeader(client: StitchedClient) {
 
 function baseState(overrides: Partial<ClientState> = {}): ClientState {
   return {
+    ready: true,
     me: makeMe(),
     threads: [makeThread()],
     notifications: [],

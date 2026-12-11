@@ -118,6 +118,7 @@ function buildSeedState(now: Date): Built {
   });
   return {
     state: {
+      ready: false,
       me: null,
       threads,
       notifications: [],

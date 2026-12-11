@@ -63,6 +63,7 @@ function makeMe(overrides: Partial<Me> = {}): Me {
 
 function makeState(overrides: Partial<ClientState> = {}): ClientState {
   return {
+    ready: true,
     me: makeMe(),
     threads: [],
     notifications: [],

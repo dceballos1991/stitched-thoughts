@@ -181,6 +181,7 @@ describe("KeptDays calendar", () => {
 describe("MePage", () => {
   function baseState(overrides: Partial<ClientState> = {}): ClientState {
     return {
+      ready: true,
       me: makeMe({
         keptDates: dec([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
         following: ["moth"],
