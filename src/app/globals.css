@@ -38,3 +38,8 @@
     }
   }
 }
+
+/* fades long feed cards into the paper (a colour overlay shows a hard edge on the texture) */
+@utility mask-fade-b {
+  mask-image: linear-gradient(to bottom, black 55%, transparent 98%);
+}

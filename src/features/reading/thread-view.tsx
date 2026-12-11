@@ -18,6 +18,7 @@ import {
   DialogTitle,
   DialogTrigger,
   Toggle,
+  cx,
 } from "@/ui";
 import { StitchComposer } from "@/features/compose";
 import { ThreadBody } from "./thread-body";
@@ -87,13 +88,7 @@ function CardThread({ thread }: { thread: Thread }) {
         </Link>
       </h2>
 
-      <div
-        className="relative mt-3"
-        style={
-          hasMore
-            ? { maskImage: "linear-gradient(to bottom, black 55%, transparent 98%)" } // tokens-ok
-            : undefined
-        }
+      <div className={cx("relative mt-3", hasMore && "mask-fade-b")}
       >
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
