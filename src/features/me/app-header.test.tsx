@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
 import type { ClientState, Me, Notification, Thread } from "@/domain/types";
+import { Toaster } from "@/ui";
 import { AppHeader } from "./index";
 
 afterEach(() => {
@@ -120,7 +121,9 @@ function makeClient(initial: ClientState) {
 function renderHeader(client: StitchedClient) {
   return render(
     <StitchedProvider client={client}>
-      <AppHeader />
+      <Toaster>
+        <AppHeader />
+      </Toaster>
     </StitchedProvider>,
   );
 }
@@ -141,12 +144,19 @@ describe("AppHeader words left", () => {
   it("shows the words left today for a signed-in user", () => {
     renderHeader(makeClient(baseState()));
     expect(screen.getByText("77 words left")).toBeTruthy();
+    expect(screen.getByText("77 left")).toBeTruthy();
     expect(screen.getByText("Stitched Thoughts")).toBeTruthy();
   });
 
-  it("says no words left today when the spool is spent", () => {
+  it("uses the singular for one word left", () => {
+    renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 99 }) })));
+    expect(screen.getAllByText("1 word left").length).toBeGreaterThan(0);
+    expect(screen.queryByText("1 words left")).toBeNull();
+  });
+
+  it("says no words left when the spool is spent", () => {
     renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 100 }) })));
-    expect(screen.getByText("no words left today")).toBeTruthy();
+    expect(screen.getAllByText("no words left").length).toBeGreaterThan(0);
   });
 });
 
@@ -189,7 +199,7 @@ describe("AppHeader notifications", () => {
     renderHeader(makeClient(baseState({ notifications: [anonymous] })));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "notifications" }));
-    expect(await screen.findByText("Someone added a stitch to Harbour lights")).toBeTruthy();
+    expect(await screen.findByText("someone added a stitch to Harbour lights")).toBeTruthy();
   });
 
   it("reports a knotted thread with its hands", async () => {
@@ -216,6 +226,41 @@ describe("AppHeader notifications", () => {
     await user.click(screen.getByRole("button", { name: "notifications" }));
     const label = await screen.findByText("Night train was knotted. 2 hands.");
     expect(label.closest("a")?.getAttribute("href")).toBe("/t/t2");
+  });
+
+  it("lists notifications newest first, capped at 20, with a short untitled label", async () => {
+    const untitled = makeThread({
+      id: "t9",
+      title: null,
+      stitches: [
+        {
+          id: "s9",
+          threadId: "t9",
+          hand: "h9",
+          signature: "named",
+          penName: "moth",
+          isMine: false,
+          text: "one two three four five six seven eight nine ten",
+          createdAt: "2026-12-10T09:00:00",
+        },
+      ],
+    });
+    const many: Notification[] = Array.from({ length: 25 }, (_, index) => ({
+      id: `n${index}`,
+      kind: "stitched",
+      threadId: index === 24 ? "t9" : "t1",
+      penName: index === 24 ? null : "moth",
+      createdAt: `2026-12-11T10:${String(index).padStart(2, "0")}:00`,
+      read: true,
+    }));
+    renderHeader(makeClient(baseState({ threads: [makeThread(), untitled], notifications: many })));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "notifications" }));
+
+    expect(await screen.findByText("someone added a stitch to one two three four five…")).toBeTruthy();
+    const items = document.querySelectorAll("li");
+    expect(items.length).toBe(20);
+    expect(items[0]?.textContent).toBe("someone added a stitch to one two three four five…");
   });
 
   it("shows nothing yet when there are no notifications", async () => {

@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import { keptDays, localDate } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
-import { Button, Text } from "@/ui";
+import { Button, Text, useToast } from "@/ui";
 import { ThreadView } from "@/features/reading";
 import { KeptDays } from "./kept-days";
 import { SignInDialog } from "./sign-in-dialog";
@@ -46,10 +46,16 @@ function ThreadList({ threads }: { threads: Thread[] }): ReactNode {
 /** The /me page: pen name, kept days, your threads, kept threads, and who you follow. */
 export function MePage(): ReactNode {
   const client = useClient();
+  const toast = useToast();
   const me = useStitched((state) => state.me);
+  const ready = useStitched((state) => state.ready);
   const threads = useStitched((state) => state.threads);
   const now = useStitched((state) => state.now);
   const [signInOpen, setSignInOpen] = useState(false);
+
+  if (!ready) {
+    return null;
+  }
 
   if (me === null) {
     return (
@@ -84,7 +90,7 @@ export function MePage(): ReactNode {
         <Text as="h1" variant="display">
           {me.penName}
         </Text>
-        <div className="flex flex-wrap items-start gap-8">
+        <div className="flex flex-col gap-4">
           <KeptDays month={kept.month} today={today} />
           <div className="flex flex-col gap-2">
             <Text variant="meta">
@@ -121,7 +127,9 @@ export function MePage(): ReactNode {
                   className="min-h-11"
                   aria-label={`unfollow ${penName}`}
                   onClick={() => {
-                    void client.toggleFollow(penName);
+                    void client.toggleFollow(penName).catch(() => {
+                      toast("Something went wrong. Try again.");
+                    });
                   }}
                 >
                   unfollow

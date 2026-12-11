@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
 import type { ClientState } from "@/domain/types";
+import { StitchedError } from "@/data/errors";
 import { Toaster } from "@/ui";
 import { SignInDialog } from "./sign-in-dialog";
 
@@ -128,6 +129,10 @@ function typePenName(value: string) {
   return input;
 }
 
+function blurPenName() {
+  fireEvent.blur(screen.getByLabelText("Pen name"));
+}
+
 describe("SignInDialog", () => {
   it("shows the quiet copy under the field", async () => {
     stubMatchMedia(false);
@@ -137,33 +142,73 @@ describe("SignInDialog", () => {
     ).toBeTruthy();
   });
 
-  it("rejects a pen name shorter than 3 characters", async () => {
+  it("rejects a pen name shorter than 3 characters, only after blur", async () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
     await screen.findByLabelText("Pen name");
+    typePenName("a");
+    expect(screen.queryByText("At least 3 characters.")).toBeNull();
     typePenName("ab");
-    expect(await screen.findByText("At least 3 characters.")).toBeTruthy();
+    expect(screen.queryByText("At least 3 characters.")).toBeNull();
+    blurPenName();
+    const error = await screen.findByText("At least 3 characters.");
     expect(beginButton().disabled).toBe(true);
+    const input = screen.getByLabelText("Pen name");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
   });
 
-  it("rejects a pen name longer than 20 characters", async () => {
+  it("rejects a pen name longer than 20 characters after blur", async () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
     await screen.findByLabelText("Pen name");
     typePenName("abcdefghijklmnopqrstu");
+    expect(screen.queryByText("At most 20 characters.")).toBeNull();
+    blurPenName();
     expect(await screen.findByText("At most 20 characters.")).toBeTruthy();
     expect(beginButton().disabled).toBe(true);
   });
 
-  it("rejects characters outside letters, numbers, space, dot, underscore, and hyphen", async () => {
+  it("rejects characters outside letters, numbers, space, dot, underscore, and hyphen after blur", async () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
     await screen.findByLabelText("Pen name");
     typePenName("bad!!");
+    blurPenName();
     expect(
       await screen.findByText("Letters, numbers, space, dot, underscore, or hyphen only."),
     ).toBeTruthy();
     expect(beginButton().disabled).toBe(true);
+  });
+
+  it("rejects a pen name of pure punctuation after blur", async () => {
+    stubMatchMedia(false);
+    renderDialog(makeClient(), () => {});
+    await screen.findByLabelText("Pen name");
+    typePenName("...");
+    blurPenName();
+    expect(
+      await screen.findByText("Letters, numbers, space, dot, underscore, or hyphen only."),
+    ).toBeTruthy();
+    expect(beginButton().disabled).toBe(true);
+  });
+
+  it("maps a client failure to copy wired to the input, never the raw message", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.signIn = vi.fn(async () => {
+      throw new StitchedError("invalid-pen-name", "raw backend prose");
+    });
+    renderDialog(client, () => {});
+    const user = userEvent.setup();
+    await screen.findByLabelText("Pen name");
+    typePenName("late_ferry");
+    await user.click(beginButton());
+    const error = await screen.findByText("That pen name does not work. Try another.");
+    expect(screen.queryByText("raw backend prose")).toBeNull();
+    const input = screen.getByLabelText("Pen name");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
   });
 
   it("signs in with a valid pen name, closes, and welcomes the writer", async () => {
@@ -180,7 +225,7 @@ describe("SignInDialog", () => {
     await user.click(beginButton());
     await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "late_ferry" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(await screen.findByText("Welcome, late_ferry.")).toBeTruthy();
+    expect(await screen.findByText("welcome, late_ferry.")).toBeTruthy();
   });
 
   it("uses a drawer on narrow screens", async () => {

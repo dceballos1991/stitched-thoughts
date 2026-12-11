@@ -2,66 +2,75 @@
 
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { useClient } from "@/data/provider";
+import { errorCode, type StitchedErrorCode } from "@/data/errors";
+import { validatePenName } from "@/domain/rules";
 import {
   Button,
-  Dialog,
-  DialogBackdrop,
-  DialogClose,
-  DialogContent,
-  DialogTitle,
-  Drawer,
-  DrawerBackdrop,
-  DrawerClose,
-  DrawerContent,
-  DrawerHandle,
-  DrawerTitle,
   Field,
   FieldDescription,
   FieldError,
   FieldLabel,
   Input,
+  ResponsiveDialog,
+  ResponsiveDialogClose,
+  ResponsiveDialogContent,
+  ResponsiveDialogTitle,
   useToast,
 } from "@/ui";
-import { useMediaQuery } from "./use-media-query";
 
-const PEN_NAME_PATTERN = /^[\p{L}\p{N} ._-]+$/u;
-
-function penNameError(raw: string): string | null {
+function validationCopy(raw: string): string | null {
   const name = raw.trim();
   if (name.length === 0) {
     return null;
   }
-  if (name.length < 3) {
-    return "At least 3 characters.";
+  const problem = validatePenName(name);
+  if (problem === null) {
+    return null;
   }
-  if (name.length > 20) {
-    return "At most 20 characters.";
+  if (problem === "length") {
+    return name.length < 3 ? "At least 3 characters." : "At most 20 characters.";
   }
-  if (!PEN_NAME_PATTERN.test(name)) {
-    return "Letters, numbers, space, dot, underscore, or hyphen only.";
+  return "Letters, numbers, space, dot, underscore, or hyphen only.";
+}
+
+function serverCopy(code: StitchedErrorCode, raw: string): string {
+  if (code === "invalid-pen-name") {
+    return validationCopy(raw) ?? "That pen name does not work. Try another.";
   }
-  return null;
+  if (code === "not-allowed") {
+    return "You are already signed in.";
+  }
+  return "Something went wrong. Try again.";
 }
 
 /** Opens a sign-in dialog when a signed-out user tries to write. Controlled. */
 export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolean) => void }): ReactNode {
   const client = useClient();
   const toast = useToast();
-  const narrow = useMediaQuery("(max-width: 639px)");
   const inputId = useId();
   const errorId = `${inputId}-error`;
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const [failed, setFailed] = useState<StitchedErrorCode | null>(null);
 
   const trimmed = name.trim();
-  const error = penNameError(name);
-  const canSubmit = !busy && trimmed.length >= 3 && trimmed.length <= 20 && PEN_NAME_PATTERN.test(trimmed);
+  const validation = validationCopy(name);
+  const canSubmit = !busy && validatePenName(trimmed) === null;
+  const shownError =
+    (touched || attempted) && validation !== null
+      ? validation
+      : failed !== null
+        ? serverCopy(failed, name)
+        : null;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
       setName("");
-      setFailed(false);
+      setTouched(false);
+      setAttempted(false);
+      setFailed(null);
     }
     props.onOpenChange(next);
   };
@@ -69,18 +78,19 @@ export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolea
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSubmit) {
+      setAttempted(true);
       return;
     }
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     void client
       .signIn({ penName: trimmed })
       .then(() => {
         handleOpenChange(false);
-        toast(`Welcome, ${trimmed}.`);
+        toast(`welcome, ${trimmed}.`);
       })
-      .catch(() => {
-        setFailed(true);
+      .catch((error: unknown) => {
+        setFailed(errorCode(error));
       })
       .finally(() => {
         setBusy(false);
@@ -89,36 +99,32 @@ export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolea
 
   const form = (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-      <Field invalid={error !== null || failed ? true : undefined}>
+      <Field invalid={shownError !== null ? true : undefined}>
         <FieldLabel htmlFor={inputId}>Pen name</FieldLabel>
         <Input
           id={inputId}
           value={name}
           onChange={(event) => {
             setName(event.target.value);
-            setFailed(false);
+            setFailed(null);
           }}
+          onBlur={() => setTouched(true)}
           placeholder="moth light"
           autoComplete="off"
-          aria-invalid={error !== null || undefined}
-          aria-describedby={error !== null ? errorId : undefined}
+          aria-invalid={shownError !== null || undefined}
+          aria-describedby={shownError !== null ? errorId : undefined}
         />
-        {error !== null ? (
+        {shownError !== null ? (
           <FieldError id={errorId} match>
-            {error}
+            {shownError}
           </FieldError>
         ) : null}
-        {failed ? <FieldError match>Something went wrong. Try again.</FieldError> : null}
         <FieldDescription>
           This is how named stitches are signed. You can always write anonymously.
         </FieldDescription>
       </Field>
       <div className="flex items-center justify-end gap-2">
-        {narrow ? (
-          <DrawerClose variant="quiet">cancel</DrawerClose>
-        ) : (
-          <DialogClose variant="quiet">cancel</DialogClose>
-        )}
+        <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
         <Button type="submit" variant="primary" disabled={!canSubmit}>
           begin
         </Button>
@@ -126,26 +132,12 @@ export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolea
     </form>
   );
 
-  if (narrow) {
-    return (
-      <Drawer open={props.open} onOpenChange={handleOpenChange}>
-        <DrawerBackdrop />
-        <DrawerContent>
-          <DrawerHandle aria-label="Resize sheet" />
-          <DrawerTitle>Choose a pen name</DrawerTitle>
-          {form}
-        </DrawerContent>
-      </Drawer>
-    );
-  }
-
   return (
-    <Dialog open={props.open} onOpenChange={handleOpenChange}>
-      <DialogBackdrop />
-      <DialogContent>
-        <DialogTitle>Choose a pen name</DialogTitle>
+    <ResponsiveDialog open={props.open} onOpenChange={handleOpenChange}>
+      <ResponsiveDialogContent>
+        <ResponsiveDialogTitle>Choose a pen name</ResponsiveDialogTitle>
         {form}
-      </DialogContent>
-    </Dialog>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
   );
 }

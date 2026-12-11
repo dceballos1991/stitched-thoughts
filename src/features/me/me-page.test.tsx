@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
 import type { ClientState, Me, Thread } from "@/domain/types";
+import { Toaster } from "@/ui";
 import { KeptDays } from "./kept-days";
 import { MePage } from "./profile";
 
@@ -157,12 +158,23 @@ describe("KeptDays calendar", () => {
 
     const missed = mark(container, "2026-12-03");
     expect(missed.className).toContain("h-px");
+    expect(missed.className).toContain("bg-ink-soft");
     expect(missed.className).not.toContain("rounded-full");
 
     const future = mark(container, "2026-12-04");
-    expect(future.className).not.toContain("bg-ink");
+    expect(future.className).toContain("bg-ink-ghost");
+    expect(future.className).toContain("rounded-full");
     expect(future.className).not.toContain("bg-seal");
     expect(future.className).not.toContain("border");
+  });
+
+  it("gives the grid a text equivalent for every day", () => {
+    render(<KeptDays month={month} today="2026-12-05" />);
+    expect(screen.getByText("December 1, kept")).toBeTruthy();
+    expect(screen.getByText("December 2, frozen")).toBeTruthy();
+    expect(screen.getByText("December 3, missed")).toBeTruthy();
+    expect(screen.getByText("December 4, future")).toBeTruthy();
+    expect(screen.getByText("December 5, kept")).toBeTruthy();
   });
 
   it("marks a kept today with the seal", () => {
@@ -199,7 +211,9 @@ describe("MePage", () => {
     const { client } = makeClient(baseState());
     render(
       <StitchedProvider client={client}>
-        <MePage />
+        <Toaster>
+          <MePage />
+        </Toaster>
       </StitchedProvider>,
     );
     expect(screen.getByRole("heading", { name: "late_ferry" })).toBeTruthy();
@@ -213,7 +227,9 @@ describe("MePage", () => {
     );
     const { container } = render(
       <StitchedProvider client={client}>
-        <MePage />
+        <Toaster>
+          <MePage />
+        </Toaster>
       </StitchedProvider>,
     );
     const today = container.querySelector('[data-date="2026-12-11"]');
@@ -225,7 +241,9 @@ describe("MePage", () => {
     const { client } = makeClient(baseState());
     render(
       <StitchedProvider client={client}>
-        <MePage />
+        <Toaster>
+          <MePage />
+        </Toaster>
       </StitchedProvider>,
     );
     const yourThreads = screen.getByText("your threads").closest("section");
@@ -242,7 +260,9 @@ describe("MePage", () => {
     const { client, toggleFollow } = makeClient(baseState());
     render(
       <StitchedProvider client={client}>
-        <MePage />
+        <Toaster>
+          <MePage />
+        </Toaster>
       </StitchedProvider>,
     );
     const user = userEvent.setup();
@@ -254,7 +274,9 @@ describe("MePage", () => {
     const { client } = makeClient(baseState({ me: null }));
     render(
       <StitchedProvider client={client}>
-        <MePage />
+        <Toaster>
+          <MePage />
+        </Toaster>
       </StitchedProvider>,
     );
     expect(screen.getByRole("heading", { name: "Your page" })).toBeTruthy();
