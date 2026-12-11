@@ -1,8 +1,23 @@
 "use client";
 // The ONLY file outside src/sim that imports it. Swap createSimClient for the real client later.
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { StitchedProvider } from "@/data/provider";
+import { createSimClient, type SimClient } from "@/sim/client";
+import { SimPanel } from "@/sim/panel";
+import { Toaster } from "@/ui";
 
 export function Providers({ children }: { children: ReactNode }) {
-  return <>{children}</>;
+  const [client] = useState<SimClient>(() => createSimClient());
+
+  useEffect(() => {
+    client.hydrate();
+  }, [client]);
+
+  return (
+    <StitchedProvider client={client}>
+      {children}
+      <SimPanel />
+      <Toaster />
+    </StitchedProvider>
+  );
 }
