@@ -8,13 +8,17 @@ import {
   countWords,
   followingFeed,
   isFull,
+  isHandBlocked,
   keptDays,
   knottedFeed,
   localDate,
   myHand,
   openFeed,
+  stitchWordLimit,
   threadColors,
   threadWords,
+  validatePenName,
+  visibleStitches,
   wordsLeftToday,
 } from "./rules";
 
@@ -391,7 +395,8 @@ describe("keptDays", () => {
 
   it("bridges yesterday with a freeze when today is not kept yet", () => {
     const result = keptDays(["2026-06-08"], june10);
-    expect(result.currentRun).toBe(1);
+    // Frozen days count toward the run: 8 kept + 9 frozen.
+    expect(result.currentRun).toBe(2);
     expect(result.keptToday).toBe(false);
     expect(result.freezesLeftThisMonth).toBe(1);
     expect(stateOf(result, "2026-06-08")).toBe("kept");
@@ -402,15 +407,16 @@ describe("keptDays", () => {
   it("bridges a missed day between kept days with one freeze", () => {
     const result = keptDays(["2026-06-07", "2026-06-09", "2026-06-10"], june10);
     expect(result.total).toBe(3);
-    expect(result.currentRun).toBe(3);
+    // 7 kept + 8 frozen + 9, 10 kept.
+    expect(result.currentRun).toBe(4);
     expect(result.freezesLeftThisMonth).toBe(1);
     expect(stateOf(result, "2026-06-08")).toBe("frozen");
     expect(stateOf(result, "2026-06-06")).toBe("missed");
   });
 
-  it("spends freezes on the most recent misses first, keeping the longest run", () => {
-    // Misses on 06, 07, 08 June: walking back from today spends the two
-    // freezes on 07 and 08, so the run reaches 09-10 June; 06 stays missed.
+  it("spends each month's freezes on its earliest missed days", () => {
+    // Misses on 06, 07, 08 June: chronologically 06 and 07 take the freezes,
+    // 08 stays missed and breaks the run; 09-10 start a new run.
     const result = keptDays(
       ["2026-06-04", "2026-06-05", "2026-06-09", "2026-06-10"],
       june10,
@@ -418,10 +424,21 @@ describe("keptDays", () => {
     expect(result.total).toBe(4);
     expect(result.currentRun).toBe(2);
     expect(result.freezesLeftThisMonth).toBe(0);
-    expect(stateOf(result, "2026-06-08")).toBe("frozen");
+    expect(stateOf(result, "2026-06-06")).toBe("frozen");
     expect(stateOf(result, "2026-06-07")).toBe("frozen");
-    expect(stateOf(result, "2026-06-06")).toBe("missed");
+    expect(stateOf(result, "2026-06-08")).toBe("missed");
     expect(stateOf(result, "2026-06-05")).toBe("kept");
+  });
+
+  it("never changes a past day's state as time passes", () => {
+    const kept = ["2026-06-04", "2026-06-05", "2026-06-09", "2026-06-10"];
+    const at10 = keptDays(kept, "2026-06-10T12:00:00");
+    const at16 = keptDays(kept, "2026-06-16T12:00:00");
+    for (const date of ["2026-06-06", "2026-06-07", "2026-06-08"]) {
+      expect(stateOf(at16, date)).toBe(stateOf(at10, date));
+    }
+    expect(stateOf(at10, "2026-06-06")).toBe("frozen");
+    expect(stateOf(at16, "2026-06-08")).toBe("missed");
   });
 
   it("ends the run at the first miss with no freeze left, before reaching an older kept day", () => {
@@ -429,9 +446,9 @@ describe("keptDays", () => {
     expect(result.total).toBe(1);
     expect(result.currentRun).toBe(0);
     expect(result.freezesLeftThisMonth).toBe(0);
-    expect(stateOf(result, "2026-06-09")).toBe("frozen");
+    expect(stateOf(result, "2026-06-07")).toBe("frozen");
     expect(stateOf(result, "2026-06-08")).toBe("frozen");
-    expect(stateOf(result, "2026-06-07")).toBe("missed");
+    expect(stateOf(result, "2026-06-09")).toBe("missed");
     expect(stateOf(result, "2026-06-06")).toBe("kept");
   });
 
@@ -441,7 +458,8 @@ describe("keptDays", () => {
       "2026-06-02T12:00:00",
     );
     expect(result.total).toBe(5);
-    expect(result.currentRun).toBe(5);
+    // 27 kept + 28, 29 frozen + 30, 31, Jun 1, 2 kept.
+    expect(result.currentRun).toBe(7);
     expect(result.freezesLeftThisMonth).toBe(2);
     expect(stateOf(result, "2026-06-01")).toBe("kept");
     expect(stateOf(result, "2026-06-02")).toBe("kept");
@@ -454,7 +472,8 @@ describe("keptDays", () => {
       "2026-06-03T12:00:00",
     );
     expect(result.total).toBe(5);
-    expect(result.currentRun).toBe(5);
+    // May 26 kept + 27, 28 frozen + 29-31 kept + Jun 1, 2 frozen + Jun 3 kept.
+    expect(result.currentRun).toBe(9);
     expect(result.freezesLeftThisMonth).toBe(0);
     expect(stateOf(result, "2026-06-01")).toBe("frozen");
     expect(stateOf(result, "2026-06-02")).toBe("frozen");
@@ -482,7 +501,8 @@ describe("keptDays", () => {
 
   it("bridges a miss in the previous month on the first of a month", () => {
     const result = keptDays(["2026-05-29", "2026-05-31"], "2026-06-01T12:00:00");
-    expect(result.currentRun).toBe(2);
+    // 29 kept + 30 frozen + 31 kept.
+    expect(result.currentRun).toBe(3);
     expect(result.freezesLeftThisMonth).toBe(2);
   });
 
@@ -549,7 +569,7 @@ describe("keptDays", () => {
 });
 
 describe("openFeed", () => {
-  it("includes only open, non-full threads I can stitch, fewest stitches first", () => {
+  it("includes every open, non-full thread regardless of canAddStitch, fewest first", () => {
     const state = makeState({
       threads: [
         makeThread("three", otherStitches(3)),
@@ -566,13 +586,22 @@ describe("openFeed", () => {
         ]),
       ],
     });
-    expect(openFeed(state).map((thread) => thread.id)).toEqual(["one", "two", "three"]);
+    const feed = openFeed(state);
+    expect([...feed.map((thread) => thread.id)].sort()).toEqual([
+      "maxed",
+      "one",
+      "three",
+      "twice",
+      "two",
+    ]);
+    const lengths = feed.map((thread) => thread.stitches.length);
+    expect(lengths).toEqual([...lengths].sort((a, b) => a - b));
   });
 
-  it("excludes every thread when I have no words left, but signed-out users still browse", () => {
+  it("still lists threads at zero words, since reading is always free", () => {
     const thread = makeThread("t", otherStitches(2));
     const noWords = makeState({ me: makeMe({ wordsUsedToday: 100 }), threads: [thread] });
-    expect(openFeed(noWords)).toEqual([]);
+    expect(openFeed(noWords).map((entry) => entry.id)).toEqual(["t"]);
     const signedOut = makeState({ me: null, threads: [thread] });
     expect(openFeed(signedOut).map((entry) => entry.id)).toEqual(["t"]);
   });
@@ -589,19 +618,31 @@ describe("openFeed", () => {
     expect(openFeed(state).map((thread) => thread.id)).toEqual(["open"]);
   });
 
-  it("excludes threads containing a hand I blocked in that thread only", () => {
+  it("excludes a thread only when its opening hand is blocked in that thread", () => {
     const blockedThread = makeThread("blocked", [
       makeStitch({ hand: "someone", threadId: "blocked" }),
       makeStitch({ hand: "other" }),
+    ]);
+    const blockedLater = makeThread("later", [
+      makeStitch({ hand: "other", threadId: "later" }),
+      makeStitch({ hand: "someone", threadId: "later" }),
     ]);
     const sameHandElsewhere = makeThread("elsewhere", [
       makeStitch({ hand: "someone", threadId: "elsewhere" }),
     ]);
     const state = makeState({
-      me: makeMe({ blockedHands: [{ threadId: "blocked", hand: "someone" }] }),
-      threads: [blockedThread, sameHandElsewhere],
+      me: makeMe({
+        blockedHands: [
+          { threadId: "blocked", hand: "someone" },
+          { threadId: "later", hand: "someone" },
+        ],
+      }),
+      threads: [blockedThread, blockedLater, sameHandElsewhere],
     });
-    expect(openFeed(state).map((thread) => thread.id)).toEqual(["elsewhere"]);
+    expect([...openFeed(state).map((thread) => thread.id)].sort()).toEqual([
+      "elsewhere",
+      "later",
+    ]);
   });
 
   it("orders ties deterministically within a day, without mutating the input", () => {
@@ -656,6 +697,31 @@ describe("knottedFeed", () => {
       [],
     );
   });
+
+  it("excludes a thread only when its opening hand is blocked", () => {
+    const knottedAt = "2026-06-09T12:00:00Z";
+    const state = makeState({
+      me: makeMe({
+        blockedHands: [
+          { threadId: "blocked-opening", hand: "someone" },
+          { threadId: "blocked-later", hand: "someone" },
+        ],
+      }),
+      threads: [
+        makeThread(
+          "blocked-opening",
+          [makeStitch({ hand: "someone" }), makeStitch({ hand: "other" })],
+          { knottedAt },
+        ),
+        makeThread(
+          "blocked-later",
+          [makeStitch({ hand: "other" }), makeStitch({ hand: "someone" })],
+          { knottedAt },
+        ),
+      ],
+    });
+    expect(knottedFeed(state).map((thread) => thread.id)).toEqual(["blocked-later"]);
+  });
 });
 
 describe("followingFeed", () => {
@@ -695,5 +761,95 @@ describe("followingFeed", () => {
     const threads = [makeThread("t", [named("alice", "2026-06-09T12:00:00Z")])];
     expect(followingFeed(makeState({ me: null, threads }))).toEqual([]);
     expect(followingFeed(makeState({ me: makeMe({ following: [] }), threads }))).toEqual([]);
+  });
+
+  it("excludes a thread only when its opening hand is blocked", () => {
+    const state = makeState({
+      me: makeMe({
+        following: ["alice"],
+        blockedHands: [
+          { threadId: "blocked-opening", hand: "hand-alice" },
+          { threadId: "blocked-later", hand: "hand-alice" },
+        ],
+      }),
+      threads: [
+        makeThread("blocked-opening", [
+          named("alice", "2026-06-09T12:00:00Z"),
+          makeStitch({ hand: "other", createdAt: "2026-06-10T12:00:00Z" }),
+        ]),
+        makeThread("blocked-later", [
+          makeStitch({ hand: "opener", createdAt: "2026-06-08T12:00:00Z" }),
+          named("alice", "2026-06-09T12:00:00Z"),
+        ]),
+      ],
+    });
+    expect(followingFeed(state).map((thread) => thread.id)).toEqual(["blocked-later"]);
+  });
+});
+
+describe("validatePenName", () => {
+  it("accepts ordinary names", () => {
+    expect(validatePenName("moth light")).toBeNull();
+    expect(validatePenName("j. okafor")).toBeNull();
+    expect(validatePenName("late_ferry")).toBeNull();
+    expect(validatePenName("a1-2")).toBeNull();
+  });
+
+  it("rejects names outside 3 to 20 characters as length", () => {
+    expect(validatePenName("")).toBe("length");
+    expect(validatePenName("ab")).toBe("length");
+    expect(validatePenName("x".repeat(21))).toBe("length");
+  });
+
+  it("rejects bad characters and punctuation-only names as characters", () => {
+    expect(validatePenName("a!!")).toBe("characters");
+    expect(validatePenName("...")).toBe("characters");
+    expect(validatePenName("___")).toBe("characters");
+    expect(validatePenName("bad!!name")).toBe("characters");
+  });
+});
+
+describe("stitchWordLimit", () => {
+  it("is the smallest of stitch max, spool left, and thread words left", () => {
+    const thread = makeThread("t", [makeStitch({ text: words(480) })]);
+    expect(stitchWordLimit(thread, makeMe({ wordsUsedToday: 0 }))).toBe(20);
+  });
+
+  it("is capped at 50 and by the spool", () => {
+    const thread = makeThread("t", otherStitches(2));
+    expect(stitchWordLimit(thread, makeMe({ wordsUsedToday: 0 }))).toBe(50);
+    expect(stitchWordLimit(thread, makeMe({ wordsUsedToday: 93 }))).toBe(7);
+    expect(stitchWordLimit(thread, makeMe({ wordsUsedToday: 100 }))).toBe(0);
+    expect(stitchWordLimit(thread, null)).toBe(0);
+  });
+
+  it("is floored at 0 for a full thread", () => {
+    const thread = makeThread("t", [makeStitch({ text: words(500) })]);
+    expect(stitchWordLimit(thread, makeMe())).toBe(0);
+  });
+});
+
+describe("isHandBlocked and visibleStitches", () => {
+  const thread = makeThread("t", [
+    makeStitch({ hand: "keep-a" }),
+    makeStitch({ hand: "gone" }),
+    makeStitch({ hand: "keep-b" }),
+    makeStitch({ hand: "gone" }),
+  ]);
+  const me = makeMe({ blockedHands: [{ threadId: "t", hand: "gone" }] });
+
+  it("matches blocked entries per thread and hand only", () => {
+    expect(isHandBlocked(me, "t", "gone")).toBe(true);
+    expect(isHandBlocked(me, "t", "keep-a")).toBe(false);
+    expect(isHandBlocked(me, "other", "gone")).toBe(false);
+    expect(isHandBlocked(null, "t", "gone")).toBe(false);
+  });
+
+  it("hides blocked hands' stitches for display", () => {
+    expect(visibleStitches(thread, me).map((stitch) => stitch.hand)).toEqual([
+      "keep-a",
+      "keep-b",
+    ]);
+    expect(visibleStitches(thread, null)).toHaveLength(4);
   });
 });

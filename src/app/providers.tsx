@@ -11,13 +11,15 @@ export function Providers({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     client.hydrate();
+    return () => client.dispose();
   }, [client]);
 
   return (
     <StitchedProvider client={client}>
-      {children}
-      <SimPanel />
-      <Toaster />
+      <Toaster>
+        {children}
+        <SimPanel />
+      </Toaster>
     </StitchedProvider>
   );
 }

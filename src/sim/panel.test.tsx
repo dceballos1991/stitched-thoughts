@@ -54,6 +54,10 @@ describe("SimPanel", () => {
     fireEvent.click(toggle);
     expect(client.isAutoActivityOn()).toBe(false);
 
+    expect((screen.getByText("give me a writing history") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByText("give me a writing history"));
+    expect((client.getSnapshot().me?.keptDates.length ?? 0)).toBeGreaterThan(0);
+
     fireEvent.click(screen.getByText("skip to tomorrow"));
     expect(localDate(client.getSnapshot().now)).toBe("2026-06-11");
 

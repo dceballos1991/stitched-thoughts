@@ -43,6 +43,8 @@ describe("server snapshot", () => {
     expect(a.getServerSnapshot()).toBe(b.getServerSnapshot());
     expect(a.getSnapshot()).toBe(a.getServerSnapshot());
     const snapshot = a.getServerSnapshot();
+    expect(snapshot.ready).toBe(false);
+    expect(a.getSnapshot().ready).toBe(false);
     expect(snapshot.me).toBeNull();
     expect(snapshot.notifications).toEqual([]);
     expect(snapshot.threads).toHaveLength(SEED_THREADS.length);
@@ -54,6 +56,7 @@ describe("server snapshot", () => {
     const client = makeClient();
     client.hydrate();
     const snapshot = client.getSnapshot();
+    expect(snapshot.ready).toBe(true);
     const knottedSeeds = SEED_THREADS.filter((thread) => thread.knotted).length;
     expect(snapshot.threads.filter((thread) => thread.knottedAt !== null)).toHaveLength(
       knottedSeeds,
@@ -87,20 +90,33 @@ describe("server snapshot", () => {
 });
 
 describe("sign in and out", () => {
-  it("rejects bad pen names and creates a plausible history", async () => {
+  it("rejects bad pen names with invalid-pen-name and starts empty", async () => {
     const client = makeClient();
     client.hydrate();
-    await expect(client.signIn({ penName: "ab" })).rejects.toThrow();
-    await expect(client.signIn({ penName: "x".repeat(21) })).rejects.toThrow();
+    await expect(client.signIn({ penName: "ab" })).rejects.toMatchObject({
+      code: "invalid-pen-name",
+    });
+    await expect(client.signIn({ penName: "x".repeat(21) })).rejects.toMatchObject({
+      code: "invalid-pen-name",
+    });
+    await expect(client.signIn({ penName: "..." })).rejects.toMatchObject({
+      code: "invalid-pen-name",
+    });
+    await expect(client.signIn({ penName: "a!!" })).rejects.toMatchObject({
+      code: "invalid-pen-name",
+    });
     await client.signIn({ penName: "tester_one" });
     const me = client.getSnapshot().me;
     expect(me?.penName).toBe("tester_one");
     expect(me?.wordsUsedToday).toBe(0);
     expect(me?.lastSignature).toBeNull();
-    expect(me?.keptDates.length).toBeGreaterThanOrEqual(15);
-    expect(me?.keptDates.length).toBeLessThanOrEqual(24);
-    expect(me?.keptDates).not.toContain(localDate(client.getSnapshot().now));
-    await expect(client.signIn({ penName: "another_one" })).rejects.toThrow();
+    expect(me?.keptDates).toEqual([]);
+    expect(me?.following).toEqual([]);
+    expect(me?.keeps).toEqual([]);
+    expect(me?.blockedHands).toEqual([]);
+    await expect(client.signIn({ penName: "another_one" })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
   });
 
   it("signOut clears me but keeps threads, and same-name sign-in restores", async () => {
@@ -116,7 +132,11 @@ describe("sign in and out", () => {
     await client.signOut();
     expect(client.getSnapshot().me).toBeNull();
     expect(threadById(client, thread.id).stitches).toHaveLength(1);
+    // Signed out, nobody's stitches are mine.
+    expect(threadById(client, thread.id).stitches[0]?.isMine).toBe(false);
     await client.signIn({ penName: "tester_one" });
+    // The same pen name back in restores the identity and its stitches.
+    expect(threadById(client, thread.id).stitches[0]?.isMine).toBe(true);
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(5);
     expect(client.getSnapshot().me?.keptDates).toContain(
       localDate(client.getSnapshot().now),
@@ -280,13 +300,14 @@ describe("publishing rules", () => {
     await client.knot(thread.id);
     expect(threadById(client, thread.id).knottedAt).not.toBeNull();
     await expect(client.knot(thread.id)).rejects.toThrow();
+    // No knotted notification for a knot I caused myself.
     expect(
       client
         .getSnapshot()
         .notifications.some(
           (entry) => entry.kind === "knotted" && entry.threadId === thread.id,
         ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("auto-knots a full thread with a knotted notification", async () => {
@@ -584,5 +605,189 @@ describe("persistence and day rollover", () => {
           canAddStitch(entry, client.getSnapshot().me).ok,
       );
     expect(openThread).toBeDefined();
+  });
+});
+
+describe("identity switching", () => {
+  it("does not leak the previous identity's stitches to a new pen name", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "first writer" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "named",
+    });
+    await client.toggleFollow("sabel");
+    await client.signOut();
+    await client.signIn({ penName: "second writer" });
+    const snapshot = client.getSnapshot();
+    expect(snapshot.me?.penName).toBe("second writer");
+    expect(snapshot.me?.keptDates).toEqual([]);
+    expect(snapshot.me?.following).toEqual([]);
+    const inherited = snapshot.threads.find((entry) => entry.id === thread.id);
+    expect(JSON.stringify(snapshot)).not.toContain("ownerPenName");
+    expect(inherited?.stitches.every((stitch) => !stitch.isMine)).toBe(true);
+    expect(inherited?.stitches[0]?.penName).toBe("first writer");
+    // No knot rights on the previous writer's thread.
+    expect(client.knotRandomOpenThreadImIn()).toBe(false);
+    // Signing back in as the first writer restores identity and stitches.
+    await client.signOut();
+    await client.signIn({ penName: "first writer" });
+    const restored = client.getSnapshot();
+    expect(restored.me?.following).toEqual(["sabel"]);
+    expect(restored.me?.keptDates).toContain(localDate(restored.now));
+    expect(
+      restored.threads
+        .find((entry) => entry.id === thread.id)
+        ?.stitches.every((stitch) => stitch.isMine),
+    ).toBe(true);
+  });
+
+  it("give me a writing history fabricates about three weeks of kept days", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.giveWritingHistory();
+    expect(client.getSnapshot().me).toBeNull();
+    await client.signIn({ penName: "tester_one" });
+    expect(client.getSnapshot().me?.keptDates).toEqual([]);
+    client.giveWritingHistory();
+    const kept = client.getSnapshot().me?.keptDates ?? [];
+    expect(kept.length).toBeGreaterThanOrEqual(15);
+    expect(kept.length).toBeLessThanOrEqual(21);
+    expect(kept).not.toContain(localDate(client.getSnapshot().now));
+  });
+});
+
+describe("validation codes", () => {
+  it("rejects self-follow, blocking own or missing hands, bad titles and empty stitches", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    await expect(client.toggleFollow("tester_one")).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+    await expect(
+      client.openThread({
+        form: "fragment",
+        title: "!!! ??? ...",
+        text: words(3),
+        signature: "anonymous",
+      }),
+    ).rejects.toMatchObject({ code: "title-too-long" });
+    await expect(
+      client.openThread({
+        form: "fragment",
+        title: "one two three four five six seven",
+        text: words(3),
+        signature: "anonymous",
+      }),
+    ).rejects.toMatchObject({ code: "title-too-long" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "anonymous",
+    });
+    const myHandId = thread.stitches[0]?.hand ?? "";
+    await expect(client.block({ threadId: thread.id, hand: myHandId })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+    await expect(
+      client.block({ threadId: thread.id, hand: "no-such-hand" }),
+    ).rejects.toMatchObject({ code: "not-allowed" });
+    await expect(
+      client.block({ threadId: "no-such-thread", hand: myHandId }),
+    ).rejects.toMatchObject({ code: "not-found" });
+    // Empty (punctuation-only) stitch after a fake reply makes it my turn.
+    expect(client.stitchLatestMineNow()).toBe(true);
+    await expect(
+      client.addStitch({ threadId: thread.id, text: "— —", signature: "anonymous" }),
+    ).rejects.toMatchObject({ code: "empty" });
+    await expect(
+      client.addStitch({ threadId: thread.id, text: words(51), signature: "anonymous" }),
+    ).rejects.toMatchObject({ code: "too-long" });
+  });
+
+  it("rejects a stitch that would push the thread past 500 words as thread-full", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const thread = await first.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "anonymous",
+    });
+    // Craft a near-full thread in storage, then reload into a fresh client.
+    const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
+    const stored = JSON.parse(raw) as {
+      state: {
+        me: { wordsUsedToday: number };
+        threads: {
+          id: string;
+          stitches: Record<string, unknown>[];
+        }[];
+      };
+    };
+    stored.state.me.wordsUsedToday = 0;
+    const target = stored.state.threads.find((entry) => entry.id === thread.id);
+    if (!target) throw new Error("crafted thread missing");
+    const mine = target.stitches[0] as Record<string, unknown>;
+    mine["text"] = words(490);
+    target.stitches.push({
+      id: "stitch-crafted",
+      threadId: thread.id,
+      hand: "hand-crafted",
+      signature: "named",
+      penName: "sabel",
+      isMine: false,
+      ownerPenName: "sabel",
+      text: words(1),
+      createdAt: mine["createdAt"],
+    });
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(stored));
+    const second = makeClient();
+    second.hydrate();
+    await expect(
+      second.addStitch({ threadId: thread.id, text: words(10), signature: "anonymous" }),
+    ).rejects.toMatchObject({ code: "thread-full" });
+    await second.addStitch({ threadId: thread.id, text: words(9), signature: "anonymous" });
+    expect(threadById(second, thread.id).knottedAt).not.toBeNull();
+    // My own stitch auto-knotted it: no knotted notification for myself.
+    expect(
+      second
+        .getSnapshot()
+        .notifications.some(
+          (entry) => entry.kind === "knotted" && entry.threadId === thread.id,
+        ),
+    ).toBe(false);
+  });
+
+  it("rebuilds fresh when persisted state is corrupt", async () => {
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, "{not json");
+    const client = makeClient();
+    client.hydrate();
+    expect(client.getSnapshot().ready).toBe(true);
+    expect(client.getSnapshot().me).toBeNull();
+    expect(client.getSnapshot().threads).toHaveLength(SEED_THREADS.length);
+  });
+
+  it("does not commit on an idle tick within the same minute", async () => {
+    vi.setSystemTime(new Date(2026, 5, 10, 12, 0, 10));
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const before = client.getSnapshot();
+    vi.advanceTimersByTime(30_000);
+    expect(client.getSnapshot()).toBe(before);
+    vi.advanceTimersByTime(30_000);
+    expect(client.getSnapshot()).not.toBe(before);
+    expect(localDate(client.getSnapshot().now)).toBe("2026-06-10");
   });
 });
