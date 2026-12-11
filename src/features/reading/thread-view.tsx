@@ -1,42 +1,69 @@
 "use client";
 
-// ThreadView: "card" in the feed (meta, title, body to ~90 words, links out),
-// "full" on /t/[id] (back link, whole thread, composer, knot it).
+// ThreadView: "card" in the feed (meta, title when there is one, whole stitches
+// to ~90 words, links out), "full" on /t/[id] (back link, whole thread, knot
+// it row for the opener, composer). Text, title and meta share one left edge;
+// the seam and knots hang in the 3.5rem margin to its left (pl-14 / gutter).
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Bookmark } from "lucide-react";
-import { canKnot } from "@/domain/rules";
-import type { Thread } from "@/domain/types";
+import { canKnot, visibleStitches } from "@/domain/rules";
+import type { Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import {
   Button,
-  Dialog,
-  DialogBackdrop,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
+  ResponsiveDialog,
+  ResponsiveDialogClose,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogTitle,
+  ResponsiveDialogTrigger,
   Toggle,
-  cx,
+  useToast,
 } from "@/ui";
 import { StitchComposer } from "@/features/compose";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, handsLabel, openingWords } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel } from "./format";
 
-function MetaLine({ thread, now }: { thread: Thread; now: string }) {
-  const last = thread.stitches[thread.stitches.length - 1];
+const EDGE = "pl-14";
+
+function MetaLine({
+  thread,
+  now,
+  me,
+  linkTime = false,
+}: {
+  thread: Thread;
+  now: string;
+  me: Me | null;
+  linkTime?: boolean;
+}) {
+  const visible = visibleStitches(thread, me);
+  const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
-  const parts = [FORM_LABELS[thread.form], handsLabel(thread), when];
+  const parts: { text: string; link?: boolean }[] = [
+    { text: FORM_LABELS[thread.form] },
+    { text: handsLabel({ ...thread, stitches: visible }) },
+    { text: when, link: linkTime },
+  ];
   if (thread.knottedAt !== null) {
-    parts.push("knotted");
+    parts.push({ text: "knotted" });
   }
   return (
     <p className="font-mono text-meta text-ink-faint">
       {parts.map((part, index) => (
         <span key={index}>
           {index > 0 ? <span aria-hidden="true"> · </span> : null}
-          {part}
+          {part.link ? (
+            <Link
+              href={`/t/${thread.id}`}
+              className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
+            >
+              {part.text}
+            </Link>
+          ) : (
+            part.text
+          )}
         </span>
       ))}
     </p>
@@ -44,26 +71,37 @@ function MetaLine({ thread, now }: { thread: Thread; now: string }) {
 }
 
 const quietLink =
-  "inline-flex items-center gap-2 font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+  "inline-flex min-h-11 items-center gap-2 font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+
+function hasTitle(thread: Thread): boolean {
+  return thread.title !== null && thread.title !== "";
+}
 
 function CardThread({ thread }: { thread: Thread }) {
   const client = useClient();
+  const toast = useToast();
   const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
-  const { stitches, hasMore } = cardStitches(thread);
+  const visible = visibleStitches(thread, me);
+  const { stitches, hasMore, moreCount } = cardStitches(thread, visible);
   const isOpen = thread.knottedAt === null;
   const kept = me !== null && me.keeps.includes(thread.id);
+  const titled = hasTitle(thread);
 
   return (
     <article>
-      <div className="flex items-start justify-between gap-4">
-        <MetaLine thread={thread} now={now} />
+      <div className={`flex items-start justify-between gap-4 ${EDGE}`}>
+        <MetaLine thread={thread} now={now} me={me} linkTime={!titled} />
         {me !== null ? (
           <Toggle
             aria-label="Keep"
             pressed={kept}
-            className="h-8 shrink-0 px-2"
-            onPressedChange={() => {
-              void client.toggleKeep(thread.id).catch(() => {});
+            className="shrink-0"
+            onPressedChange={async () => {
+              try {
+                await client.toggleKeep(thread.id);
+              } catch (error) {
+                toast(errorToastCopy(error));
+              }
             }}
           >
             <Bookmark
@@ -75,29 +113,26 @@ function CardThread({ thread }: { thread: Thread }) {
         ) : null}
       </div>
 
-      <h2 className="mt-2 font-serif text-title text-ink">
-        <Link
-          href={`/t/${thread.id}`}
-          className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
-        >
-          {thread.title !== null && thread.title !== "" ? (
-            thread.title
-          ) : (
-            <span className="italic">{openingWords(thread)}</span>
-          )}
-        </Link>
-      </h2>
+      {titled ? (
+        <h2 className={`mt-2 font-serif text-title text-ink ${EDGE}`}>
+          <Link
+            href={`/t/${thread.id}`}
+            className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+          >
+            {thread.title}
+          </Link>
+        </h2>
+      ) : null}
 
-      <div className={cx("relative mt-3", hasMore && "mask-fade-b")}
-      >
+      <div className="mt-3">
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
 
       {hasMore || isOpen ? (
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+        <div className={`mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 ${EDGE}`}>
           {hasMore ? (
             <Link href={`/t/${thread.id}`} className={quietLink}>
-              read the whole thread
+              {`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} · read the whole thread`}
             </Link>
           ) : null}
           {isOpen ? (
@@ -113,69 +148,80 @@ function CardThread({ thread }: { thread: Thread }) {
 
 function KnotButton({ thread }: { thread: Thread }) {
   const client = useClient();
+  const toast = useToast();
   const [open, setOpen] = useState(false);
 
   return (
-    <Dialog open={open} onOpenChange={(next) => setOpen(next)}>
-      <DialogTrigger variant="secondary">knot it</DialogTrigger>
-      <DialogBackdrop />
-      <DialogContent>
-        <DialogTitle>Knot this thread?</DialogTitle>
-        <DialogDescription>It will be complete and no one can add to it.</DialogDescription>
+    <ResponsiveDialog open={open} onOpenChange={setOpen}>
+      <ResponsiveDialogTrigger variant="secondary">knot it</ResponsiveDialogTrigger>
+      <ResponsiveDialogContent>
+        <ResponsiveDialogTitle>knot this thread?</ResponsiveDialogTitle>
+        <ResponsiveDialogDescription>
+          it will be complete and no one can add to it.
+        </ResponsiveDialogDescription>
         <div className="flex items-center justify-end gap-3">
-          <DialogClose variant="quiet">Keep writing</DialogClose>
+          <ResponsiveDialogClose variant="quiet">keep writing</ResponsiveDialogClose>
           <Button
             variant="primary"
             onClick={async () => {
-              await client.knot(thread.id).catch(() => {});
-              setOpen(false);
+              try {
+                await client.knot(thread.id);
+                setOpen(false);
+              } catch (error) {
+                toast(errorToastCopy(error));
+              }
             }}
           >
             knot it
           </Button>
         </div>
-      </DialogContent>
-    </Dialog>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
   );
 }
 
 function FullThread({ thread }: { thread: Thread }) {
   const client = useClient();
   const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
-  const stitches = thread.stitches.map((stitch, index) => ({ stitch, index }));
+  const visible = visibleStitches(thread, me);
+  const stitches = visible.map((stitch, index) => ({ stitch, index }));
+  const titled = hasTitle(thread);
 
   return (
     <article>
-      <Link href="/" className={quietLink}>
-        <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
-        Back to all threads
-      </Link>
-
-      <div className="mt-8">
-        <MetaLine thread={thread} now={now} />
+      <div className={EDGE}>
+        <Link href="/" className={quietLink}>
+          <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
+          back to all threads
+        </Link>
       </div>
 
-      <h1 className="mt-2 font-serif text-title text-ink">
-        {thread.title !== null && thread.title !== "" ? (
-          thread.title
-        ) : (
-          <span className="italic">{openingWords(thread)}</span>
-        )}
-      </h1>
+      <div className={`mt-8 ${EDGE}`}>
+        <MetaLine thread={thread} now={now} me={me} />
+      </div>
+
+      {titled ? (
+        <h1 className={`mt-2 font-serif text-title text-ink ${EDGE}`}>{thread.title}</h1>
+      ) : null}
 
       <div className="mt-4">
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
 
-      <div id="add" className="mt-12 scroll-mt-24">
-        <StitchComposer thread={thread} />
-      </div>
-
       {canKnot(thread, me) ? (
-        <div className="mt-10 flex justify-end">
+        <div
+          className={`mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-rule pt-5 ${EDGE}`}
+        >
+          <p className="font-mono text-ui text-ink-soft">
+            You opened this thread. Knot it when it feels complete.
+          </p>
           <KnotButton thread={thread} />
         </div>
       ) : null}
+
+      <div id="add" className="mt-12 scroll-mt-24">
+        <StitchComposer thread={thread} />
+      </div>
     </article>
   );
 }

@@ -174,7 +174,13 @@ function makeFakeClient(initial: ClientState) {
       state = { ...state, me: { ...me, following } };
       emit();
     }),
-    block: vi.fn(async () => {}),
+    block: vi.fn(async ({ threadId, hand }: { threadId: string; hand: string }) => {
+      const me = state.me;
+      if (me === null) return;
+      if (me.blockedHands.some((entry) => entry.threadId === threadId && entry.hand === hand)) return;
+      state = { ...state, me: { ...me, blockedHands: [...me.blockedHands, { threadId, hand }] } };
+      emit();
+    }),
     report: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
   };
@@ -233,6 +239,27 @@ describe("Feed tabs", () => {
     expect(screen.getByText("Tap a knot to see who wrote what.")).toBeTruthy();
   });
 
+  it("hides the Following tab when signed out", () => {
+    renderWith(makeState({ me: null }), <Feed />);
+    expect(screen.queryByRole("tab", { name: "Following" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Open" })).toBeTruthy();
+  });
+
+  it("renders nothing before the client is ready", () => {
+    renderWith(makeState({ ready: false, me: null }), <Feed />);
+    expect(screen.queryByRole("tab", { name: "Open" })).toBeNull();
+    expect(screen.queryByText("A few words a day.")).toBeNull();
+  });
+
+  it("at zero words left, the open empty state names the spool instead of offering a thread", () => {
+    renderWith(
+      makeState({ me: makeMe({ wordsUsedToday: 100 }), threads: [] }),
+      <Feed />,
+    );
+    expect(screen.getByText("Nothing open right now. No words left today.")).toBeTruthy();
+    expect(screen.queryByText(/Start a thread/)).toBeNull();
+  });
+
   it("shows plain empty states", async () => {
     const user = userEvent.setup();
     renderWith(makeState({ me: makeMe({ following: [] }), threads: [] }), <Feed />);
@@ -247,32 +274,56 @@ describe("Feed tabs", () => {
 });
 
 describe("ThreadView card", () => {
-  it("truncates a long thread at about 90 words and links onward", () => {
-    renderWith(makeState(), <ThreadView thread={longThread} variant="card" />);
+  const fortyWords = (prefix: string) =>
+    Array.from({ length: 40 }, (_, i) => `${prefix}${i + 1}`).join(" ");
+  const manyStitchThread = makeThread({
+    id: "card-long-1",
+    title: "A long one",
+    stitches: [
+      makeStitch({ id: "c1", threadId: "card-long-1", text: fortyWords("a") }),
+      makeStitch({ id: "c2", threadId: "card-long-1", hand: "hand-2", text: fortyWords("b") }),
+      makeStitch({ id: "c3", threadId: "card-long-1", hand: "hand-3", text: fortyWords("c") }),
+    ],
+  });
 
-    const whole = screen.getByRole("link", { name: "read the whole thread" });
-    expect(whole.getAttribute("href")).toBe("/t/long-1");
+  it("cuts at whole stitches and counts what is left out", () => {
+    renderWith(makeState(), <ThreadView thread={manyStitchThread} variant="card" />);
+
+    const whole = screen.getByRole("link", {
+      name: "+ 1 more stitch · read the whole thread",
+    });
+    expect(whole.getAttribute("href")).toBe("/t/card-long-1");
 
     const add = screen.getByRole("link", { name: "add a stitch" });
-    expect(add.getAttribute("href")).toContain("/t/long-1");
+    expect(add.getAttribute("href")).toContain("/t/card-long-1");
     expect(add.getAttribute("href")).toContain("add");
 
-    const text = document.querySelector("[data-stitch-text]")?.textContent ?? "";
-    expect(text).toContain("w90");
-    expect(text).not.toContain("w91");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("b40");
+    expect(text).not.toContain("c1 c2 c3");
   });
 
   it("does not link to the whole thread when the card shows it all", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
-    expect(screen.queryByRole("link", { name: "read the whole thread" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /read the whole thread/ })).toBeNull();
     expect(screen.getByRole("link", { name: "add a stitch" })).toBeTruthy();
   });
 
-  it("shows the opening words in italic when there is no title", () => {
+  it("has no title line when untitled; the meta time links into the thread", () => {
     renderWith(makeState(), <ThreadView thread={longThread} variant="card" />);
-    const heading = screen.getByRole("heading", { level: 2 });
-    expect(heading.textContent).toContain("w1 w2 w3");
-    expect(heading.querySelector("span.italic")).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    const time = screen.getByRole("link", { name: "5h ago" });
+    expect(time.getAttribute("href")).toBe("/t/long-1");
+    expect(screen.getByText(/w1 w2 w3/)).toBeTruthy();
+  });
+
+  it("toasts mapped copy (never the error message) when keep fails", async () => {
+    const user = userEvent.setup();
+    const client = renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
+    client.toggleKeep.mockRejectedValueOnce(new Error("raw client prose"));
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
+    expect(screen.queryByText("raw client prose")).toBeNull();
   });
 
   it("toggles keep for a signed-in reader, and hides it signed out", async () => {
@@ -306,7 +357,99 @@ describe("the reveal", () => {
     const dimmedRow = document.querySelector('[data-stitch-index="0"]');
     expect(activeRow?.getAttribute("data-active")).toBe("true");
     expect(dimmedRow?.getAttribute("data-dimmed")).toBe("true");
-    expect(dimmedRow?.className).toContain("opacity-40");
+  });
+
+  it("bylines own stitches as you, as <pen name> / you, as anonymous", () => {
+    const mine = makeThread({
+      id: "mine-byline",
+      title: "Mine",
+      stitches: [
+        makeStitch({ id: "mb1", threadId: "mine-byline", isMine: true, signature: "named", penName: "wren", text: "My named words." }),
+        makeStitch({ id: "mb2", threadId: "mine-byline", hand: "hand-2", isMine: true, text: "My anonymous words." }),
+      ],
+    });
+    renderWith(makeState(), <ThreadView thread={mine} variant="full" />);
+
+    const named = screen.getByRole("button", { name: "stitch 1 of 2 by you, as wren" });
+    fireEvent.focusIn(named);
+    expect(screen.getByText("you, as wren")).toBeTruthy();
+
+    const anon = screen.getByRole("button", { name: "stitch 2 of 2 by you, as anonymous" });
+    fireEvent.focusIn(anon);
+    expect(screen.getByText("you, as anonymous")).toBeTruthy();
+  });
+
+  it("hides a blocked hand's stitches, renumbers the rest, and says so quietly", () => {
+    renderWith(
+      makeState({
+        me: makeMe({ blockedHands: [{ threadId: "open-1", hand: "hand-2" }] }),
+      }),
+      <ThreadView thread={openThread} variant="full" />,
+    );
+
+    expect(screen.queryByText(/cold water take our shoes/)).toBeNull();
+    expect(screen.getByText("1 stitch hidden")).toBeTruthy();
+    const renumbered = screen.getByRole("button", {
+      name: "stitch 2 of 2 by Anonymous",
+    });
+    expect(renumbered).toBeTruthy();
+  });
+
+  it("ends an open seam in a dashed tail and a knotted seam in a closing knot", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    expect(document.querySelector('[data-seam-ending="open"]')).toBeTruthy();
+  });
+
+  it("ends a knotted thread's seam in a closing knot", () => {
+    renderWith(makeState(), <ThreadView thread={knottedThread} variant="full" />);
+    expect(document.querySelector('[data-seam-ending="knotted"]')).toBeTruthy();
+  });
+
+  it("ignores a synthetic touch mouseenter, switches on a text tap, re-tapping settles", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    const knot2 = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    const article2 = knot2.closest("article");
+    expect(article2).toBeTruthy();
+
+    fireEvent.pointerEnter(article2 as HTMLElement, { pointerType: "touch" });
+    expect(screen.queryByText(/stitch 2 of 3 ·/)).toBeNull();
+
+    fireEvent.pointerEnter(article2 as HTMLElement, { pointerType: "mouse" });
+    expect(screen.getByText(/stitch 2 of 3 ·/)).toBeTruthy();
+
+    const texts = document.querySelectorAll("[data-stitch-text]");
+    fireEvent.pointerUp(texts[0] as HTMLElement, { pointerType: "touch" });
+    expect(screen.getByText(/stitch 1 of 3 ·/)).toBeTruthy();
+
+    fireEvent.pointerUp(texts[1] as HTMLElement, { pointerType: "touch" });
+    expect(screen.getByText(/stitch 2 of 3 ·/)).toBeTruthy();
+
+    fireEvent.click(knot2);
+    expect(screen.queryByText(/stitch 2 of 3 ·/)).toBeNull();
+  });
+
+  it("re-arms the reveal on the next pointer move after Report", async () => {
+    const user = userEvent.setup();
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    const article = knot.closest("article") as HTMLElement;
+    fireEvent.focusIn(knot);
+
+    await user.click(screen.getByRole("button", { name: "Report" }));
+    expect(screen.queryByRole("button", { name: "Block" })).toBeNull();
+
+    fireEvent.pointerMove(article, { pointerType: "mouse" });
+    expect(screen.getByRole("button", { name: "Block" })).toBeTruthy();
+  });
+
+  it("lets Tab leave a knot whose note has no focusable content (signed out)", async () => {
+    const user = userEvent.setup();
+    renderWith(makeState({ me: null }), <ThreadView thread={openThread} variant="full" />);
+    const last = screen.getByRole("button", { name: "stitch 3 of 3 by Anonymous" });
+    last.focus();
+    fireEvent.focusIn(last);
+    await user.tab();
+    expect(document.activeElement).not.toBe(last);
   });
 
   it("names an anonymous stitch Anonymous", () => {
@@ -340,7 +483,7 @@ describe("the reveal", () => {
 
     await user.click(screen.getByRole("button", { name: "Report" }));
     expect(client.report).toHaveBeenCalledWith("s2");
-    expect(await screen.findByText("Reported. Thank you.")).toBeTruthy();
+    expect(await screen.findByText("reported.")).toBeTruthy();
   });
 
   it("blocks the hand from the note", async () => {
@@ -352,7 +495,8 @@ describe("the reveal", () => {
 
     await user.click(screen.getByRole("button", { name: "Block" }));
     expect(client.block).toHaveBeenCalledWith({ threadId: "open-1", hand: "hand-2" });
-    expect(await screen.findByText("Blocked. You won't see this hand.")).toBeTruthy();
+    expect(await screen.findByText("blocked. you won't see this hand.")).toBeTruthy();
+    expect(await screen.findByText("1 stitch hidden")).toBeTruthy();
   });
 
   it("follows a pen name from the note", async () => {
@@ -405,11 +549,14 @@ describe("ThreadView full", () => {
     });
     const client = renderWith(makeState(), <ThreadView thread={mine} variant="full" />);
 
-    expect(screen.getByRole("link", { name: /Back to all threads/ }).getAttribute("href")).toBe("/");
+    expect(screen.getByRole("link", { name: /back to all threads/ }).getAttribute("href")).toBe("/");
+    expect(
+      screen.getByText("You opened this thread. Knot it when it feels complete."),
+    ).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "knot it" }));
     expect(
-      await screen.findByText("It will be complete and no one can add to it."),
+      await screen.findByText("it will be complete and no one can add to it."),
     ).toBeTruthy();
 
     const confirmButtons = screen
@@ -418,5 +565,30 @@ describe("ThreadView full", () => {
     expect(confirmButtons).toHaveLength(1);
     await user.click(confirmButtons[0] as HTMLElement);
     expect(client.knot).toHaveBeenCalledWith("mine-1");
+  });
+
+  it("keeps the knot confirm open and toasts mapped copy when knotting fails", async () => {
+    const user = userEvent.setup();
+    const mine = makeThread({
+      id: "mine-2",
+      title: "Mine to knot",
+      stitches: [
+        makeStitch({ id: "n1", threadId: "mine-2", isMine: true, signature: "named", penName: "wren" }),
+        makeStitch({ id: "n2", threadId: "mine-2", hand: "hand-2", text: "Another hand joins." }),
+        makeStitch({ id: "n3", threadId: "mine-2", hand: "hand-3", text: "And a third voice." }),
+      ],
+    });
+    const client = renderWith(makeState(), <ThreadView thread={mine} variant="full" />);
+    client.knot.mockRejectedValueOnce(new Error("raw knot prose"));
+
+    await user.click(screen.getByRole("button", { name: "knot it" }));
+    const confirm = (await screen.findAllByRole("button", { name: "knot it", hidden: true })).find(
+      (button) => button.closest('[role="dialog"]') !== null,
+    ) as HTMLElement;
+    await user.click(confirm);
+
+    expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
+    expect(screen.queryByText("raw knot prose")).toBeNull();
+    expect(screen.getByText("it will be complete and no one can add to it.")).toBeTruthy();
   });
 });
