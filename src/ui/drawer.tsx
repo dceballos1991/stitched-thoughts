@@ -1,0 +1,88 @@
+"use client";
+
+import type { ComponentProps } from "react";
+import {
+  Drawer as SdkDrawer,
+  DrawerBackdrop as SdkDrawerBackdrop,
+  DrawerClose as SdkDrawerClose,
+  DrawerContent as SdkDrawerContent,
+  DrawerDescription as SdkDrawerDescription,
+  DrawerHandle as SdkDrawerHandle,
+  DrawerTitle as SdkDrawerTitle,
+  DrawerTrigger as SdkDrawerTrigger,
+} from "@ui-sdk/react/drawer";
+import type { ButtonSize, ButtonVariant } from "./button";
+import { buttonClassName } from "./button";
+import { cx } from "./cx";
+
+export type DrawerProps = ComponentProps<typeof SdkDrawer>;
+export type DrawerBackdropProps = Omit<ComponentProps<typeof SdkDrawerBackdrop>, "className"> & { className?: string };
+export type DrawerContentProps = Omit<ComponentProps<typeof SdkDrawerContent>, "className"> & { className?: string };
+export type DrawerTitleProps = Omit<ComponentProps<typeof SdkDrawerTitle>, "className"> & { className?: string };
+export type DrawerDescriptionProps = Omit<ComponentProps<typeof SdkDrawerDescription>, "className"> & { className?: string };
+export type DrawerHandleProps = Omit<ComponentProps<typeof SdkDrawerHandle>, "className"> & { className?: string };
+export type DrawerTriggerProps = Omit<ComponentProps<typeof SdkDrawerTrigger>, "className"> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  className?: string;
+};
+export type DrawerCloseProps = Omit<ComponentProps<typeof SdkDrawerClose>, "className"> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  className?: string;
+};
+
+export function Drawer(props: DrawerProps) {
+  return <SdkDrawer {...props} />;
+}
+
+export function DrawerTrigger({ variant = "secondary", size = "md", className, ...props }: DrawerTriggerProps) {
+  return <SdkDrawerTrigger {...props} className={buttonClassName(variant, size, className)} />;
+}
+
+export function DrawerBackdrop({ className, ...props }: DrawerBackdropProps) {
+  return (
+    <SdkDrawerBackdrop
+      {...props}
+      className={cx(
+        "fixed inset-0 bg-ink/20 transition-opacity duration-calm ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        className,
+      )}
+    />
+  );
+}
+
+export function DrawerContent({ className, ...props }: DrawerContentProps) {
+  return (
+    <SdkDrawerContent
+      {...props}
+      className={cx(
+        "relative z-50 mx-auto flex h-fit max-h-dvh w-full max-w-sheet flex-col gap-4 overflow-x-hidden overflow-y-auto rounded-xs border border-rule bg-paper-raised p-6 pt-2 text-ink shadow-float outline-none",
+        className,
+      )}
+    />
+  );
+}
+
+export function DrawerHandle({ className, ...props }: DrawerHandleProps) {
+  return (
+    <SdkDrawerHandle
+      {...props}
+      className={cx("mx-auto block h-1.5 w-12 cursor-pointer rounded-full bg-rule-strong", className)}
+    />
+  );
+}
+
+export function DrawerTitle({ className, ...props }: DrawerTitleProps) {
+  return <SdkDrawerTitle {...props} className={cx("font-serif text-title text-ink", className)} />;
+}
+
+export function DrawerDescription({ className, ...props }: DrawerDescriptionProps) {
+  return (
+    <SdkDrawerDescription {...props} className={cx("font-mono text-ui text-ink-soft", className)} />
+  );
+}
+
+export function DrawerClose({ variant = "secondary", size = "md", className, ...props }: DrawerCloseProps) {
+  return <SdkDrawerClose {...props} className={buttonClassName(variant, size, className)} />;
+}
