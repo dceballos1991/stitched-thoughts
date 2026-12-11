@@ -1,0 +1,127 @@
+/*
+  Stitched Thoughts design tokens. The ONLY place raw values live.
+  Layer 1 (--st-*): primitives. Layer 2 (@theme): semantic tokens exposed to Tailwind.
+  Tailwind's default palette, fonts and radii are wiped, so only these tokens exist.
+*/
+
+:root {
+  /* paper: washi, warm and unbleached */
+  --st-paper: oklch(0.962 0.011 88);
+  --st-paper-raised: oklch(0.978 0.008 88);
+  --st-paper-sunken: oklch(0.935 0.014 85);
+  /* sumi ink */
+  --st-ink: oklch(0.255 0.012 95);
+  --st-ink-soft: oklch(0.255 0.012 95 / 0.72);
+  --st-ink-faint: oklch(0.255 0.012 95 / 0.5);
+  --st-ink-ghost: oklch(0.255 0.012 95 / 0.07);
+  --st-rule: oklch(0.255 0.012 95 / 0.14);
+  --st-rule-strong: oklch(0.255 0.012 95 / 0.32);
+  /* shu: the seal. At most one per screen. */
+  --st-seal: oklch(0.56 0.165 33);
+  --st-seal-ink: oklch(0.975 0.01 88);
+  --st-danger: oklch(0.5 0.15 28);
+
+  /* threads: muted natural dyes, one per author in a piece */
+  --st-thread-1: oklch(0.44 0.075 255); /* indigo */
+  --st-thread-2: oklch(0.54 0.13 33);   /* madder */
+  --st-thread-3: oklch(0.52 0.075 135); /* moss */
+  --st-thread-4: oklch(0.62 0.1 80);    /* ochre */
+  --st-thread-5: oklch(0.47 0.075 335); /* plum */
+  --st-thread-6: oklch(0.5 0.06 205);   /* storm teal */
+  --st-thread-wash: 9%;
+
+  --st-texture-paper:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .16 0 0 0 0 .15 0 0 0 0 .12 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4'%3E%3Cpath fill='%232a2a25' fill-opacity='0.045' d='M1 3h1v1H1V3zm2-2h1v1H3V1z'/%3E%3C/svg%3E");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --st-paper: oklch(0.2 0.008 85);
+    --st-paper-raised: oklch(0.235 0.009 85);
+    --st-paper-sunken: oklch(0.175 0.008 85);
+    --st-ink: oklch(0.92 0.014 88);
+    --st-ink-soft: oklch(0.92 0.014 88 / 0.74);
+    --st-ink-faint: oklch(0.92 0.014 88 / 0.5);
+    --st-ink-ghost: oklch(0.92 0.014 88 / 0.07);
+    --st-rule: oklch(0.92 0.014 88 / 0.14);
+    --st-rule-strong: oklch(0.92 0.014 88 / 0.32);
+    --st-seal: oklch(0.64 0.16 35);
+    --st-seal-ink: oklch(0.18 0.01 85);
+    --st-danger: oklch(0.68 0.15 28);
+    --st-thread-1: oklch(0.72 0.08 255);
+    --st-thread-2: oklch(0.7 0.12 35);
+    --st-thread-3: oklch(0.74 0.08 135);
+    --st-thread-4: oklch(0.8 0.1 82);
+    --st-thread-5: oklch(0.72 0.08 335);
+    --st-thread-6: oklch(0.74 0.06 205);
+    --st-thread-wash: 12%;
+  }
+}
+
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --text-*: initial;
+
+  --color-paper: var(--st-paper);
+  --color-paper-raised: var(--st-paper-raised);
+  --color-paper-sunken: var(--st-paper-sunken);
+  --color-ink: var(--st-ink);
+  --color-ink-soft: var(--st-ink-soft);
+  --color-ink-faint: var(--st-ink-faint);
+  --color-ink-ghost: var(--st-ink-ghost);
+  --color-rule: var(--st-rule);
+  --color-rule-strong: var(--st-rule-strong);
+  --color-seal: var(--st-seal);
+  --color-seal-ink: var(--st-seal-ink);
+  --color-danger: var(--st-danger);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-thread-1: var(--st-thread-1);
+  --color-thread-2: var(--st-thread-2);
+  --color-thread-3: var(--st-thread-3);
+  --color-thread-4: var(--st-thread-4);
+  --color-thread-5: var(--st-thread-5);
+  --color-thread-6: var(--st-thread-6);
+  /* the active author's thread, set per section via data-thread (see globals.css) */
+  --color-thread: var(--st-thread, var(--st-ink));
+
+  --font-serif: var(--font-shippori), "Iowan Old Style", Georgia, serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* type scale: meta (mono labels), ui, piece (the writing), title, display */
+  --text-micro: 0.6875rem;
+  --text-micro--line-height: 1rem;
+  --text-micro--letter-spacing: 0.08em;
+  --text-meta: 0.75rem;
+  --text-meta--line-height: 1.125rem;
+  --text-meta--letter-spacing: 0.04em;
+  --text-ui: 0.875rem;
+  --text-ui--line-height: 1.375rem;
+  --text-piece: 1.0625rem;
+  --text-piece--line-height: 1.85rem;
+  --text-title: 1.375rem;
+  --text-title--line-height: 1.9rem;
+  --text-display: 2.75rem;
+  --text-display--line-height: 3.1rem;
+  --text-display--letter-spacing: -0.01em;
+
+  --radius-none: 0;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-full: 9999px;
+
+  --shadow-sheet: 0 1px 0 var(--st-rule), 0 8px 24px -16px oklch(0.2 0.02 80 / 0.25);
+  --shadow-float: 0 1px 0 var(--st-rule), 0 18px 40px -20px oklch(0.2 0.02 80 / 0.35);
+
+  --container-column: 38rem;
+  --container-sheet: 30rem;
+
+  --ease-ink: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --duration-quick: 140ms;
+  --duration-calm: 260ms;
+  --duration-slow: 520ms;
+}

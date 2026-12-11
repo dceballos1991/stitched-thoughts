@@ -1,0 +1,40 @@
+@import "@ui-sdk/core/layer.css";
+@import "tailwindcss";
+@import "../styles/tokens.css";
+
+@utility bg-texture-paper {
+  background-color: var(--st-paper);
+  background-image: var(--st-texture-paper);
+}
+
+/* Thread color for a contribution: data-thread="1".."6" sets --st-thread for its subtree. */
+@layer base {
+  [data-thread="1"] { --st-thread: var(--st-thread-1); }
+  [data-thread="2"] { --st-thread: var(--st-thread-2); }
+  [data-thread="3"] { --st-thread: var(--st-thread-3); }
+  [data-thread="4"] { --st-thread: var(--st-thread-4); }
+  [data-thread="5"] { --st-thread: var(--st-thread-5); }
+  [data-thread="6"] { --st-thread: var(--st-thread-6); }
+
+  html {
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-texture-paper text-ink font-mono text-ui;
+    min-height: 100dvh;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--st-seal) 22%, transparent);
+  }
+  :focus-visible {
+    outline: 1.5px solid var(--st-ink);
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

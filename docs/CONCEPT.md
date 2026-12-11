@@ -1,0 +1,63 @@
+# Stitched Thoughts — concept (v1, decided 2026-12-11)
+
+A writing practice disguised as a timeline. Every day you get a small spool of words. You can only write:
+open a new **thread**, or **add a stitch** to someone else's. Threads are written by many hands, in turn,
+like renga. Tap a knot in the margin and one writer's stitch lifts out of the whole.
+
+Source: founder brief + a 5-persona debate (habit designer, poet, community builder, blocked newcomer,
+product minimalist), two rounds, in `docs/debate/`. Opus adjudicated; reasons are one line each.
+
+## Vocabulary (use exactly these in UI and code)
+| Thing | Name | Notes |
+|---|---|---|
+| A piece | **thread** | |
+| A contribution | **stitch** | |
+| Continuing | **add a stitch** | button label |
+| Daily allowance | **spool** | UI mostly says "87 words left today" |
+| Closing / closed | **knot it** / **knotted** | |
+| Streak | **kept days** | |
+| Optional daily prompt | **seed** | a single word |
+| Private bookmark | **keep** | |
+
+Microcopy: quiet, plain, lowercase-friendly, no exclamation marks, no unearned praise, a miss is never named as failure.
+"No words left today." "Knotted. 7 hands." "Anonymous."
+
+## Rules
+**Q1 Spool.** Words, **100 per day**, resets at local midnight, no rollover/banking/buying. One pool for opening and stitching.
+Each stitch **1–50 words**. Reading is always free. *(100 beats 150/200: it must work on a bad day.)*
+
+**Q2 Threads.** Linear, no forks. Opener picks a **form**: Story · Poem · Lyric · Fragment (default Fragment), locked.
+Optional **title** by the opener, max 6 words, locked; without one, the opening words stand in (italic).
+Max **10 stitches or 500 words** → auto-knots. The opener may **knot it** after 3+ stitches.
+*(Title kept optional: it makes the timeline beautiful in serif without adding blank-page friction.)*
+
+**Q3 Stitching.** Instant, no approval, no editing or deleting anyone's stitch (yours included, once published).
+Never two stitches in a row by the same hand; **max 2 stitches per person per thread** — so the opener can answer once after
+someone else has. Notifications (quiet list, no badges beyond a dot): someone stitched a thread you're in; a thread you're in was knotted.
+*(Founder wants "others writing on your story" to be felt; the return-stitch makes that notice actionable.)*
+
+**Q4 Kept days.** A day is kept if you publish ≥1 stitch (opening counts). **2 automatic silent freezes per calendar month**
+bridge missed days. When a run breaks, the current run restarts but the lifetime kept-days total never drops.
+Shown privately as a month of small ink dots; today's kept day is marked with the **seal** (the one vermilion mark on screen).
+A **seed** word each day appears in the composer as an optional nudge. No points, flames, leaderboards, levels, public counts.
+
+**Q5 Identity.** Account = one **pen name** (3–20 chars). Per thread, each writer signs **Named** or **Anonymous**
+(default Anonymous for your first thread, then your last choice); the choice locks with your first stitch in that thread.
+Anonymous is forever: never claimable or linkable. Counts fully for spool and kept days. Logged out: read only.
+
+**Q6 Timeline.** Three tabs: **Open** (default — unknotted threads you can stitch, fewest stitches first, ties shuffled),
+**Knotted** (finished threads, newest first), **Following** (threads with stitches by pen names you follow).
+No likes, comments, or public counts. **Keep** is a private bookmark. The only public reply is a stitch.
+
+**Q7 Reveal (the signature interaction).** Reading view is clean: one continuous body of serif text, with a fine seam
+running down the left margin and a small knot at the start of each stitch. Each hand in a thread gets a thread colour
+(6 muted dyes, assigned per thread in order of first stitch, so anonymous writers can't be traced across threads),
+plus the knot shows the stitch number so colour is never the only signal.
+- Desktop: hovering a thread tints the seam into its colours. Hovering/focusing a knot or a stitch washes that stitch in its colour and dims the others; a small note shows pen name or "Anonymous", stitch n of N, words, time, and Report / Block.
+- Phone: tap a knot (44px target) for the same; tap elsewhere to settle back.
+- Reduced motion: no animation, same states.
+
+**Signature moment:** tap a knot and one stranger's stitch quietly lifts out of the whole, then settles back into a single thread.
+
+## Out of scope (recorded, not built in v1)
+Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.
