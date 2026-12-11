@@ -50,14 +50,21 @@ export type MenuContextTriggerProps = Omit<ComponentProps<typeof SdkMenuContextT
 export type MenuSubProps = ComponentProps<typeof SdkMenuSub>;
 
 const itemClasses =
-  "flex cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-calm ease-ink data-highlighted:bg-ink-ghost data-disabled:text-ink-faint data-disabled:opacity-60 data-destructive:text-danger";
+  "flex min-h-9 cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-calm ease-ink pointer-coarse:min-h-11 data-highlighted:bg-ink-ghost data-disabled:text-ink-faint data-disabled:opacity-60 data-destructive:text-danger";
 
 export function Menu(props: MenuProps) {
   return <SdkMenu {...props} />;
 }
 
-export function MenuTrigger({ variant = "secondary", size = "md", className, ...props }: MenuTriggerProps) {
-  return <SdkMenuTrigger {...props} className={buttonClassName(variant, size, className)} />;
+export function MenuTrigger({ variant = "secondary", size = "md", className, render, ...props }: MenuTriggerProps) {
+  /* A render element owns its styling; never stack button classes on it (code#4). */
+  return (
+    <SdkMenuTrigger
+      {...props}
+      render={render}
+      className={render ? className : buttonClassName(variant, size, className)}
+    />
+  );
 }
 
 export function MenuContextTrigger({ className, ...props }: MenuContextTriggerProps) {

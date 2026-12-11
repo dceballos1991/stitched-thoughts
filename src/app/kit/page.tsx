@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import Link from "next/link";
 import { Bookmark, Plus, X } from "lucide-react";
 import {
   Button,
@@ -39,6 +40,12 @@ import {
   PopoverDescription,
   PopoverTitle,
   PopoverTrigger,
+  ResponsiveDialog,
+  ResponsiveDialogClose,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogTitle,
+  ResponsiveDialogTrigger,
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
@@ -82,6 +89,7 @@ const colourTokens = [
   "bg-seal",
   "bg-seal-ink",
   "bg-danger",
+  "bg-scrim",
   "bg-transparent",
   "bg-thread-1",
   "bg-thread-2",
@@ -136,11 +144,17 @@ export default function KitPage() {
 function Kit() {
   const toast = useToast();
   const [draft, setDraft] = useState("");
-  const [menuNote, setMenuNote] = useState("Nothing chosen yet.");
+  const [menuNote, setMenuNote] = useState("nothing chosen yet.");
   const wordCount = draft.trim() === "" ? 0 : draft.trim().split(/\s+/).length;
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-12 px-6 py-16">
+      <Link
+        href="/"
+        className="inline-flex min-h-11 items-center font-mono text-meta text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+      >
+        ← all threads
+      </Link>
       <header className="flex flex-col gap-3">
         <Text variant="micro">Design system</Text>
         <Text as="h1" variant="display">
@@ -158,7 +172,7 @@ function Kit() {
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-1">
             <Text variant="micro">display · serif</Text>
-            <Text as="h2" variant="display">
+            <Text as="h2" variant="display" balance>
               {displaySample}
             </Text>
           </div>
@@ -223,41 +237,42 @@ function Kit() {
       <Section title="Buttons" note="Primary presses to the seal. Quiet underlines on hover. Disabled drops colour and border emphasis.">
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="primary">Add a stitch</Button>
-            <Button variant="secondary">Keep</Button>
-            <Button variant="quiet">Report</Button>
+            <Button variant="primary">add a stitch</Button>
+            <Button variant="secondary">keep</Button>
+            <Button variant="quiet">report</Button>
             <Button variant="primary" disabled>
-              Knotted
+              knotted
             </Button>
             <Button variant="secondary" disabled>
-              Keep
+              keep
             </Button>
             <Button variant="quiet" disabled>
-              Report
+              report
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="primary" size="sm">
-              Add a stitch
+              add a stitch
             </Button>
             <Button variant="secondary" size="sm">
-              Keep
+              keep
             </Button>
             <Button variant="quiet" size="sm">
-              Report
+              report
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <IconButton variant="primary" aria-label="Add a stitch">
-              <Plus className="size-4" strokeWidth={1.25} aria-hidden="true" />
+            <IconButton variant="primary" aria-label="add a stitch">
+              <Plus className="size-4" aria-hidden="true" />
             </IconButton>
-            <IconButton variant="secondary" aria-label="Keep this thread">
-              <Bookmark className="size-4" strokeWidth={1.25} aria-hidden="true" />
+            <IconButton variant="secondary" aria-label="keep this thread">
+              <Bookmark className="size-4" aria-hidden="true" />
             </IconButton>
-            <IconButton variant="quiet" size="sm" aria-label="Close">
-              <X className="size-4" strokeWidth={1.25} aria-hidden="true" />
+            <IconButton variant="quiet" size="sm" aria-label="close">
+              <X className="size-4" aria-hidden="true" />
             </IconButton>
           </div>
+          <Text variant="meta">IconButtons stroke their glyphs at 1.5 by default; controls reach 44px on touch.</Text>
         </div>
       </Section>
 
@@ -321,16 +336,26 @@ function Kit() {
             <Text variant="meta">Form · locked when the thread opens</Text>
           </div>
           <div className="flex flex-wrap items-center gap-4">
+            <SegmentedControl aria-label="Sign as moth light" defaultValue="named">
+              <SegmentedControlIndicator />
+              <SegmentedControlItem value="named" casing="none">
+                moth light
+              </SegmentedControlItem>
+              <SegmentedControlItem value="anonymous">Anonymous</SegmentedControlItem>
+            </SegmentedControl>
+            <Text variant="meta">Pen names take the casing prop as none — never uppercased for you</Text>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
             <Toggle>
               <ToggleIcon>
                 <Bookmark className="size-4" strokeWidth={1.25} aria-hidden="true" />
               </ToggleIcon>
-              Keep
+              keep
             </Toggle>
             <ToggleGroup aria-label="Keep state" defaultValue={[]}>
-              <Toggle value="keep">Keep</Toggle>
-              <Toggle value="seed">Seed</Toggle>
-              <Toggle value="knot">Knot it</Toggle>
+              <Toggle value="keep">keep</Toggle>
+              <Toggle value="seed">seed</Toggle>
+              <Toggle value="knot">knot it</Toggle>
             </ToggleGroup>
           </div>
         </div>
@@ -351,22 +376,34 @@ function Kit() {
             <FieldDescription>3 to 20 characters.</FieldDescription>
             <FieldError>Pen names need at least 3 characters.</FieldError>
           </Field>
+          <Field
+            count={
+              <span className="text-danger">7 / 6 words</span>
+            }
+            error="Titles are up to 6 words."
+          >
+            <FieldLabel>Title</FieldLabel>
+            <Input defaultValue="notes from the last train north today" aria-invalid="true" autoComplete="off" />
+          </Field>
+          <Text variant="meta" className="self-start">
+            The Field footer pairs error text on the left with the count right-aligned.
+          </Text>
         </div>
       </Section>
 
       <Separator />
 
-      <Section title="Composer" note="Borderless serif writing on a floating sheet. The count turns to danger only when over.">
+      <Section title="Composer" note="Borderless serif writing on a floating sheet, autosized from three lines. The count turns to danger only when over.">
         <Sheet float className="max-w-2xl p-5">
           <Field>
             <div className="flex items-baseline justify-between gap-4">
-              <FieldLabel>Add a stitch</FieldLabel>
+              <FieldLabel>add a stitch</FieldLabel>
               <Text variant="meta">
                 seed · <span className="font-serif text-piece italic">harbour</span>
               </Text>
             </div>
             <Textarea
-              rows={4}
+              autosize
               value={draft}
               onValueChange={(value) => setDraft(value)}
               placeholder="The tide was already turning when we reached the wall…"
@@ -402,12 +439,23 @@ function Kit() {
 
       <Separator />
 
-      <Section title="Popover, hover card, and tooltip" note="Stitch notes take the thread colour down the left edge and float on shadow-float.">
+      <Section title="Popover, hover card, and tooltip" note="Plain popovers are hairline sheets; stitch notes (variant note) take the thread colour down the left edge.">
         <div className="flex flex-wrap items-start gap-6">
+          <Popover>
+            <PopoverTrigger>notifications</PopoverTrigger>
+            <PopoverContent sideOffset={8}>
+              <div className="flex flex-col gap-2">
+                <Text variant="micro">notifications</Text>
+                <Text variant="ui">a hand stitched to the last train north</Text>
+                <Text variant="meta">someone knotted the harbour wall</Text>
+              </div>
+            </PopoverContent>
+          </Popover>
+
           <div data-thread="2">
             <Popover>
-              <PopoverTrigger>Stitch note</PopoverTrigger>
-              <PopoverContent sideOffset={8}>
+              <PopoverTrigger>stitch note</PopoverTrigger>
+              <PopoverContent variant="note" sideOffset={8}>
                 <div className="flex flex-col gap-2">
                   <PopoverTitle>Stitch 3</PopoverTitle>
                   <PopoverDescription>
@@ -416,8 +464,8 @@ function Kit() {
                   <Text variant="meta">stitch 3 of 7 · 42 words · 2h</Text>
                   <Text variant="piece">{stitchSample}</Text>
                   <div className="flex items-center gap-3">
-                    <PopoverClose>Report</PopoverClose>
-                    <PopoverClose>Block</PopoverClose>
+                    <PopoverClose>report</PopoverClose>
+                    <PopoverClose>block</PopoverClose>
                   </div>
                 </div>
               </PopoverContent>
@@ -445,13 +493,13 @@ function Kit() {
 
           <Tooltip>
             <TooltipTrigger
-              aria-label="Keep this thread"
-              className="size-9 rounded-xs border border-rule-strong text-ink-soft transition-colors duration-calm ease-ink hover:bg-ink-ghost hover:text-ink"
+              aria-label="keep this thread"
+              className="size-9 rounded-xs border border-rule-strong text-ink-soft transition-colors duration-calm ease-ink pointer-coarse:size-11 hover:bg-ink-ghost hover:text-ink"
             >
               <Bookmark className="size-4" strokeWidth={1.25} aria-hidden="true" />
             </TooltipTrigger>
             <TooltipContent sideOffset={6}>
-              Keep
+              keep
               <TooltipArrow />
             </TooltipContent>
           </Tooltip>
@@ -461,10 +509,10 @@ function Kit() {
 
       <Separator />
 
-      <Section title="Dialog and drawer" note="A sheet on dimmed paper. On a phone the drawer comes from the bottom edge.">
+      <Section title="Dialog and drawer" note="A sheet over the scrim. On a phone the drawer comes from the bottom edge.">
         <div className="flex flex-wrap items-center gap-3">
           <Dialog>
-            <DialogTrigger>Knot this thread</DialogTrigger>
+            <DialogTrigger>knot this thread</DialogTrigger>
             <DialogBackdrop />
             <DialogContent>
               <DialogTitle>Knot this thread</DialogTitle>
@@ -476,26 +524,43 @@ function Kit() {
                 The last stitch ends mid-sentence, on purpose, and the thread rests there.
               </Text>
               <div className="flex flex-wrap items-center justify-end gap-3">
-                <DialogClose variant="quiet">Keep writing</DialogClose>
-                <DialogClose variant="primary">Knot it</DialogClose>
+                <DialogClose variant="quiet">keep writing</DialogClose>
+                <DialogClose variant="primary">knot it</DialogClose>
               </div>
             </DialogContent>
           </Dialog>
 
           <Drawer>
-            <DrawerTrigger>Thread options</DrawerTrigger>
+            <DrawerTrigger>thread options</DrawerTrigger>
             <DrawerBackdrop />
             <DrawerContent>
               <DrawerHandle aria-label="Resize sheet" />
               <DrawerTitle>Thread options</DrawerTitle>
               <DrawerDescription>Kept threads stay private, under your own list.</DrawerDescription>
               <div className="flex flex-col items-stretch gap-2">
-                <DrawerClose>Keep this thread</DrawerClose>
-                <DrawerClose variant="quiet">Report a stitch</DrawerClose>
-                <DrawerClose variant="quiet">Block this hand</DrawerClose>
+                <DrawerClose>keep this thread</DrawerClose>
+                <DrawerClose variant="quiet">report a stitch</DrawerClose>
+                <DrawerClose variant="quiet">block this hand</DrawerClose>
               </div>
             </DrawerContent>
           </Drawer>
+
+          <ResponsiveDialog>
+            <ResponsiveDialogTrigger>open a thread</ResponsiveDialogTrigger>
+            <ResponsiveDialogContent>
+              <ResponsiveDialogTitle>Open a thread</ResponsiveDialogTitle>
+              <ResponsiveDialogDescription>
+                One API: a centred dialog when wide, the bottom drawer when narrow.
+              </ResponsiveDialogDescription>
+              <Text variant="piece" className="max-w-column">
+                Narrow the window or open this on a phone to see the drawer form.
+              </Text>
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
+                <ResponsiveDialogClose variant="primary">open thread</ResponsiveDialogClose>
+              </div>
+            </ResponsiveDialogContent>
+          </ResponsiveDialog>
         </div>
       </Section>
 
@@ -507,23 +572,23 @@ function Kit() {
             onAction={(value) => {
               setMenuNote(
                 value === "keep"
-                  ? "Kept. Find it under your kept threads."
+                  ? "kept. find it under your kept threads."
                   : value === "stitch"
-                    ? "Composer would open here."
+                    ? "the composer would open here."
                     : value === "report"
-                      ? "Report noted. Nothing else changes."
-                      : "Blocked. Their stitches rest out of sight.",
+                      ? "report noted. nothing else changes."
+                      : "blocked. their stitches rest out of sight.",
               );
             }}
           >
-            <MenuTrigger>Thread actions</MenuTrigger>
+            <MenuTrigger>thread actions</MenuTrigger>
             <MenuContent sideOffset={8}>
-              <MenuItem value="keep">Keep</MenuItem>
-              <MenuItem value="stitch">Add a stitch</MenuItem>
+              <MenuItem value="keep">keep</MenuItem>
+              <MenuItem value="stitch">add a stitch</MenuItem>
               <MenuSeparator />
-              <MenuItem value="report">Report</MenuItem>
+              <MenuItem value="report">report</MenuItem>
               <MenuItem value="block" destructive>
-                Block this hand
+                block this hand
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -538,21 +603,21 @@ function Kit() {
           <Button
             variant="primary"
             onClick={() =>
-              toast("Knotted. 7 hands.", { description: "Readers will still find it under Knotted." })
+              toast("Knotted. 7 hands.", { description: "readers will still find it under knotted." })
             }
           >
-            Knot it
+            knot it
           </Button>
           <Button
             variant="secondary"
             onClick={() =>
-              toast("Stitch published. 42 words, Anonymous.", {
-                description: "It sits at the end of the thread now.",
-                action: { label: "Undo", onAction: () => setMenuNote("Publish undone.") },
+              toast("stitch published. 42 words, Anonymous.", {
+                description: "it sits at the end of the thread now.",
+                action: { label: "undo", onAction: () => setMenuNote("publish undone.") },
               })
             }
           >
-            Publish stitch
+            publish stitch
           </Button>
         </div>
       </Section>

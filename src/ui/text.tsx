@@ -7,6 +7,8 @@ export type TextTag = "p" | "span" | "h1" | "h2" | "h3" | "div";
 export type TextProps = HTMLAttributes<HTMLElement> & {
   as?: TextTag;
   variant?: TextVariant;
+  /** Balance the lines (Tailwind `text-balance`) for serif intros and headings. */
+  balance?: boolean;
   children?: ReactNode;
 };
 
@@ -19,8 +21,8 @@ const variantClasses: Record<TextVariant, string> = {
   micro: "font-mono text-micro uppercase text-ink-faint",
 };
 
-export function Text({ as = "p", variant = "ui", className, children, ...props }: TextProps) {
-  const classes = cx(variantClasses[variant], className);
+export function Text({ as = "p", variant = "ui", balance = false, className, children, ...props }: TextProps) {
+  const classes = cx(variantClasses[variant], balance ? "text-balance" : null, className);
   switch (as) {
     case "h1":
       return (
