@@ -35,7 +35,7 @@ red-and-black "dojo" palettes, gradients, glassmorphism, emoji, confetti, bounci
 - Textarea (composer): borderless, serif `text-piece`, transparent, placeholder `text-ink-faint` italic; a live word count in mono at the bottom right, turning `text-danger` only when over.
 - Segmented/toggle (Named/Anonymous, form picker): mono labels, the selected one ink-filled, `rounded-xs`, hairline group border.
 - Popover/HoverCard (stitch note): small sheet, `shadow-float`, a 2px left border in `border-thread`.
-- Dialog/Drawer: sheet on dimmed paper (`bg-ink/20` backdrop). Phone uses Drawer from bottom.
+- Dialog/Drawer: sheet over `bg-scrim`. Narrow screens use the bottom Drawer (one shared ResponsiveDialog).
 - Toast: small mono sheet, bottom centre, no icons, auto-dismiss.
 - Icons: lucide at `size-4`, `strokeWidth={1.25}`, `text-ink-soft`.
 - Focus: 1.5px ink outline, offset 3px (global). Every target ≥ 44px on touch.
@@ -44,7 +44,19 @@ red-and-black "dojo" palettes, gradients, glassmorphism, emoji, confetti, bounci
 Ink settles; nothing bounces. `duration-calm ease-ink` for state changes, `duration-slow` for the seam drawing in.
 Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global rule already does).
 
-## The reveal (signature)
+## The reveal (signature) — v2 decisions after review
+- **Hanging seam**: text, title and meta share one left edge; the seam + knots hang in the margin to the LEFT of the text (desktop ~1.75rem left of the text; phone: page gets extra left padding for it).
+- **Untitled threads have no title line** — the opening stitch is the head.
+- **The note never covers the stitch**: wide screens → it sits in the left margin beside the knot (side left); narrow → directly below the active stitch, full column width.
+- **Two tiers**: hovering the thread lights the whole seam in its colours; only hovering/focusing a specific stitch or knot washes it and dims the others (`opacity-60`).
+- **Wash**: soft, not a slab — `bg-thread/8`, `rounded-xs`, no negative margins beyond `-mx-1 px-1`.
+- **Seam ending**: a knotted thread's seam ends in a small closing knot (filled ink dot) under its last line; an open thread's seam ends in a short dashed tail that fades — it invites the next stitch.
+- **Your own stitch** byline: "you, as anonymous" / "you, as <pen name>".
+- **Feed cards** never fade text: show whole stitches up to ~90 words, then a quiet line "+ 4 more stitches · read the whole thread".
+- **Knot focus ring** hugs the dot, not the 44px hit area.
+- **Knot it** lives right under the thread (opener only): "You opened this thread. Knot it when it feels complete." + secondary "knot it".
+
+## The reveal (original spec)
 - Thread body: stitches flow as one text. A seam (1px `border-rule-strong` line) runs down the left gutter.
 - Each stitch starts with a **knot**: a `size-2.5 rounded-full` dot on the seam, `bg-thread` when revealed, `bg-rule-strong` at rest; its hit area is 44px. Next to it, on reveal, a `text-micro` stitch number.
 - Hover the thread (desktop): seam segments take their stitch's thread colour (segment = `border-thread`), knots colour in. Nothing else changes.

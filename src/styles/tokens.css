@@ -12,20 +12,21 @@
   /* sumi ink */
   --st-ink: oklch(0.255 0.012 95);
   --st-ink-soft: oklch(0.255 0.012 95 / 0.72);
-  --st-ink-faint: oklch(0.255 0.012 95 / 0.5);
+  --st-ink-faint: oklch(0.255 0.012 95 / 0.64);
   --st-ink-ghost: oklch(0.255 0.012 95 / 0.07);
   --st-rule: oklch(0.255 0.012 95 / 0.14);
-  --st-rule-strong: oklch(0.255 0.012 95 / 0.32);
+  --st-rule-strong: oklch(0.255 0.012 95 / 0.46);
   /* shu: the seal. At most one per screen. */
   --st-seal: oklch(0.56 0.165 33);
   --st-seal-ink: oklch(0.975 0.01 88);
   --st-danger: oklch(0.5 0.15 28);
+  --st-scrim: oklch(0.255 0.012 95 / 0.22);
 
   /* threads: muted natural dyes, one per author in a piece */
   --st-thread-1: oklch(0.44 0.075 255); /* indigo */
   --st-thread-2: oklch(0.54 0.13 33);   /* madder */
   --st-thread-3: oklch(0.52 0.075 135); /* moss */
-  --st-thread-4: oklch(0.62 0.1 80);    /* ochre */
+  --st-thread-4: oklch(0.53 0.1 75);    /* ochre */
   --st-thread-5: oklch(0.47 0.075 335); /* plum */
   --st-thread-6: oklch(0.5 0.06 205);   /* storm teal */
   --st-thread-wash: 9%;
@@ -42,13 +43,14 @@
     --st-paper-sunken: oklch(0.175 0.008 85);
     --st-ink: oklch(0.92 0.014 88);
     --st-ink-soft: oklch(0.92 0.014 88 / 0.74);
-    --st-ink-faint: oklch(0.92 0.014 88 / 0.5);
+    --st-ink-faint: oklch(0.92 0.014 88 / 0.62);
     --st-ink-ghost: oklch(0.92 0.014 88 / 0.07);
     --st-rule: oklch(0.92 0.014 88 / 0.14);
-    --st-rule-strong: oklch(0.92 0.014 88 / 0.32);
+    --st-rule-strong: oklch(0.92 0.014 88 / 0.4);
     --st-seal: oklch(0.64 0.16 35);
     --st-seal-ink: oklch(0.18 0.01 85);
     --st-danger: oklch(0.68 0.15 28);
+    --st-scrim: oklch(0.08 0.005 85 / 0.6);
     --st-thread-1: oklch(0.72 0.08 255);
     --st-thread-2: oklch(0.7 0.12 35);
     --st-thread-3: oklch(0.74 0.08 135);
@@ -78,6 +80,7 @@
   --color-seal: var(--st-seal);
   --color-seal-ink: var(--st-seal-ink);
   --color-danger: var(--st-danger);
+  --color-scrim: var(--st-scrim);
   --color-transparent: transparent;
   --color-current: currentColor;
   --color-thread-1: var(--st-thread-1);
