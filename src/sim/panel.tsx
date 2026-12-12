@@ -2,7 +2,7 @@
 
 // Simulator controls. Fake on purpose: dashed borders and a micro label keep
 // this apart from product UI. Deleted with src/sim one day.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import { localDate } from "@/domain/rules";
 import { Button, Separator, Sheet, Text, Toggle } from "@/ui";
@@ -10,12 +10,23 @@ import type { SimClient } from "./client";
 
 type PanelButtonProps = {
   label: string;
+  /** Shorter label for narrow screens, where label + hint must stay one line. */
+  shortLabel?: string;
+  /** Why the action is unavailable, shown at the right of the same row. */
+  hint?: string;
   disabled?: boolean;
   danger?: boolean;
   onClick: () => void;
 };
 
-function PanelButton({ label, disabled = false, danger = false, onClick }: PanelButtonProps) {
+function PanelButton({
+  label,
+  shortLabel,
+  hint,
+  disabled = false,
+  danger = false,
+  onClick,
+}: PanelButtonProps) {
   return (
     <Button
       variant="quiet"
@@ -28,8 +39,33 @@ function PanelButton({ label, disabled = false, danger = false, onClick }: Panel
           : "w-full justify-start"
       }
     >
-      {label}
+      <span className="mr-auto whitespace-nowrap text-left">
+        {shortLabel ? (
+          <>
+            <span className="hidden sm:inline">{label}</span>
+            <span className="sm:hidden">{shortLabel}</span>
+          </>
+        ) : (
+          label
+        )}
+      </span>
+      {hint ? (
+        <span className="shrink-0 whitespace-nowrap text-micro tracking-normal text-ink-faint no-underline">
+          {hint}
+        </span>
+      ) : null}
     </Button>
+  );
+}
+
+function PanelGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1 max-sm:gap-0">
+      <Text variant="micro" className="px-3">
+        {title}
+      </Text>
+      {children}
+    </div>
   );
 }
 
@@ -39,12 +75,13 @@ export function SimPanel() {
   const state = useStitched((current) => current);
   const me = state.me;
   const autoOn = client.isAutoActivityOn();
+  const signInHint = me === null ? "sign in first" : undefined;
 
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex flex-col items-start gap-2">
+    <div className="fixed bottom-3 left-3 z-50 flex flex-col items-start gap-2 pb-3 sm:bottom-4 sm:left-4 sm:pb-0">
       {open ? (
-        <Sheet float className="w-72 border-dashed p-4">
-          <div className="flex flex-col gap-3">
+        <Sheet float className="w-80 border-dashed p-4 sm:w-96 max-sm:p-3">
+          <div className="flex flex-col gap-3 max-sm:gap-2">
             <div className="flex flex-col gap-1">
               <Text variant="micro">simulator</Text>
               <Text variant="meta">
@@ -57,7 +94,7 @@ export function SimPanel() {
               )}
             </div>
             <Separator />
-            <div className="flex flex-col gap-1">
+            <PanelGroup title="identity">
               {me === null ? (
                 <PanelButton
                   label="sign in as a random pen name"
@@ -67,8 +104,26 @@ export function SimPanel() {
                 <PanelButton label="sign out" onClick={() => client.signOut()} />
               )}
               <PanelButton
-                label="someone stitches my latest thread"
+                label="give me a writing history"
+                shortLabel="a writing history"
                 disabled={me === null}
+                hint={signInHint}
+                onClick={() => client.giveWritingHistory()}
+              />
+              <PanelButton
+                label="refill my spool"
+                disabled={me === null}
+                hint={signInHint}
+                onClick={() => client.refillSpool()}
+              />
+            </PanelGroup>
+            <Separator />
+            <PanelGroup title="world">
+              <PanelButton
+                label="someone stitches my thread"
+                shortLabel="someone stitches"
+                disabled={me === null}
+                hint={signInHint}
                 onClick={() => client.stitchLatestMineNow()}
               />
               <PanelButton
@@ -76,18 +131,14 @@ export function SimPanel() {
                 onClick={() => client.newThreadArrivesNow()}
               />
               <PanelButton
-                label="knot a random open thread with my stitch"
+                label="knot a thread I am in"
                 disabled={me === null}
+                hint={signInHint}
                 onClick={() => client.knotRandomOpenThreadImIn()}
               />
-              <PanelButton
-                label="give me a writing history"
-                disabled={me === null}
-                onClick={() => client.giveWritingHistory()}
-              />
-            </div>
+            </PanelGroup>
             <Separator />
-            <div className="flex flex-col gap-1">
+            <PanelGroup title="time">
               <PanelButton
                 label="skip to tomorrow"
                 onClick={() => client.skipToTomorrow()}
@@ -96,41 +147,44 @@ export function SimPanel() {
                 label="skip a day without writing"
                 onClick={() => client.skipDayWithoutWriting()}
               />
-              <PanelButton
-                label="refill my spool"
-                disabled={me === null}
-                onClick={() => client.refillSpool()}
-              />
-            </div>
+            </PanelGroup>
             <Separator />
-            <div className="flex items-center justify-between gap-3">
-              <Text variant="meta">auto activity</Text>
-              <Toggle
-                pressed={autoOn}
-                onPressedChange={(pressed) => client.setAutoActivity(pressed)}
-                aria-label="auto activity"
-                className="h-8 px-3"
-              >
-                {autoOn ? "on" : "off"}
-              </Toggle>
-            </div>
-            <PanelButton
-              label="reset all simulator data"
-              danger
-              onClick={() => client.reset()}
-            />
+            <PanelGroup title="settings">
+              <div className="flex min-h-8 w-full items-center justify-between gap-3 px-3">
+                <Text variant="meta">auto activity</Text>
+                <Toggle
+                  pressed={autoOn}
+                  onPressedChange={(pressed) => client.setAutoActivity(pressed)}
+                  aria-label="auto activity"
+                  className="h-8 px-3"
+                >
+                  {autoOn ? "on" : "off"}
+                </Toggle>
+              </div>
+              <PanelButton
+                label="reset all simulator data"
+                danger
+                onClick={() => client.reset()}
+              />
+            </PanelGroup>
           </div>
         </Sheet>
       ) : null}
       <Button
         variant="secondary"
         size="sm"
-        className="border-dashed shadow-sheet"
+        aria-label="simulator"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
+        className={`border-dashed shadow-sheet max-sm:px-2 max-sm:transition-opacity max-sm:duration-calm max-sm:hover:opacity-100 max-sm:focus-visible:opacity-100 ${
+          open ? "max-sm:opacity-100" : "max-sm:opacity-50"
+        }`}
       >
-        <Text variant="micro" as="span">
+        <Text variant="micro" as="span" className="hidden sm:inline">
           simulator
+        </Text>
+        <Text variant="micro" as="span" className="sm:hidden">
+          sim
         </Text>
       </Button>
     </div>

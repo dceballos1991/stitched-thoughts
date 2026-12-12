@@ -39,10 +39,39 @@ export type SimClient = StitchedClient & {
   refillSpool(): void;
 };
 
+/**
+ * Pen names for the tester who signs in from the simulator panel.
+ * Deliberately separate from WRITERS: a tester name must never match a seed
+ * author, or the tester's snapshot would claim that author's seed stitches
+ * as their own. client.test.ts guards the two lists staying disjoint.
+ */
+export const TESTER_PEN_NAMES: string[] = [
+  "aster vale",
+  "nell harbor",
+  "tova lindqvist",
+  "emmett rowe",
+  "sana iqbal",
+  "felix arden",
+  "louisa penn",
+  "karim haddad",
+  "ines duarte",
+  "walter brook",
+  "mina castellan",
+  "oscar bevins",
+  "greta solberg",
+  "hugh marlow",
+  "adia mensah",
+  "silas crowther",
+  "nora quill",
+  "ben armitage",
+  "clara vinter",
+  "joanna reef",
+];
+
 export function randomPenName(except?: string | null): string {
-  const pool = WRITERS.map((writer) => writer.penName).filter((name) => name !== except);
-  const list = pool.length > 0 ? pool : WRITERS.map((writer) => writer.penName);
-  return list[Math.floor(Math.random() * list.length)] ?? "quiet_writer";
+  const pool = TESTER_PEN_NAMES.filter((name) => name !== except);
+  const list = pool.length > 0 ? pool : TESTER_PEN_NAMES;
+  return list[Math.floor(Math.random() * list.length)] ?? TESTER_PEN_NAMES[0] ?? "quiet_writer";
 }
 
 // ---------- internal state: stitches carry their owning pen name ----------
