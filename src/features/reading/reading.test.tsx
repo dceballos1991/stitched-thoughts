@@ -57,18 +57,38 @@ vi.mock("@/features/people", async () => {
 vi.mock("@/features/share", async () => {
   const React = await import("react");
   return {
-    ShareButton: ({ thread, hideTrigger }: { thread: Thread; hideTrigger?: boolean }) =>
-      hideTrigger
-        ? null
-        : React.createElement(
-            "button",
-            { type: "button", "aria-label": `share thread ${thread.id}` },
-            "share",
-          ),
-    ShareStitchButton: ({ stitch }: { stitch: Stitch }) =>
+    ShareButton: ({
+      thread,
+      hideTrigger,
+      open,
+    }: {
+      thread: Thread;
+      hideTrigger?: boolean;
+      open?: boolean;
+    }) =>
+      open
+        ? React.createElement("div", { "data-share-open": thread.id }, "share sheet")
+        : hideTrigger
+          ? null
+          : React.createElement(
+              "button",
+              { type: "button", "aria-label": `share thread ${thread.id}` },
+              "share",
+            ),
+    ShareStitchButton: ({
+      stitch,
+      onOpenChange,
+    }: {
+      stitch: Stitch;
+      onOpenChange?: (open: boolean) => void;
+    }) =>
       React.createElement(
         "button",
-        { type: "button", "aria-label": `share stitch ${stitch.id}` },
+        {
+          type: "button",
+          "aria-label": `share stitch ${stitch.id}`,
+          onClick: () => onOpenChange?.(true),
+        },
         "share this stitch",
       ),
   };
@@ -520,6 +540,17 @@ describe("the seed strip", () => {
     expect(row.textContent).not.toContain("word13");
   });
 
+  it("aligns the seed start door to the text edge and keeps the seed word a 44px touch target", () => {
+    renderWith(
+      makeState({ threads: [seedThread], seedGloss: "white frost on grass" }),
+      <Feed />,
+    );
+    const door = screen.getByRole("button", { name: "start a thread on tide" });
+    expect(door.parentElement?.className).toContain("-ml-4");
+    const seedWord = screen.getByRole("button", { name: "the seed tide, show its meaning" });
+    expect(seedWord.className).toContain("pointer-coarse:min-h-11");
+  });
+
   it("starts a thread on the seed with the word inserted, and publishes with useSeed", async () => {
     const user = userEvent.setup();
     const client = renderWith(makeState({ threads: [seedThread] }), <Feed />);
@@ -864,6 +895,32 @@ describe("the reveal", () => {
     const dimmedRow = document.querySelector('[data-stitch-index="0"]');
     expect(activeRow?.getAttribute("data-active")).toBe("true");
     expect(dimmedRow?.getAttribute("data-dimmed")).toBe("true");
+  });
+
+  it("hides the note while a sheet opens from it, so it never floats behind the sheet (flows#6)", async () => {
+    const user = userEvent.setup();
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    fireEvent.focusIn(knot);
+    const note = document.querySelector("[data-stitch-note]") as HTMLElement;
+    expect(note.className).not.toContain("hidden");
+
+    await user.click(within(note).getByRole("button", { name: "share stitch s2" }));
+    expect(note.className).toContain("hidden");
+  });
+
+  it("settles the reveal when a read-back view opens (flows#6)", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    fireEvent.focusIn(knot);
+    expect(document.querySelector("[data-stitch-note]")).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new Event("st-readback-open"));
+    });
+    expect(document.querySelector("[data-stitch-note]")).toBeNull();
   });
 
   it("bylines own stitches as you, as <pen name> / you, as anonymous", () => {
@@ -1266,6 +1323,16 @@ describe("share placement", () => {
     expect(screen.getByRole("button", { name: "share thread open-1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "keep The tide was turning" })).toBeTruthy();
   });
+
+  it("gives the footer icons and the invite link one shared height (taste)", () => {
+    renderWith(makeState({ threads: [inviteThread] }), <ThreadView thread={inviteThread} variant="full" />);
+    const invite = screen.getByRole("button", { name: "invite a writer" });
+    expect(invite.className).toContain("min-h-11");
+    expect(invite.className).toContain("px-0");
+    const keep = screen.getByRole("button", { name: "keep Invite me in" });
+    expect(keep.className).toContain("min-h-11");
+    expect(keep.className).toContain("min-w-11");
+  });
 });
 
 describe("ThreadView full", () => {
@@ -1284,7 +1351,7 @@ describe("ThreadView full", () => {
 
     expect(screen.getByRole("link", { name: /back to all threads/ }).getAttribute("href")).toBe("/");
     expect(
-      screen.getByText("You opened this thread. Knot it when it feels complete."),
+      screen.getByText("you opened this thread. knot it when it feels complete."),
     ).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "knot it" }));
@@ -1386,6 +1453,39 @@ describe("ThreadView full", () => {
     const names = fake.names();
     expect(names.indexOf("thread.knot")).toBeGreaterThanOrEqual(0);
     expect(names.indexOf("sheet.close")).toBeGreaterThan(names.indexOf("thread.knot"));
+  });
+
+  it("does not offer the slip when the reader navigated away inside the delay (code#8)", async () => {
+    const user = userEvent.setup();
+    const mine = makeThread({
+      id: "mine-away",
+      title: "Mine to knot",
+      stitches: [
+        makeStitch({ id: "aw1", threadId: "mine-away", isMine: true, signature: "named", penName: "wren" }),
+        makeStitch({ id: "aw2", threadId: "mine-away", hand: "hand-2", text: "Another hand joins." }),
+        makeStitch({ id: "aw3", threadId: "mine-away", hand: "hand-3", text: "And a third voice." }),
+      ],
+    });
+    window.history.pushState({}, "", "/t/mine-away");
+    try {
+      renderWith(makeState({ threads: [mine] }), <ThreadView thread={mine} variant="full" />);
+
+      await user.click(screen.getByRole("button", { name: "knot it" }));
+      const confirm = (await screen.findAllByRole("button", { name: "knot it", hidden: true })).find(
+        (button) => button.closest('[role="dialog"]') !== null,
+      ) as HTMLElement;
+      await user.click(confirm);
+
+      // Away before the 350 ms close delay elapses: the hidden page must
+      // not open its share sheet over the new one.
+      window.history.pushState({}, "", "/");
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      });
+      expect(document.querySelector("[data-share-open]")).toBeNull();
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
   });
 });
 

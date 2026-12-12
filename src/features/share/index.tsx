@@ -7,12 +7,14 @@
 // outside invite: "ask someone for the next stitch" with an editable line
 // and a link that lands on the composer. A knot note can share one stitch
 // as a narrow slip: its words, its byline as authored, "stitch 3 of 7".
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Share2 } from "lucide-react";
-import { isFull, threadColors } from "@/domain/rules";
-import type { Stitch, Thread } from "@/domain/types";
+import { isFull, threadColors, visibleStitches } from "@/domain/rules";
+import type { Me, Stitch, Thread } from "@/domain/types";
 import {
   Button,
+  Checkbox,
+  CheckboxIndicator,
   IconButton,
   Input,
   ResponsiveDialog,
@@ -83,7 +85,7 @@ function ThreadSlipPreview({ thread }: { thread: Thread }): React.ReactNode {
   return (
     <div
       data-share-preview="thread"
-      className="flex flex-col gap-3 rounded-xs border border-rule bg-paper-raised bg-texture-paper p-4"
+      className="flex max-h-48 shrink-0 flex-col gap-3 overflow-y-auto rounded-xs border border-rule bg-paper-raised bg-texture-paper p-4"
     >
       {heading.text !== "" ? (
         <p
@@ -167,6 +169,8 @@ function StitchSlipPreview({
 
 export type ShareButtonProps = {
   thread: Thread;
+  /** the reader; their blocked hands never travel in a slip (code#5) */
+  me?: Me | null;
   /** controlled open state (used to offer the slip right after knotting) */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -178,6 +182,7 @@ export type ShareButtonProps = {
 
 export function ShareButton({
   thread,
+  me = null,
   open: openProp,
   onOpenChange,
   hideTrigger = false,
@@ -195,15 +200,24 @@ export function ShareButton({
   const previewUrlRef = useRef<string | null>(null);
 
   /* Opening (by trigger or by the parent, after knotting) resets the
-     marks choice and the invitation line; derived values need no effect. */
+     marks choice and the invitation line; derived values need no effect.
+     The saved-image preview is session-scoped too (code#16): a stale
+     slip from a previous open must not show. */
   const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
       setIncludeHandMarks(false);
       setInviteLine("write a few words with me.");
+      setPreviewUrl(null);
     }
   }
+  /* Blocked hands stay out of the preview, the copied text and the image
+     (code#5) — filtered once here, at the boundary. */
+  const visibleThread = useMemo(
+    () => ({ ...thread, stitches: visibleStitches(thread, me) }),
+    [thread, me],
+  );
   const canNativeShare = open && typeof navigator !== "undefined" && "share" in navigator;
   const linkUrl = open ? threadUrl(thread.id) : null;
 
@@ -215,7 +229,16 @@ export function ShareButton({
     };
   }, []);
 
-  const heading = cardHeading(thread).text;
+  /* The stale preview URL is revoked once the sheet has reopened without
+     it (code#16); the state reset above already keeps it off screen. */
+  useEffect(() => {
+    if (open && previewUrlRef.current !== null) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+  }, [open]);
+
+  const heading = cardHeading(visibleThread).text;
   const offerInvite = thread.knottedAt === null && !isFull(thread);
 
   const handleCopyLink = async () => {
@@ -225,7 +248,7 @@ export function ShareButton({
   };
 
   const handleCopyText = async () => {
-    const text = threadShareText(thread, threadUrl(thread.id));
+    const text = threadShareText(visibleThread, threadUrl(thread.id));
     if (await copyText(text, sound, toast, "couldn't copy the text. try again.")) {
       toast("copied as text.");
     }
@@ -236,8 +259,8 @@ export function ShareButton({
       const url = threadUrl(thread.id);
       let file: File | null = null;
       try {
-        const blob = await renderCardBlob(thread, { includeHandMarks });
-        file = new File([blob], cardFileName(thread), { type: "image/png" });
+        const blob = await renderCardBlob(visibleThread, { includeHandMarks });
+        file = new File([blob], cardFileName(visibleThread), { type: "image/png" });
       } catch {
         file = null;
       }
@@ -248,7 +271,7 @@ export function ShareButton({
           ? {
               files: [file],
               ...(heading !== "" ? { title: heading } : {}),
-              text: threadShareText(thread, url),
+              text: threadShareText(visibleThread, url),
             }
           : { url, ...(heading !== "" ? { title: heading } : {}) };
       await navigator.share(data);
@@ -265,14 +288,14 @@ export function ShareButton({
   const handleSaveImage = async () => {
     setBusy(true);
     try {
-      const blob = await renderCardBlob(thread, { includeHandMarks });
+      const blob = await renderCardBlob(visibleThread, { includeHandMarks });
       const url = URL.createObjectURL(blob);
       if (previewUrlRef.current !== null) {
         URL.revokeObjectURL(previewUrlRef.current);
       }
       previewUrlRef.current = url;
       setPreviewUrl(url);
-      downloadImage(url, cardFileName(thread));
+      downloadImage(url, cardFileName(visibleThread));
       sound?.play("share");
       toast("image saved.");
     } catch {
@@ -317,20 +340,29 @@ export function ShareButton({
       {hideTrigger ? null : (
         <ResponsiveDialogTrigger
           render={
-            <IconButton aria-label="share this thread">
+            <IconButton aria-label="share this thread" className="min-h-11 min-w-11">
               <Share2 className="size-4" strokeWidth={1.25} aria-hidden="true" />
             </IconButton>
           }
         />
       )}
       <ResponsiveDialogContent>
-        <ResponsiveDialogTitle>share</ResponsiveDialogTitle>
+        {/* Phone draws this sheet as a bottom drawer; a close beside the
+            title stays reachable without scrolling the sheet (flows#4). */}
+        <div className="flex items-center justify-between gap-4">
+          <ResponsiveDialogTitle>share</ResponsiveDialogTitle>
+          <div className="flex items-center justify-end sm:hidden">
+            <ResponsiveDialogClose variant="quiet" className="min-h-11">
+              close
+            </ResponsiveDialogClose>
+          </div>
+        </div>
         <ResponsiveDialogDescription>
           {justKnotted
             ? "knotted. here is the slip, if you would like to pass it on."
             : "copy a link, share, or save an image of this thread."}
         </ResponsiveDialogDescription>
-        <ThreadSlipPreview thread={thread} />
+        <ThreadSlipPreview thread={visibleThread} />
         <Text variant="meta" className="text-ink-faint">
           {"shows everyone's words."}
         </Text>
@@ -341,16 +373,17 @@ export function ShareButton({
             value={linkUrl}
             onFocus={(event) => event.currentTarget.select()}
             onClick={(event) => event.currentTarget.select()}
-            className="font-mono text-meta text-ink-soft"
+            className="font-mono text-meta text-ink-soft selection:bg-ink-wash selection:text-ink"
           />
         ) : null}
         <label className="flex min-h-11 cursor-pointer items-center gap-3 font-mono text-ui text-ink-soft">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={includeHandMarks}
-            onChange={(event) => setIncludeHandMarks(event.target.checked)}
-            className="size-4 shrink-0 cursor-pointer accent-ink"
-          />
+            onCheckedChange={(next) => setIncludeHandMarks(next === true)}
+            aria-label="include hand marks"
+          >
+            <CheckboxIndicator />
+          </Checkbox>
           include hand marks
         </label>
         <div className="flex flex-col gap-2">
@@ -375,18 +408,6 @@ export function ShareButton({
             {busy ? "making the image..." : "save as image"}
           </Button>
         </div>
-        {previewUrl !== null ? (
-          <div className="flex flex-col gap-2">
-            <Text variant="micro">image</Text>
-            {/* blob preview of the generated card; next/image cannot optimise it */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={previewUrl}
-              alt={`share image of this thread${heading !== "" ? `: ${heading}` : ""}`}
-              className="w-full rounded-xs border border-rule bg-paper"
-            />
-          </div>
-        ) : null}
         {offerInvite ? (
           <div className="flex flex-col gap-2 border-t border-rule pt-4">
             <label htmlFor="share-invite-line" className="font-mono text-meta text-ink-soft">
@@ -406,7 +427,7 @@ export function ShareButton({
               value={linkUrl !== null ? `${linkUrl}?next` : ""}
               onFocus={(event) => event.currentTarget.select()}
               onClick={(event) => event.currentTarget.select()}
-              className="font-mono text-meta text-ink-soft"
+              className="font-mono text-meta text-ink-soft selection:bg-ink-wash selection:text-ink"
             />
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" className="justify-start" disabled={busy} onClick={handleCopyInvite}>
@@ -423,6 +444,18 @@ export function ShareButton({
             </Text>
           </div>
         ) : null}
+        {previewUrl !== null ? (
+          <div className="flex flex-col gap-2">
+            <Text variant="micro">image</Text>
+            {/* blob preview of the generated card; next/image cannot optimise it */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewUrl}
+              alt={`share image of this thread${heading !== "" ? `: ${heading}` : ""}`}
+              className="w-full rounded-xs border border-rule bg-paper"
+            />
+          </div>
+        ) : null}
         <div className="flex items-center justify-end">
           <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
         </div>
@@ -436,12 +469,18 @@ export function ShareStitchButton({
   stitch,
   index,
   total,
+  me = null,
+  onOpenChange,
 }: {
   thread: Thread;
   stitch: Stitch;
   /** 0-based position within the visible thread */
   index: number;
   total: number;
+  /** the reader; colours recompute over their visible thread (code#5) */
+  me?: Me | null;
+  /** notified alongside the sheet's own state (the note hides while open, flows#6) */
+  onOpenChange?: (open: boolean) => void;
 }): React.ReactNode {
   const toast = useToast();
   const sound = useSoundOptional();
@@ -451,6 +490,28 @@ export function ShareStitchButton({
   const previewUrlRef = useRef<string | null>(null);
   const position = index + 1;
   const canNativeShare = open && typeof navigator !== "undefined" && "share" in navigator;
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+  const visibleThread = useMemo(
+    () => ({ ...thread, stitches: visibleStitches(thread, me) }),
+    [thread, me],
+  );
+  /* The saved-image preview is scoped to one open of the sheet (code#16). */
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setPreviewUrl(null);
+    }
+  }
+  useEffect(() => {
+    if (open && previewUrlRef.current !== null) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+  }, [open]);
 
   useEffect(() => {
     return () => {
@@ -486,7 +547,7 @@ export function ShareStitchButton({
   const handleSaveImage = async () => {
     setBusy(true);
     try {
-      const blob = await renderStitchCardBlob(thread, stitch, position, total);
+      const blob = await renderStitchCardBlob(visibleThread, stitch, position, total);
       const url = URL.createObjectURL(blob);
       if (previewUrlRef.current !== null) {
         URL.revokeObjectURL(previewUrlRef.current);
@@ -505,7 +566,7 @@ export function ShareStitchButton({
   };
 
   return (
-    <ResponsiveDialog open={open} onOpenChange={setOpen}>
+    <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
       <ResponsiveDialogTrigger
         render={
           <Button
@@ -522,7 +583,7 @@ export function ShareStitchButton({
       <ResponsiveDialogContent>
         <ResponsiveDialogTitle>share this stitch</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>a narrow slip, with only these words.</ResponsiveDialogDescription>
-        <StitchSlipPreview thread={thread} stitch={stitch} position={position} total={total} />
+        <StitchSlipPreview thread={visibleThread} stitch={stitch} position={position} total={total} />
         <div className="flex flex-col gap-2">
           {canNativeShare ? (
             <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleNativeShare}>

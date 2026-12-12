@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Thread } from "@/domain/types";
+import type { Me, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
 import { ShareButton, ShareStitchButton } from "./index";
 
@@ -50,6 +50,40 @@ function stubClipboard(writeText: (text: string) => Promise<void>) {
 
 function stubNativeShare(share: (data: ShareData) => Promise<void>) {
   Object.defineProperty(navigator, "share", { value: share, configurable: true });
+}
+
+function stubCardCanvas() {
+  const ctx = {
+    fillStyle: "",
+    strokeStyle: "",
+    font: "",
+    textAlign: "",
+    textBaseline: "",
+    lineWidth: 0,
+    lineCap: "",
+    globalAlpha: 1,
+    save: vi.fn(),
+    restore: vi.fn(),
+    fillRect: vi.fn(),
+    beginPath: vi.fn(),
+    arc: vi.fn(),
+    fill: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    stroke: vi.fn(),
+    strokeRect: vi.fn(),
+    fillText: vi.fn(),
+    measureText: (text: string) => ({ width: text.length * 10 }),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    ctx as unknown as CanvasRenderingContext2D,
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
+    callback(new Blob(["png"], { type: "image/png" }));
+    return undefined;
+  });
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:card"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 }
 
 function renderShare() {
@@ -140,8 +174,16 @@ describe("ShareButton", () => {
     expect(content).not.toBeNull();
     expect(content.className).toContain("overflow-y-auto");
     expect(content.className).toContain("max-h-dvh");
-    const close = screen.getByRole("button", { name: "close", hidden: true });
-    expect(content.contains(close)).toBe(true);
+    const closes = screen.getAllByRole("button", { name: "close", hidden: true });
+    expect(closes.length).toBeGreaterThan(0);
+    expect(closes.every((close) => content.contains(close))).toBe(true);
+    // flows#4: the phone close sits at the top, before the slip preview,
+    // so it stays reachable without scrolling the sheet.
+    const preview = document.querySelector('[data-share-preview="thread"]');
+    expect(preview?.className).toContain("max-h-48");
+    expect(preview?.className).toContain("shrink-0");
+    expect(preview?.className).toContain("overflow-y-auto");
+    expect(closes[0]?.compareDocumentPosition(preview as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows the thread URL in a read-only selectable input (a11y#21)", async () => {
@@ -157,12 +199,12 @@ describe("ShareButton", () => {
     stubMatchMedia(false);
     renderShare();
     const user = await openShareDialog();
-    const box = screen.getByRole("checkbox", { name: "include hand marks", hidden: true }) as HTMLInputElement;
-    expect(box.checked).toBe(false);
+    const box = screen.getByRole("checkbox", { name: "include hand marks", hidden: true });
+    expect(box.getAttribute("aria-checked")).toBe("false");
     await user.click(box);
-    expect(box.checked).toBe(true);
+    expect(box.getAttribute("aria-checked")).toBe("true");
     await user.click(box);
-    expect(box.checked).toBe(false);
+    expect(box.getAttribute("aria-checked")).toBe("false");
   });
 
   it("copies the thread link and confirms quietly", async () => {
@@ -364,6 +406,92 @@ describe("ShareButton", () => {
     expect(screen.queryByLabelText("invite link")).toBeNull();
   });
 
+  it("keeps the read-only URLs in ink-soft mono with a neutral selection, never seal (flows#5)", async () => {
+    stubMatchMedia(false);
+    renderShare();
+    await openShareDialog();
+    for (const label of ["thread link", "invite link"]) {
+      const input = screen.getByLabelText(label) as HTMLInputElement;
+      expect(input.className).toContain("text-ink-soft");
+      expect(input.className).toContain("font-mono");
+      expect(input.className).toContain("selection:bg-ink-wash");
+      expect(input.className).not.toContain("seal");
+    }
+  });
+
+  it("keeps the share trigger at the footer row's shared height", () => {
+    stubMatchMedia(false);
+    renderShare();
+    const trigger = screen.getByRole("button", { name: "share this thread" });
+    expect(trigger.className).toContain("min-h-11");
+    expect(trigger.className).toContain("min-w-11");
+  });
+
+  it("leaves a blocked hand's stitches out of the preview and the copied text (code#5)", async () => {
+    stubMatchMedia(false);
+    const me: Me = {
+      id: "me-1",
+      penName: "reader",
+      keptDates: [],
+      wordsUsedToday: 0,
+      lastSignature: null,
+      following: [],
+      keeps: [],
+      blockedHands: [{ threadId: "thread-1", hand: "h2" }],
+    };
+    const withBlocked: Thread = {
+      ...thread,
+      stitches: [
+        thread.stitches[0] as Thread["stitches"][number],
+        {
+          id: "stitch-2",
+          threadId: "thread-1",
+          hand: "h2",
+          signature: "named",
+          penName: "blocked_hand",
+          isMine: false,
+          text: "Words the reader never agreed to carry.",
+          createdAt: "2026-12-11T09:30:00.000Z",
+        },
+      ],
+    };
+    const session = userEvent.setup();
+    render(
+      <Toaster>
+        <ShareButton thread={withBlocked} me={me} />
+      </Toaster>,
+    );
+    const user = await openShareDialog(session);
+    const preview = document.querySelector('[data-share-preview="thread"]');
+    expect(preview?.textContent).toContain("Eleven forty");
+    expect(preview?.textContent).not.toContain("Words the reader never agreed to carry.");
+    expect(preview?.textContent).not.toContain("blocked_hand");
+
+    const writeText = vi.fn(async () => {});
+    stubClipboard(writeText);
+    await user.click(screen.getByText("copy as text"));
+    expect(writeText).toHaveBeenCalledWith(
+      `The Night Bus\n\nEleven forty, and the last passenger climbs aboard.\n— late_ferry\n\n${window.location.origin}/t/thread-1`,
+    );
+  });
+
+  it("clears the saved-image preview when the sheet reopens (code#16)", async () => {
+    stubMatchMedia(false);
+    stubCardCanvas();
+    renderShare();
+    const user = await openShareDialog();
+    await user.click(screen.getByText("save as image"));
+    const image = await screen.findByAltText("share image of this thread: The Night Bus");
+    // flows#4: the outside-invite block stays above the saved preview.
+    const invite = screen.getByText("ask someone for the next stitch");
+    expect(invite.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const closes = screen.getAllByRole("button", { name: "close", hidden: true });
+    await user.click(closes[closes.length - 1] as HTMLElement);
+    await openShareDialog(user);
+    expect(screen.queryByAltText("share image of this thread: The Night Bus")).toBeNull();
+  });
+
   it("greets a just-knotted slip when opened by the parent", async () => {
     stubMatchMedia(false);
     render(
@@ -409,6 +537,25 @@ describe("ShareStitchButton", () => {
     expect(preview?.textContent).toContain("The bus sighs at the corner.");
     expect(preview?.textContent).toContain("anonymous");
     expect(preview?.textContent).not.toContain("Eleven forty");
+  });
+
+  it("clears the saved-image preview when the slip reopens (code#16)", async () => {
+    stubMatchMedia(false);
+    stubCardCanvas();
+    const user = userEvent.setup();
+    render(
+      <Toaster>
+        <ShareStitchButton thread={multi} stitch={multi.stitches[1] as Thread["stitches"][number]} index={1} total={2} />
+      </Toaster>,
+    );
+    await user.click(screen.getByRole("button", { name: "share this stitch, stitch 2 of 2" }));
+    await screen.findByText("stitch 2 of 2");
+    await user.click(screen.getByText("save as image"));
+    expect(await screen.findByAltText("share image of stitch 2 of 2")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "close", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "share this stitch, stitch 2 of 2" }));
+    await screen.findByText("stitch 2 of 2");
+    expect(screen.queryByAltText("share image of stitch 2 of 2")).toBeNull();
   });
 
   it("copies only that stitch as text", async () => {

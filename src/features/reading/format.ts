@@ -128,7 +128,10 @@ export function stitchActorName(stitch: Stitch): string {
  */
 export function quoteLead(text: string, maxWords = 6): { text: string; hasMore: boolean } {
   const { text: cut, hasMore } = truncateWords(text.trim(), maxWords);
-  return { text: cut.replace(/\s+/gu, " ").trim(), hasMore };
+  const folded = cut.replace(/\s+/gu, " ").trim();
+  // Callers end a cut quote with an ellipsis; a sentence stop the cut
+  // landed on would read as four dots (flows#2), so the cut drops it.
+  return { text: hasMore ? folded.replace(/[.!?,;:]+\s*$/u, "") : folded, hasMore };
 }
 
 /** One quiet your-move line: "marrow added to warm milk at midnight." */

@@ -186,7 +186,9 @@ export function SeedStrip(): React.ReactNode {
             </div>
           ) : null}
           {spoolSpent ? null : (
-            <div>
+            /* The seed variant's button carries px-4; pull it to the
+               column's text edge like every other quiet action. */
+            <div className="-ml-4">
               <NewThreadButton variant="seed" startWithSeed />
             </div>
           )}

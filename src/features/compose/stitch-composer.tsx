@@ -16,6 +16,7 @@ import {
   type StitchBlock,
 } from "@/domain/rules";
 import type { Signature, Stitch, StitchDraft, Thread } from "@/domain/types";
+import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import { HandMarkDialog } from "@/features/hand";
 import { SignInDialog } from "@/features/me";
 import { KnotMark } from "@/features/reading/knot-mark";
@@ -672,7 +673,9 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           className="shrink-0"
           onPressedChange={(next) => {
             setReadBack(next);
-            if (!next) {
+            if (next) {
+              window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
+            } else {
               requestAnimationFrame(() => textareaRef.current?.focus());
             }
           }}

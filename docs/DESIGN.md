@@ -54,7 +54,7 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Your own stitch** byline: "you, as anonymous" / "you, as <pen name>".
 - **Feed cards** never fade text: show whole stitches up to ~90 words, then a quiet line "+ 4 more stitches · read the whole thread".
 - **Knot focus ring** hugs the dot, not the 44px hit area.
-- **Knot it** lives right under the thread (opener only): "You opened this thread. Knot it when it feels complete." + secondary "knot it".
+- **Knot it** lives right under the thread (opener only): "you opened this thread. knot it when it feels complete." + secondary "knot it".
 
 ## Your move and the seal (playtest ideas 1 and 12)
 
@@ -71,7 +71,9 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   italic quotation (original casing, ellipsis when cut), then thread label · relative time in meta.
   Invited rows land on `#add`; knotted rows on `#new`. No new tokens.
 - **Seal dot**: `size-2 rounded-full bg-seal` beside the spool meter, only on a kept day, `role="img"`
-  with aria-label "today is kept." It clears at local midnight with the spool.
+  with aria-label "today is kept." It clears at local midnight with the spool. The header shows one
+  vermilion mark at a time (code#14): while the seal dot shows, the bell's unread dot stands down
+  and the count stays in the button's aria-label.
 
 ## Open stops burying mid-thread (playtest idea 5)
 

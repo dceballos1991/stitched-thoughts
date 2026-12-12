@@ -24,6 +24,13 @@ import { KnotMark } from "./knot-mark";
 
 const POEM_FORMS = new Set(["poem", "lyric"]);
 
+/**
+ * Dispatched on window when a composer's read-back view opens (flows#6):
+ * every mounted thread body settles its reveal, so no stitch note from
+ * the page thread floats behind the read-back typeset.
+ */
+export const READBACK_OPEN_EVENT = "st-readback-open";
+
 type Stitch = Thread["stitches"][number];
 
 function bylineName(stitch: Stitch): string {
@@ -57,6 +64,10 @@ export function ThreadBody({
   const [active, setActive] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
   const [threadHovered, setThreadHovered] = useState(false);
+  // A share or invite sheet opened from the note hides the note while it
+  // is up (flows#6) without unmounting it — the sheet's state lives in
+  // the note's buttons, so settling here would close the sheet itself.
+  const [sheetOpen, setSheetOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   // After Report/Block settles the reveal, the next mouse move inside an
   // article re-arms it (flows#17) instead of waiting for a fresh mouseenter.
@@ -149,6 +160,13 @@ export function ThreadBody({
     return () => window.removeEventListener("keydown", onKey);
   }, [active, settle]);
 
+  // Opening a composer's read-back view settles the reveal (flows#6).
+  useEffect(() => {
+    const onReadBackOpen = () => settle();
+    window.addEventListener(READBACK_OPEN_EVENT, onReadBackOpen);
+    return () => window.removeEventListener(READBACK_OPEN_EVENT, onReadBackOpen);
+  }, [settle]);
+
   // Tapping outside a pinned stitch settles it (touch reveal).
   useEffect(() => {
     if (pinned === null) {
@@ -230,7 +248,7 @@ export function ThreadBody({
             role="group"
             data-stitch-note=""
             className={`rounded-xs border border-rule border-l-2 border-l-thread bg-paper-raised p-4 text-ink shadow-float ${
-              sideNote ? "absolute top-0 right-full z-30 mr-14 w-72" : "mt-3 w-full"
+              sheetOpen ? "hidden" : sideNote ? "absolute top-0 right-full z-30 mr-14 w-72" : "mt-3 w-full"
             }`}
           >
               <div className="flex flex-col gap-2">
@@ -250,7 +268,11 @@ export function ThreadBody({
                       <FollowButton penName={original.penName} />
                     ) : null}
                     {original.signature === "named" && original.penName !== null ? (
-                      <InviteAuthorButton thread={thread} penName={original.penName} />
+                      <InviteAuthorButton
+                        thread={thread}
+                        penName={original.penName}
+                        onOpenChange={setSheetOpen}
+                      />
                     ) : null}
                   </div>
                 </div>
@@ -275,7 +297,14 @@ export function ThreadBody({
                   ))}
                 </p>
                 <div className="flex flex-wrap items-center gap-x-4">
-                  <ShareStitchButton thread={thread} stitch={original} index={index} total={total} />
+                  <ShareStitchButton
+                    thread={thread}
+                    stitch={original}
+                    index={index}
+                    total={total}
+                    me={me}
+                    onOpenChange={setSheetOpen}
+                  />
                   {canAct ? (
                     <>
                     <Button

@@ -1,4 +1,9 @@
 // The one seam between UI and data. The simulator implements it today; a real backend will later.
+//
+// Contract note (code#17): `ClientState.seedGloss` carries no terminal
+// period — the UI appends it when it shows the gloss
+// ("hoarfrost — white frost on grass."). A gloss that already ends with
+// a period would read with a double stop; strip it client-side.
 import type { ClientState, Draft, DraftKey, Form, HandMark, Signature, Stitch, Thread, HandId } from "@/domain/types";
 
 export type StitchedClient = {

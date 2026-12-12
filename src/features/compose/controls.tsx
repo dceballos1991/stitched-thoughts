@@ -286,7 +286,7 @@ export function SeedWord({ seed, className }: { seed: string; className?: string
       <button
         type="button"
         className={cx(
-          "cursor-pointer underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline",
+          "inline-flex cursor-pointer items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11",
           className,
         )}
         aria-expanded={open}
