@@ -1288,3 +1288,99 @@ max+1 under the profile lock), never a pin rewrite. 14b — import
 slip builders from `@/lib/share/slip-payload` (pure, client-safe);
 errors to map are `invalid-hand-mark` and `rate-limited` only. 17 —
 the set/clear cap-cycle residual above.
+
+## wave 2b integration
+
+Post-merge swaps for plans 05/07/08/09/11, applied on `be/wave2b`
+after the five-way merge. One owner per helper now:
+
+- **05 quote stamps -> 08 bell-payload (single source, plan 08
+  §Owns):** the local `truncateWordsLocal`/`quoteLeadText`/
+  `threadLabelText` mirror in `stitch.ts` is deleted; publish, knot
+  and invite stamp with `quoteLead`/`threadLabel`/`colorSeqForHand`
+  from `@/lib/notifications/bell-payload` (invite/knot no longer
+  import the label helper from `./stitch`). Semantic note: a cut
+  opening label is now the raw truncateWords cut + `"..."` exactly
+  as `features/reading/format.ts` and the sim derive it (the mirror
+  folded whitespace and stripped the trailing stop first); leads
+  and colours are unchanged. Colour input list is unchanged (all
+  hands in seq order; `% THREAD_COLORS` semantics preserved).
+- **05 U+061C -> domain:** `cp === 0x061c` added to
+  `hasForbiddenControls` in `src/domain/script-limits.ts` (matching
+  the DB CHECK set); the two local `includes("\u061c")` checks in
+  `validatePublishText`/`validateOpenTitle` are deleted (same
+  `not-allowed` code). The sim, which shares the helper, now also
+  rejects U+061C — sim/server parity with the CHECKs.
+- **09 prune fallback -> static import:** `cleanup-auth.ts` dynamic
+  `turbopackIgnore` loader and inline purge fallback deleted;
+  `pruneHandMarkVersions(sql, { now })` imported statically from
+  `@/lib/handmarks/service` (11's one-statement sweep; errors
+  propagate and fail the job visibly, as before).
+- **08 fan-out integration test (real 05 publish):** new poll
+  integration case drives `openThreadCore`/`addStitchCore` end to
+  end — named reply stamps (actor pen name, lead, label, colour
+  2), a third writer's anonymous reply (actor null, colour 3), and
+  a same-`clientMutationId` replay adding no second notice — then
+  polls the stamped rows back. (Anon reply must be a new hand: one
+  hand keeps one signature per thread.)
+- **11 publish-pins test (real 05 publish):** the first handmark
+  integration case no longer seeds the pin row; it publishes named
+  threads via `openThreadCore` (v1 pins at publish, redo v2 leaves
+  the v1 pin, next publish pins v2) and cleans its threads up.
+  Clear/prune cases still seed pins (other writers' marks).
+- **09 profile-parity test:** new jobs integration case runs the
+  stats job, then reads the writer back through plan 06's
+  `getWriterProfilePage`; `publicStats` equals the frozen snapshot
+  verbatim (`threadsStitched 1, keptCount 2, asOf 2026-01-02`).
+
+Already wired correctly at merge (verified, no change): 05 cores
+default to plan 06's `invalidateThreads`/`invalidateWriter` and
+plan 13's `trackAggregate`/`countBucket` post-commit (publish/knot/
+delete only, per plan 05); 07's `search`/`suggestTags` exports already
+sit in `read-actions.ts` on 06's `resolveViewer`; 11's actions
+invalidate post-commit; 08's poll already imports `setWriterGuc`
+from plan 03.
+
+Shared-DB isolation fixes the merged 13-file suite needed (none of
+these suites coexisted before): poll cleanup keeps `"user"` rows
+(deleting them raced plan 09's global stats INSERT into an FK
+violation); poll/handmark seeded threads carry `stitch_count = 8`
+(plan 07 pattern; poll and jobs count stitch rows, never the
+column); jobs fixtures carry `word_count = 500` (the cap) instead —
+`stitch_count = 8` trips the `thread_tags` freeze guard
+(`OLD.stitch_count > 0`, drizzle-custom/0003) on reset deletes,
+while the golden candidate filter excludes `word_count >= cap`;
+the fan-out test publishes after golden's bucket start
+(2026-06-10T12:00Z) so its thread is never a golden candidate.
+Golden failure was bisected pair-by-pair (reads alone green,
+reads+jobs red) before the jobs fix.
+
+Not done, deliberately: `drizzle-custom/0006_plan09_job_grants.sql`
+stays (fold into 0004 at the next baseline regeneration, D-27 — no
+schema change in this wave; `check:migrations` green with it).
+
+Verification (this tree): `npm ci` clean; `npm run check` exit 0
+(typecheck + lint zero eslint warnings + tokens + 1175 unit tests;
+the Vite-config notice in vitest output is the pre-existing
+plan-01 tooling notice, identical on base);
+`TEST_DB_PORT=54021 npm run test:db` green twice (13 files, 172
+tests); `npm run check:migrations` ok (one baseline);
+no-env production build
+`env -i HOME=$HOME PATH=$PATH NODE_ENV=production npx next build`
+exit 0 — the simulator-default tree builds with no backend env
+(Better Auth logs its default-secret notice during page-data
+collection; non-fatal, pre-existing plan-03 eager init);
+Playwright against a manual dev server + throwaway Postgres on
+54021: 4 passed, 2 skipped (the 14b fixmes). No server, cluster or
+outbox left running; simulator untouched and still the default
+provider.
+
+Later plans must know: 10 — stamps live only in bell-payload
+(`quoteLead`/`threadLabel`/`colorSeqForHand`); `cleanup-auth`
+calls plan 11's prune statically. 14a — real-publish fan-out ->
+poll is proven quote-ready incl. replay dedupe; poll history
+walks `nextCursor` as shipped. 16 — fold 0006's two GRANTs into
+0004 at baseline regeneration and delete 0006. 17 — shared-DB
+isolation patterns above (stitch_count=8 except where the tag
+freeze guard reads the column — there use word_count at cap;
+never delete `"user"` rows other suites' global jobs read).

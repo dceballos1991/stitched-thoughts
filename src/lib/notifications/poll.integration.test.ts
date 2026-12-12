@@ -20,6 +20,8 @@ import {
   threadLabel,
 } from "./bell-payload";
 import { getPoll, type PollResponse } from "./poll-service";
+import { openThreadCore } from "@/lib/writes/open-thread";
+import { addStitchCore } from "@/lib/writes/stitch";
 
 // Plan 08 integration (local Postgres via the plan 01 harness, port
 // 54108): bucket quantisation per kind, cursor-never-past-held, paging,
@@ -78,7 +80,10 @@ afterEach(async () => {
   }
   if (userIds.length > 0) {
     await sql`delete from writer_profiles where user_id = any(${userIds})`;
-    await sql`delete from "user" where id = any(${userIds})`;
+    // Wave-2b integration: "user" rows stay. Plan 09's stats job is a
+    // global operator over writer_profiles sharing this DB; deleting
+    // the user row after a profile was read races its snapshot
+    // INSERT into an FK violation. Orphan users are harmless here.
   }
 });
 
@@ -171,8 +176,11 @@ async function seedThread(opts: {
         ${counted.graphemes}, ${counted.unit},
         ${stitch.createdAt}, ${stitch.hiddenAt ?? null})`;
   }
+  // stitch_count = 8 (wave-2b isolation, plan 07 pattern): keeps
+  // seeded threads out of plan 06's golden open-feed candidates on
+  // the shared DB. Poll logic counts real stitch rows, never it.
   await sql`
-    update threads set stitch_count = ${opts.stitches.length},
+    update threads set stitch_count = 8,
       word_count = ${wordTotal}, char_count = ${charTotal},
       last_stitch_at = ${lastAt},
       knotted_at = ${opts.knottedAt ?? null},
@@ -698,6 +706,118 @@ describeDb("plan 08 poll (integration)", () => {
     expect(
       authorPoll.notifications.filter((n) => n.threadId === threadId),
     ).toEqual([]);
+  });
+
+  it("real 05 publish fan-out: stamped rows poll quote-ready once, replay adds none", async () => {
+    // Wave-2b integration: plan 05's publish transaction (not seeded
+    // rows) stamps the fan-out; poll must return those exact stamps
+    // after the minute bucket releases, and a mutation replay must
+    // not fan out twice.
+    const opener = await seedWriter("fanout opener");
+    const replier = await seedWriter("fanout replier");
+    const sql = runtime().sql;
+    const asWriter = (w: Writer, nowIso: string) => ({
+      sql,
+      writer: { userId: w.userId, sessionTokenHash: w.sessionHash },
+      now: new Date(nowIso),
+    });
+    const openingText = "alpha  bravo charlie delta echo foxtrot. golf hotel";
+    const thread = await openThreadCore(
+      {
+        form: "fragment",
+        title: null,
+        text: openingText,
+        signature: "named",
+        useSeed: false,
+        tags: [],
+        clientMutationId: randomUUID(),
+      },
+      asWriter(opener, "2026-06-10T13:00:00.000Z"),
+    );
+    createdThreadIds.push(thread.id);
+
+    const replyText = "quiet reply follows the opening words here now";
+    const mutationId = randomUUID();
+    const stitch = await addStitchCore(
+      {
+        threadId: thread.id,
+        text: replyText,
+        signature: "named",
+        clientMutationId: mutationId,
+      },
+      asWriter(replier, "2026-06-10T13:00:00.000Z"),
+    );
+    const replay = await addStitchCore(
+      {
+        threadId: thread.id,
+        text: replyText,
+        signature: "named",
+        clientMutationId: mutationId,
+      },
+      asWriter(replier, "2026-06-10T13:00:00.000Z"),
+    );
+    expect(replay.id).toBe(stitch.id);
+
+    // One hand keeps one signature per thread (plan 05), so the
+    // anonymous reply comes from a third writer's hand.
+    const signer = await seedWriter("fanout signer");
+    const anonText = "an unsigned follow from a quiet hand";
+    const anonStitch = await addStitchCore(
+      {
+        threadId: thread.id,
+        text: anonText,
+        signature: "anonymous",
+        clientMutationId: randomUUID(),
+      },
+      asWriter(signer, "2026-06-10T13:00:00.000Z"),
+    );
+    // Shared-DB isolation: publishes sit after plan 06's golden
+    // bucket start (2026-06-10T12:00Z) and stitch_count = 8 keeps
+    // this thread out of golden open-feed candidates at all times;
+    // poll counts real stitch rows, never the column.
+    await owner().sql`
+      update threads set stitch_count = 8 where id = ${thread.id}`;
+
+    // Fan-out rows carry the DB wall-clock minute (the definer stamps
+    // them inside SQL), so poll two minutes of real time on, exactly
+    // like the 05-style seeded test above. Bucket holding itself is
+    // proven by the seeded per-kind boundary cases.
+    const soon = new Date(Date.now() + 120_000).toISOString();
+    const openerPoll = await poll(opener, soon);
+    const openerRows = openerPoll.notifications.filter(
+      (n) => n.threadId === thread.id,
+    );
+    // One row per prior participant per stitch: the named reply and
+    // the anonymous reply (replay added none).
+    expect(openerRows).toHaveLength(2);
+    expect(openerRows.find((n) => n.stitchId === stitch.id)).toMatchObject({
+      kind: "stitched",
+      actorPenName: replier.penName,
+      stitchLead: "quiet reply follows the opening words",
+      threadLabel: threadLabel(null, openingText),
+      colorSeq: 2,
+    });
+    expect(openerRows.find((n) => n.stitchId === anonStitch.id)).toMatchObject({
+      kind: "stitched",
+      actorPenName: null,
+      stitchLead: quoteLead(anonText, 6).text,
+      threadLabel: threadLabel(null, openingText),
+      colorSeq: 3,
+    });
+
+    const replierPoll = await poll(replier, soon);
+    const replierRows = replierPoll.notifications.filter(
+      (n) => n.threadId === thread.id,
+    );
+    expect(replierRows).toHaveLength(1);
+    expect(replierRows[0]).toMatchObject({
+      kind: "stitched",
+      actorPenName: null,
+      stitchId: anonStitch.id,
+      stitchLead: quoteLead(anonText, 6).text,
+      threadLabel: threadLabel(null, openingText),
+      colorSeq: 3,
+    });
   });
 
   it("route core against the real poll: 200 shape + exact headers, signed-out 401", async () => {

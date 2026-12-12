@@ -8,10 +8,10 @@ import { truncateToMinute } from "@/lib/time";
 // 54111): set/version/pin rows, the per-day cap, the retroactive
 // clear, the clearMarkPins steward seam, pruning, and the anonymous
 // CHECK. Writers sign in through plan 03's magic-link flow (fake
-// mailer, stubbed Turnstile) so the real actions run; thread/stitch
-// pins are seeded as the owner because plan 05's publish transaction
-// lands in parallel in wave 2b — the seeded pin is exactly the row
-// publish writes, asserted through pin rows only, per the plan.
+// mailer, stubbed Turnstile) so the real actions run. Wave-2b
+// integration: the publish-pin assertions execute plan 05's real
+// publish transaction (openThreadCore) instead of seeded pin rows;
+// clear/prune tests still seed pins (other writers' marks).
 
 process.env.BETTER_AUTH_SECRET ??=
   "test-better-auth-secret-with-32-plus-chars";
@@ -173,8 +173,10 @@ async function seedPinnedThread(markId: string | null): Promise<string> {
       ${counted.unit === "word" ? counted.units : 0},
       ${counted.graphemes}, ${counted.unit},
       ${truncateToMinute(new Date()).toISOString()})`;
+  // stitch_count = 8 (wave-2b isolation, plan 07 pattern): real-now
+  // last_stitch_at would otherwise head plan 06's golden candidates.
   await ownerSql`
-    update threads set stitch_count = 1 where id = ${threadId}`;
+    update threads set stitch_count = 8 where id = ${threadId}`;
   return threadId;
 }
 
@@ -228,8 +230,34 @@ describeDb("plan 11 hand marks + share (integration)", () => {
     expect(v1?.strokes).toEqual(VALID_MARK.strokes);
     expect(v1?.deleted_at).toBeNull();
 
-    // Publish pins v1 (seeded pin row, plan 05's write), redo sets v2.
-    const threadId = await seedPinnedThread(v1?.id ?? null);
+    // Real plan-05 publish pins the current mark at publish time.
+    const { openThreadCore } = await import("@/lib/writes/open-thread");
+    const writeDeps = {
+      sql: runtimeSql,
+      writer: {
+        userId: writer.userId,
+        sessionTokenHash: writer.sessionTokenHash,
+      },
+    };
+    const openNamed = (text: string) =>
+      openThreadCore(
+        {
+          form: "fragment",
+          title: null,
+          text,
+          signature: "named",
+          useSeed: false,
+          tags: [],
+          clientMutationId: randomUUID(),
+        },
+        writeDeps,
+      );
+    const openedV1 = await openNamed("some words here now");
+    const threadId = openedV1.id;
+    // Shared-DB isolation (plan 07 pattern): keep published threads
+    // out of plan 06's golden open-feed candidates while asserted.
+    await ownerSql`update threads set stitch_count = 8 where id = ${threadId}`;
+    expect(openedV1.stitches[0]?.handMark?.id).toBe(v1?.id);
     expect(await pinOf(threadId)).toBe(v1?.id);
 
     await handmarkActions.setHandMark(REDO_MARK, writer.headers);
@@ -238,6 +266,22 @@ describeDb("plan 11 hand marks + share (integration)", () => {
     expect(v2?.id).not.toBe(v1?.id);
     expect(await pinOf(threadId)).toBe(v1?.id);
     expect(await markRow(v1?.id ?? "")).not.toBeNull();
+
+    // A fresh publish after the redo pins v2; the v1 pin is untouched.
+    const openedV2 = await openNamed("other words for a second thread");
+    await ownerSql`update threads set stitch_count = 8 where id = ${openedV2.id}`;
+    expect(openedV2.stitches[0]?.handMark?.id).toBe(v2?.id);
+    expect(await pinOf(openedV2.id)).toBe(v2?.id);
+
+    // Published threads must not leak into the shared harness DB.
+    for (const id of [threadId, openedV2.id]) {
+      await ownerSql`delete from notifications where thread_id = ${id}`;
+      await ownerSql`delete from read_markers where thread_id = ${id}`;
+      await ownerSql`delete from restricted.author_links where stitch_id in (select id from stitches where thread_id = ${id})`;
+      await ownerSql`delete from restricted.hand_links where thread_id = ${id}`;
+      await ownerSql`delete from stitches where thread_id = ${id}`;
+      await ownerSql`delete from threads where id = ${id}`;
+    }
   });
 
   it("rejects an invalid mark through the action as invalid-hand-mark and stores nothing new", async () => {

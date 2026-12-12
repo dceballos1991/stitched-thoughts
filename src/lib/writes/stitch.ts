@@ -17,7 +17,6 @@ import { setWriterGuc } from "@/lib/auth/require-writer";
 import { StitchedError } from "@/data/errors";
 import {
   countForText,
-  countWords,
   hasForbiddenControls,
   LIMITS,
   openBucketForCount,
@@ -43,6 +42,11 @@ import {
   type StitchRow,
 } from "@/lib/reads/serialize";
 import { invalidateThreads as defaultInvalidateThreads } from "@/lib/reads/invalidate";
+import {
+  colorSeqForHand,
+  quoteLead,
+  threadLabel,
+} from "@/lib/notifications/bell-payload";
 import {
   asStitchedError,
   ReplayConflictError,
@@ -144,9 +148,7 @@ const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
  */
 export function validatePublishText(text: string): Counted {
   if (typeof text !== "string") throw new StitchedError("unknown");
-  // U+061C is in the plan-05 forbidden set and the DB CHECKs; plan
-  // 04's hasForbiddenControls omits it, so it is checked here too.
-  if (hasForbiddenControls(text) || text.includes("\u061c")) {
+  if (hasForbiddenControls(text)) {
     throw new StitchedError("not-allowed");
   }
   if (!LETTER_OR_DIGIT.test(text)) throw new StitchedError("no-words");
@@ -176,7 +178,7 @@ export function validateOpenTitle(title: string | null | undefined): string | nu
   if (typeof title !== "string") throw new StitchedError("unknown");
   const trimmed = title.trim();
   if (trimmed === "") return null;
-  if (hasForbiddenControls(trimmed) || trimmed.includes("\u061c")) {
+  if (hasForbiddenControls(trimmed)) {
     throw new StitchedError("not-allowed");
   }
   if (!LETTER_OR_DIGIT.test(trimmed) || !validateTitle(trimmed)) {
@@ -185,45 +187,9 @@ export function validateOpenTitle(title: string | null | undefined): string | nu
   return trimmed;
 }
 
-// Quote stamping (step 10): the same cut the bell renders — first
-// words up to the domain word count, whitespace folded, a trailing
-// stop dropped on a cut. Mirrored here because lib code must not
-// import features; semantics match features/reading/format quoteLead.
-function truncateWordsLocal(
-  text: string,
-  maxWords: number,
-): { text: string; hasMore: boolean } {
-  let counted = 0;
-  for (const match of text.matchAll(/\S+/gu)) {
-    if (!LETTER_OR_DIGIT.test(match[0] ?? "")) continue;
-    counted += 1;
-    if (counted === maxWords) {
-      const end = (match.index ?? 0) + match[0].length;
-      const cut = text.slice(0, end);
-      return { text: cut, hasMore: countWords(text) > maxWords };
-    }
-  }
-  return { text, hasMore: false };
-}
-
-export function quoteLeadText(
-  text: string,
-  maxWords = 6,
-): { text: string; hasMore: boolean } {
-  const { text: cut, hasMore } = truncateWordsLocal(text.trim(), maxWords);
-  const folded = cut.replace(/\s+/gu, " ").trim();
-  return {
-    text: hasMore ? folded.replace(/[.!?,;:]+\s*$/u, "") : folded,
-    hasMore,
-  };
-}
-
-/** title ?? opening words (with the cut ellipsis), as the bell labels threads. */
-export function threadLabelText(title: string | null, openingText: string): string {
-  if (title !== null && title !== "") return title;
-  const quote = quoteLeadText(openingText, 6);
-  return quote.hasMore ? `${quote.text}...` : quote.text;
-}
+// Quote stamping (step 10) uses plan 08's bell-payload ports as the
+// single source (quoteLead / threadLabel / colorSeqForHand), so the
+// stamped columns match what the bell derives and what the sim stamps.
 
 // --- return projections built from public rows ---------------------------
 
@@ -610,13 +576,11 @@ async function publishTx(
       where thread_id = ${threadId} order by seq asc`) as unknown as {
       hand_id: string;
     }[];
-    const colorByHand = new Map<string, number>();
-    for (const row of handRowsInOrder) {
-      if (!colorByHand.has(row.hand_id)) {
-        colorByHand.set(row.hand_id, (colorByHand.size % 6) + 1);
-      }
-    }
-    const colorSeq = colorByHand.get(callerHand) ?? 1;
+    const colorSeq =
+      colorSeqForHand(
+        handRowsInOrder.map((row) => row.hand_id),
+        callerHand,
+      ) ?? 1;
     await tx`
       select restricted.fanout_stitch_notifications(
         ${threadId}, 'stitched', ${stitchId}, ${callerHand}, ${colorSeq}) as inserted`;
@@ -630,10 +594,10 @@ async function publishTx(
       }[];
       openingText = openingRows[0]?.text ?? params.text;
     }
-    const label = threadLabelText(title, openingText);
+    const label = threadLabel(title, openingText);
     await tx`
       update notifications
-      set stitch_lead = ${quoteLeadText(params.text, 6).text}, thread_label = ${label}
+      set stitch_lead = ${quoteLead(params.text, 6).text}, thread_label = ${label}
       where stitch_id = ${stitchId} and kind = 'stitched'`;
     if (autoKnotted) {
       await tx`

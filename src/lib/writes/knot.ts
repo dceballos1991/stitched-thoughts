@@ -5,11 +5,11 @@
 import { trackAggregate as trackAggregateFn } from "@/lib/analytics";
 import { StitchedError } from "@/data/errors";
 import { truncateToMinute } from "@/lib/time";
+import { threadLabel } from "@/lib/notifications/bell-payload";
 import {
   emitPostCommit,
   recordBurstAttempt,
   runWriteTx,
-  threadLabelText,
   type WriteDeps,
 } from "./stitch";
 import { asStitchedError } from "./errors-map";
@@ -60,7 +60,7 @@ export async function knotCore(threadId: string, deps: WriteDeps): Promise<void>
         }[];
         openingText = openingRows[0]?.text ?? "";
       }
-      const label = threadLabelText(thread.title, openingText);
+      const label = threadLabel(thread.title, openingText);
       await tx`
         update notifications set thread_label = ${label}
         where thread_id = ${threadId} and kind = 'knotted'`;

@@ -7,10 +7,10 @@
 // eligible invite inserts the row plus one `invited` notification;
 // the inviter is named only when they have a named stitch here.
 import { truncateToMinute } from "@/lib/time";
+import { threadLabel } from "@/lib/notifications/bell-payload";
 import {
   recordBurstAttempt,
   runWriteTx,
-  threadLabelText,
   type WriteDeps,
 } from "./stitch";
 import { asStitchedError } from "./errors-map";
@@ -137,7 +137,7 @@ export async function inviteCore(input: InviteInput, deps: WriteDeps): Promise<v
         }[];
         openingText = openingRows[0]?.text ?? "";
       }
-      const label = threadLabelText(thread.title, openingText);
+      const label = threadLabel(thread.title, openingText);
       await tx`
         insert into notifications
           (recipient_id, kind, actor_pen_name, stitch_id, thread_id,

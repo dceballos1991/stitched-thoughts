@@ -11,6 +11,7 @@ import { runJob } from "./run-job";
 import { runSeedJob } from "./seed";
 import { seedEntryForDate } from "./seed-words";
 import { runStatsSnapshotJob } from "./stats-snapshot";
+import { getWriterProfilePage } from "@/lib/reads/profile";
 
 // Plan 09 integration suite (local Postgres via the plan 01 harness):
 // double-run idempotence, frozen-boundary exclusion, hand-computed
@@ -165,11 +166,16 @@ async function insertThread(opts: {
 }): Promise<string> {
   const id = randomUUID();
   MY_THREADS.add(id);
+  // word_count at the thread cap (wave-2b isolation): keeps fixtures
+  // out of plan 06's golden open-feed candidates on the shared DB
+  // (its filter requires word_count < cap). stitch_count = 8 would
+  // trip the thread_tags freeze guard on reset deletes, and every
+  // job here counts stitch rows, never these columns.
   await owner().sql`
     INSERT INTO threads
-      (id, form, lang, opener_hand_id, created_at, last_stitch_at,
-       knotted_at, hidden_at)
-    VALUES (${id}, 'story', 'en', ${randomUUID()}, ${opts.createdAt},
+      (id, form, lang, opener_hand_id, word_count, created_at,
+       last_stitch_at, knotted_at, hidden_at)
+    VALUES (${id}, 'story', 'en', ${randomUUID()}, 500, ${opts.createdAt},
             ${opts.createdAt}, ${opts.knottedAt ?? null},
             ${opts.hiddenAt ?? null})
   `;
@@ -279,7 +285,7 @@ describeDb("plan 09 jobs", () => {
       await insertKeep(a, t1, "2026-01-01T17:00:00.000Z"); // own keep
       await insertKeep(a, t2, "2026-01-01T18:00:00.000Z");
       await insertKeep(b, t3, "2026-01-02T00:06:00.000Z"); // post-boundary
-      return { a, b, c, d };
+      return { a, b, c, d, anaPen, benPen };
     }
 
     async function snapshotsFor(ids: string[]) {
@@ -339,6 +345,27 @@ describeDb("plan 09 jobs", () => {
 
       await withRuntime((sql) => runStatsSnapshotJob(sql, NOW));
       expect(await snapshotsFor([a, b, c, d])).toEqual(mine);
+    });
+
+    it("profile parity: the 06 profile page serves the job-written snapshot verbatim", async () => {
+      // Wave-2b integration: filled snapshot rows (this job) read back
+      // through plan 06's profile loader must equal the frozen counts.
+      const { anaPen } = await seedStatsFixtures();
+      await withRuntime((sql) => runStatsSnapshotJob(sql, NOW));
+      const page = await withRuntime((sql) =>
+        getWriterProfilePage(
+          anaPen,
+          { kind: "signed-out", readLanguages: ["en"] },
+          undefined,
+          { sql, now: NOW },
+        ),
+      );
+      expect(page.profile?.penName).toBe(anaPen);
+      expect(page.profile?.publicStats).toEqual({
+        threadsStitched: 1,
+        keptCount: 2,
+        asOf: "2026-01-02",
+      });
     });
 
     it("a pre-inserted row survives a restart-from-beginning run untouched", async () => {

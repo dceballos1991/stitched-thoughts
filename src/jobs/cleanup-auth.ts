@@ -1,4 +1,5 @@
 import type { Sql } from "postgres";
+import { pruneHandMarkVersions } from "@/lib/handmarks/service";
 import { truncateToMinute } from "@/lib/time";
 import type { JobStats } from "./run-job";
 
@@ -22,58 +23,6 @@ async function purgeLoop(run: CountedRun): Promise<number> {
       return total;
     }
   }
-}
-
-// Plan 11's pruneHandMarkVersions(service.ts) is the helper for the
-// hand-mark version purge (S33). Wave 2b builds 11 in parallel, so the
-// module may not exist on this branch yet: load it dynamically and only
-// fall back to the equivalent inline purge when it is absent. When the
-// module is present its errors propagate (a failed prune fails the job
-// visibly rather than silently diverging). The helper takes the
-// postgres.js client this job already holds.
-type HandmarkServiceModule = {
-  pruneHandMarkVersions?: (
-    db: Sql,
-    opts?: { now?: Date },
-  ) => Promise<number>;
-};
-
-async function pruneHandMarkVersions(
-  sql: Sql,
-  cutoffIso: string,
-  now: Date,
-): Promise<number> {
-  const specifier = "@/lib/handmarks/service";
-  let mod: HandmarkServiceModule | null = null;
-  try {
-    mod = (await import(
-      /* turbopackIgnore: true */ specifier
-    )) as HandmarkServiceModule;
-  } catch {
-    mod = null;
-  }
-  if (mod && typeof mod.pruneHandMarkVersions === "function") {
-    return mod.pruneHandMarkVersions(sql, { now });
-  }
-  return purgeLoop(async (limit) => {
-    const rows = (await sql`
-      DELETE FROM hand_marks
-      WHERE ctid IN (
-        SELECT hm.ctid FROM hand_marks hm
-        WHERE hm.created_at < ${cutoffIso}::timestamptz
-          AND NOT EXISTS (
-            SELECT 1 FROM writer_profiles wp
-            WHERE wp.current_hand_mark_id = hm.id
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM stitches s
-            WHERE s.hand_mark_id = hm.id
-          )
-        LIMIT ${limit}
-      )
-    `) as unknown as { count: number };
-    return rows.count;
-  });
 }
 
 export async function runCleanupAuthJob(
@@ -166,11 +115,11 @@ export async function runCleanupAuthJob(
     return rows.count;
   });
 
-  const handMarkVersionsPruned = await pruneHandMarkVersions(
-    sql,
-    cutoff30dIso,
-    truncated,
-  );
+  // Plan 11's helper (static import since wave 2b merged): one
+  // statement sweep under the same app_runtime grants.
+  const handMarkVersionsPruned = await pruneHandMarkVersions(sql, {
+    now: truncated,
+  });
 
   return {
     sessionsDeleted,
