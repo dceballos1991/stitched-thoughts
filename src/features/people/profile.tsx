@@ -4,10 +4,10 @@
 // Only named stitches count toward a profile (writerProfile guarantees
 // anonymous work never appears); there are no follower counts, ever. The
 // single public line under the pen name comes from the daily snapshot.
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { useStitched } from "@/data/provider";
+import { useClient, useStitched } from "@/data/provider";
 import { writerProfile } from "@/domain/rules";
 import type { PublicStats } from "@/domain/types";
 import { Text } from "@/ui";
@@ -40,10 +40,37 @@ function publicStatsLine(stats: PublicStats | null): string | null {
 
 export function ProfilePage(props: { penName: string }): ReactNode {
   const state = useStitched((clientState) => clientState);
-  const profile = useMemo(
-    () => writerProfile(state, props.penName),
-    [state, props.penName],
+  const client = useClient();
+  // The quiet line's numbers are fetched for this one profile only
+  // (privacy F7) — never a bulk map of every writer in app state. The
+  // fetched entry is keyed by pen name, so another writer's numbers
+  // can never show under this profile while a fetch is in flight.
+  const [fetched, setFetched] = useState<{ penName: string; stats: PublicStats | null } | null>(
+    null,
   );
+  useEffect(() => {
+    if (client.getPublicStats === undefined) {
+      return;
+    }
+    let cancelled = false;
+    void client
+      .getPublicStats(props.penName)
+      .then((stats) => {
+        if (!cancelled) setFetched({ penName: props.penName, stats });
+      })
+      .catch(() => {
+        if (!cancelled) setFetched({ penName: props.penName, stats: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, props.penName]);
+  const fetchedStats =
+    fetched !== null && fetched.penName === props.penName ? fetched.stats : null;
+  const profile = useMemo(() => {
+    const base = writerProfile(state, props.penName);
+    return base === null ? null : { ...base, publicStats: fetchedStats };
+  }, [state, props.penName, fetchedStats]);
 
   // A missing writer: title the writer not-found page, then throw into
   // its boundary. The boundary's own metadata does not apply to a

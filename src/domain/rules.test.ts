@@ -973,25 +973,49 @@ describe("open buckets and ageing promotion", () => {
     expect(shuffled).toEqual(morning);
   });
 
-  it("turns over at local midnight and varies by viewer, keeping the same readers", () => {
+  it("turns over at local midnight and varies by rotation secret, never by viewer (F20)", () => {
     const threads = bucketThreads("t", 16, 3);
     const ids = (state: ClientState) => openFeed(state).map((thread) => thread.id);
-    const viewerA = makeState({ threads, now: "2026-06-10T12:00:00" });
+    const viewerA = makeState({
+      threads,
+      now: "2026-06-10T12:00:00",
+      feedRotationKey: "secret-day-one",
+    });
     const viewerB = makeState({
       threads,
       now: "2026-06-10T12:00:00",
+      feedRotationKey: "secret-day-one",
       me: makeMe({ id: "me-2", penName: "other viewer" }),
     });
-    const nextDay = makeState({ threads, now: "2026-06-11T12:00:00" });
-    const signedOut = makeState({ threads, now: "2026-06-10T12:00:00", me: null });
+    const otherSecret = makeState({
+      threads,
+      now: "2026-06-10T12:00:00",
+      feedRotationKey: "secret-day-two",
+    });
+    const nextDay = makeState({
+      threads,
+      now: "2026-06-11T12:00:00",
+      feedRotationKey: "secret-day-one",
+    });
+    const signedOut = makeState({
+      threads,
+      now: "2026-06-10T12:00:00",
+      me: null,
+      feedRotationKey: "secret-day-one",
+    });
     const expectedSet = threads.map((thread) => thread.id).sort();
-    for (const state of [viewerA, viewerB, nextDay, signedOut]) {
+    for (const state of [viewerA, viewerB, otherSecret, nextDay, signedOut]) {
       expect([...ids(state)].sort()).toEqual(expectedSet);
     }
     expect(ids(viewerA)).toEqual(ids(viewerA));
-    expect(ids(viewerB)).not.toEqual(ids(viewerA));
+    // The reader's identity takes no part: another viewer (or signed
+    // out) under the same daily secret sees the same order, so an
+    // observed feed order cannot be dictionary-matched to a pen name.
+    expect(ids(viewerB)).toEqual(ids(viewerA));
+    expect(ids(signedOut)).toEqual(ids(viewerA));
+    // A different secret, or the next day, turns the order over.
+    expect(ids(otherSecret)).not.toEqual(ids(viewerA));
     expect(ids(nextDay)).not.toEqual(ids(viewerA));
-    expect(ids(signedOut)).not.toEqual(ids(viewerA));
   });
 
   it("slots a newly arrived thread in without disturbing its bucket's existing order", () => {
@@ -2236,20 +2260,21 @@ describe("publicStats and myStats", () => {
     });
   });
 
-  it("surfaces the snapshot on the writer profile and null without one", () => {
+  it("surfaces the per-profile fetched snapshot on the writer profile and null without one (F7)", () => {
     const thread = makeThread("a", [named("heron")]);
-    const snapState = makeState({
-      threads: [thread],
-      publicStatsSnapshot: {
-        heron: { threadsStitched: 7, keptCount: 3, asOf: "2026-06-10" },
-      },
-    });
-    expect(writerProfile(snapState, "heron")?.publicStats).toEqual({
+    const state = makeState({ threads: [thread] });
+    // The caller fetches this one writer's frozen numbers (privacy
+    // F7); writerProfile itself reads no bulk map from state.
+    expect(
+      writerProfile(state, "heron", { threadsStitched: 7, keptCount: 3, asOf: "2026-06-10" })
+        ?.publicStats,
+    ).toEqual({
       threadsStitched: 7,
       keptCount: 3,
       asOf: "2026-06-10",
     });
-    expect(writerProfile(makeState({ threads: [thread] }), "heron")?.publicStats).toBeNull();
+    expect(writerProfile(state, "heron")?.publicStats).toBeNull();
+    expect("publicStatsSnapshot" in state).toBe(false);
   });
 });
 

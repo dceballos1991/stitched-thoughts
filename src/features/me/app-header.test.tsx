@@ -386,16 +386,67 @@ describe("AppHeader notifications", () => {
     expect(screen.queryByRole("link", { name: "moth", hidden: true })).toBeNull();
   });
 
-  it("names an anonymous stitcher as someone continued", async () => {
+  it("names an anonymous stitcher as someone continued, quoting only a recorded stitch (F16)", async () => {
     const anonymous: Notification = { ...unread, id: "n2", penName: null };
     renderHeader(makeClient(baseState({ notifications: [anonymous] })));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
     const row = await screen.findByRole("link", { name: /someone continued:/, hidden: true });
     expect(row.getAttribute("href")).toBe("/t/t1#new");
+    // No recorded stitchId: no quote is guessed (privacy F16).
     expect(row.closest("li")?.textContent).toBe(
-      `someone continued: "The ferry was late again."Harbour lights · 2h ago`,
+      `someone continued: Harbour lights · 2h ago`,
     );
+    expect(row.querySelector(".font-serif.italic")).toBeNull();
+  });
+
+  it("never credits a named writer with another hand's anonymous words (privacy F16)", async () => {
+    const thread = makeThread({
+      stitches: [
+        {
+          id: "s1",
+          threadId: "t1",
+          hand: "h1",
+          signature: "named",
+          penName: "late_ferry",
+          isMine: true,
+          text: "The ferry was late again.",
+          createdAt: "2026-12-10T09:00:00",
+        },
+        {
+          id: "s2",
+          threadId: "t1",
+          hand: "h2",
+          signature: "named",
+          penName: "moth",
+          isMine: false,
+          text: "moth own ordinary words about the quay",
+          createdAt: "2026-12-11T09:00:00",
+        },
+        {
+          id: "s3",
+          threadId: "t1",
+          hand: "h3",
+          signature: "anonymous",
+          penName: null,
+          isMine: false,
+          text: "velvet secret lantern words drift tonight",
+          createdAt: "2026-12-11T10:00:00",
+        },
+      ],
+    });
+    // A legacy notice with a pen name but no recorded stitch: the old
+    // fallback quoted the latest stitch (the anonymous one) under
+    // moth's name.
+    const legacy: Notification = { ...unread, id: "n-legacy", penName: "moth" };
+    renderHeader(makeClient(baseState({ threads: [thread], notifications: [legacy] })));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
+    const row = await screen.findByRole("link", { name: /someone continued:/, hidden: true });
+    const text = row.closest("li")?.textContent ?? "";
+    expect(text).not.toContain("velvet secret lantern");
+    expect(text).not.toContain("moth");
+    expect(row.querySelector(".font-serif.italic")).toBeNull();
   });
 
   it("reports a knotted thread with its hands", async () => {
@@ -454,14 +505,15 @@ describe("AppHeader notifications", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
 
-    const row = await screen.findByRole("link", {
-      name: /someone continued: "one two three four five six\.\.\."/,
-      hidden: true,
-    });
-    expect(row.getAttribute("href")).toBe("/t/t9#new");
+    // The notices carry no recorded stitchId, so no stitch is quoted
+    // (privacy F16); the untitled thread's label still names it. The
+    // newest notice is the first row.
+    await waitFor(() => expect(document.querySelectorAll("li").length).toBe(20));
     const items = document.querySelectorAll("li");
-    expect(items.length).toBe(20);
+    const row = items[0]?.querySelector("a");
+    expect(row?.getAttribute("href")).toBe("/t/t9#new");
     expect(items[0]?.textContent).toContain("one two three four five... · 1h ago");
+    expect(items[0]?.querySelector(".font-serif.italic")).toBeNull();
   });
 
   it("shows nothing yet when there are no notifications", async () => {

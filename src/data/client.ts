@@ -4,7 +4,7 @@
 // period — the UI appends it when it shows the gloss
 // ("hoarfrost — white frost on grass."). A gloss that already ends with
 // a period would read with a double stop; strip it client-side.
-import type { ClientState, Draft, DraftKey, Form, HandMark, MyStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, Form, HandMark, MyStats, PublicStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
 
 export type StitchedClient = {
   subscribe(listener: () => void): () => void;
@@ -24,49 +24,70 @@ export type StitchedClient = {
    */
   openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean; tags: string[]; lang?: string }): Promise<Thread>;
   /**
-   * Universal search (round 3, code#13 — this docblock is the full
-   * contract a backend must implement): the client does the matching —
-   * writers, tags, threads — and the UI never searches the snapshot
-   * itself. Async and backend-shaped. Anonymity is enforced inside: a
-   * writer result only ever leads to named stitches, and a thread
-   * snippet matched by an anonymous stitch carries no author fields.
+   * Universal search (round 3, code#13; privacy F3/F4/F8/F9 — this
+   * docblock is the full contract a backend must implement): the
+   * client does the matching — writers, tags, threads — and the UI
+   * never searches the snapshot itself. Async and backend-shaped.
+   * Anonymity is enforced inside: a writer result only ever leads to
+   * named stitches, and a thread row matched by an anonymous stitch
+   * shows a window of the words and nothing about who wrote them.
    *
    * Scope: `scope` defaults to "all". A leading `#` in `q` means the
    * tags scope and a leading `@` the writers scope, and either prefix
    * wins over an explicit `query.scope`. The tags scope returns the
    * matching tag rows plus the threads carrying a matching tag (scored
-   * by the tag alone, snippet and matchedStitchId null) — never
-   * stitch-text matches.
+   * by the tag alone, snippet and byline null) — never stitch-text
+   * matches.
    *
    * Limit: caps each group separately. Default 20; fractional values
    * floor; a limit ≤ 0 returns empty groups; a non-finite limit falls
    * back to the default. An empty term (or only a prefix) returns
    * empty groups.
    *
-   * Languages: thread results and the tag corpus are filtered to the
-   * reader's languages unless `allLanguages` is set; the writers group
-   * is never language-filtered (pen names have no language).
+   * Languages and blocks: thread results and the tag corpus are
+   * filtered to the reader's languages unless `allLanguages` is set;
+   * the writers group is never language-filtered (pen names have no
+   * language). The reader's blocks apply before scoring, snippet
+   * selection and every projection (F8): a thread whose opening hand
+   * is blocked never surfaces, a blocked stitch never scores, quotes
+   * or names a byline, and writers/tags come only from visible work.
+   * Reader context comes from the session, never from a
+   * client-supplied list.
    *
-   * Ordering: writers by score, then pen name. Tags by score, then
-   * client-internal usage count, then tag text. Threads by relevance
-   * (best of title, tag and best stitch; in the tags scope, tag only),
-   * then the client's internal opaque rank, then newest thread first,
-   * then thread id. No hand identity ever takes part.
+   * Ordering: already ordered by the client/server — the UI never
+   * re-sorts. Writers by score, then pen name. Tags by score, then
+   * tag text (no counts anywhere, F9). Threads by relevance (best of
+   * title, tag and best visible stitch; in the tags scope, tag only),
+   * then the server-internal opaque rank frozen at the daily snapshot
+   * boundary and bucketed coarsely, then newest thread first, then
+   * thread id. Rank itself never appears in any payload (F4), and no
+   * hand identity ever takes part.
    *
-   * Snippets: `snippet.text` is the best-matching stitch's words and
-   * `ranges` are [start, end) code-unit spans into that original text
-   * (accents and combining marks intact), marking only the matched
-   * characters. `snippet` and `matchedStitchId` are both null when no
-   * stitch matched (title- or tag-only match, or the tags scope).
+   * Thread rows are minimal projections (`SearchThreadResult`, F3):
+   * thread id, heading (title or first words), form, lang, tags, a
+   * windowed snippet (match ± a few words, ranges recomputed on the
+   * window), a byline only when the matched stitch was signed named
+   * and is visible to this reader, and the opening day coarsened to
+   * the UTC day. No full thread, no matched-stitch id, no hands, no
+   * rank, no exact timestamps. `snippet` and `byline` are both null
+   * when no stitch matched (title- or tag-only match, or tags scope).
    */
   search(query: SearchQuery): Promise<SearchResults>;
   /**
-   * Existing tags for converging spellings (code#13): the prefix is
-   * trimmed and one leading `#` is optional. Whole-tag prefix matches
-   * come first (most-used first among them), then token-score matches
-   * (most-used first among ties, then alphabetical). An empty prefix
-   * returns the most-used tags. At most 10 results, over all threads
-   * regardless of the reader's languages.
+   * One writer's frozen daily public numbers, fetched per profile
+   * (privacy F7): named work only, as of the last UTC boundary. Null
+   * when no snapshot exists for the writer. Optional while test
+   * doubles grow into it; a real client must implement it per profile
+   * only — never a bulk map of every writer.
+   */
+  getPublicStats?(penName: string): Promise<PublicStats | null>;
+  /**
+   * Existing tags for converging spellings (privacy F17): the prefix
+   * is trimmed and one leading `#` is optional. Whole-tag prefix
+   * matches come first, then token-score matches; ties are
+   * alphabetical — no usage counts order results (F9). At most 10
+   * results, scoped to the reader-visible corpus: the reader's
+   * languages and blocks filter exactly as in search.
    */
   suggestTags(prefix: string): Promise<string[]>;
   /** Set the reader's languages (primary subtags; [] = all). Applies signed in or out. */
@@ -99,6 +120,9 @@ export type StitchedClient = {
    * its thread (or the one new-thread draft). Saving an empty draft rests
    * nothing. Optional while clients grow into it; the real client must
    * implement it (on-device storage is enough — drafts never leave).
+   * Drafts are keyed per identity (privacy F11): one writer's drafts are
+   * never offered to another identity on the same device; they return
+   * only when the same identity signs back in.
    *
    * Ordering and failures (code#10): writes for the same draft key apply
    * in call order, even when callers do not await them — a discard issued

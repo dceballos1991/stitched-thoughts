@@ -39,11 +39,10 @@ export type Thread = {
   /** BCP-47 primary subtag of the thread's language, auto-detected from the opening stitch */
   lang: string;
   /**
-   * Opaque ordering signal, never display (code#14). Server-internal:
-   * snapshots handed to the UI must not carry it; search ordering reads
-   * the client's own rank map, not this field.
+   * No `rank` field (privacy F4): the opaque ordering signal never
+   * leaves the server/sim boundary. Clients receive already-ordered
+   * projections only; nothing in a snapshot or search payload carries it.
    */
-  rank?: number;
   createdAt: string;
   knottedAt: string | null;
   /** in order; stitches[0] is the opening */
@@ -141,12 +140,22 @@ export type ClientState = {
    */
   readLanguages: string[];
   /**
-   * The daily public-stats snapshot by pen name (round 3, decision 6):
-   * computed at the start of the UTC day, never live, so timing cannot
-   * reveal anonymous authorship. Absent on clients without a snapshot;
-   * profiles then report no public numbers.
+   * No bulk `publicStatsSnapshot` map (privacy F7): one writer's frozen
+   * public numbers are fetched per profile via
+   * `StitchedClient.getPublicStats`, never shipped for every writer in
+   * every snapshot.
+   * The daily snapshot itself (round 3, decision 6) is computed at the
+   * start of the UTC day over data created before that boundary, never
+   * live, so timing cannot reveal anonymous authorship.
    */
-  publicStatsSnapshot?: Record<string, PublicStats>;
+  /**
+   * Prototype stand-in for the open-feed rotation secret (privacy F20):
+   * a random per-day key, never derived from the reader's account id or
+   * pen name, rotated daily by the sim. A real backend must keep this
+   * secret server-side and return already-ordered feed ids instead of
+   * shipping the key (see docs/PRIVACY.md).
+   */
+  feedRotationKey?: string;
 };
 
 /** Quiet public counts for one writer: named work only, frozen at `asOf` (a UTC date). */
@@ -183,21 +192,37 @@ export type SearchQuery = {
   limit?: number;
 };
 
+/**
+ * One search thread row: only what the row renders (privacy F3).
+ * No full thread, no stitches, no hand ids, no rank, no exact times,
+ * and no matched-stitch id — so a search cannot be turned into a bulk
+ * oracle over anonymous stitches. `byline` is set only when the matched
+ * stitch itself was signed named and is visible to this reader.
+ */
+export type SearchThreadResult = {
+  threadId: string;
+  /** The thread title, or the opening words when it has none. */
+  heading: string;
+  form: Form;
+  lang: string;
+  tags: string[];
+  /**
+   * A window of the matching words (match ± a few words, never the whole
+   * stitch), highlighted by `ranges` (code-unit spans into `text`) —
+   * null when only a title or tag matched.
+   */
+  snippet: { text: string; ranges: [number, number][] } | null;
+  /** The matched stitch's pen name when it was signed named; otherwise null. */
+  byline: string | null;
+  /** The UTC date (YYYY-MM-DD) the thread opened; times are coarsened to the day. */
+  day: string;
+};
+
 export type SearchResults = {
   writers: { penName: string; handMark: HandMark | null }[];
-  /** Matching tags only (code#14): usage counts stay client-internal. */
+  /** Matching tags only: no counts anywhere in the contract (privacy F9). */
   tags: { tag: string }[];
-  threads: {
-    thread: Thread;
-    /**
-     * The matching words, highlighted by `ranges` (code-unit spans into
-     * `text`) — null when only a title or tag matched. The snippet
-     * carries no author fields: any byline comes from the thread's own
-     * stitches, never from the match.
-     */
-    snippet: { text: string; ranges: [number, number][] } | null;
-    matchedStitchId: string | null;
-  }[];
+  threads: SearchThreadResult[];
 };
 
 export type WriterProfile = {
@@ -210,8 +235,9 @@ export type WriterProfile = {
   /** the writer's current hand mark, if any */
   handMark: HandMark | null;
   /**
-   * The daily public snapshot (named work only), or null when this
-   * client carries no snapshot for the writer. Never live counts.
+   * The daily public snapshot (named work only) for this one writer,
+   * fetched per profile (privacy F7), or null when none exists. Never
+   * live counts, and never a bulk map over every writer.
    */
   publicStats: PublicStats | null;
 };

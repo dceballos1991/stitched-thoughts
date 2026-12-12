@@ -44,6 +44,8 @@ A **seed** word each day appears in the composer as an optional nudge. No points
 **Q5 Identity.** Account = one **pen name** (3–20 chars). Per thread, each writer signs **Named** or **Anonymous**
 (default Anonymous for your first thread, then your last choice); the choice locks with your first stitch in that thread.
 Anonymous is forever: never claimable or linkable. Counts fully for spool and kept days. Logged out: read only.
+The promise is scoped (privacy F18, `docs/PRIVACY.md`): inside one thread a hand's stitches share colour and hand by
+design (the reveal); across threads and to the writer, an anonymous stitch is never linkable.
 
 **Q6 Timeline.** Three tabs: **Open** (default — unknotted threads you can stitch, in rotating stretches; see idea 5 below),
 **Knotted** (finished threads, newest first), **Following** (threads with stitches by pen names you follow).
@@ -143,19 +145,22 @@ and simulator below; WP1–WP3 build the UI on top. Where the plan left a shape 
 here is recorded so the UI work packages build to it.
 
 **Types (`src/domain/types.ts`).** `Thread.tags: string[]` (0–3, set once by the opener) and
-`Thread.lang: string` (a BCP-47 primary subtag) are required; `Thread.rank?: number` is an opaque,
-server-internal ordering signal, never display — snapshots handed to the UI must not carry it
-(code#14). `Me.readLanguages: string[]` and `ClientState.readLanguages: string[]`
+`Thread.lang: string` (a BCP-47 primary subtag) are required. There is no `rank` field anywhere
+client-facing (privacy F4): the opaque ordering signal never leaves the server/sim boundary, and
+clients receive already-ordered projections. `Me.readLanguages: string[]` and `ClientState.readLanguages: string[]`
 (the effective list, so signed-out readers have one too) are required; `[]` means all languages.
 `WriterProfile.publicStats: PublicStats | null`, with `PublicStats = { threadsStitched; keptCount; asOf }`
-(`asOf` is the UTC date the snapshot was taken). `MyStats = { threadsStitched; keptCount;
+(`asOf` is the UTC date the snapshot was taken), fetched per profile via `getPublicStats(penName)` —
+never a bulk map of every writer in app state (privacy F7). `MyStats = { threadsStitched; keptCount;
 anonymousStitches; namedStitches }`. `SearchQuery = { q; scope?: "all" | "writers" | "tags" | "threads";
 allLanguages?: boolean; limit?: number }` and `SearchResults` groups writers (`{ penName; handMark }`),
-tags (`{ tag }` — usage counts stay client-internal, code#14) and threads (`{ thread; snippet; matchedStitchId }`). The snippet is
-`{ text; ranges: [number, number][] }` into the original text and carries no author fields; any byline
-comes from the thread's own stitches, never from the match. `ClientState` also carries an optional
-`publicStatsSnapshot` map (pen name → `PublicStats`): the daily snapshot below, which is how
-`writerProfile` fills `publicStats` without ever counting live.
+tags (`{ tag }` — no counts anywhere, privacy F9) and thread rows (`SearchThreadResult { threadId; heading;
+form; lang; tags; snippet; byline; day }`, privacy F3): only what the row renders — a windowed snippet
+(match ± a few words, ranges recomputed on the window), a byline only when the matched stitch was
+signed named and visible to this reader, and the opening day coarsened to the UTC day. No full thread,
+no matched-stitch id, no hands, no rank, no exact times. `ClientState.feedRotationKey` carries the
+prototype stand-in for the open-feed rotation secret (privacy F20): random per day, never derived from
+the reader; a backend keeps it server-side and returns ordered ids.
 
 **Domain rules (`src/domain/rules.ts`).** `THREAD_MAX_STITCHES = 8`; the 500-word cap is unchanged.
 `TAG_MAX = 3`, `TAG_MAX_LENGTH = 24`. `normalizeTag(raw)` is forgiving (NFC, trimmed, lowercased, one
@@ -202,26 +207,34 @@ client does the matching and the UI never searches the snapshot itself (the full
 `scope`; the tags scope returns the matching tag rows plus the threads carrying a matching tag, scored
 by the tag alone. `limit` caps each group (default 20; ≤ 0 gives empty groups, non-finite falls back
 to the default). Thread results and the tag corpus are filtered by the reader languages unless
-`allLanguages`; the writers group is not language-filtered (pen names have no language). Thread score
-is the best of title, tag and best stitch; the snippet and `matchedStitchId` come from the best stitch,
-or are both null when only a title or tag matched. Ordering is relevance, then the client's internal
-rank, then newest first, then id — never a hand. `suggestTags(prefix)` returns existing
-tags: whole-tag prefix matches first (most-used first among them), then token matches, most-used tags
-for an empty prefix, at most 10. `setReadLanguages(langs)` normalises to primary subtags and applies
-signed in or out. `getMyStats()` is live and returns zeros while signed out.
+`allLanguages`; the writers group is not language-filtered (pen names have no language). The reader's
+blocks apply before scoring and every projection, from the session (privacy F8). Thread score
+is the best of title, tag and best visible stitch; the windowed snippet and byline come from the best
+stitch, or are both null when only a title or tag matched. Ordering is relevance, then the server-internal
+frozen rank bucket, then newest first, then id — never a hand, and never a rank in the payload.
+`suggestTags(prefix)` returns existing tags from the reader-visible corpus only (privacy F17):
+whole-tag prefix matches first, then token matches, alphabetical among ties, at most 10.
+`setReadLanguages(langs)` normalises to primary subtags and applies
+signed in or out. `getMyStats()` is live and returns zeros while signed out;
+`getPublicStats(penName)` fetches one writer's frozen numbers per profile.
 
 **Simulator (`src/sim/`).** Search lives in `src/sim/search.ts` (`runSearch`, `suggestTagsFromThreads`)
 over a snapshot projection of the internal threads, so an anonymous stitch's owner does not exist to
 leak; the client projects threads for search without cloning a full snapshot (code#8), highlights
 only the returned page, and passes its rank as an internal map; search is fast over
 2,000 threads (a perf test through `client.search` budgets 1s). Keeps are tracked per thread (`keepsBy`, seeded on the seed
-threads, kept in step by `toggleKeep`). The public snapshot recomputes only when the UTC date of `now`
-rolls over — lazily, when a snapshot is taken — and is frozen into
-`ClientState.publicStatsSnapshot`; same-day named work stays out of the public numbers until the
-boundary, and anonymous work never enters them at any boundary. `rank` is computed per search from
-keeps × 3 + continuations × 2 + recency × 2 (recency fading linearly over 7 days from the last stitch)
-and passed to `runSearch` as a map; it is never stored on snapshot threads and never rendered (the DOM
-assertion belongs to the WP2/WP3 tests).
+threads, kept in step by `toggleKeep`). The public snapshot and the frozen rank map recompute only at
+the UTC boundary instant, over data created before it (privacy F5) — whenever the job runs, the first
+commit after midnight cannot land its own work in that day's numbers; same-day named work stays out of
+the public numbers until the boundary, and anonymous work never enters them at any boundary. The
+snapshot map stays server-side in the sim and is fetched per profile (`getPublicStats`). Rank is
+computed into that frozen map from keeps × 3 + continuations × 2 + recency × 2 (recency fading linearly
+over 7 days from the last stitch, measured at the boundary), bucketed coarsely before it orders search,
+and passed to `runSearch` as an internal map; no rank field exists on any snapshot thread or search row.
+All sim ids (threads, stitches, hands, accounts, notices, marks, seeds) are random and non-sequential
+(privacy F15). Drafts are keyed per identity (privacy F11): a snapshot carries only the current
+owner's bucket. Invitees are named only when the inviter has a named stitch in the thread (privacy
+F12), and the bell quotes only a notice's own recorded stitch (privacy F16).
 Persisted state is v6 (`st-sim-v6` keys): the migrator accepts v4/v5/v6, reading the v6 keys first
 and then the v5 and v4 keys those versions actually live under (clearing the legacy keys once the
 migrated state is persisted as v6). Older threads open with `tags: []` and `lang: detectLanguage(opening)`;
@@ -255,8 +268,10 @@ replaced every "10" in compose and reading copy and fixtures; no other thread-co
 
 One search entry lives in the header — a quiet icon button, and the `/` key from anywhere that is
 not a text field — opening the same search on every width (centred sheet wide, bottom drawer on
-phones). `/search?q=…` is the shareable page for the same panel; typing there rewrites the address
-quietly, and arriving from a tag link, a see-all or a copied address lands on exactly those results.
+phones). `/search?q=…` is the shareable page for the same panel; words arrive there from a tag link,
+a see-all or a copied address and land on exactly those results, but typing never writes them back
+into the address (privacy F10) — only an explicit submit does. The header sheet forgets its words
+when it closes, for the same reason.
 The words settle for 150ms, then `client.search` runs; the UI never searches the snapshot itself, and
 while a new search is pending the panel says "searching." rather than presenting the previous rows as
 current. Results come in three groups, in this order: writers, tags, threads — except a `#` tag
@@ -266,23 +281,25 @@ with a quiet "see all." to the page whenever a sixth exists (the fetch asks for 
 shows, so see-all is exact); the page shows each group in full and pages by `limit` behind one
 "more." button.
 
-A thread row shows its title or its opening words, then the matched stitch's words with the client's
-highlight ranges marked. Any byline is taken from that matched stitch alone: "— pen name" appears
-only when the matched stitch was signed named and is visible to this reader. An anonymous match —
+A thread row shows its title or its opening words, then a window of the matched stitch's words
+(match ± a few words, never the whole stitch) with the client's highlight ranges marked. Any byline
+is set only when the matched stitch itself was signed named and is visible to this reader: "— pen
+name". An anonymous match —
 and a title- or tag-only match — shows no byline, no hand and no "by", whatever else the thread
 holds. Writer rows are the pen name with the hand mark at small size, linked to the profile; tag
 rows are "#tag" linked to their tag search, with no counts anywhere. A leading `#` searches tags and
 the threads carrying them (above) and `@` writers only, said quietly under the input ("tags only." /
 "writers only."); when the
 reader's languages filter anything, an "all languages." toggle switches the search to every
-language. With no words yet, today's seed and a few much-used tags offer gentle starting points;
+language. With no words yet, today's seed and a few visible tags offer gentle starting points;
 with words that match nothing, the panel says "nothing here yet. try fewer letters."
 
 Arrows move through the results with focus staying in the input (the active row is named to screen
 readers, and only the count is announced, in a screen-reader-only live line); Enter opens the row,
 or submits the words to the page; Escape closes the sheet. Typing keeps its nib sounds and the sheet
-its open/close sounds — no new sound names. The client's internal rank orders silently behind relevance and is
-never rendered; a DOM test asserts its value appears nowhere on the sheet or the page. Captures:
+its open/close sounds — no new sound names. The server-internal frozen rank orders silently behind
+relevance and never appears in a payload; a DOM test asserts no rank value appears on the sheet or
+the page. Captures:
 `docs/shots/search-*.png`.
 ## Round 3 discovery — profiles, /me, languages (WP3)
 
@@ -317,9 +334,10 @@ defaults the effective list to the browser languages at hydrate (WP0), signed in
 sign-in carries it into the account, so no provider-side seeding was needed; the feeds and search
 filter by the effective list exactly as before.
 
-**Rank stays invisible.** `thread.rank` orders threads inside the client only. A DOM test renders
-the writer profile and `/me` over ranked threads and asserts the rank value appears nowhere — not
-as text, not as an attribute.
+**Rank stays invisible.** There is no rank field in any client-facing shape (privacy F4): ordering
+happens server-side over the frozen, bucketed signal, and clients receive already-ordered rows. A DOM
+test renders the writer profile and `/me` and asserts no rank value or `data-rank` attribute appears —
+not as text, not as an attribute.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.

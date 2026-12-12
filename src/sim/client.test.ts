@@ -2293,13 +2293,16 @@ describe("thread tags and language", () => {
     expect(ok.tags).toEqual(["sea", "night bus", "harbour"]);
   });
 
-  it("suggests existing tags by prefix, then fuzzy, most-used first", async () => {
+  it("suggests existing tags by prefix, then fuzzy, alphabetical among ties (no counts)", async () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
     const suggestions = await client.suggestTags("nig");
-    expect(suggestions[0]).toBe("night shift");
+    // Whole-tag prefix matches first; ties are alphabetical and usage
+    // counts never order them (privacy F9/F17).
+    expect(suggestions[0]).toBe("night");
     expect(suggestions).toContain("night bus");
+    expect(suggestions).toContain("night shift");
     expect(await client.suggestTags("harber")).toContain("harbour");
     expect(await client.suggestTags("#har")).toContain("harbour");
   });
@@ -2315,8 +2318,8 @@ describe("thread tags and language", () => {
     for (const thread of snapshot.threads) {
       expect(thread.lang, `${thread.id} lang`).not.toBe("");
       expect(Array.isArray(thread.tags)).toBe(true);
-      // Rank is server-internal (code#14): snapshots must not carry it.
-      expect(thread.rank).toBeUndefined();
+      // Rank is server-internal (privacy F4): snapshots carry no rank field at all.
+      expect("rank" in thread).toBe(false);
     }
     const nonEnglish = snapshot.threads.filter((thread) => thread.lang !== "en");
     expect(nonEnglish.length).toBeGreaterThanOrEqual(8);
@@ -2413,9 +2416,10 @@ describe("quiet counts", () => {
     });
     // Live named work exists, but today's public numbers are yesterday's snapshot.
     expect(writerProfile(client.getSnapshot(), "tester_one")?.threads).toHaveLength(1);
-    expect(writerProfile(client.getSnapshot(), "tester_one")?.publicStats).toBeNull();
+    expect(await client.getPublicStats("tester_one")).toBeNull();
     client.skipToTomorrow();
-    const afterBoundary = writerProfile(client.getSnapshot(), "tester_one")?.publicStats;
+    // Fetched per profile (privacy F7), frozen at the UTC boundary (F5).
+    const afterBoundary = await client.getPublicStats("tester_one");
     expect(afterBoundary?.threadsStitched).toBe(1);
     expect(afterBoundary?.asOf).toBe(utc(client.getSnapshot().now));
     expect(afterBoundary?.asOf).not.toBe(dayOne);
@@ -2429,21 +2433,37 @@ describe("quiet counts", () => {
       tags: [],
     });
     expect((await client.getMyStats()).anonymousStitches).toBe(1);
-    expect(writerProfile(client.getSnapshot(), "tester_one")?.publicStats?.threadsStitched).toBe(1);
+    expect((await client.getPublicStats("tester_one"))?.threadsStitched).toBe(1);
     client.skipToTomorrow();
-    expect(writerProfile(client.getSnapshot(), "tester_one")?.publicStats?.threadsStitched).toBe(1);
+    expect((await client.getPublicStats("tester_one"))?.threadsStitched).toBe(1);
   });
 
-  it("snapshot counts for seed writers ignore their anonymous stitches", () => {
+  it("snapshot counts for seed writers ignore their anonymous stitches", async () => {
     const client = makeClient();
     client.hydrate();
-    const expected = SEED_THREADS.filter((thread) =>
-      thread.stitches.some((stitch) => !stitch.anonymous && stitch.by === "marrow"),
-    ).length;
-    const stats = writerProfile(client.getSnapshot(), "marrow")?.publicStats;
-    expect(stats?.threadsStitched).toBe(expected);
+    const stats = await client.getPublicStats("marrow");
     expect(stats?.threadsStitched).toBeGreaterThan(0);
     expect(stats?.asOf).toBe(new Date(client.getSnapshot().now).toISOString().slice(0, 10));
+    // Frozen at the UTC boundary (privacy F5): only marrow's named
+    // stitches created before today's boundary count — recent seed
+    // threads opened today are not in today's numbers yet.
+    const boundary = `${stats?.asOf}T00:00:00.000Z`;
+    const expected = client
+      .getSnapshot()
+      .threads.filter((thread) =>
+        thread.stitches.some(
+          (stitch) =>
+            stitch.signature === "named" &&
+            stitch.penName === "marrow" &&
+            stitch.createdAt < boundary,
+        ),
+      ).length;
+    expect(stats?.threadsStitched).toBe(expected);
+    // And never more than marrow's total named seed threads.
+    const total = SEED_THREADS.filter((thread) =>
+      thread.stitches.some((stitch) => !stitch.anonymous && stitch.by === "marrow"),
+    ).length;
+    expect(stats?.threadsStitched).toBeLessThanOrEqual(total);
   });
 });
 
@@ -2475,7 +2495,7 @@ describe("search through the client", () => {
     // A # search lands on the threads carrying the tag (flows#4).
     expect(tagged.threads).toHaveLength(1);
     expect(tagged.threads[0]?.snippet).toBeNull();
-    expect(tagged.threads[0]?.matchedStitchId).toBeNull();
+    expect(tagged.threads[0]?.byline).toBeNull();
   });
 
   it("includes undetermined-language threads in default search for any reader (code#4)", async () => {
@@ -2493,7 +2513,7 @@ describe("search through the client", () => {
     });
     await client.setReadLanguages(["es"]);
     const found = await client.search({ q: "harbour" });
-    expect(found.threads.map((entry) => entry.thread.lang)).toContain("und");
+    expect(found.threads.map((entry) => entry.lang)).toContain("und");
   });
 
   it("filters thread results by the reader languages unless asked for all", async () => {
@@ -2503,7 +2523,7 @@ describe("search through the client", () => {
     const filtered = await client.search({ q: "faro" });
     expect(filtered.threads).toEqual([]);
     const all = await client.search({ q: "faro", allLanguages: true });
-    expect(all.threads.map((entry) => entry.thread.lang)).toContain("es");
+    expect(all.threads.map((entry) => entry.lang)).toContain("es");
   });
 });
 
@@ -2648,7 +2668,10 @@ describe("v6 migration", () => {
     first.hydrate();
     first.setAutoActivity(false);
     await first.signIn({ penName: "tester_one" });
-    await first.toggleKeep("seed-thread-1");
+    // Seed ids are random now (privacy F15): take the first thread's id.
+    const firstThreadId = first.getSnapshot().threads[0]?.id ?? "";
+    expect(firstThreadId).not.toBe("");
+    await first.toggleKeep(firstThreadId);
     const payload = JSON.parse(
       globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
     ) as Payload;
@@ -2665,10 +2688,11 @@ describe("v6 migration", () => {
     const stored = JSON.parse(
       globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
     ) as { state: { keepsBy: Record<string, string[]> } };
-    expect(stored.state.keepsBy).toEqual({ "seed-thread-1": ["tester_one"] });
-    // late_ferry holds named stitches on seed-thread-1, so my reconstructed
-    // keep is the one keeper in their frozen public count.
-    expect(writerProfile(migrated.getSnapshot(), "late_ferry")?.publicStats?.keptCount).toBe(1);
+    expect(stored.state.keepsBy).toEqual({ [firstThreadId]: ["tester_one"] });
+    // late_ferry holds named stitches on the first seed thread, so my
+    // reconstructed keep is the one keeper in their frozen public count
+    // (fetched per profile, privacy F7).
+    expect((await migrated.getPublicStats("late_ferry"))?.keptCount).toBe(1);
   });
 
   it("normalises hostile migrated tags and languages instead of trusting them (code#12)", async () => {

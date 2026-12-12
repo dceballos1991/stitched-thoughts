@@ -586,9 +586,9 @@ const OPEN_BUCKET_ROTATION: readonly OpenBucket[] = [
  * mid-thread, and a third are near the knot; no bucket can starve the
  * others out of sight, and mid-thread threads stop sinking under fresh
  * openings. Within a bucket the order is a hash of the local day, the
- * viewer and the thread id, so the feed is stable for a whole day of
- * reading (same day, same viewer, same data: same order, whenever it is
- * recomputed) and turns over at local midnight; a newly arrived thread
+ * day's rotation secret and the thread id, so the feed is stable for a
+ * whole day of reading (same day, same secret, same data: same order,
+ * whenever it is recomputed) and turns over at local midnight; a newly arrived thread
  * slots in by hash without disturbing the order of the rest of its bucket.
  * Ageing-promoted threads head their bucket's queue, so each one reaches
  * a slot in the first rotations of the day. Exhausted buckets are simply
@@ -596,12 +596,11 @@ const OPEN_BUCKET_ROTATION: readonly OpenBucket[] = [
  */
 export function openFeed(state: ClientState): Thread[] {
   const seedDate = localDate(state.now);
-  const viewerKey =
-    state.me !== null && state.me.id !== ""
-      ? state.me.id
-      : state.me !== null && state.me.penName !== ""
-        ? state.me.penName
-        : "signed-out";
+  // Privacy F20: keyed by the day's rotation secret, never by the
+  // reader's account id or pen name, so a feed order cannot be
+  // dictionary-matched back to a reader. A backend keeps the secret
+  // server-side and returns ordered ids (docs/PRIVACY.md).
+  const rotationKey = state.feedRotationKey ?? "";
   // Reading is always free: list every open, not-full thread regardless of
   // canAddStitch. Only a blocked opening hand (or a language outside the
   // reader's list) removes a thread.
@@ -614,7 +613,7 @@ export function openFeed(state: ClientState): Thread[] {
   );
   const hashes = new Map<string, number>();
   for (const thread of eligible) {
-    hashes.set(thread.id, hashSeed(`${seedDate}:${viewerKey}:${thread.id}`));
+    hashes.set(thread.id, hashSeed(`${seedDate}:${rotationKey}:${thread.id}`));
   }
   const byHash = (a: Thread, b: Thread): number => {
     const hashA = hashes.get(a.id) ?? 0;
@@ -736,8 +735,17 @@ function currentHandMark(
   return newestNamed?.handMark ?? null;
 }
 
-/** null if the pen name has no named stitches and isn't me */
-export function writerProfile(state: ClientState, penName: string): WriterProfile | null {
+/**
+ * null if the pen name has no named stitches and isn't me.
+ * `publicStats` is this one writer's frozen numbers, fetched per
+ * profile by the caller (privacy F7) — never read from a bulk map in
+ * state, and null when the caller fetched none.
+ */
+export function writerProfile(
+  state: ClientState,
+  penName: string,
+  publicStats: PublicStats | null = null,
+): WriterProfile | null {
   const isMe = state.me !== null && state.me.penName === penName;
   let namedStitchCount = 0;
   let newestNamed: { at: number; handMark: HandMark | null } | null = null;
@@ -792,10 +800,11 @@ export function writerProfile(state: ClientState, penName: string): WriterProfil
     threads: matched.map((entry) => entry.thread),
     namedStitchCount,
     handMark: currentHandMark(state, isMe, newestNamed),
-    // The daily snapshot, when this client carries one. Never live counts:
-    // same-day named work stays out of the public numbers until the
-    // snapshot boundary, so timing cannot reveal anonymous authorship.
-    publicStats: state.publicStatsSnapshot?.[penName] ?? null,
+    // The per-profile daily snapshot supplied by the caller (F7). Never
+    // live counts: same-day named work stays out of the public numbers
+    // until the snapshot boundary, so timing cannot reveal anonymous
+    // authorship.
+    publicStats,
   };
 }
 

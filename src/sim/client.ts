@@ -71,6 +71,8 @@ export type SimClient = Omit<StitchedClient, "saveDraft" | "discardDraft"> & {
   /** The simulator implements resting drafts (idea 2); the base seam keeps them optional while other clients grow into them. */
   saveDraft(draft: Draft): Promise<void>;
   discardDraft(key: DraftKey): Promise<void>;
+  /** The simulator implements the per-profile public-stats fetch (privacy F7). */
+  getPublicStats(penName: string): Promise<PublicStats | null>;
   hydrate(): void;
   dispose(): void;
   reset(): void;
@@ -137,20 +139,40 @@ type InternalStitch = Omit<Stitch, "handMark"> & {
 };
 type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
 type InternalThread = Omit<Thread, "stitches"> & { stitches: InternalStitch[] };
-type InternalState = Omit<ClientState, "threads" | "me" | "publicStatsSnapshot"> & {
+type InternalState = Omit<ClientState, "threads" | "me"> & {
   threads: InternalThread[];
   me: InternalMe | null;
   handMarks: Record<string, HandMark>;
   /** stitch ids already reported this browser session; a second report is refused */
   reportedStitchIds: string[];
-  /** drafts resting on this device (idea 2); always present internally */
-  drafts: Draft[];
-  /** who kept each thread, by pen name (round 3): feeds rank and the quiet counts */
+  /**
+   * Drafts resting on this device (idea 2), keyed per identity
+   * (privacy F11): owner key is the writer's account id, or
+   * "signed-out". A snapshot only ever carries the current owner's
+   * bucket, so one identity's drafts are never offered to another.
+   */
+  draftsByOwner: Record<string, Draft[]>;
+  /** who kept each thread, by pen name (round 3): feeds the frozen rank and the quiet counts */
   keepsBy: Record<string, string[]>;
-  /** the daily public-stats snapshot; recomputed only when the UTC day rolls */
+  /**
+   * The daily public-stats snapshot (F5): recomputed only at the UTC
+   * boundary, over data created before it, and held server-side in the
+   * sim. Clients fetch one writer at a time (F7); this map never
+   * enters a snapshot.
+   */
   publicStatsSnapshot: Record<string, PublicStats>;
   /** the UTC date (YYYY-MM-DD) the snapshot above was computed for */
   publicStatsAsOf: string;
+  /**
+   * The opaque ordering signal frozen alongside the daily snapshot
+   * (F4): recomputed only at the boundary, bucketed before use, and
+   * never present in any snapshot or search payload.
+   */
+  frozenRanks: Record<string, number>;
+  /** Random per-day open-feed rotation secret (F20); never derived from any identity. */
+  feedRotationKey: string;
+  /** The local day the rotation secret above belongs to. */
+  feedRotationDay: string;
 };
 
 type Identity = { me: Me; notifications: Notification[]; day: string };
@@ -238,32 +260,90 @@ function utcDateOf(iso: string): string {
 }
 
 /**
- * The opaque ordering signal (round 3, decision 8): keeps, continuations
- * and recency, blended. Never rendered; search ranks by relevance first,
- * then by this.
+ * A random opaque id (privacy F15): never sequential, never derived
+ * from a counter, so ids reveal no global creation counts and cannot
+ * be enumerated.
  */
-function threadRank(internal: InternalState, thread: InternalThread): number {
-  const keeps = internal.keepsBy?.[thread.id]?.length ?? 0;
-  const continuations = Math.max(0, thread.stitches.length - 1);
-  const last = thread.stitches[thread.stitches.length - 1];
-  const lastAt = Date.parse(last?.createdAt ?? thread.createdAt);
-  const nowAt = Date.parse(internal.now);
-  const ageHours =
-    Number.isFinite(lastAt) && Number.isFinite(nowAt)
-      ? Math.max(0, (nowAt - lastAt) / 3_600_000)
-      : 24 * 7;
-  const recency = Math.max(0, 1 - ageHours / 168);
-  return keeps * 3 + continuations * 2 + recency * 2;
+function randomId(prefix: string): string {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (uuid) return `${prefix}-${uuid}`;
+  let noise = "";
+  for (let i = 0; i < 16; i += 1) {
+    noise += Math.floor(Math.random() * 16).toString(16);
+  }
+  return `${prefix}-${noise}`;
 }
 
-/** The daily public-stats snapshot for every pen name with named work. */
+/** The draft bucket key for an identity (privacy F11). */
+function draftOwnerKey(me: InternalMe | null): string {
+  return me === null ? "signed-out" : me.id;
+}
+
+/** The current owner's resting drafts in an internal state. */
+function ownerDrafts(internal: InternalState): Draft[] {
+  return internal.draftsByOwner?.[draftOwnerKey(internal.me)] ?? [];
+}
+
+/**
+ * The opaque ordering signal (round 3, decision 8): keeps, continuations
+ * and recency, blended. Server-internal only (privacy F4): computed
+ * into the frozen map at the daily boundary, bucketed before it may
+ * order search, and never present in any payload.
+ */
+function threadRankFrom(
+  keeps: number,
+  continuations: number,
+  lastAtIso: string,
+  atIso: string,
+): number {
+  const lastAt = Date.parse(lastAtIso);
+  const at = Date.parse(atIso);
+  const ageHours =
+    Number.isFinite(lastAt) && Number.isFinite(at)
+      ? Math.max(0, (at - lastAt) / 3_600_000)
+      : 24 * 7;
+  const recency = Math.max(0, 1 - ageHours / 168);
+  return keeps * 3 + Math.max(0, continuations) * 2 + recency * 2;
+}
+
+/** The UTC boundary instant a snapshot labelled `asOf` is frozen at. */
+function boundaryStartIso(asOf: string): string {
+  return `${asOf}T00:00:00.000Z`;
+}
+
+/**
+ * Threads as they stood at the boundary: only stitches created before
+ * it (privacy F5). Keeps carry no timestamps in the sim, so they are
+ * counted as of the boundary job's run — a real backend must cut keeps
+ * off by event time too (docs/PRIVACY.md, F5).
+ */
+function threadsBeforeBoundary(
+  threads: readonly InternalThread[],
+  boundaryIso: string,
+): InternalThread[] {
+  const cutoff = Date.parse(boundaryIso);
+  return threads.map((thread) => ({
+    ...thread,
+    stitches: thread.stitches.filter((stitch) => {
+      const at = Date.parse(stitch.createdAt);
+      return Number.isFinite(at) && at < cutoff;
+    }),
+  }));
+}
+
+/**
+ * The daily public-stats snapshot for every pen name with named work,
+ * frozen at the UTC boundary instant: only data created before it
+ * counts, whenever the job happens to run (privacy F5).
+ */
 function computeStatsSnapshot(
   threads: readonly InternalThread[],
   keepsBy: Record<string, string[]>,
   asOf: string,
 ): Record<string, PublicStats> {
+  const frozen = threadsBeforeBoundary(threads, boundaryStartIso(asOf));
   const names = new Set<string>();
-  for (const thread of threads) {
+  for (const thread of frozen) {
     for (const stitch of thread.stitches) {
       if (stitch.signature === "named" && stitch.penName !== null) {
         names.add(stitch.penName);
@@ -272,10 +352,35 @@ function computeStatsSnapshot(
   }
   const snapshot: Record<string, PublicStats> = {};
   for (const penName of names) {
-    const stats = computePublicStats(threads, penName, keepsBy, asOf);
+    const stats = computePublicStats(frozen, penName, keepsBy, asOf);
     if (stats.threadsStitched > 0) snapshot[penName] = stats;
   }
   return snapshot;
+}
+
+/**
+ * Frozen per-thread ordering signals at the boundary (privacy F4):
+ * the same freeze as the public numbers, so a same-day keep or stitch
+ * cannot move search order before the boundary.
+ */
+function computeFrozenRanks(
+  threads: readonly InternalThread[],
+  keepsBy: Record<string, string[]>,
+  asOf: string,
+): Record<string, number> {
+  const boundary = boundaryStartIso(asOf);
+  const frozen = threadsBeforeBoundary(threads, boundary);
+  const ranks: Record<string, number> = {};
+  for (const thread of frozen) {
+    const last = thread.stitches[thread.stitches.length - 1];
+    ranks[thread.id] = threadRankFrom(
+      keepsBy?.[thread.id]?.length ?? 0,
+      Math.max(0, thread.stitches.length - 1),
+      last?.createdAt ?? thread.createdAt,
+      boundary,
+    );
+  }
+  return ranks;
 }
 
 function toSnapshot(
@@ -286,7 +391,10 @@ function toSnapshot(
     ready: internal.ready,
     me: snapshotMe(internal),
     readLanguages: [...(internal.readLanguages ?? [])],
-    publicStatsSnapshot: clone(internal.publicStatsSnapshot ?? {}),
+    // No bulk public-stats map (privacy F7) and no rank (F4): neither
+    // ever enters a snapshot. Drafts are the current owner's bucket
+    // only (F11).
+    feedRotationKey: internal.feedRotationKey ?? "",
     threads: internal.threads.map((thread) => ({
       id: thread.id,
       form: thread.form,
@@ -322,7 +430,7 @@ function toSnapshot(
     sentInvites: clone(sentInvites ?? []),
     seed: internal.seed,
     seedGloss: SEED_GLOSSES[internal.seed] ?? null,
-    drafts: clone(internal.drafts ?? []),
+    drafts: clone(ownerDrafts(internal)),
     now: internal.now,
   };
 }
@@ -370,17 +478,17 @@ function searchThreads(internal: InternalState): Thread[] {
 
 function buildSeedState(now: Date): InternalState {
   const handMarks: Record<string, HandMark> = {};
-  const threads: InternalThread[] = SEED_THREADS.map((seedThread, threadIndex) => {
-    const threadId = `seed-thread-${threadIndex + 1}`;
+  // Seed ids are random like every other id (privacy F15): predictable
+  // seed ids would make every seed thread and hand enumerable.
+  const threads: InternalThread[] = SEED_THREADS.map((seedThread) => {
+    const threadId = randomId("thread");
     const handByWriter = new Map<string, HandId>();
-    let handSeq = 0;
     let cursor = now.getTime() - seedThread.openedHoursAgo * 3_600_000;
-    const stitches: InternalStitch[] = seedThread.stitches.map((seedStitch, stitchIndex) => {
+    const stitches: InternalStitch[] = seedThread.stitches.map((seedStitch) => {
       cursor += seedStitch.minutesAfterPrevious * 60_000;
       let hand = handByWriter.get(seedStitch.by);
       if (hand === undefined) {
-        handSeq += 1;
-        hand = `hand-seed-${threadIndex + 1}-${handSeq}`;
+        hand = randomId("hand");
         handByWriter.set(seedStitch.by, hand);
       }
       const signature: Signature = seedStitch.anonymous ? "anonymous" : "named";
@@ -389,7 +497,7 @@ function buildSeedState(now: Date): InternalState {
         handMarks[fakeMark.id] = fakeMark;
       }
       return {
-        id: `stitch-seed-${threadIndex + 1}-${stitchIndex + 1}`,
+        id: randomId("stitch"),
         threadId,
         hand,
         signature,
@@ -456,10 +564,13 @@ function buildSeedState(now: Date): InternalState {
     readLanguages: [],
     handMarks,
     reportedStitchIds: [],
-    drafts: [],
+    draftsByOwner: {},
     keepsBy,
     publicStatsSnapshot: computeStatsSnapshot(threads, keepsBy, asOf),
     publicStatsAsOf: asOf,
+    frozenRanks: computeFrozenRanks(threads, keepsBy, asOf),
+    feedRotationKey: randomId("feedrot"),
+    feedRotationDay: localDate(now.toISOString()),
   };
 }
 
@@ -657,7 +768,24 @@ function migrateState(raw: unknown): InternalState | null {
     ? raw.reportedStitchIds.filter((entry): entry is string => typeof entry === "string")
     : [];
   // Drafts are newer than the stored shape: older payloads rest none.
-  const drafts = Array.isArray(raw.drafts) ? (clone(raw.drafts) as Draft[]) : [];
+  // Per-identity buckets (privacy F11): a legacy flat list lands in its
+  // owner's bucket (the migrated identity, else signed-out), never in
+  // front of a different identity.
+  const legacyDrafts = Array.isArray(raw.drafts) ? (clone(raw.drafts) as Draft[]) : [];
+  const draftsByOwner: Record<string, Draft[]> = isRecord(raw.draftsByOwner)
+    ? (clone(raw.draftsByOwner) as Record<string, Draft[]>)
+    : {};
+  if (legacyDrafts.length > 0) {
+    const owner =
+      isRecord(me) && typeof me.id === "string" && me.id !== "" ? me.id : "signed-out";
+    draftsByOwner[owner] = [...(draftsByOwner[owner] ?? []), ...legacyDrafts];
+  }
+  const frozenRanks: Record<string, number> = isRecord(raw.frozenRanks)
+    ? (clone(raw.frozenRanks) as Record<string, number>)
+    : {};
+  const feedRotationKey = typeof raw.feedRotationKey === "string" ? raw.feedRotationKey : "";
+  const feedRotationDay =
+    typeof raw.feedRotationDay === "string" ? raw.feedRotationDay : "";
   // Round 3 (v6): the effective reader list, keeps, and the stats snapshot.
   // Missing pieces start empty; the snapshot recomputes at the next snap
   // because its asOf no longer matches today.
@@ -702,10 +830,13 @@ function migrateState(raw: unknown): InternalState | null {
     readLanguages,
     handMarks: store,
     reportedStitchIds,
-    drafts,
+    draftsByOwner,
     keepsBy,
     publicStatsSnapshot,
     publicStatsAsOf,
+    frozenRanks,
+    feedRotationKey,
+    feedRotationDay,
   } as InternalState;
 }
 
@@ -753,10 +884,13 @@ function pruneThreadsFrom(target: InternalState, count: number): boolean {
       delete target.keepsBy[id];
     }
   }
-  // A draft resting in a pruned thread rests nowhere: let it go quietly.
-  target.drafts = (target.drafts ?? []).filter(
-    (draft) => draft.kind !== "stitch" || !dropIds.has(draft.threadId),
-  );
+  // A draft resting in a pruned thread rests nowhere: let it go quietly
+  // (in every identity's bucket, privacy F11).
+  for (const owner of Object.keys(target.draftsByOwner ?? {})) {
+    target.draftsByOwner[owner] = (target.draftsByOwner[owner] ?? []).filter(
+      (draft) => draft.kind !== "stitch" || !dropIds.has(draft.threadId),
+    );
+  }
   return true;
 }
 
@@ -872,6 +1006,35 @@ function isValidState(value: unknown): value is InternalState {
       if (draft.kind !== "stitch" && draft.kind !== "new-thread") return false;
     }
   }
+  if (value.draftsByOwner !== undefined) {
+    if (!isRecord(value.draftsByOwner)) return false;
+    for (const bucket of Object.values(value.draftsByOwner)) {
+      if (!Array.isArray(bucket)) return false;
+      for (const draft of bucket) {
+        if (!isRecord(draft) || typeof draft.text !== "string") return false;
+        if (draft.kind === "stitch" && typeof draft.threadId !== "string") return false;
+        if (draft.kind !== "stitch" && draft.kind !== "new-thread") return false;
+      }
+    }
+  }
+  if (value.frozenRanks !== undefined) {
+    if (!isRecord(value.frozenRanks)) return false;
+    for (const rank of Object.values(value.frozenRanks)) {
+      if (typeof rank !== "number" || !Number.isFinite(rank)) return false;
+    }
+  }
+  if (
+    value.feedRotationKey !== undefined &&
+    typeof value.feedRotationKey !== "string"
+  ) {
+    return false;
+  }
+  if (
+    value.feedRotationDay !== undefined &&
+    typeof value.feedRotationDay !== "string"
+  ) {
+    return false;
+  }
   if (!isRecord(value.handMarks)) return false;
   for (const mark of Object.values(value.handMarks)) {
     if (!isHandMarkShape(mark)) return false;
@@ -922,15 +1085,29 @@ export function createSimClient(): SimClient {
   let openingsIndex = 0;
   let sentInvites: SentInvite[] = [];
   /**
-   * The daily snapshot boundary (decision 6): public numbers recompute
-   * only when the UTC day of `now` rolls over, never mid-day — so a
-   * same-day stitch, named or anonymous, cannot move them early. Shared
-   * by snap and search (code#8) so neither clones to roll the day over.
+   * The daily snapshot boundary (decision 6; privacy F5): public
+   * numbers and the frozen rank map recompute only when the UTC day
+   * of `now` rolls over, and always over data created before that
+   * boundary instant — so the first commit after midnight, whenever
+   * it happens, cannot land its own work in the new day's numbers,
+   * and a same-day stitch or keep cannot move search order early
+   * (F4). Shared by snap and search (code#8) so neither clones to roll
+   * the day over.
    */
   const ensureDailySnapshot = (target: InternalState): void => {
     const asOf = utcDateOf(target.now);
-    if (asOf !== "" && target.publicStatsAsOf !== asOf) {
+    if (
+      asOf !== "" &&
+      (target.publicStatsAsOf !== asOf ||
+        target.frozenRanks === undefined ||
+        target.frozenRanks === null)
+    ) {
       target.publicStatsSnapshot = computeStatsSnapshot(
+        target.threads,
+        target.keepsBy ?? {},
+        asOf,
+      );
+      target.frozenRanks = computeFrozenRanks(
         target.threads,
         target.keepsBy ?? {},
         asOf,
@@ -938,9 +1115,23 @@ export function createSimClient(): SimClient {
       target.publicStatsAsOf = asOf;
     }
   };
+  /**
+   * The open-feed rotation secret (privacy F20): random, rotated at
+   * local midnight, never derived from any identity. (Prototype: the
+   * key rides the snapshot so the pure openFeed can hash with it; a
+   * backend keeps it server-side and returns ordered ids.)
+   */
+  const ensureFeedRotation = (target: InternalState): void => {
+    const day = localDate(target.now);
+    if (target.feedRotationDay !== day || !target.feedRotationKey) {
+      target.feedRotationKey = randomId("feedrot");
+      target.feedRotationDay = day;
+    }
+  };
   /** Snapshot with only my own sent invites (one per writer per thread). */
   const snap = (target: InternalState): ClientState => {
     ensureDailySnapshot(target);
+    ensureFeedRotation(target);
     return toSnapshot(
       target,
       target.me === null
@@ -977,12 +1168,8 @@ export function createSimClient(): SimClient {
     return chained;
   }
 
-  function nextSeq(): number {
-    const value = seq;
-    seq += 1;
-    return value;
-  }
-
+  // Entity ids are random (privacy F15, see randomId); `seq` is kept
+  // only so older persisted payloads round-trip untouched.
   function nowDate(): Date {
     const date = new Date();
     date.setDate(date.getDate() + dayOffsetDays);
@@ -1303,7 +1490,7 @@ export function createSimClient(): SimClient {
       [
         ...target.notifications,
         {
-          id: `notif-${nextSeq()}`,
+          id: randomId("notif"),
           kind,
           threadId,
           penName,
@@ -1411,13 +1598,13 @@ export function createSimClient(): SimClient {
         thread.stitches.find((stitch) => stitch.hand === hand)?.signature ?? null;
     }
     if (hand === null) {
-      hand = `hand-${nextSeq()}`;
+      hand = randomId("hand");
     }
     if (signature === null) {
       signature = Math.random() < 0.6 ? "named" : "anonymous";
     }
     const stitch: InternalStitch = {
-      id: `stitch-${nextSeq()}`,
+      id: randomId("stitch"),
       threadId: thread.id,
       hand,
       signature,
@@ -1453,8 +1640,8 @@ export function createSimClient(): SimClient {
     );
     if (pool.length === 0) return false;
     const penName = pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
-    const threadId = `thread-${nextSeq()}`;
-    const hand = `hand-${nextSeq()}`;
+    const threadId = randomId("thread");
+    const hand = randomId("hand");
     const signature: Signature = Math.random() < 0.6 ? "named" : "anonymous";
     target.threads.push({
       id: threadId,
@@ -1467,7 +1654,7 @@ export function createSimClient(): SimClient {
       knottedAt: null,
       stitches: [
         {
-          id: `stitch-${nextSeq()}`,
+          id: randomId("stitch"),
           threadId,
           hand,
           signature,
@@ -1612,9 +1799,14 @@ export function createSimClient(): SimClient {
         (stitch) => stitch.ownerPenName === name && stitch.signature === "named",
       ),
     );
-    const pool = namedParticipants.length > 0 ? namedParticipants : participants;
-    const inviter = pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
-    if (inviter === undefined) return false;
+    // Privacy F12: an inviter whose stitches in this thread are all
+    // anonymous is never named to the invitee — the actor stays null
+    // and the bell reads "someone invited you". A named participant,
+    // when one exists, is the inviter.
+    const inviter =
+      namedParticipants.length > 0
+        ? (namedParticipants[Math.floor(Math.random() * namedParticipants.length)] ?? null)
+        : null;
     pushNotification(target, "invited", thread.id, inviter);
     return true;
   }
@@ -1717,7 +1909,7 @@ export function createSimClient(): SimClient {
         if (saved.day !== todayString()) me.wordsUsedToday = 0;
       } else {
         me = {
-          id: `me-${nextSeq()}`,
+          id: randomId("me"),
           penName: name,
           keptDates: [],
           wordsUsedToday: 0,
@@ -1799,10 +1991,10 @@ export function createSimClient(): SimClient {
         finalTitle = trimmedTitle;
       }
       const words = validateStitchWords(text, me, null);
-      const threadId = `thread-${nextSeq()}`;
-      const hand = `hand-${nextSeq()}`;
+      const threadId = randomId("thread");
+      const hand = randomId("hand");
       const stitch: InternalStitch = {
-        id: `stitch-${nextSeq()}`,
+        id: randomId("stitch"),
         threadId,
         hand,
         signature,
@@ -1851,10 +2043,10 @@ export function createSimClient(): SimClient {
       const words = validateStitchWords(text, me, snapThread);
       let hand = mine?.hand ?? null;
       if (hand === null) {
-        hand = `hand-${nextSeq()}`;
+        hand = randomId("hand");
       }
       const stitch: InternalStitch = {
-        id: `stitch-${nextSeq()}`,
+        id: randomId("stitch"),
         threadId: thread.id,
         hand,
         signature,
@@ -1953,25 +2145,38 @@ export function createSimClient(): SimClient {
       // owner there, so no query can correlate them with a writer
       // (decision 5). No full snap (code#8): the day-rollover check
       // still runs, threads are projected without cloning the corpus,
-      // and the opaque rank travels as its own map (code#14).
+      // and the opaque rank travels as its own internal map — frozen
+      // at the boundary (privacy F4), bucketed in runSearch, and never
+      // present in the results (F3). Reader context (languages and
+      // blocks, F8) comes from the session state, not the query.
       ensureDailySnapshot(state);
-      const ranks = new Map(state.threads.map((thread) => [thread.id, threadRank(state, thread)]));
-      const results = runSearch(
+      const ranks = new Map(Object.entries(state.frozenRanks ?? {}));
+      return runSearch(
         searchThreads(state),
         query,
-        state.readLanguages ?? [],
+        {
+          readLanguages: state.readLanguages ?? [],
+          blockedHands: state.me?.blockedHands ?? [],
+        },
         ranks,
       );
-      for (const entry of results.threads) {
-        for (const stitch of entry.thread.stitches) {
-          if (stitch.handMark) stitch.handMark = clone(stitch.handMark);
-        }
-      }
-      return results;
+    },
+
+    async getPublicStats(penName) {
+      // Per-profile fetch only (privacy F7): one writer's frozen
+      // numbers, never the bulk map.
+      ensureDailySnapshot(state);
+      const stats = state.publicStatsSnapshot?.[penName];
+      return stats === undefined ? null : clone(stats);
     },
 
     async suggestTags(prefix) {
-      return suggestTagsFromThreads(state.threads, prefix);
+      // Scoped to the reader-visible corpus (privacy F17): the
+      // session's languages and blocks filter exactly as in search.
+      return suggestTagsFromThreads(state.threads, prefix, {
+        readLanguages: state.readLanguages ?? [],
+        blockedHands: state.me?.blockedHands ?? [],
+      });
     },
 
     async setReadLanguages(langs) {
@@ -2076,7 +2281,7 @@ export function createSimClient(): SimClient {
       // Redoing never rewrites the past: past stitches keep the version
       // they pinned; only future named stitches pin this new one.
       me.handMarkRef = registerMark(draft, {
-        id: `handmark-${nextSeq()}`,
+        id: randomId("handmark"),
         width: mark.width,
         height: mark.height,
         strokes: clone(mark.strokes),
@@ -2089,22 +2294,32 @@ export function createSimClient(): SimClient {
       const key = draftKeyOf(draft);
       const queueKey = key.kind === "stitch" ? `draft:stitch:${key.threadId}` : "draft:new-thread";
       await enqueueWrite(queueKey, () => {
-        const existing = (state.drafts ?? []).find((entry) => draftMatchesKey(entry, key));
+        // Per-identity buckets (privacy F11): reads and writes touch
+        // only the current owner's drafts.
+        const owner = draftOwnerKey(state.me);
+        const mine = state.draftsByOwner?.[owner] ?? [];
+        const existing = mine.find((entry) => draftMatchesKey(entry, key));
         const resting: Draft = { ...draft, updatedAt: new Date().toISOString() };
         if (draftIsEmpty(resting)) {
           // Saving nothing rests nothing; only a real change commits.
           if (existing === undefined) return;
           const next = freshDraft();
-          next.drafts = (next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key));
+          next.draftsByOwner = {
+            ...next.draftsByOwner,
+            [owner]: mine.filter((entry) => !draftMatchesKey(entry, key)),
+          };
           commit(next);
           return;
         }
         if (existing !== undefined && sameDraftContent(existing, resting)) return;
         const next = freshDraft();
         const stamped: Draft = { ...resting, updatedAt: next.now };
-        next.drafts = [...(next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key)), stamped].slice(
-          -MAX_DRAFTS,
-        );
+        next.draftsByOwner = {
+          ...next.draftsByOwner,
+          [owner]: [...mine.filter((entry) => !draftMatchesKey(entry, key)), stamped].slice(
+            -MAX_DRAFTS,
+          ),
+        };
         commit(next);
       });
     },
@@ -2112,9 +2327,14 @@ export function createSimClient(): SimClient {
     async discardDraft(key) {
       const queueKey = key.kind === "stitch" ? `draft:stitch:${key.threadId}` : "draft:new-thread";
       await enqueueWrite(queueKey, () => {
-        if (!(state.drafts ?? []).some((entry) => draftMatchesKey(entry, key))) return;
+        const owner = draftOwnerKey(state.me);
+        const mine = state.draftsByOwner?.[owner] ?? [];
+        if (!mine.some((entry) => draftMatchesKey(entry, key))) return;
         const next = freshDraft();
-        next.drafts = (next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key));
+        next.draftsByOwner = {
+          ...next.draftsByOwner,
+          [owner]: mine.filter((entry) => !draftMatchesKey(entry, key)),
+        };
         commit(next);
       });
     },

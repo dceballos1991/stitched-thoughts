@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
-import type { ClientState, HandMark, Me, SearchResults, Stitch, Thread } from "@/domain/types";
+import type { ClientState, HandMark, Me, SearchResults, SearchThreadResult } from "@/domain/types";
 import {
   HighlightedText,
   ResultsGroups,
@@ -34,8 +34,6 @@ beforeAll(() => {
   );
 });
 
-const RANK = 424242;
-
 const handMark: HandMark = {
   id: "hm-1",
   width: 10,
@@ -46,32 +44,17 @@ const handMark: HandMark = {
   createdAt: "2026-12-01T00:00:00Z",
 };
 
-function stitch(overrides: Partial<Stitch> = {}): Stitch {
+/** A minimal search projection (privacy F3): only what the row renders. */
+function searchThread(overrides: Partial<SearchThreadResult> = {}): SearchThreadResult {
   return {
-    id: "s1",
     threadId: "t1",
-    hand: "h1",
-    signature: "named",
-    penName: "moth",
-    isMine: false,
-    text: "warm milk at midnight.",
-    createdAt: "2026-12-10T09:00:00",
-    ...overrides,
-  };
-}
-
-function thread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: "t1",
+    heading: "warm milk at midnight.",
     form: "story",
-    title: null,
-    seed: null,
-    tags: ["harbour"],
     lang: "en",
-    rank: RANK,
-    createdAt: "2026-12-10T09:00:00",
-    knottedAt: null,
-    stitches: [stitch()],
+    tags: ["harbour"],
+    snippet: null,
+    byline: null,
+    day: "2026-12-10",
     ...overrides,
   };
 }
@@ -163,7 +146,7 @@ describe("search result rows", () => {
     const { container } = renderGroups({
       writers: [{ penName: "moth", handMark: null }],
       tags: [{ tag: "harbour" }],
-      threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+      threads: [searchThread({ heading: "Harbour lights" })],
     });
     const text = container.textContent ?? "";
     const writersAt = text.indexOf("writers");
@@ -174,54 +157,48 @@ describe("search result rows", () => {
     expect(threadsAt).toBeGreaterThan(tagsAt);
   });
 
-  it("never renders thread.rank", () => {
-    const { container } = renderGroups({
-      writers: [],
-      tags: [],
-      threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+  it("renders only the minimal projection: heading, snippet, byline (F3)", () => {
+    const result = searchThread({
+      heading: "Harbour lights",
+      snippet: { text: "the harbour light held steady.", ranges: [[4, 11]] },
+      byline: "moth",
     });
-    expect(container.textContent).not.toContain(String(RANK));
-    expect(document.body.textContent).not.toContain(String(RANK));
+    // The projection carries no rank, thread, hands or stitch ids.
+    expect(Object.keys(result).sort()).toEqual(
+      ["byline", "day", "form", "heading", "lang", "snippet", "tags", "threadId"],
+    );
+    renderGroups({ writers: [], tags: [], threads: [result] });
+    const row = screen.getByRole("option");
+    expect(row.textContent).toContain("Harbour lights");
+    expect(row.textContent).toContain("— moth");
+    expect(row.querySelector("mark")?.textContent).toBe("harbour");
+    expect(row.getAttribute("href")).toBe("/t/t1");
   });
 
-  it("shows no byline when the matched stitch is anonymous, even with named stitches in the thread", () => {
-    const anonymous = stitch({
-      id: "s2",
-      hand: "h2",
-      signature: "anonymous",
-      penName: null,
-      text: "the harbour light held steady.",
+  it("shows no byline when the matched stitch is anonymous (byline null)", () => {
+    const result = searchThread({
+      snippet: { text: "the harbour light held steady.", ranges: [[4, 11]] },
+      byline: null,
     });
-    const result: SearchResults["threads"][number] = {
-      thread: thread({ stitches: [stitch(), anonymous] }),
-      snippet: { text: anonymous.text, ranges: [[4, 11]] },
-      matchedStitchId: "s2",
-    };
-    const { container } = renderGroups({ writers: [], tags: [], threads: [result] });
+    renderGroups({ writers: [], tags: [], threads: [result] });
     const row = screen.getByRole("option");
     expect(row.textContent).toContain("harbour");
     expect(row.textContent).not.toContain("moth");
     expect(row.textContent).not.toContain("—");
     expect(row.querySelector("mark")?.textContent).toBe("harbour");
-    expect(container.textContent).not.toContain(String(RANK));
   });
 
-  it("shows the pen name only when the matched stitch itself is named", () => {
-    const result: SearchResults["threads"][number] = {
-      thread: thread(),
+  it("shows the pen name only when the projection carries a byline", () => {
+    const result = searchThread({
       snippet: { text: "warm milk at midnight.", ranges: [[0, 4]] },
-      matchedStitchId: "s1",
-    };
+      byline: "moth",
+    });
     renderGroups({ writers: [], tags: [], threads: [result] });
     expect(screen.getByRole("option").textContent).toContain("— moth");
   });
 
-  it("shows no byline when only a title matched, whatever the thread holds", () => {
-    const result: SearchResults["threads"][number] = {
-      thread: thread({ title: "Harbour lights" }),
-      snippet: null,
-      matchedStitchId: null,
-    };
+  it("shows no byline when only a title matched (snippet and byline null)", () => {
+    const result = searchThread({ heading: "Harbour lights" });
     renderGroups({ writers: [], tags: [], threads: [result] });
     const row = screen.getByRole("option");
     expect(row.textContent).toContain("Harbour lights");
@@ -294,7 +271,7 @@ describe("search result rows", () => {
     renderGroups({
       writers: [{ penName: "moth", handMark: null }],
       tags: [{ tag: "harbour" }],
-      threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+      threads: [searchThread({ heading: "Harbour lights" })],
     });
     for (const option of screen.getAllByRole("option")) {
       expect(option.getAttribute("tabindex")).toBe("-1");
@@ -321,7 +298,7 @@ describe("search result rows", () => {
       {
         writers: [],
         tags: [{ tag: "harbour" }],
-        threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+        threads: [searchThread({ heading: "Harbour lights" })],
       },
       { query: "#harbour" },
     );
@@ -334,25 +311,20 @@ describe("search result rows", () => {
     const results: SearchResults = {
       writers: [],
       tags: [{ tag: "harbour" }],
-      threads: [{ thread: thread(), snippet: null, matchedStitchId: null }],
+      threads: [searchThread()],
     };
     const ids = flatRowIds(results, "page", "test", "#harbour");
     expect(ids[0]).toContain("-thread-");
     expect(ids[1]).toContain("-tag-");
   });
 
-  it("hides a blocked hand's heading and snippet like the reading view (code#18)", () => {
-    const blocked = stitch({
-      id: "sb",
-      hand: "h-blocked",
-      penName: "blockedwriter",
-      text: "secret blocked opening words",
-    });
-    const result: SearchResults["threads"][number] = {
-      thread: thread({ stitches: [blocked, stitch()] }),
-      snippet: { text: blocked.text, ranges: [[0, 6]] },
-      matchedStitchId: "sb",
-    };
+  it("renders only the reader-filtered projection a blocked hand produces (F8)", () => {
+    // Blocks are applied client/server-side before projection (F8):
+    // for a reader who blocked the opening hand, the row that arrives
+    // carries the first visible words as its heading and no snippet
+    // or byline from the blocked stitch. The row renders exactly
+    // that — blocked words and names never reach the UI at all.
+    const result = searchThread({ heading: "warm milk at midnight." });
     renderGroups(
       { writers: [], tags: [], threads: [result] },
       { me: meWithBlockedHands([{ threadId: "t1", hand: "h-blocked" }]) },

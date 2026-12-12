@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
-import type { ClientState, SearchQuery, SearchResults, Stitch, Thread } from "@/domain/types";
+import type { ClientState, SearchQuery, SearchResults, SearchThreadResult } from "@/domain/types";
 import { SearchPage } from "./search-page";
 
 const nav = vi.hoisted(() => ({
@@ -45,44 +45,26 @@ beforeAll(() => {
   );
 });
 
-const RANK = 13579;
-
-function stitch(overrides: Partial<Stitch> = {}): Stitch {
+/** A minimal search projection (privacy F3). */
+function searchThread(overrides: Partial<SearchThreadResult> = {}): SearchThreadResult {
   return {
-    id: "s1",
     threadId: "t1",
-    hand: "h1",
-    signature: "anonymous",
-    penName: null,
-    isMine: false,
-    text: "the ferry was late again.",
-    createdAt: "2026-12-10T09:00:00",
-    ...overrides,
-  };
-}
-
-function thread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: "t1",
+    heading: "the ferry was late again.",
     form: "story",
-    title: null,
-    seed: null,
-    tags: [],
     lang: "en",
-    rank: RANK,
-    createdAt: "2026-12-10T09:00:00",
-    knottedAt: null,
-    stitches: [stitch()],
+    tags: [],
+    snippet: null,
+    byline: null,
+    day: "2026-12-10",
     ...overrides,
   };
 }
 
-function poolThreads(count: number): Thread[] {
+function poolThreads(count: number): SearchThreadResult[] {
   return Array.from({ length: count }, (_, index) =>
-    thread({
-      id: `t${index + 1}`,
-      title: `thread ${index + 1}`,
-      stitches: [stitch({ id: `s${index + 1}`, threadId: `t${index + 1}` })],
+    searchThread({
+      threadId: `t${index + 1}`,
+      heading: `thread ${index + 1}`,
     }),
   );
 }
@@ -143,7 +125,7 @@ describe("SearchPage", () => {
     const pool = poolThreads(25);
     const client = makeClient(async (query) => {
       const limit = query.limit ?? 20;
-      return { writers: [], tags: [], threads: pool.slice(0, limit).map((entry) => ({ thread: entry, snippet: null, matchedStitchId: null })) };
+      return { writers: [], tags: [], threads: pool.slice(0, limit) };
     });
     renderPage(client);
     const input = await screen.findByLabelText("search", { selector: "input" });
@@ -159,15 +141,14 @@ describe("SearchPage", () => {
     expect(screen.queryByRole("button", { name: "more." })).toBeNull();
   });
 
-  it("never renders thread.rank on the page", async () => {
+  it("renders only the minimal projection on the page (no rank exists to render, F3/F4)", async () => {
     const client = makeClient(async () => ({
       writers: [],
       tags: [{ tag: "harbour" }],
-      threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+      threads: [searchThread({ heading: "Harbour lights" })],
     }));
     renderPage(client);
     expect(await screen.findByText("Harbour lights")).toBeTruthy();
-    expect(document.body.textContent).not.toContain(String(RANK));
   });
 
   it("lands on a tag search from a tag link's address", async () => {
@@ -177,7 +158,7 @@ describe("SearchPage", () => {
       return {
         writers: [],
         tags: [{ tag: "harbour" }],
-        threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+        threads: [searchThread({ heading: "Harbour lights" })],
       };
     });
     renderPage(client);
@@ -190,7 +171,7 @@ describe("SearchPage", () => {
     expect(threadRow.compareDocumentPosition(tagRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("starts from the seed and tags with no words, and rewrites the address as words change", async () => {
+  it("starts from the seed and tags with no words, and keeps typed words out of the address (F10)", async () => {
     nav.params = new URLSearchParams();
     const client = makeClient(async () => ({ writers: [], tags: [], threads: [] }));
     renderPage(client);
@@ -199,6 +180,20 @@ describe("SearchPage", () => {
 
     const user = userEvent.setup();
     await user.type(input, "night");
+    // Typing settles into a search, but never into the URL: terms stay
+    // out of history and shared links unless explicitly submitted.
+    await waitFor(() => expect(client.search).toHaveBeenCalled());
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
+  it("puts the words in the address only on an explicit submit (F10)", async () => {
+    nav.params = new URLSearchParams();
+    const client = makeClient(async () => ({ writers: [], tags: [], threads: [] }));
+    renderPage(client);
+    const input = await screen.findByLabelText("search", { selector: "input" });
+    const user = userEvent.setup();
+    await user.type(input, "night");
+    await user.keyboard("{Enter}");
     await waitFor(() =>
       expect(nav.replace).toHaveBeenCalledWith("/search?q=night", { scroll: false }),
     );

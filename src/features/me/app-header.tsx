@@ -53,36 +53,23 @@ function threadLabel(thread: Thread | undefined): string {
 }
 
 /**
- * The stitch a bell row quotes: the notice's own stitch when recorded,
- * else the latest other hand's stitch at or before the notice. Resolved
- * against visible stitches only (code#4): a blocked hand's stitch never
- * quotes, and a recorded stitch that is blocked or gone resolves to
- * nothing rather than falling through to a later stitch.
+ * The stitch a bell row quotes: the notice's own recorded stitch, and
+ * only that one (privacy F16). Resolved against visible stitches only
+ * (code#4): a blocked hand's stitch never quotes, and a notice without
+ * a recorded stitch — or whose stitch is blocked or gone — quotes
+ * nothing. There is no latest-stitch fallback: guessing a stitch for
+ * an unrecorded notice could credit one writer with another's
+ * anonymous words.
  */
 function bellStitch(
   notification: Notification,
   thread: Thread | undefined,
   me: Me | null,
 ): Stitch | undefined {
-  if (thread === undefined) {
+  if (thread === undefined || notification.stitchId === undefined) {
     return undefined;
   }
-  const visible = visibleStitches(thread, me);
-  if (notification.stitchId !== undefined) {
-    return visible.find((stitch) => stitch.id === notification.stitchId);
-  }
-  if (notification.kind !== "stitched") {
-    return visible[visible.length - 1];
-  }
-  const at = Date.parse(notification.createdAt);
-  const before = visible.filter(
-    (stitch) => !stitch.isMine && (Number.isNaN(at) || Date.parse(stitch.createdAt) <= at),
-  );
-  if (before.length > 0) {
-    return before[before.length - 1];
-  }
-  const others = visible.filter((stitch) => !stitch.isMine);
-  return others[others.length - 1] ?? visible[visible.length - 1];
+  return visibleStitches(thread, me).find((stitch) => stitch.id === notification.stitchId);
 }
 
 const bellRowLink =
@@ -172,6 +159,9 @@ function NotificationRow({
     );
   }
 
+  // Privacy F12: the actor is a pen name only when the inviter has a
+  // named stitch in this thread; otherwise the notice carries null
+  // and the row reads "someone invited you…".
   const actor = notification.penName ?? "someone";
   return (
     <Link

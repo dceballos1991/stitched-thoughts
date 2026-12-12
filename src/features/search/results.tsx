@@ -1,21 +1,20 @@
 "use client";
 
-// Shared search result rows (round 3, WP2): writers, tags and threads in
-// that order — threads first for a `#` tag search (flows#4) — the same
-// in the header sheet and on /search. Anonymity is
-// structural here: a thread row takes any byline from the matched stitch
-// in its own thread, visible to this reader, and only when that stitch
-// was signed named. Anonymous matches show the words and nothing else —
-// no pen name, no hand, no "by". thread.rank is an opaque ordering
-// signal and is never rendered.
+// Shared search result rows (round 3, WP2; privacy F3/F8): writers,
+// tags and threads in that order — threads first for a `#` tag search
+// (flows#4) — the same in the header sheet and on /search. A thread
+// row renders only the minimal projection the client returned: its
+// heading, a windowed snippet, and a byline only when the matched
+// stitch was signed named and visible to this reader. Anonymous
+// matches show the words and nothing else — no pen name, no hand, no
+// "by". There is no rank anywhere in a search payload to render, and
+// blocked hands never reach these rows (filtered client/server-side).
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { parseSearch, visibleStitches } from "@/domain/rules";
-import type { SearchResults, Thread } from "@/domain/types";
-import { useStitched } from "@/data/provider";
+import { parseSearch } from "@/domain/rules";
+import type { SearchResults } from "@/domain/types";
 import { Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
-import { openingWords } from "@/features/reading/format";
 
 export type SearchResultKind = "writer" | "tag" | "thread";
 
@@ -78,25 +77,6 @@ export function HighlightedText({
     parts.push(<span key="tail">{text.slice(cursor)}</span>);
   }
   return <>{parts}</>;
-}
-
-/**
- * The pen name a thread row may show: only the pen name of the matched
- * stitch itself, only when it was signed named, and only when that
- * stitch is visible to this reader. Anything else shows no byline.
- */
-function matchedBylineName(
-  visible: Thread["stitches"],
-  matchedStitchId: string | null,
-): string | null {
-  if (matchedStitchId === null) {
-    return null;
-  }
-  const stitch = visible.find((entry) => entry.id === matchedStitchId);
-  if (stitch === undefined || stitch.signature !== "named" || stitch.penName === null) {
-    return null;
-  }
-  return stitch.penName;
 }
 
 // Rows are tabIndex -1 (code#6): focus stays in the combobox input and
@@ -175,34 +155,23 @@ export function ThreadRow({
   onActivate,
   onNavigate,
 }: RowProps & { result: SearchResults["threads"][number] }): ReactNode {
-  const me = useStitched((state) => state.me);
-  const { thread, snippet, matchedStitchId } = result;
-  // Blocked hands stay hidden here exactly as in the reading view
-  // (code#18): the heading comes from the first visible stitch, and a
-  // snippet matched on a blocked stitch is not shown at all.
-  const visible = visibleStitches(thread, me);
-  const heading =
-    thread.title !== null && thread.title !== ""
-      ? thread.title
-      : openingWords({ ...thread, stitches: visible });
-  const byline = matchedBylineName(visible, matchedStitchId);
-  const showSnippet =
-    snippet !== null &&
-    matchedStitchId !== null &&
-    visible.some((entry) => entry.id === matchedStitchId);
+  // The projection is already reader-filtered (privacy F3/F8): heading,
+  // snippet and byline arrive ready to render, and a byline exists
+  // only when the matched stitch was named and visible to this reader.
+  const { threadId, heading, snippet, byline } = result;
   return (
     <Link
       id={id}
       role="option"
       tabIndex={-1}
       aria-selected={active}
-      href={`/t/${thread.id}`}
+      href={`/t/${threadId}`}
       onClick={onNavigate}
       onMouseEnter={onActivate}
       className={active ? `${rowLink} ${rowActive}` : rowLink}
     >
       <span className="block font-serif text-piece text-ink">{heading}</span>
-      {showSnippet && snippet !== null ? (
+      {snippet !== null ? (
         <span className="mt-1 block font-serif text-piece whitespace-pre-line text-ink-soft">
           <HighlightedText text={snippet.text} ranges={snippet.ranges} />
         </span>
@@ -355,7 +324,7 @@ export function ResultsGroups({
             const rowIndex = bases.thread + index;
             return (
               <ThreadRow
-                key={result.thread.id}
+                key={result.threadId}
                 result={result}
                 id={searchRowId(idPrefix, "thread", index)}
                 active={rowIndex === activeIndex}

@@ -31,8 +31,18 @@ export function SearchDialog({
   const [query, setQuery] = useState("");
   const [allLanguages, setAllLanguages] = useState(false);
 
+  // Privacy F10: the sheet forgets its words when it closes, so one
+  // reader's query is never handed to the next on a shared device.
+  const handleOpenChange = (next: boolean): void => {
+    if (!next) {
+      setQuery("");
+      setAllLanguages(false);
+    }
+    onOpenChange(next);
+  };
+
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
+    <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
       <ResponsiveDialogContent>
         <div className="flex items-start justify-between gap-3">
           <ResponsiveDialogTitle>search</ResponsiveDialogTitle>
@@ -48,9 +58,9 @@ export function SearchDialog({
           limit={DIALOG_LIMIT}
           variant="dialog"
           enabled={open}
-          onNavigate={() => onOpenChange(false)}
+          onNavigate={() => handleOpenChange(false)}
           onSubmitQuery={() => {
-            onOpenChange(false);
+            handleOpenChange(false);
             if (parseSearch(query).term.trim() !== "") {
               router.push(`/search?q=${encodeURIComponent(query)}`);
             }
@@ -63,7 +73,8 @@ export function SearchDialog({
 
 /**
  * The header slot: one search icon button, and "/" from anywhere that
- * is not already a text field. The sheet holds its words between opens.
+ * is not already a text field. The sheet forgets its words on close
+ * (privacy F10).
  */
 export function SearchEntry(): ReactNode {
   const [open, setOpen] = useState(false);

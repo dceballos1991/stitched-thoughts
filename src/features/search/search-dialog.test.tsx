@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
-import type { ClientState, HandMark, Me, SearchQuery, SearchResults, Stitch, Thread } from "@/domain/types";
+import type { ClientState, HandMark, Me, SearchQuery, SearchResults, SearchThreadResult } from "@/domain/types";
 import { SoundProvider, Toaster } from "@/ui";
 import { AppHeader } from "@/features/me/app-header";
 import { SearchEntry } from "./search-dialog";
@@ -96,8 +96,6 @@ beforeAll(() => {
   );
 });
 
-const RANK = 987654;
-
 const handMark: HandMark = {
   id: "hm-1",
   width: 10,
@@ -105,36 +103,6 @@ const handMark: HandMark = {
   strokes: [[0, 0, 10, 0, 10, 10, 0, 10, 0, 0]],
   createdAt: "2026-12-01T00:00:00Z",
 };
-
-function stitch(overrides: Partial<Stitch> = {}): Stitch {
-  return {
-    id: "s1",
-    threadId: "t1",
-    hand: "h1",
-    signature: "named",
-    penName: "moth",
-    isMine: false,
-    text: "The ferry was late again.",
-    createdAt: "2026-12-10T09:00:00",
-    ...overrides,
-  };
-}
-
-function thread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: "t1",
-    form: "story",
-    title: "Harbour lights",
-    seed: null,
-    tags: ["harbour"],
-    lang: "en",
-    rank: RANK,
-    createdAt: "2026-12-10T09:00:00",
-    knottedAt: null,
-    stitches: [stitch()],
-    ...overrides,
-  };
-}
 
 function meFixture(overrides: Partial<Me> = {}): Me {
   return {
@@ -221,10 +189,25 @@ async function openAndType(user: ReturnType<typeof userEvent.setup>, text: strin
   return input;
 }
 
+/** A minimal search projection (privacy F3). */
+function searchThread(overrides: Partial<SearchThreadResult> = {}): SearchThreadResult {
+  return {
+    threadId: "t1",
+    heading: "Harbour lights",
+    form: "story",
+    lang: "en",
+    tags: ["harbour"],
+    snippet: null,
+    byline: null,
+    day: "2026-12-10",
+    ...overrides,
+  };
+}
+
 const harbourResults: SearchResults = {
   writers: [{ penName: "moth light", handMark }],
   tags: [{ tag: "harbour" }],
-  threads: [{ thread: thread(), snippet: null, matchedStitchId: null }],
+  threads: [searchThread()],
 };
 
 describe("SearchEntry", () => {
@@ -430,29 +413,16 @@ describe("search sheet", () => {
     expect(live.className).toContain("sr-only");
   });
 
-  it("never renders an anonymous match's author, and never renders rank", async () => {
-    const anonymous = stitch({
-      id: "s2",
-      hand: "h2",
-      signature: "anonymous",
-      penName: null,
-      text: "the harbour light held steady.",
-    });
-    const namedOpening = stitch({
-      id: "s0",
-      hand: "h9",
-      penName: "secretwriter",
-      text: "from the quay at dawn.",
-    });
+  it("never renders an anonymous match's author (F3 projection carries no byline)", async () => {
     const results: SearchResults = {
       writers: [],
       tags: [],
       threads: [
-        {
-          thread: thread({ title: null, stitches: [namedOpening, anonymous] }),
-          snippet: { text: anonymous.text, ranges: [[4, 11]] },
-          matchedStitchId: "s2",
-        },
+        searchThread({
+          heading: "from the quay at dawn.",
+          snippet: { text: "the harbour light held steady.", ranges: [[4, 11]] },
+          byline: null,
+        }),
       ],
     };
     const client = makeClient({ search: async () => results });
@@ -461,7 +431,19 @@ describe("search sheet", () => {
     await openAndType(user, "harbour");
     await screen.findByText(/harbour/);
     expect(document.body.textContent).not.toContain("secretwriter");
-    expect(document.body.textContent).not.toContain(String(RANK));
+  });
+
+  it("forgets its words when the sheet closes (privacy F10)", async () => {
+    const client = makeClient({ search: async () => harbourResults });
+    renderEntry(client);
+    const user = userEvent.setup();
+    await openAndType(user, "harbour");
+    await screen.findByText("Harbour lights");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByLabelText("search", { selector: "input" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "search" }));
+    const reopened = await screen.findByLabelText("search", { selector: "input" });
+    expect((reopened as HTMLInputElement).value).toBe("");
   });
 
   it("shows searching for the new words, never the previous rows (code#7)", async () => {
@@ -508,16 +490,12 @@ describe("search sheet", () => {
     const secondResults: SearchResults = {
       writers: [],
       tags: [],
-      threads: [
-        { thread: thread({ id: "t2", title: "Second lights" }), snippet: null, matchedStitchId: null },
-      ],
+      threads: [searchThread({ threadId: "t2", heading: "Second lights" })],
     };
     const firstResults: SearchResults = {
       writers: [],
       tags: [],
-      threads: [
-        { thread: thread({ id: "t1x", title: "First lights" }), snippet: null, matchedStitchId: null },
-      ],
+      threads: [searchThread({ threadId: "t1x", heading: "First lights" })],
     };
     deferreds[1]?.(secondResults);
     expect(await screen.findByText("Second lights")).toBeTruthy();

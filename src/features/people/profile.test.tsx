@@ -1,9 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
-import type { ClientState, Me, Thread } from "@/domain/types";
+import type { ClientState, Me, PublicStats, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
 import { ProfilePage } from "./profile";
 
@@ -91,7 +91,7 @@ function makeThread(id: string, partial: Partial<Thread> = {}): Thread {
   };
 }
 
-function makeClient(initial: ClientState) {
+function makeClient(initial: ClientState, publicStats?: Record<string, PublicStats>) {
   let state = initial;
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -134,6 +134,8 @@ function makeClient(initial: ClientState) {
     markNotificationsRead: vi.fn(async () => {}),
     setHandMark: vi.fn(async () => {}),
     search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+    // Per-profile fetch (privacy F7): one writer at a time.
+    getPublicStats: vi.fn(async (penName: string) => publicStats?.[penName] ?? null),
     suggestTags: vi.fn(async () => []),
     setReadLanguages: vi.fn(async () => {}),
     getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
@@ -350,72 +352,51 @@ describe("ProfilePage", () => {
     expect(screen.queryByRole("img", { name: "moth's hand mark" })).toBeNull();
   });
 
-  it("shows the quiet snapshot line under the pen name, dated by its title", () => {
-    const { client } = makeClient(
-      makeState({
-        threads: [makeThread("t1")],
-        publicStatsSnapshot: {
-          moth: { threadsStitched: 14, keptCount: 31, asOf: "2026-12-11" },
-        },
-      }),
-    );
+  it("shows the quiet snapshot line under the pen name, dated by its title", async () => {
+    const { client } = makeClient(makeState({ threads: [makeThread("t1")] }), {
+      moth: { threadsStitched: 14, keptCount: 31, asOf: "2026-12-11" },
+    });
     renderPage(client, "moth");
     const heading = screen.getByRole("heading", { name: "moth" });
-    const line = screen.getByText("14 threads stitched · kept 31 times");
+    // Fetched per profile (privacy F7), so the line arrives async.
+    const line = await screen.findByText("14 threads stitched · kept 31 times");
     expect(line.getAttribute("title")).toBe("as of 2026-12-11");
     expect(heading.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(client.getPublicStats).toHaveBeenCalledWith("moth");
   });
 
-  it("uses singulars in the snapshot line", () => {
-    const { client } = makeClient(
-      makeState({
-        threads: [makeThread("t1")],
-        publicStatsSnapshot: {
-          moth: { threadsStitched: 1, keptCount: 1, asOf: "2026-12-10" },
-        },
-      }),
-    );
+  it("uses singulars in the snapshot line", async () => {
+    const { client } = makeClient(makeState({ threads: [makeThread("t1")] }), {
+      moth: { threadsStitched: 1, keptCount: 1, asOf: "2026-12-10" },
+    });
     renderPage(client, "moth");
-    expect(screen.getByText("1 thread stitched · kept 1 time")).toBeTruthy();
+    expect(await screen.findByText("1 thread stitched · kept 1 time")).toBeTruthy();
   });
 
-  it("hides a zero half of the snapshot line", () => {
-    const threadsOnly = makeClient(
-      makeState({
-        threads: [makeThread("t1")],
-        publicStatsSnapshot: {
-          moth: { threadsStitched: 2, keptCount: 0, asOf: "2026-12-11" },
-        },
-      }),
-    );
+  it("hides a zero half of the snapshot line", async () => {
+    const threadsOnly = makeClient(makeState({ threads: [makeThread("t1")] }), {
+      moth: { threadsStitched: 2, keptCount: 0, asOf: "2026-12-11" },
+    });
     const first = renderPage(threadsOnly.client, "moth");
-    expect(screen.getByText("2 threads stitched")).toBeTruthy();
+    expect(await screen.findByText("2 threads stitched")).toBeTruthy();
     expect(screen.queryByText(/kept \d+ times?/)).toBeNull();
     first.unmount();
 
-    const keptOnly = makeClient(
-      makeState({
-        threads: [makeThread("t1")],
-        publicStatsSnapshot: {
-          moth: { threadsStitched: 0, keptCount: 3, asOf: "2026-12-11" },
-        },
-      }),
-    );
+    const keptOnly = makeClient(makeState({ threads: [makeThread("t1")] }), {
+      moth: { threadsStitched: 0, keptCount: 3, asOf: "2026-12-11" },
+    });
     renderPage(keptOnly.client, "moth");
-    expect(screen.getByText("kept 3 times")).toBeTruthy();
+    expect(await screen.findByText("kept 3 times")).toBeTruthy();
     expect(screen.queryByText(/threads? stitched/)).toBeNull();
   });
 
-  it("hides the snapshot line at zero, and without a snapshot", () => {
-    const zero = makeClient(
-      makeState({
-        threads: [makeThread("t1")],
-        publicStatsSnapshot: {
-          moth: { threadsStitched: 0, keptCount: 0, asOf: "2026-12-11" },
-        },
-      }),
-    );
+  it("hides the snapshot line at zero, and without a snapshot", async () => {
+    const zero = makeClient(makeState({ threads: [makeThread("t1")] }), {
+      moth: { threadsStitched: 0, keptCount: 0, asOf: "2026-12-11" },
+    });
     const first = renderPage(zero.client, "moth");
+    // The fetch resolves (to zeros that hide, or null); either way no line.
+    await waitFor(() => expect(zero.client.getPublicStats).toHaveBeenCalledWith("moth"));
     expect(screen.queryByText(/threads? stitched/)).toBeNull();
     expect(screen.queryByText(/kept \d+ times?/)).toBeNull();
     first.unmount();

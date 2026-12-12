@@ -73,8 +73,10 @@ describe("runSearch ranking", () => {
       stitches: [makeStitch({ id: "e1", threadId: "exact", text: "the ferry leaves at dawn" })],
     });
     const results = runSearch([fuzzy, prefix, exact], { q: "ferry" }, []);
-    expect(results.threads.map((entry) => entry.thread.id)).toEqual(["exact", "prefix", "fuzzy"]);
-    expect(results.threads[0]?.matchedStitchId).toBe("e1");
+    expect(results.threads.map((entry) => entry.threadId)).toEqual(["exact", "prefix", "fuzzy"]);
+    // Anonymous matches carry no byline and no matched-stitch id (F3).
+    expect(results.threads[0]?.byline).toBeNull();
+    expect(results.threads[0]).not.toHaveProperty("matchedStitchId");
   });
 
   it("then ranks by the opaque thread rank, never by hand", () => {
@@ -87,15 +89,37 @@ describe("runSearch ranking", () => {
       createdAt: "2026-05-01T12:00:00Z",
       stitches: [makeStitch({ id: "h1", threadId: "high-rank", hand: "hand-aaa", text: "the harbour at dusk" })],
     });
-    // Rank travels as the client's internal map (code#14), never on the
-    // snapshot thread handed to the UI.
+    // Rank travels as the client's internal frozen map (privacy F4),
+    // bucketed coarsely, and never appears in a result.
     const ranks = new Map([
       ["low-rank", 1],
-      ["high-rank", 9],
+      ["high-rank", 25],
     ]);
     const results = runSearch([low, high], { q: "harbour" }, [], ranks);
-    expect(results.threads.map((entry) => entry.thread.id)).toEqual(["high-rank", "low-rank"]);
-    expect(results.threads[0]?.thread.rank).toBeUndefined();
+    expect(results.threads.map((entry) => entry.threadId)).toEqual(["high-rank", "low-rank"]);
+    expect(results.threads[0]).not.toHaveProperty("rank");
+    expect(JSON.stringify(results)).not.toContain("\"rank\"");
+  });
+
+  it("buckets close ranks together so one keep cannot flip the order (F4)", () => {
+    const older = makeThread({
+      id: "older",
+      createdAt: "2026-05-01T12:00:00Z",
+      stitches: [makeStitch({ id: "o1", threadId: "older", text: "the harbour at dawn" })],
+    });
+    const newer = makeThread({
+      id: "newer",
+      createdAt: "2026-06-01T12:00:00Z",
+      stitches: [makeStitch({ id: "n1", threadId: "newer", text: "the harbour at dusk" })],
+    });
+    // A three-point rank gap (one keep, live) sits inside one decile
+    // bucket: the tie falls through to newest-first, not to the keep.
+    const ranks = new Map([
+      ["older", 13],
+      ["newer", 10],
+    ]);
+    const results = runSearch([older, newer], { q: "harbour" }, [], ranks);
+    expect(results.threads.map((entry) => entry.threadId)).toEqual(["newer", "older"]);
   });
 
   it("matches accents folded and highlights in the original text", () => {
@@ -130,10 +154,10 @@ describe("runSearch ranking", () => {
       stitches: [makeStitch({ id: "t2", threadId: "by-tag", text: "nothing relevant here either" })],
     });
     const results = runSearch([byTitle, byTag], { q: "lanterns" }, []);
-    expect(results.threads.map((entry) => entry.thread.id).sort()).toEqual(["by-tag", "by-title"]);
+    expect(results.threads.map((entry) => entry.threadId).sort()).toEqual(["by-tag", "by-title"]);
     for (const entry of results.threads) {
       expect(entry.snippet).toBeNull();
-      expect(entry.matchedStitchId).toBeNull();
+      expect(entry.byline).toBeNull();
     }
     expect(results.tags).toEqual([{ tag: "lanterns" }]);
   });
@@ -149,7 +173,7 @@ describe("runSearch CJK (flows#2)", () => {
       ],
     });
     const results = runSearch([thread], { q: "港" }, []);
-    expect(results.threads.map((entry) => entry.thread.id)).toEqual(["ja-1"]);
+    expect(results.threads.map((entry) => entry.threadId)).toEqual(["ja-1"]);
     const snippet = results.threads[0]?.snippet;
     const [range] = snippet?.ranges ?? [];
     expect(snippet?.text.slice(range?.[0] ?? -1, range?.[1] ?? -1)).toBe("港");
@@ -163,7 +187,7 @@ describe("runSearch CJK (flows#2)", () => {
         makeStitch({ id: "j2", threadId: "ja-2", text: "朝の港は息を止めている" }),
       ],
     });
-    expect(runSearch([kana], { q: "の港" }, []).threads.map((e) => e.thread.id)).toEqual(["ja-2"]);
+    expect(runSearch([kana], { q: "の港" }, []).threads.map((e) => e.threadId)).toEqual(["ja-2"]);
     const hangul = makeThread({
       id: "ko-1",
       lang: "ko",
@@ -171,7 +195,7 @@ describe("runSearch CJK (flows#2)", () => {
         makeStitch({ id: "k1", threadId: "ko-1", text: "새벽항구는조용했다" }),
       ],
     });
-    expect(runSearch([hangul], { q: "항구" }, []).threads.map((e) => e.thread.id)).toEqual(["ko-1"]);
+    expect(runSearch([hangul], { q: "항구" }, []).threads.map((e) => e.threadId)).toEqual(["ko-1"]);
   });
 });
 
@@ -196,7 +220,7 @@ describe("runSearch scopes", () => {
     const results = runSearch([thread], { q: "night" }, []);
     expect(results.writers).toEqual([]);
     expect(results.tags).toEqual([{ tag: "night bus" }]);
-    expect(results.threads.map((entry) => entry.thread.id)).toEqual(["t1"]);
+    expect(results.threads.map((entry) => entry.threadId)).toEqual(["t1"]);
   });
 
   it("searches tags and their threads for a # query, writers only for an @ query (flows#4)", () => {
@@ -205,9 +229,9 @@ describe("runSearch scopes", () => {
     expect(tagged.writers).toEqual([]);
     // The threads carrying the tag come with it, scored by the tag
     // alone (no snippet, no matched stitch) — never other matches.
-    expect(tagged.threads.map((entry) => entry.thread.id)).toEqual(["t1"]);
+    expect(tagged.threads.map((entry) => entry.threadId)).toEqual(["t1"]);
     expect(tagged.threads[0]?.snippet).toBeNull();
-    expect(tagged.threads[0]?.matchedStitchId).toBeNull();
+    expect(tagged.threads[0]?.byline).toBeNull();
     const writers = runSearch([thread], { q: "@marrow" }, []);
     expect(writers.writers).toEqual([{ penName: "marrow", handMark: MARK }]);
     expect(writers.tags).toEqual([]);
@@ -230,7 +254,7 @@ describe("runSearch scopes", () => {
     expect(results.tags).toHaveLength(1);
     // The prefix scope still applies (tags search: tag rows plus the
     // threads carrying the tag), it is not downgraded to plain threads.
-    expect(results.threads.map((entry) => entry.thread.id)).toEqual(["t1"]);
+    expect(results.threads.map((entry) => entry.threadId)).toEqual(["t1"]);
     expect(results.threads[0]?.snippet).toBeNull();
   });
 });
@@ -254,12 +278,12 @@ describe("runSearch languages", () => {
     expect(enOnly.threads).toEqual([]);
     expect(enOnly.tags).toEqual([]);
     const all = runSearch([en, es], { q: "faro", allLanguages: true }, ["en"]);
-    expect(all.threads.map((entry) => entry.thread.id)).toEqual(["es-1"]);
+    expect(all.threads.map((entry) => entry.threadId)).toEqual(["es-1"]);
     expect(all.tags).toEqual([{ tag: "faros" }]);
     const esReader = runSearch([en, es], { q: "faro" }, ["es"]);
-    expect(esReader.threads.map((entry) => entry.thread.id)).toEqual(["es-1"]);
+    expect(esReader.threads.map((entry) => entry.threadId)).toEqual(["es-1"]);
     const noPreference = runSearch([en, es], { q: "faro" }, []);
-    expect(noPreference.threads.map((entry) => entry.thread.id)).toEqual(["es-1"]);
+    expect(noPreference.threads.map((entry) => entry.threadId)).toEqual(["es-1"]);
   });
 });
 
@@ -279,14 +303,16 @@ describe("runSearch anonymity (decision 5)", () => {
     });
     const byWord = runSearch([thread], { q: "ghostwriter" }, []);
     expect(byWord.writers).toEqual([]);
-    expect(byWord.threads.map((entry) => entry.thread.id)).toEqual(["anon-thread"]);
+    expect(byWord.threads.map((entry) => entry.threadId)).toEqual(["anon-thread"]);
     const atQuery = runSearch([thread], { q: "@ghostwriter" }, []);
     expect(atQuery.writers).toEqual([]);
     // Searching the pen name finds no thread either: the word is in the
     // text, so a thread match is words matching — attributed to nobody.
     const byDistinctive = runSearch([thread], { q: "lanternfish" }, []);
     expect(byDistinctive.writers).toEqual([]);
-    expect(byDistinctive.threads[0]?.matchedStitchId).toBe("a1");
+    // The anonymous match names nobody and identifies no stitch (F3).
+    expect(byDistinctive.threads[0]?.byline).toBeNull();
+    expect(byDistinctive.threads[0]).not.toHaveProperty("matchedStitchId");
   });
 
   it("snippets carry no author fields, whoever signed the stitch", () => {
@@ -326,9 +352,9 @@ describe("runSearch anonymity (decision 5)", () => {
     const swapped = runSearch(build("hand-two", "hand-one"), { q: "harbour" }, []);
     // Same relevance, same rank, same time: the id breaks the tie, and
     // swapping the hands changes nothing — no hand correlation exists.
-    expect(first.threads.map((entry) => entry.thread.id)).toEqual(["aaa", "bbb"]);
-    expect(swapped.threads.map((entry) => entry.thread.id)).toEqual(
-      first.threads.map((entry) => entry.thread.id),
+    expect(first.threads.map((entry) => entry.threadId)).toEqual(["aaa", "bbb"]);
+    expect(swapped.threads.map((entry) => entry.threadId)).toEqual(
+      first.threads.map((entry) => entry.threadId),
     );
   });
 
@@ -365,16 +391,37 @@ describe("suggestTagsFromThreads", () => {
     makeThread({ id: "3", tags: ["night shift"] }),
   ];
 
-  it("puts whole-tag prefix matches first, most-used first among them", () => {
+  it("puts whole-tag prefix matches first, alphabetical among ties (no counts, F9/F17)", () => {
     const suggestions = suggestTagsFromThreads(threads, "nig");
-    expect(suggestions[0]).toBe("night shift");
-    expect(suggestions).toContain("night bus");
+    // "night shift" is used twice and "night bus" once, but usage
+    // counts never order suggestions: the tie is alphabetical.
+    expect(suggestions[0]).toBe("night bus");
+    expect(suggestions).toContain("night shift");
   });
 
-  it("falls back to fuzzy matches, then to most-used tags for an empty prefix", () => {
+  it("falls back to fuzzy matches, then to the visible tags for an empty prefix", () => {
     expect(suggestTagsFromThreads(threads, "harber")).toContain("harbour");
     expect(suggestTagsFromThreads(threads, "")[0]).toBe("harbour");
     expect(suggestTagsFromThreads(threads, "zzzz")).toEqual([]);
+  });
+
+  it("scopes suggestions to the reader's languages and blocks (F17)", () => {
+    const en = makeThread({ id: "en-t", lang: "en", tags: ["harbour"] });
+    const es = makeThread({ id: "es-t", lang: "es", tags: ["faros"] });
+    expect(suggestTagsFromThreads([en, es], "far", ["en"])).toEqual([]);
+    expect(suggestTagsFromThreads([en, es], "far", ["es"])).toEqual(["faros"]);
+    const blockedOpening = makeThread({
+      id: "blocked-t",
+      lang: "en",
+      tags: ["lanterns"],
+      stitches: [makeStitch({ id: "b1", threadId: "blocked-t", hand: "hand-blocked" })],
+    });
+    const reader = {
+      readLanguages: [] as string[],
+      blockedHands: [{ threadId: "blocked-t", hand: "hand-blocked" }],
+    };
+    expect(suggestTagsFromThreads([blockedOpening], "lant", reader)).toEqual([]);
+    expect(suggestTagsFromThreads([blockedOpening], "lant")).toEqual(["lanterns"]);
   });
 });
 
@@ -475,7 +522,7 @@ describe("client.search performance (code#8)", () => {
       const started = performance.now();
       const results = await client.search({ q: "harbourmst" });
       const elapsedMs = performance.now() - started;
-      expect(results.threads[0]?.thread.id).toBe("needle");
+      expect(results.threads[0]?.threadId).toBe("needle");
       expect(elapsedMs).toBeLessThan(1000);
     } finally {
       client.dispose();
