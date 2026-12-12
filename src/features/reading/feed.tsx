@@ -12,7 +12,7 @@ import { Button, Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab, useToast } f
 import { NewThreadPrompt } from "@/features/compose";
 import { DRAFT_DISCARD_FAILED_COPY, STRANDED_DRAFT_COPY } from "@/features/compose/controls";
 import { stitchActorName, threadLabel, yourMoveText } from "./format";
-import { SeedStrip } from "./seed-strip";
+import { DailyStrip } from "./daily-strip";
 import { ThreadView } from "./thread-view";
 
 const PAGE_SIZE = 30;
@@ -213,10 +213,12 @@ export function Feed(): React.ReactNode {
               )}
             </div>
           ) : null}
-          <div className="mb-6">
+          {/* The daily round (ruling T1 order): the one today block, then
+              the doors strip, then the feed with its start prompt. */}
+          <DailyStrip />
+          <div className="mt-4 mb-6">
             <NewThreadPrompt />
           </div>
-          <SeedStrip />
           {open.length > 0 ? (
             <ThreadList threads={open} />
           ) : spoolSpent ? (

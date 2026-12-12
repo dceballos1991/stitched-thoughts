@@ -208,3 +208,26 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - Wall cards arrive from the client as words only (`{ threadId; text }`), already shuffled with a
   stable per-viewer-per-day order and capped at six (ruling T3); the sheet renders them as
   received and never re-sorts, counts, times or colours them.
+
+## Today block and doors (daily line round, WP1)
+
+- **One today band** (`src/features/reading/daily-strip.tsx`): at most one `border-b
+  border-rule pb-6` section at the top of Open. When a seed is carried, the seed strip
+  (`seed-strip.tsx`) is that section — seed label and word (serif italic `text-title`, gloss
+  beneath on tap) first, the line part as its body children, then the explanation, seed rows
+  and seed door exactly as before. Without a seed, the same band carries the line alone;
+  with neither, nothing renders. Collapsing (the seed strip's session toggle) hides the
+  whole body, line included.
+- **The line part**: mono `text-micro uppercase text-ink-faint` "today's line" label, the
+  line in serif italic `text-piece`, then mono `text-ui text-ink-soft` "continue it, if you
+  want." with the quiet new-thread button pulled to the text edge (`-ml-4`, like the seed
+  door). At zero spool the invitation is replaced by the footer "no words left today." in
+  the same mono voice. A null line renders nothing in this slot.
+- **Doors strip**: a `border-b border-rule` band (`pt-4 pb-2`) of hairline-divided rows —
+  no cards, nothing heavier than the feed. Each row is one whole-row link (`min-h-11`,
+  `py-2`): the opening words in serif (`text-ui`, `sm:text-piece`) clipped to one line
+  (`min-w-0 truncate`), the stretch label ("just opened." / "moving." / "nearly knotted.")
+  in mono `text-meta text-ink-faint` at the right, and any eligibility footer beneath in
+  mono `text-meta text-ink-soft`. Hidden when fewer than three doors are eligible.
+- No new tokens, no new `src/ui` primitives, and no new sounds: `seed.reveal` on the first
+  showing of the today block only (the seed strip's existing logic), the wall silent.

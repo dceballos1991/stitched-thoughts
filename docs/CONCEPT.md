@@ -403,5 +403,38 @@ their old ids; missing a day misses one line, never standing.
 and no 10k-user backlog simulation ship in the prototype. If the modelled flood ever threatens
 knotting, expiry is decided in simulation before any feed treatment touches it.
 
+## Daily line on Open — the today block and doors (WP1, shipped)
+
+Binding rulings T1 and T2 (`docs/plans/daily-line.md`) shape the top of the Open tab, above
+the feed and under the your-move lines: **one today block, then the doors strip, then the
+feed** (the start-a-thread prompt heads the feed itself, after the doors).
+
+**The today block.** The seed strip and the line card are one band, not two. The seed word
+and its gloss keep the first line exactly as the seed strip shows them now, and everything
+the seed strip did — the explanation line, the compact seed rows, the "start a thread on
+<seed>" door, the session collapse, `seed.reveal` on the first showing only — works
+unchanged underneath (ruling T7: the seed keeps working exactly as today for writers who
+ignore the line). Under the seed line sits today's line: a quiet micro label, the line in
+serif italic, then "continue it, if you want." with the new-thread button (the ordinary
+entry point; WP2 pins the line as the head through it). Collapsing hides the whole block
+body, line included, for the session. A null line hides only the line part; no seed shows
+a line-only band; neither renders nothing. At zero words left (signed in) the invitation
+gives way to the footer "no words left today." — the line still shows, the door does not.
+Signed out, the button opens sign-in, like the seed door.
+
+**Three doors.** Three compact rows, one standing thread per stretch from `dailyDoors`:
+the thread's opening words clipped to one line, then a quiet stretch label — "just
+opened." / "moving." / "nearly knotted." These labels are the one place a stretch is named
+(ruling T2 over idea 5's nothing-shown feed ordering); there is no other chrome, no count,
+no name for the strip beyond its aria label. Reading is free and passing changes nothing;
+a stitchable door lands on `#add` like the feed cards. When this hand cannot stitch at a
+door, the row's footer says why in words before any tap: "no words left today." at zero
+spool, else the thread's own reason in the composer's words ("you wrote last — wait for
+another hand." / "your two stitches are in."). Signed out there is no footer. Stitching a
+door ends it with my stitch, so the domain pick drops it and the next waiting thread
+refills that stretch's slot; the strip stays three rows while three stretches have anyone
+waiting. Under three eligible doors the strip hides entirely — an empty room is never
+announced, and the today block stands alone.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).

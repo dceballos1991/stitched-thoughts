@@ -1,12 +1,17 @@
 "use client";
 
-// Today's seed strip at the top of the Open tab: the seed word (tappable
-// for its one-line gloss, idea 6), a one-line explanation, compact rows for
-// seed threads, and a quiet start link that opens the new-thread sheet with
-// the seed word inserted. At zero words left (signed in) the start door is
-// hidden rather than offered. Collapsible; the collapsed choice is
-// remembered for the session (sessionStorage).
+// Today's seed, at the top of the Open tab inside the one "today" block
+// (daily line WP1, ruling T1): the seed word (tappable for its one-line
+// gloss, idea 6) on the first line, then whatever the block's owner puts
+// under it (today's line and its continue door, from daily-strip), then a
+// one-line explanation, compact rows for seed threads, and a quiet start
+// link that opens the new-thread sheet with the seed word inserted. At
+// zero words left (signed in) the start door is hidden rather than
+// offered. Collapsible as one block; the collapsed choice is remembered
+// for the session (sessionStorage). Rendered without children (or on its
+// own) it is exactly the seed strip it was before the daily line.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { localDate, seedFeed, visibleStitches, wordsLeftToday } from "@/domain/rules";
@@ -77,7 +82,7 @@ function SeedRow({ thread, me }: { thread: Thread; me: ThreadViewMe }) {
 
 type ThreadViewMe = Parameters<typeof visibleStitches>[1];
 
-export function SeedStrip(): React.ReactNode {
+export function SeedStrip({ children }: { children?: ReactNode }): React.ReactNode {
   const state = useStitched((clientState) => clientState);
   const sound = useSoundOptional();
   const collapsed = useSyncExternalStore(
@@ -140,6 +145,8 @@ export function SeedStrip(): React.ReactNode {
   }, [seedWord, sound]);
 
   if (state.seed === "") {
+    /* No seed, no seed part: a seedless today block (line only) is
+       rendered by DailyStrip in daily-strip.tsx, never an empty band here. */
     return null;
   }
 
@@ -148,7 +155,7 @@ export function SeedStrip(): React.ReactNode {
   };
 
   return (
-    <section aria-label="today's seed" className="border-b border-rule pb-6">
+    <section aria-label={children !== undefined ? "today" : "today's seed"} className="border-b border-rule pb-6">
       <div className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s seed</p>
@@ -175,6 +182,7 @@ export function SeedStrip(): React.ReactNode {
 
       {collapsed ? null : (
         <div id="today-seed-body" className="mt-3 flex flex-col gap-3">
+          {children}
           <p className="font-mono text-ui text-ink-soft">
             a word to start from, if you want one
           </p>
