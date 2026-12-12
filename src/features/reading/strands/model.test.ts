@@ -215,15 +215,41 @@ describe("diagram model", () => {
     const thread = maximalThread();
     const views = strandViews(thread, null);
     const model = diagramModel(thread, null, views);
-    expect(model.strands).toEqual([
-      { endStitchId: "s8", stitchIds: ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"], knotted: true, lead: "In spring i wove the..." },
-      { endStitchId: "s10", stitchIds: ["s1", "s2", "s3", "s9", "s10"], knotted: false, lead: "The entries are plain morning..." },
-      { endStitchId: "s11", stitchIds: ["s1", "s2", "s3", "s9", "s11"], knotted: false, lead: "Winter closed the shed door..." },
+    // ST1's real DiagramStrand shape: whole paths with hand and words,
+    // one per strand in creation order, knots from the served refs.
+    expect(model.strands.map((strand) => strand.endStitchId)).toEqual(["s8", "s10", "s11"]);
+    expect(model.strands.map((strand) => strand.knotted)).toEqual([true, false, false]);
+    expect(model.strands[0]?.stitches.map((stitch) => stitch.id)).toEqual([
+      "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8",
     ]);
-    expect(model.hands).toHaveLength(11);
-    expect(model.hands[0]).toEqual({ stitchId: "s1", parentStitchId: null, colorIndex: 1 });
-    expect(model.hands[8]).toEqual({ stitchId: "s9", parentStitchId: "s3", colorIndex: 4 });
-    expect(model.hands[10]).toEqual({ stitchId: "s11", parentStitchId: "s9", colorIndex: 6 });
+    expect(model.strands[1]?.stitches.map((stitch) => stitch.id)).toEqual(["s1", "s2", "s3", "s9", "s10"]);
+    expect(model.strands[2]?.stitches[4]).toEqual({
+      id: "s11",
+      parentStitchId: "s9",
+      hand: "hand-f",
+      text: "Winter closed the shed door on its own gently.",
+    });
+    // `hands` is the whole-thread hand -> colour map (ST1's contract).
+    expect(model.hands.get("hand-a")).toBe(1);
+    expect(model.hands.get("hand-d")).toBe(4);
+    expect(model.hands.get("hand-f")).toBe(6);
+    expect([...model.hands.keys()].sort()).toEqual([
+      "hand-a", "hand-b", "hand-c", "hand-d", "hand-e", "hand-f",
+    ]);
+  });
+
+  it("a blocked hand never draws, and the strands keep whole-thread knots", () => {
+    const thread = maximalThread();
+    const me = makeMe({ blockedHands: [{ threadId: "loom-1", hand: "hand-d" }] });
+    const views = strandViews(thread, me);
+    const model = diagramModel(thread, me, views);
+    const drawn = model.strands.flatMap((strand) => strand.stitches);
+    expect(drawn.map((stitch) => stitch.id)).not.toContain("s4");
+    expect(drawn.map((stitch) => stitch.id)).not.toContain("s9");
+    expect(drawn.some((stitch) => stitch.hand === "hand-d")).toBe(false);
+    expect(model.strands.find((strand) => strand.endStitchId === "s8")?.knotted).toBe(true);
+    // Colours stay whole-thread ranks so visible dyes match the seam.
+    expect(model.hands.get("hand-e")).toBe(5);
   });
 });
 

@@ -6,24 +6,16 @@
 // read), while hand colours stay whole-thread first-appearance ranks
 // so the diagram's dyes always match the seam's.
 //
-// The <ThreadDiagram> contract ST1 builds to (binding plan props):
-//   strands: one { endStitchId, stitchIds, knotted } per strand in
-//     creation order; stitchIds run opening -> end, so the tree (and
-//     every split depth) is recoverable by unioning the paths.
-//   hands: one { stitchId, parentStitchId, colorIndex } per visible
-//     stitch; colorIndex is the thread colour 1..6 (data-thread).
-//   activeEndId: the strand being read, or null (nothing lit).
-//   onPick(endStitchId): the reader chose an ending.
-//   variant: "full" (the overview under the title) or "strip" (the
-//     ~40px folded miniature pinned under the title while reading).
-//     The strip is presentational: ST2 wraps it in a button that
-//     unfolds the full diagram, so ST1's strip must not emit picks.
-//     The header row over the full diagram ("this thread splits
-//     here." / "pick an ending.") is ST2's, rendered by the page.
+// The <ThreadDiagram> contract is ST1's real one (`@/ui/thread-diagram`):
+//   strands: DiagramStrand[] — each strand's opening->end path with every
+//     stitch's hand and words; the diagram derives leads and counts.
+//   hands: the hand -> thread-colour map (whole-thread `threadColors`).
+//   activeEndId/onPick/variant/onUnfold: the page drives fold state and
+//     `?s=`; the strip's unfold is ST1's own button (`onUnfold`), and
+//     the full diagram renders its own header row.
 import {
   childrenMap,
   deriveStrands,
-  parentIdOf,
   sharedPrefixLength,
   strandPaths,
   threadColors,
@@ -31,37 +23,10 @@ import {
   visibleStitches,
 } from "@/domain/rules";
 import type { Me, Stitch, StrandRef, Thread } from "@/domain/types";
+import { diagramStrandsFromThread, type DiagramStrand } from "@/ui/thread-diagram";
 import { quoteLead } from "../format";
 
 export type { StrandRef };
-
-/** One visible stitch's hand colour, for the diagram (see header). */
-export interface DiagramHand {
-  stitchId: string;
-  parentStitchId: string | null;
-  /** Thread colour index 1..6, whole-thread first-appearance rank. */
-  colorIndex: number;
-}
-
-/** One strand path for the diagram (see header). */
-export interface DiagramStrand {
-  endStitchId: string;
-  /** Opening first, ending last. */
-  stitchIds: string[];
-  knotted: boolean;
-  /** The ending stitch's first words (+ ellipsis when cut), for the
-   * caption under the tassel; ST1 renders it, ST2 supplies the words. */
-  lead: string;
-}
-
-/** The props ST2 passes to ST1's <ThreadDiagram>. */
-export interface ThreadDiagramProps {
-  strands: DiagramStrand[];
-  hands: DiagramHand[];
-  activeEndId: string | null;
-  onPick: (endStitchId: string) => void;
-  variant: "full" | "strip";
-}
 
 /** One strand as the reading column sees it: its served ref plus the
  * visible path (opening first) that the column typesets. */
@@ -151,30 +116,38 @@ export function resolveStrand(
   return views.find((view) => view.ref.endStitchId === fallbackId) ?? views[0];
 }
 
-/** The diagram props' model for a thread (see header contract). */
+/**
+ * The diagram props' model for a thread (see header contract). When
+ * nothing is filtered for this reader the whole thread goes through
+ * ST1's `diagramStrandsFromThread` adapter. When blocked hands hide
+ * stitches, the strands are built from the visible views instead —
+ * whole-thread geometry with the hidden stitches left out, knot state
+ * the whole strand's — so a blocked stitch (its words, its hand)
+ * never draws. `hands` is the whole-thread colour map either way:
+ * dyes stay first-appearance ranks matching the seam, and colours
+ * with no drawn stitch are simply never looked up.
+ */
 export function diagramModel(
   thread: Thread,
   me: Me | null,
   views: readonly StrandView[],
-): { strands: DiagramStrand[]; hands: DiagramHand[] } {
-  const visible = visibleStitches(thread, me);
-  const colors = threadColors(thread);
+): { strands: DiagramStrand[]; hands: ReadonlyMap<string, number> } {
+  const hands = threadColors(thread);
+  if (visibleStitches(thread, me).length === thread.stitches.length) {
+    return { strands: diagramStrandsFromThread(thread), hands };
+  }
   return {
-    strands: views.map((view) => {
-      const end = view.path[view.path.length - 1];
-      const lead = end === undefined ? { text: "", hasMore: false } : quoteLead(end.text, 5);
-      return {
-        endStitchId: view.ref.endStitchId,
-        stitchIds: view.path.map((stitch) => stitch.id),
-        knotted: view.ref.knotted,
-        lead: lead.hasMore ? `${lead.text}...` : lead.text,
-      };
-    }),
-    hands: visible.map((stitch, index) => ({
-      stitchId: stitch.id,
-      parentStitchId: parentIdOf(visible, index),
-      colorIndex: colors.get(stitch.hand) ?? 1,
+    strands: views.map((view) => ({
+      endStitchId: view.ref.endStitchId,
+      knotted: view.ref.knotted,
+      stitches: view.path.map((stitch) => ({
+        id: stitch.id,
+        parentStitchId: stitch.parentStitchId,
+        hand: stitch.hand,
+        text: stitch.text,
+      })),
     })),
+    hands,
   };
 }
 

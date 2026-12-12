@@ -101,8 +101,26 @@ type PublishAttempt = {
   startStrand: boolean;
 };
 
-/** Inline composer at the end of a full thread view. Renders the reason instead when canAddStitch is not ok. */
-export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode {
+/**
+ * Inline composer at the end of a full thread view. Renders the reason
+ * instead when canAddStitch is not ok. `strandTargetId` is the thread
+ * page's held split target ("start a strand from here."): while it
+ * names a stitch in this thread, the aim is that stitch and publishing
+ * carries `startStrand` — a deliberate sibling continuation. A target
+ * on another strand (the reader switched strands after arming) does
+ * not hold; the aim falls back to the captured strand end.
+ * `onStrandPublished` fires after that split publishes, so the page
+ * can release the target.
+ */
+export function StitchComposer({
+  thread,
+  strandTargetId = null,
+  onStrandPublished,
+}: {
+  thread: Thread;
+  strandTargetId?: string | null;
+  onStrandPublished?: () => void;
+}): React.ReactNode {
   const client = useClient();
   const toast = useToast();
   const me = useStitched((state) => state.me);
@@ -218,14 +236,21 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const zeroHintId = `${describedByBase}-zero-hint`;
   const reasonId = `${describedByBase}-reason`;
 
-  /* The aim, resolved for this thread: the captured stitch while it
-     still stands in the thread, else the default strand's end (a thread
-     switch or a vanished stitch re-aims at what can be read now). */
-  const aimStitchId =
+  /* The aim, resolved for this thread: the page's held split target
+     while it stands in the thread as read (the deliberate-split door),
+     else the captured stitch while it still stands, else the default
+     strand's end (a thread switch or a vanished stitch re-aims at
+     what can be read now). */
+  const splitTargetId =
+    strandTargetId !== null && thread.stitches.some((stitch) => stitch.id === strandTargetId)
+      ? strandTargetId
+      : null;
+  const capturedAimStitchId =
     aim.threadId === thread.id &&
     (aim.stitchId === null || thread.stitches.some((stitch) => stitch.id === aim.stitchId))
       ? aim.stitchId
       : defaultEndId(thread);
+  const aimStitchId = splitTargetId ?? capturedAimStitchId;
 
   /* The gate verdict and the thread-closed fact, both pure: the autosave
      and the stranded-draft rendering below read them before any return.
@@ -588,6 +613,11 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       setMutationId(mintMutationId());
       setAim({ threadId: thread.id, stitchId: stitch.id });
       setCollision(null);
+      /* The split the page armed is spent by publishing it: release
+         the held target so the next stitch continues the new tail. */
+      if (attempt.startStrand) {
+        onStrandPublished?.();
+      }
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
       const wordsAfter = wordsLeftBefore - countWords(stitch.text);
       /* Published words no longer rest: the draft is spent, quietly. */
@@ -694,7 +724,10 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       text: held.draft.text,
       signature: held.draft.signature ?? currentMe.lastSignature ?? "anonymous",
       afterStitchId: aimStitchId,
-      startStrand: false,
+      /* A held split target (the page's "start a strand from here.")
+         publishes as a deliberate sibling continuation, never a
+         silent overwrite of the stitch that already continues it. */
+      startStrand: splitTargetId !== null,
     });
   }
 

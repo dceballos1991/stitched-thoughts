@@ -803,15 +803,15 @@ function FullThread({ thread }: { thread: Thread }) {
   const forkSlot = split ? (
     <ForkChooser tabs={forkTabs(thread, views)} activeEndId={activeEndId ?? ""} onPick={pickFromChooser} />
   ) : null;
-  /* The composer writes into the strand being read (ST2 seam for
-     ST3): it receives that strand's path as its thread, so its gate
-     and read-back already read along the path — twice-in-row follows
-     the path, caps are the strand's. A strand knotted at its cap
-     reads knotted here while siblings stay open; choosing another
-     strand in the chooser or diagram re-aims it. Publish targeting
-     (afterStitchId / startStrand through the client seam) is ST3's:
-     the composer's addStitch call does not pass them yet, and the
-     held strandTarget above is the state it will consume. */
+  /* The composer writes into the strand being read: it receives
+     that strand's path as its thread, so its gate and read-back
+     already read along the path — twice-in-row follows the path,
+     caps are the strand's. A strand knotted at its cap reads
+     knotted here while siblings stay open; choosing another strand
+     in the chooser or diagram re-aims it. The held split target
+     (`strandTarget`, armed by "start a strand from here.") rides
+     along as the composer's publish aim: `afterStitchId` at that
+     stitch with `startStrand`, cleared once the split publishes. */
   const composerThread: Thread =
     split && activeView !== undefined
       ? {
@@ -934,10 +934,6 @@ function FullThread({ thread }: { thread: Thread }) {
       {split ? (
         diagramIsOpen ? (
           <div className="mt-6" data-strand-diagram="">
-            <div className="flex items-baseline justify-between gap-4 font-mono text-meta text-ink-faint">
-              <p>this thread splits here.</p>
-              <p>pick an ending.</p>
-            </div>
             <ThreadDiagram
               strands={diagram.strands}
               hands={diagram.hands}
@@ -948,20 +944,14 @@ function FullThread({ thread }: { thread: Thread }) {
           </div>
         ) : (
           <div data-strand-strip="" className="sticky top-14 z-30 mt-2 bg-texture-paper py-1">
-            <button
-              type="button"
-              aria-label="show the whole thread."
-              className="block min-h-11 w-full cursor-pointer rounded-xs"
-              onClick={() => setDiagramOpen(true)}
-            >
-              <ThreadDiagram
-                strands={diagram.strands}
-                hands={diagram.hands}
-                activeEndId={activeEndId}
-                onPick={() => undefined}
-                variant="strip"
-              />
-            </button>
+            <ThreadDiagram
+              strands={diagram.strands}
+              hands={diagram.hands}
+              activeEndId={activeEndId}
+              onPick={pickFromDiagram}
+              variant="strip"
+              onUnfold={() => setDiagramOpen(true)}
+            />
           </div>
         )
       ) : null}
@@ -1043,7 +1033,11 @@ function FullThread({ thread }: { thread: Thread }) {
             </Button>
           </p>
         ) : null}
-        <StitchComposer thread={composerThread} />
+        <StitchComposer
+          thread={composerThread}
+          strandTargetId={strandTarget}
+          onStrandPublished={() => setStrandTarget(null)}
+        />
       </div>
     </article>
   );

@@ -8,10 +8,9 @@ import { deriveStrands } from "@/domain/rules";
 import { Toaster } from "@/ui";
 import { ThreadView } from "../thread-view";
 
-/* The diagram is ST1's, landed in parallel; the vitest alias resolves
-   it to the fixture stub (see vitest.config.ts) whose ending buttons
-   carry the pick. Navigation is controllable here: ?s= presets the
-   strand, and replace() records and applies the new search. */
+/* The diagram is ST1's real <ThreadDiagram>: its ending buttons
+   (data-ending) carry the pick. Navigation is controllable here:
+   ?s= presets the strand, and replace() records and applies it. */
 const nav = vi.hoisted(() => ({
   params: new URLSearchParams(),
   replaced: [] as string[],
@@ -170,6 +169,9 @@ function renderFull(thread: Thread, me: Me | null = makeMe()) {
   const baseKnot = client.knot.bind(client);
   const knot = vi.fn(async (...args: Parameters<typeof client.knot>) => baseKnot(...args));
   client.knot = knot;
+  const baseAddStitch = client.addStitch.bind(client);
+  const addStitch = vi.fn(async (...args: Parameters<typeof client.addStitch>) => baseAddStitch(...args));
+  client.addStitch = addStitch;
   render(
     <StitchedProvider client={client}>
       <Toaster>
@@ -177,7 +179,7 @@ function renderFull(thread: Thread, me: Me | null = makeMe()) {
       </Toaster>
     </StitchedProvider>,
   );
-  return { client, knot };
+  return { client, knot, addStitch };
 }
 
 function setParam(endId: string | null) {
@@ -255,9 +257,8 @@ afterEach(() => {
 describe("split thread page", () => {
   it("bare URL: full diagram over the default strand, meta names the split", () => {
     renderFull(maximalThread());
-    const stub = document.querySelector("[data-thread-diagram-stub]");
-    expect(stub?.getAttribute("data-variant")).toBe("full");
-    expect(stub?.getAttribute("data-active-end")).toBe("s11");
+    expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
+    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText("this thread splits here.")).toBeTruthy();
     expect(screen.getByText("pick an ending.")).toBeTruthy();
     expect(screen.getByText(/3 strands/)).toBeTruthy();
@@ -274,9 +275,8 @@ describe("split thread page", () => {
   it("?s= names the strand: strip pinned, that strand's column only", () => {
     setParam("s10");
     renderFull(maximalThread());
-    const stub = document.querySelector("[data-thread-diagram-stub]");
-    expect(stub?.getAttribute("data-variant")).toBe("strip");
-    expect(stub?.getAttribute("data-active-end")).toBe("s10");
+    expect(document.querySelector("[data-thread-diagram-strip]")).toBeTruthy();
+    expect(document.querySelector("[data-thread-diagram]")).toBeNull();
     expect(document.querySelector("[data-strand-strip]")).toBeTruthy();
     expect(screen.getByText("Winter closed the shed door gently.")).toBeTruthy();
     expect(screen.queryByText("By thaw the splices had taken strain.")).toBeNull();
@@ -287,23 +287,22 @@ describe("split thread page", () => {
   it("an unknown ?s= falls back to the default strand with the diagram open", () => {
     setParam("nope");
     renderFull(maximalThread());
-    const stub = document.querySelector("[data-thread-diagram-stub]");
-    expect(stub?.getAttribute("data-variant")).toBe("full");
-    expect(stub?.getAttribute("data-active-end")).toBe("s11");
+    expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
+    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("picking an ending in the diagram writes ?s= and folds to the strip; the strip unfolds", async () => {
     const user = userEvent.setup();
     renderFull(maximalThread());
-    await user.click(screen.getByRole("button", { name: /ending s8/ }));
+    await user.click(screen.getByRole("button", { name: /read the strand ending In spring/ }));
     expect(nav.replaced).toContain("/t/loom-1?s=s8");
     await waitFor(() => {
-      expect(document.querySelector("[data-thread-diagram-stub]")?.getAttribute("data-variant")).toBe("strip");
+      expect(document.querySelector("[data-thread-diagram-strip]")).toBeTruthy();
     });
     expect(screen.getByText("In spring i wove the last row tied.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "show the whole thread." }));
-    expect(document.querySelector("[data-thread-diagram-stub]")?.getAttribute("data-variant")).toBe("full");
-    expect(document.querySelector("[data-thread-diagram-stub]")?.getAttribute("data-active-end")).toBe("s8");
+    await user.click(screen.getByRole("button", { name: "unfold the strands." }));
+    expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
+    expect(document.querySelector('[data-ending="s8"]')?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("the fork chooser re-flows the column and follows with the URL", async () => {
@@ -317,9 +316,8 @@ describe("split thread page", () => {
     });
     expect(screen.queryByText("By thaw the splices had taken strain.")).toBeNull();
     expect(document.querySelector('[data-fork-tab="s8"]')?.getAttribute("data-selected")).toBe("true");
-    // The diagram stayed folded (strip), now lit on the chosen strand.
-    expect(document.querySelector("[data-thread-diagram-stub]")?.getAttribute("data-variant")).toBe("strip");
-    expect(document.querySelector("[data-thread-diagram-stub]")?.getAttribute("data-active-end")).toBe("s8");
+    // The diagram stayed folded (strip) over the chosen strand.
+    expect(document.querySelector("[data-thread-diagram-strip]")).toBeTruthy();
   });
 
   it("a knotted strand reads knotted under its column while siblings stay open", () => {
@@ -366,6 +364,24 @@ describe("start a strand from here", () => {
     const door = await screen.findByRole("button", { name: "start a strand from here." });
     await user.click(door);
     expect(await screen.findByText("starting a strand from this stitch.")).toBeTruthy();
+  });
+
+  it("publishing while armed splits from that stitch, then releases the target", async () => {
+    const user = userEvent.setup();
+    window.history.pushState(null, "", "/t/lin-1");
+    const { addStitch } = renderFull(linearThread());
+    await user.click(screen.getByRole("button", { name: /stitch 1 of 3 by anonymous/ }));
+    await user.click(await screen.findByRole("button", { name: "start a strand from here." }));
+    expect(await screen.findByText("starting a strand from this stitch.")).toBeTruthy();
+    await user.type(screen.getByRole("textbox", { name: "add a stitch" }), "and here the road divides quietly.");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    await waitFor(() => expect(addStitch).toHaveBeenCalled());
+    expect(addStitch).toHaveBeenCalledWith(
+      expect.objectContaining({ afterStitchId: "l1", startStrand: true }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("starting a strand from this stitch.")).toBeNull();
+    });
   });
 
   it("no door at the strand limit, on my own stitch, or signed out", async () => {
@@ -420,7 +436,8 @@ describe("unsplit thread", () => {
   it("draws no diagram, no chooser and no strand meta — exactly as before", () => {
     window.history.pushState(null, "", "/t/lin-1");
     renderFull(linearThread());
-    expect(document.querySelector("[data-thread-diagram-stub]")).toBeNull();
+    expect(document.querySelector("[data-thread-diagram]")).toBeNull();
+    expect(document.querySelector("[data-thread-diagram-strip]")).toBeNull();
     expect(document.querySelector("[data-fork-chooser]")).toBeNull();
     expect(screen.queryByText(/strands/)).toBeNull();
     expect(screen.getByText("linear third stitch closes.")).toBeTruthy();
