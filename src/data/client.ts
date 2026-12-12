@@ -1,5 +1,5 @@
 // The one seam between UI and data. The simulator implements it today; a real backend will later.
-import type { ClientState, Form, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { ClientState, Form, HandMark, Signature, Stitch, Thread, HandId } from "@/domain/types";
 
 export type StitchedClient = {
   subscribe(listener: () => void): () => void;
@@ -20,4 +20,6 @@ export type StitchedClient = {
   block(input: { threadId: string; hand: HandId }): Promise<void>;
   report(stitchId: string): Promise<void>;
   markNotificationsRead(): Promise<void>;
+  /** set (or clear with null) my hand mark; future named stitches pin the new version */
+  setHandMark(mark: Omit<HandMark, "id" | "createdAt"> | null): Promise<void>;
 };

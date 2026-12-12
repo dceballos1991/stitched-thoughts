@@ -4,6 +4,16 @@ export type Signature = "named" | "anonymous";
 /** An opaque id for one writer within one thread. Stable inside a thread, unrelated across threads. */
 export type HandId = string;
 
+/** A drawn hand mark: normalised outline polygons in a width×height box (units 0..width/height). */
+export type HandMark = {
+  id: string;
+  width: number;
+  height: number;
+  /** one closed outline polygon per stroke, flattened [x0,y0,x1,y1,...], quantised to 0.1 */
+  strokes: number[][];
+  createdAt: string;
+};
+
 export type Stitch = {
   id: string;
   threadId: string;
@@ -12,6 +22,8 @@ export type Stitch = {
   /** null when anonymous */
   penName: string | null;
   isMine: boolean;
+  /** the author's hand mark version pinned when this stitch was written; always null/absent for anonymous stitches */
+  handMark?: HandMark | null;
   text: string;
   createdAt: string;
 };
@@ -36,6 +48,7 @@ export type Me = {
   /** words published today (local day of `ClientState.now`) */
   wordsUsedToday: number;
   lastSignature: Signature | null;
+  handMark?: HandMark | null;
   following: string[];
   keeps: string[];
   blockedHands: { threadId: string; hand: HandId }[];
@@ -69,4 +82,6 @@ export type WriterProfile = {
   /** threads with at least one NAMED stitch by this pen name, newest stitch first. Anonymous stitches never appear. */
   threads: Thread[];
   namedStitchCount: number;
+  /** the writer's current hand mark, if any */
+  handMark: HandMark | null;
 };
