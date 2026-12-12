@@ -1,5 +1,5 @@
 {
-  "id": "ded06bd6-2329-474c-a7db-5351ef2f3063",
+  "id": "c61ae243-fbc8-4cf4-9f1c-5ee1877b7a93",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -4686,6 +4686,160 @@
         "email_suppressions_created_at_minute": {
           "name": "email_suppressions_created_at_minute",
           "value": "\"email_suppressions\".\"created_at\" = date_trunc('minute', \"email_suppressions\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.email_webhook_events": {
+      "name": "email_webhook_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "provider_event_id": {
+          "name": "provider_event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "email_hmac": {
+          "name": "email_hmac",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "template_key": {
+          "name": "template_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stream": {
+          "name": "stream",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bounce_subtype": {
+          "name": "bounce_subtype",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('minute', now())"
+        }
+      },
+      "indexes": {
+        "email_webhook_events_hmac_created_idx": {
+          "name": "email_webhook_events_hmac_created_idx",
+          "columns": [
+            {
+              "expression": "email_hmac",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_webhook_events_stream_kind_created_idx": {
+          "name": "email_webhook_events_stream_kind_created_idx",
+          "columns": [
+            {
+              "expression": "stream",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_webhook_events_provider_idx": {
+          "name": "email_webhook_events_provider_idx",
+          "columns": [
+            {
+              "expression": "provider_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "email_webhook_events_provider_event_id_unique": {
+          "name": "email_webhook_events_provider_event_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "provider_event_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "email_webhook_events_kind_shape": {
+          "name": "email_webhook_events_kind_shape",
+          "value": "\"email_webhook_events\".\"kind\" IN ('hard_bounce', 'soft_bounce', 'undetermined_bounce', 'complaint', 'provider_failed', 'provider_suppressed')"
+        },
+        "email_webhook_events_stream_shape": {
+          "name": "email_webhook_events_stream_shape",
+          "value": "\"email_webhook_events\".\"stream\" IS NULL OR \"email_webhook_events\".\"stream\" IN ('line', 'digest', 'invites', 'bound-month', 'product-notes')"
+        },
+        "email_webhook_events_created_at_minute": {
+          "name": "email_webhook_events_created_at_minute",
+          "value": "\"email_webhook_events\".\"created_at\" = date_trunc('minute', \"email_webhook_events\".\"created_at\")"
         }
       },
       "isRLSEnabled": false
