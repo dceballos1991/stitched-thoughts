@@ -830,8 +830,10 @@ thin cron routes under `src/app/api/cron/`. Verification on throwaway
 Postgres port 54109: `TEST_DB_PORT=54109 npm run test:db` green twice
 (9 files, 102 tests, incl. 11 new plan-09 integration tests); jobs unit
 suites 20 green; eslint on `src/jobs` + `src/app/api/cron` exit 0.
-`npm run check` reached the unit stage with typecheck+lint+tokens
-green; its full-suite failures are the pre-existing load flakes below.
+`npm run check` finally passed exit 0 (typecheck+lint+tokens green,
+61 files / 1092 tests passed; only the pre-existing plan-01 Vite-config
+notice in output, no eslint warnings) after several attempts that hit
+only the load flakes below.
 No dev server started; no Postgres left running (harness-managed).
 No tokens added, no env edits. Jobs make no definer calls and carry no
 caller identity, so `setWriterGuc` is deliberately not used here.
@@ -911,8 +913,10 @@ Deviations and interpretations (smallest sound choices):
   `src/features/compose/compose.test.tsx` (5s test timeouts at load
   average 7.5 from five parallel wave-2b workers) fail identically on
   a clean worktree of base HEAD 24c40bd with no plan-09 files, and no
-  failing file imports any plan-09 module. Re-run on a quiet machine
-  before merge.
+  failing file imports any plan-09 module. Closed out by retry: a
+  later `npm run check` at load average ~2.8 exited 0 (61 passed files,
+  1092 passed tests, 101 skipped), so the gate is green for the
+  committed be/09 tree as-is.
 
 Later plans must know:
 - 16: create `vercel.json` from the schedule table above verbatim
