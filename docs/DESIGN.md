@@ -36,7 +36,7 @@ red-and-black "dojo" palettes, gradients, glassmorphism, emoji, confetti, bounci
 - Segmented/toggle (Named/Anonymous, form picker): mono labels, the selected one ink-filled, `rounded-xs`, hairline group border.
 - Popover/HoverCard (stitch note): small sheet, `shadow-float`, a 2px left border in `border-thread`.
 - Dialog/Drawer: sheet over `bg-scrim`. Narrow screens use the bottom Drawer (one shared ResponsiveDialog).
-- Toast: small mono sheet, bottom centre, no icons, auto-dismiss.
+- Toast: small mono sheet, no icons, auto-dismiss. At the wide breakpoint (`--breakpoint-wide`) toasts sit bottom-right, outside the centred column, so they never cover the composer or dialogs; below wide they sit top-centre just under the header. While any dialog or drawer is open, toasts render above the scrim offset to the bottom (bottom-right at wide, bottom-centre below it) so they never cover its title.
 - Icons: lucide at `size-4`, `strokeWidth={1.25}`, `text-ink-soft`.
 - Focus: 1.5px ink outline, offset 3px (global). Every target ≥ 44px on touch.
 

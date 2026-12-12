@@ -5,7 +5,7 @@ export {
   type CheckboxIndicatorProps,
   type CheckboxProps,
 } from "./checkbox";
-export { NARROW_MEDIA_QUERY, useIsNarrow, useMediaQuery } from "./media-query";
+export { NARROW_MEDIA_QUERY, WIDE_MEDIA_QUERY, useIsNarrow, useMediaQuery } from "./media-query";
 
 export {
   ResponsiveDialog,

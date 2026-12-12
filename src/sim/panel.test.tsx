@@ -73,7 +73,7 @@ describe("SimPanel", () => {
     fireEvent.click(screen.getByText("skip to tomorrow"));
     expect(localDate(client.getSnapshot().now)).toBe("2026-06-11");
 
-    fireEvent.click(screen.getByText("reset all simulator data"));
+    fireEvent.click(screen.getByText("reset all data"));
     expect(client.getSnapshot().me).toBeNull();
     expect(screen.getByText("sign in as a random pen name")).toBeTruthy();
   });
@@ -110,6 +110,34 @@ describe("SimPanel", () => {
     expect(screen.queryByText("sign in first")).toBeNull();
     const enabledRow = screen.getByText("someone stitches my thread").closest("button");
     expect((enabledRow as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows why a world button could not act, and clears it on success (flows#9)", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /simulator/i }));
+    fireEvent.click(screen.getByText("sign in as a random pen name"));
+    fireEvent.click(screen.getByText("someone stitches a thread i opened"));
+    expect(screen.getByText("no thread it can stitch.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("no thread it can stitch.");
+    fireEvent.click(screen.getByText("a new thread arrives"));
+    expect(screen.queryByText("no thread it can stitch.")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("the toggle name resolves to the toggle alone; clicking it never signs out or resets (flows#10)", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "simulator" }));
+    fireEvent.click(screen.getByText("sign in as a random pen name"));
+    const penName = client.getSnapshot().me?.penName;
+    const threadCount = client.getSnapshot().threads.length;
+    const toggle = screen.getByRole("button", { name: "simulator" });
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("dialog", { name: "simulator" })).toBeNull();
+    expect(client.getSnapshot().me?.penName).toBe(penName);
+    expect(client.getSnapshot().threads).toHaveLength(threadCount);
+    fireEvent.click(screen.getByRole("button", { name: "simulator" }));
+    expect(screen.getByRole("dialog", { name: "simulator" })).toBeTruthy();
+    expect(client.getSnapshot().me?.penName).toBe(penName);
   });
 
   it("clears my hand mark", async () => {
