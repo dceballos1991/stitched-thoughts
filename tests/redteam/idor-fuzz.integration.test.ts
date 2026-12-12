@@ -790,8 +790,9 @@ describeDb("plan 17 case 5 reveal gauntlet + steward surface (integration)", () 
     const row = queue.find((r) => r.stitchId === stitchId);
     expect(row).toBeDefined();
     expect(Object.keys(row ?? {}).sort()).toEqual([
-      "oldestAt", "reportCount", "reporterAgeBucket", "signature",
-      "stitchId", "stitchText", "threadTitle", "weightTier",
+      "aiHidden", "mode", "oldestAt", "reportCount", "reporterAgeBucket",
+      "reversed", "reviewState", "signature", "stitchId", "stitchText",
+      "threadTitle", "tier1", "tier2", "weightTier",
     ]);
     expect(JSON.stringify(row)).not.toContain(reporter.userId);
     expect(JSON.stringify(row)).not.toContain(reporter.email);

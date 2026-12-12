@@ -28,6 +28,7 @@ async function purgeLoop(run: CountedRun): Promise<number> {
 export async function runCleanupAuthJob(
   sql: Sql,
   now: Date = new Date(),
+  opts?: { promptVersion?: string },
 ): Promise<JobStats> {
   const truncated = truncateToMinute(now);
   const nowIso = truncated.toISOString();
@@ -121,6 +122,70 @@ export async function runCleanupAuthJob(
     now: truncated,
   });
 
+  // AI moderation retention (plan 20, WP-D authorised edit): attempt
+  // and second-read text rows purge 90 days after creation (text
+  // never stored on attempts; reject attempts purge on the clock
+  // alone), done/dead jobs 90 days after their last update, and
+  // stale prompt-version cache rows (any age when a current version
+  // is supplied by the integrator from WP-B's prompts.ts; 90-day
+  // fallback otherwise). Live jobs are never purged. Runs under
+  // app_runtime DELETE grants (0006).
+  const moderationReviewTextsDeleted = await purgeLoop(async (limit) => {
+    const rows = (await sql`
+      DELETE FROM moderation_review_texts
+      WHERE id IN (
+        SELECT id FROM moderation_review_texts
+        WHERE created_at < ${cutoff90dIso}::timestamptz
+        ORDER BY created_at
+        LIMIT ${limit}
+      )
+    `) as unknown as { count: number };
+    return rows.count;
+  });
+
+  const moderationAttemptsDeleted = await purgeLoop(async (limit) => {
+    const rows = (await sql`
+      DELETE FROM moderation_attempts
+      WHERE id IN (
+        SELECT id FROM moderation_attempts
+        WHERE created_at < ${cutoff90dIso}::timestamptz
+        ORDER BY created_at
+        LIMIT ${limit}
+      )
+    `) as unknown as { count: number };
+    return rows.count;
+  });
+
+  const moderationJobsDeleted = await purgeLoop(async (limit) => {
+    const rows = (await sql`
+      DELETE FROM moderation_review_jobs
+      WHERE id IN (
+        SELECT id FROM moderation_review_jobs
+        WHERE status IN ('done', 'dead')
+          AND updated_at < ${cutoff90dIso}::timestamptz
+        ORDER BY updated_at
+        LIMIT ${limit}
+      )
+    `) as unknown as { count: number };
+    return rows.count;
+  });
+
+  const moderationTextCacheDeleted = await purgeLoop(async (limit) => {
+    const rows = (await sql`
+      DELETE FROM moderation_text_cache
+      WHERE id IN (
+        SELECT id FROM moderation_text_cache
+        WHERE (${opts?.promptVersion ?? null}::text IS NOT NULL
+               AND prompt_version <> ${opts?.promptVersion ?? null})
+           OR (${opts?.promptVersion ?? null}::text IS NULL
+               AND created_at < ${cutoff90dIso}::timestamptz)
+        ORDER BY created_at
+        LIMIT ${limit}
+      )
+    `) as unknown as { count: number };
+    return rows.count;
+  });
+
   return {
     sessionsDeleted,
     verificationsDeleted,
@@ -129,5 +194,9 @@ export async function runCleanupAuthJob(
     rateWindowsDeleted,
     reportsNulled,
     handMarkVersionsPruned,
+    moderationReviewTextsDeleted,
+    moderationAttemptsDeleted,
+    moderationJobsDeleted,
+    moderationTextCacheDeleted,
   };
 }

@@ -23,6 +23,13 @@ export type FakeMailMessage =
       stitchId: string;
       moderatorId: string;
       at: string;
+    }
+  | {
+      kind: "moderation-budget-alert";
+      to: string;
+      alertKind: string;
+      month: string;
+      at: string;
     };
 
 export const fakeOutbox: FakeMailMessage[] = [];
@@ -52,6 +59,15 @@ export function createFakeMailer(): Mailer {
     },
     async sendPasskeyNotice(input: SendPasskeyNoticeInput) {
       capture({ kind: "passkey-notice", to: input.to, noticeKind: input.kind });
+    },
+    async sendModerationBudgetAlert(input) {
+      capture({
+        kind: "moderation-budget-alert",
+        to: input.to,
+        alertKind: input.kind,
+        month: input.month,
+        at: input.at.toISOString(),
+      });
     },
     async sendOwnerRevealAlert(input: SendOwnerRevealAlertInput) {
       capture({

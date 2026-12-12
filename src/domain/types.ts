@@ -123,6 +123,8 @@ export type Notification = {
   stitchLead?: string | null;
   /** the arriving hand's colour rank; always null for moderation */
   colorSeq?: number | null;
+  /** AI moderation category (plan 20); null on human-hide rows. Absent on older notices. */
+  moderationCategory?: string | null;
   createdAt: string;
   read: boolean;
 };

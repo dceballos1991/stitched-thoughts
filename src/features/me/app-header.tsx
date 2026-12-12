@@ -37,6 +37,7 @@ import {
   type SoundSetting,
 } from "@/ui";
 import { SearchEntry } from "@/features/search";
+import { moderationCategorySentence } from "@/lib/notifications/bell-payload";
 import { ago, quoteLead, stitchActorName, truncateWords } from "../reading/format";
 import { useNotificationSounds } from "./notification-sounds";
 import { SignInDialog } from "./sign-in-dialog";
@@ -166,6 +167,11 @@ function NotificationRow({
   if (notification.kind === "moderation") {
     // A steward hid this writer's stitch: no actor name, no quote, no
     // colour — the row only says something was hidden, and where.
+    // AI hides (plan 20) carry a category sentence instead, with the
+    // second-read route in words; human hides keep the line above.
+    const categorySentence = moderationCategorySentence(
+      notification.moderationCategory ?? null,
+    );
     return (
       <Link
         href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
@@ -173,9 +179,11 @@ function NotificationRow({
         className={`${bellRowLink} border-l-2 border-rule-strong`}
       >
         <span className="block font-mono text-ui text-ink">
-          {`${label} was hidden by a steward.`}
+          {categorySentence ?? `${label} was hidden by a steward.`}
         </span>
-        <span className="mt-0.5 block font-mono text-meta text-ink-faint">{when}</span>
+        <span className="mt-0.5 block font-mono text-meta text-ink-faint">
+          {categorySentence ? `${label} · ${when}` : when}
+        </span>
       </Link>
     );
   }

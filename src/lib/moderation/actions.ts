@@ -15,6 +15,12 @@ import {
   type ServerErrorContext,
 } from "@/lib/observability";
 import { moderatorErrorCode } from "./reveal-client";
+import type {
+  ModerationCategory,
+  Tier2Reason,
+} from "./moderate";
+import { rateLimitAllow, rateLimitRecord } from "@/lib/rate-limit";
+import { validatePublishText } from "@/lib/writes/stitch";
 
 // Moderation action cores (plan 10, D-31). The admin page binds these
 // as Server Actions (the plan 05 cores/wrappers split); each core
@@ -116,6 +122,7 @@ type StitchContextRow = {
   thread_id: string;
   seq: number;
   hidden_at: Date | string | null;
+  quarantined_at?: Date | string | null;
   display_pen_name: string | null;
   thread_title: string | null;
   opening_text: string | null;
@@ -127,6 +134,7 @@ async function stitchContext(
 ): Promise<StitchContextRow> {
   const rows = (await tx`
     select s.thread_id as thread_id, s.seq as seq, s.hidden_at as hidden_at,
+           s.quarantined_at as quarantined_at,
            s.display_pen_name as display_pen_name, t.title as thread_title,
            (select o.text from stitches o
             where o.thread_id = s.thread_id and o.seq = 1) as opening_text
@@ -296,22 +304,38 @@ export async function hideThread(
 }
 
 /**
- * Owner-only reversal of hideStitch: clears stitches.hidden_at, and
- * threads.hidden_at too when the stitch is the opening (the pair
- * hideStitch set together). Same moderation_actions + audit pattern.
+ * Reversal of hideStitch (plan 20, M4/D-53): an AI hide
+ * (`actor_kind='ai'`) is provisional — any steward or the owner may
+ * reverse it, audited. A human hide stays owner-only (D-31
+ * unchanged). Clears stitches.hidden_at and quarantined_at, and
+ * threads.hidden_at too when the stitch is the opening.
  */
 export async function unhideStitch(
   deps: ModerationDeps,
   stitchId: string,
   reasonInternal: string,
 ): Promise<{ threadId: string }> {
-  requireOwner(deps);
+  requireStewardOrOwner(deps);
   const reason = checkedReason(reasonInternal);
   const result = await runAction(deps, "moderation-unhide-stitch", async () =>
     deps.moderatorSql.begin(async (tx) => {
       await setWriterGuc(tx, deps.writer.sessionTokenHash);
       const stitch = await stitchContext(tx, stitchId);
-      await tx`update stitches set hidden_at = null where id = ${stitchId}`;
+      const hideRows = (await tx`
+        select actor_kind from moderation_actions
+        where (action = 'hide_stitch' and stitch_id = ${stitchId})
+           or (action = 'hide_thread' and thread_id = ${stitch.thread_id}
+               and ${stitch.seq} = 1)
+        order by created_at desc, id desc limit 1`) as unknown as {
+        actor_kind: string;
+      }[];
+      const latestHideKind = hideRows[0]?.actor_kind ?? null;
+      if (latestHideKind !== "ai" && deps.writer.role !== "owner") {
+        throw new StitchedError("not-allowed");
+      }
+      await tx`
+        update stitches set hidden_at = null, quarantined_at = null
+        where id = ${stitchId}`;
       if (stitch.seq === 1) {
         await tx`
           update threads set hidden_at = null
@@ -613,4 +637,346 @@ export async function getReportReporters(
         ? null
         : truncateToMinute(new Date(row.account_created_at)).toISOString(),
   }));
+}
+
+// --- AI system actor (plan 20, M4/D-53) -----------------------------------
+//
+// The tier-2 worker acts through these cores on the moderator login:
+// no writer session is presented (there is none), authority is the
+// login plus the restricted definer arms, and every row carries
+// actor_id NULL with actor_kind='ai'. reason_internal is
+// `ai:<reason>` plus the steward note when one fits under the 500
+// cap (the verdicts table has no note column; the queue reads the
+// note back from here). Audit entries carry actorType "system" and
+// stitch-id-only data, satisfying the D-45 pairing guard.
+
+export type SystemModerationDeps = {
+  moderatorSql: Sql;
+  now?: Date;
+  invalidateThreads?: (ids: readonly string[]) => void;
+  invalidateWriter?: (penName: string) => void;
+  captureError?: (err: unknown, ctx: ServerErrorContext) => void;
+};
+
+function systemStampOf(deps: SystemModerationDeps): string {
+  return truncateToMinute(deps.now ?? new Date()).toISOString();
+}
+
+function aiReasonInternal(reason: Tier2Reason, note?: string): string {
+  const base = `ai:${reason}`;
+  if (note === undefined || note.trim() === "") return base;
+  const combined = `${base} ${note.trim()}`;
+  return combined.length <= 500 ? combined : combined.slice(0, 500);
+}
+
+async function recordSystemAction(
+  tx: TransactionSql,
+  entry: {
+    action: string;
+    stitchId?: string | null;
+    threadId?: string | null;
+    reasonInternal: string;
+    auditAction: string;
+    entityType: string;
+    entityId: string;
+    auditData: Record<string, unknown>;
+  },
+): Promise<void> {
+  await tx`
+    insert into moderation_actions
+      (actor_id, actor_kind, action, stitch_id, thread_id, hand_mark_id, reason_internal)
+    values (null, 'ai', ${entry.action},
+      ${entry.stitchId ?? null}, ${entry.threadId ?? null},
+      null, ${entry.reasonInternal})`;
+  await audit(tx, {
+    actorType: "system",
+    actorUserId: null,
+    action: entry.auditAction,
+    entityType: entry.entityType,
+    entityId: entry.entityId,
+    data: entry.auditData,
+  });
+}
+
+async function runSystemAction<T>(
+  deps: SystemModerationDeps,
+  route: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (err instanceof StitchedError) throw err;
+    const mapped = moderatorErrorCode(err);
+    if (mapped !== null) {
+      throw new StitchedError(mapped);
+    }
+    (deps.captureError ?? captureServerError)(err, { route });
+    throw new StitchedError("unknown");
+  }
+}
+
+/**
+ * AI hide of one stitch (system actor): hidden_at pair set for
+ * openings, quarantined_at cleared, category notice through
+ * restricted.ai_notify_writer_of_hide, open reports actioned, one
+ * `ai:` moderation action + system audit row. Already-hidden
+ * (non-quarantined) stitches are a no-op beyond bookkeeping.
+ */
+export async function aiHideStitch(
+  deps: SystemModerationDeps,
+  input: {
+    stitchId: string;
+    reason: Tier2Reason;
+    verdictId: string | null;
+    category: ModerationCategory;
+    note?: string;
+  },
+): Promise<{ threadId: string; applied: boolean }> {
+  const stamp = systemStampOf(deps);
+  const result = await runSystemAction(deps, "ai-hide-stitch", async () =>
+    deps.moderatorSql.begin(async (tx) => {
+      const stitch = await stitchContext(tx, input.stitchId);
+      const quarantined = stitch.quarantined_at != null;
+      if (stitch.hidden_at !== null && !quarantined) {
+        return {
+          threadId: stitch.thread_id,
+          penName: stitch.display_pen_name,
+          applied: false,
+        };
+      }
+      await tx`
+        update stitches
+        set hidden_at = ${stamp}::timestamptz, quarantined_at = null
+        where id = ${input.stitchId}`;
+      if (stitch.seq === 1) {
+        await tx`
+          update threads set hidden_at = ${stamp}::timestamptz
+          where id = ${stitch.thread_id}`;
+      }
+      await tx`
+        select restricted.ai_notify_writer_of_hide(
+          ${input.stitchId}::uuid,
+          ${threadLabel(stitch.thread_title, stitch.opening_text)},
+          ${input.category})`;
+      await tx`
+        update reports set status = 'actioned', decided_at = ${stamp}::timestamptz
+        where stitch_id = ${input.stitchId} and status = 'open'`;
+      const storedReason = aiReasonInternal(input.reason, input.note);
+      if (stitch.seq === 1) {
+        await recordSystemAction(tx, {
+          action: "hide_thread",
+          threadId: stitch.thread_id,
+          reasonInternal: storedReason,
+          auditAction: "hide_thread",
+          entityType: "stitch",
+          entityId: input.stitchId,
+          auditData: { reason: input.reason, verdictId: input.verdictId },
+        });
+      } else {
+        await recordSystemAction(tx, {
+          action: "hide_stitch",
+          stitchId: input.stitchId,
+          reasonInternal: storedReason,
+          auditAction: "hide_stitch",
+          entityType: "stitch",
+          entityId: input.stitchId,
+          auditData: { reason: input.reason, verdictId: input.verdictId },
+        });
+      }
+      return {
+        threadId: stitch.thread_id,
+        penName: stitch.display_pen_name,
+        applied: true,
+      };
+    }),
+  );
+  if (result.applied) {
+    (deps.invalidateThreads ?? defaultInvalidateThreads)([result.threadId]);
+    if (result.penName !== null) {
+      (deps.invalidateWriter ?? defaultInvalidateWriter)(result.penName);
+    }
+  }
+  return { threadId: result.threadId, applied: result.applied };
+}
+
+/**
+ * AI keep with reports (system actor): open reports dismissed, one
+ * `dismiss` action with actor_kind='ai' + system audit row.
+ */
+export async function aiDismissReports(
+  deps: SystemModerationDeps,
+  input: {
+    stitchId: string;
+    reason: Tier2Reason;
+    verdictId: string | null;
+    note?: string;
+  },
+): Promise<{ dismissed: number }> {
+  const stamp = systemStampOf(deps);
+  return runSystemAction(deps, "ai-dismiss-reports", async () =>
+    deps.moderatorSql.begin(async (tx) => {
+      await stitchContext(tx, input.stitchId);
+      const rows = (await tx`
+        update reports set status = 'dismissed', decided_at = ${stamp}::timestamptz
+        where stitch_id = ${input.stitchId} and status = 'open'
+        returning id`) as unknown as { id: string }[];
+      await recordSystemAction(tx, {
+        action: "dismiss",
+        reasonInternal: aiReasonInternal(input.reason, input.note),
+        auditAction: "dismiss_reports",
+        entityType: "stitch",
+        entityId: input.stitchId,
+        auditData: { reason: input.reason, verdictId: input.verdictId },
+      });
+      return { dismissed: rows.length };
+    }),
+  );
+}
+
+/**
+ * Tier-2 keep of a quarantined stitch (system actor): hidden_at and
+ * quarantined_at cleared (threads pair for openings) so the stitch
+ * publishes. Fan-out is NOT stamped here: the fanout definer is
+ * session-bound (D-04) and the worker holds no writer session —
+ * recipients get no bell row for this stitch until a moderator
+ * fanout arm exists (recorded deviation in build notes).
+ * Already-cleared stitches are a no-op.
+ */
+export async function aiPublishQuarantined(
+  deps: SystemModerationDeps,
+  input: { stitchId: string },
+): Promise<{ threadId: string; applied: boolean }> {
+  const result = await runSystemAction(deps, "ai-publish-quarantined", async () =>
+    deps.moderatorSql.begin(async (tx) => {
+      const stitch = await stitchContext(tx, input.stitchId);
+      if (stitch.quarantined_at == null) {
+        return {
+          threadId: stitch.thread_id,
+          penName: stitch.display_pen_name,
+          applied: false,
+        };
+      }
+      await tx`
+        update stitches set hidden_at = null, quarantined_at = null
+        where id = ${input.stitchId}`;
+      if (stitch.seq === 1) {
+        await tx`
+          update threads set hidden_at = null
+          where id = ${stitch.thread_id}`;
+      }
+      return {
+        threadId: stitch.thread_id,
+        penName: stitch.display_pen_name,
+        applied: true,
+      };
+    }),
+  );
+  if (result.applied) {
+    (deps.invalidateThreads ?? defaultInvalidateThreads)([result.threadId]);
+    if (result.penName !== null) {
+      (deps.invalidateWriter ?? defaultInvalidateWriter)(result.penName);
+    }
+  }
+  return { threadId: result.threadId, applied: result.applied };
+}
+
+export type SecondReadDeps = {
+  runtimeSql: Sql;
+  writer: { userId: string; sessionTokenHash: string };
+  now?: Date;
+  model?: string;
+  promptVersion?: string;
+  mode?: "observe" | "enforce";
+  captureError?: (err: unknown, ctx: ServerErrorContext) => void;
+};
+
+/**
+ * Writer-consented second read (plan 20 §Plan-10 integration): the
+ * writer submits rejected words for a tier-2 read. Validates with
+ * plan 05's publish validators, checks the ai-write cap, writes the
+ * hold attempt + the moderator-only review text + a NULL-stitch
+ * second-read job in one runtime transaction. The optional thread
+ * context rides the attempt's screens jsonb (`secondReadThreadId`);
+ * the text row links by attempt_id. The jobs table carries no text
+ * FK in v1 — the worker
+ * matches pending jobs to unprocessed texts oldest-first under the
+ * drain lock (recorded deviation; a jobs.review_text_id column via
+ * baseline regen is the clean fix).
+ */
+export async function submitSecondRead(
+  deps: SecondReadDeps,
+  input: { text: string; form?: string | null; threadId?: string | null },
+): Promise<{ attemptId: string; reviewTextId: string; jobId: string }> {
+  const counted = validatePublishText(input.text);
+  const formRaw =
+    typeof input.form === "string" ? input.form.trim() : "";
+  const form = formRaw === "" ? "fragment" : formRaw.slice(0, 50);
+  const threadId =
+    typeof input.threadId === "string" && input.threadId.trim() !== ""
+      ? input.threadId.trim()
+      : null;
+  const allowed = await rateLimitAllow(
+    "ai-write",
+    deps.writer.userId,
+    deps.runtimeSql,
+  );
+  if (!allowed) {
+    throw new StitchedError("rate-limited");
+  }
+  let contextStitchId: string | null = null;
+  if (threadId !== null) {
+    const rows = (await deps.runtimeSql<{ id: string }[]>`
+      select id from stitches
+      where thread_id = ${threadId} and seq = 1 limit 1`) as unknown as {
+      id: string;
+    }[];
+    contextStitchId = rows[0]?.id ?? null;
+  }
+  const screens = {
+    mash: false,
+    spam: false,
+    legal: false,
+    repeatBucket: "none",
+    secondReadThreadId: threadId,
+  };
+  let ids: { attemptId: string; reviewTextId: string; jobId: string };
+  try {
+    ids = await deps.runtimeSql.begin(async (tx) => {
+      const attemptRows = (await tx`
+        insert into moderation_attempts
+          (stitch_id, disposition, verdict, reason, confidence, screens,
+           form, unit, units, model, prompt_version, mode, over_cap)
+        values (${contextStitchId}, 'hold', null, null, null,
+          ${JSON.stringify(screens)}::jsonb, ${form}, ${counted.unit},
+          ${counted.units}, ${deps.model ?? "none"},
+          ${deps.promptVersion ?? "unknown"}, ${deps.mode ?? "observe"}, false)
+        returning id`) as unknown as { id: string }[];
+      const attemptId = attemptRows[0]?.id;
+      if (attemptId === undefined) throw new StitchedError("unknown");
+      const textRows = (await tx`
+        insert into moderation_review_texts (attempt_id, writer_id, text, form)
+        values (${attemptId}, ${deps.writer.userId}, ${input.text.trim()}, ${form})
+        returning id`) as unknown as { id: string }[];
+      const reviewTextId = textRows[0]?.id;
+      if (reviewTextId === undefined) throw new StitchedError("unknown");
+      const jobRows = (await tx`
+        insert into moderation_review_jobs (stitch_id, source, status)
+        values (null, 'second-read', 'pending')
+        returning id`) as unknown as { id: string }[];
+      const jobId = jobRows[0]?.id;
+      if (jobId === undefined) throw new StitchedError("unknown");
+      return { attemptId, reviewTextId, jobId };
+    });
+  } catch (err) {
+    if (err instanceof StitchedError) throw err;
+    (deps.captureError ?? captureServerError)(err, {
+      route: "second-read-submit",
+    });
+    throw new StitchedError("unknown");
+  }
+  await rateLimitRecord("ai-write", deps.writer.userId, deps.runtimeSql).catch(
+    () => undefined,
+  );
+  return ids;
 }

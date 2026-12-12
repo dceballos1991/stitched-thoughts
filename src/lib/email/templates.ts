@@ -9,6 +9,7 @@ export const MAGIC_LINK_TEMPLATE_KEY = "magic-link";
 export const OWNER_REVEAL_ALERT_TEMPLATE_KEY = "owner-reveal-alert";
 export const PASSKEY_ADDED_TEMPLATE_KEY = "passkey-added";
 export const PASSKEY_REMOVED_TEMPLATE_KEY = "passkey-removed";
+export const MODERATION_BUDGET_ALERT_TEMPLATE_KEY = "moderation-budget-alert";
 
 export type RenderedEmail = {
   subject: string;
@@ -101,4 +102,47 @@ export function renderPasskeyNotice(input: {
     text,
     html,
   };
+}
+
+export type ModerationBudgetAlertKind = "alarm" | "hard-stop" | "holds-tripwire";
+
+/**
+ * Founder budget alarm (plan 20, M6). Counts and percentages only:
+ * no stitch text, no writer data, no model verdict content ever
+ * reaches this template.
+ */
+export function renderModerationBudgetAlert(input: {
+  kind: ModerationBudgetAlertKind;
+  spendUsd: number;
+  budgetUsd: number | null;
+  month: string;
+  at: Date;
+}): RenderedEmail {
+  const time = minuteIso(input.at);
+  const spend = input.spendUsd.toFixed(2);
+  const budget =
+    input.budgetUsd === null ? "not set" : `$${input.budgetUsd.toFixed(2)}`;
+  const headline =
+    input.kind === "alarm"
+      ? "moderation spend is past 80 percent of the monthly budget."
+      : input.kind === "hard-stop"
+        ? "moderation spend reached the monthly budget. routine tier-2 reviews are paused; legal-floor reads continue."
+        : "the tier-1 holds rate is above 10 percent this hour. check the prompt and the model before it costs more.";
+  const text = [
+    headline,
+    "",
+    `month: ${input.month}`,
+    `estimated spend: $${spend}`,
+    `monthly budget: ${budget}`,
+    `time: ${time}`,
+    "",
+  ].join("\n");
+  const html = [
+    `<p>${escapeHtml(headline)}</p>`,
+    `<p>month: ${escapeHtml(input.month)}</p>`,
+    `<p>estimated spend: $${escapeHtml(spend)}</p>`,
+    `<p>monthly budget: ${escapeHtml(budget)}</p>`,
+    `<p>time: ${time}</p>`,
+  ].join("\n");
+  return { subject: "moderation spend alert.", text, html };
 }

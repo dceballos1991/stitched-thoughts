@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   ageBucketForDays,
   buildQueueRows,
+  confidenceBucketOf,
   reporterWeightForBucket,
+  reviewStateOf,
   tierForWeight,
   type RawOpenReport,
 } from "./queue";
@@ -99,8 +101,22 @@ describe("buildQueueRows", () => {
         "weightTier",
         "reporterAgeBucket",
         "oldestAt",
+        "tier1",
+        "tier2",
+        "reviewState",
+        "reversed",
+        "aiHidden",
+        "mode",
       ].sort(),
     );
+    expect(rows[0]).toMatchObject({
+      tier1: null,
+      tier2: null,
+      reviewState: "none",
+      reversed: false,
+      aiHidden: false,
+      mode: null,
+    });
     const json = JSON.stringify(rows);
     expect(json).not.toContain("userId");
     expect(json).not.toContain("email");
@@ -123,5 +139,38 @@ describe("buildQueueRows", () => {
     );
     expect(rows[0]?.weightTier).toBe("new");
     expect(rows[0]?.reporterAgeBucket).toBe("0-7d");
+  });
+});
+
+describe("AI queue summaries (plan 20)", () => {
+  it("confidence buckets at 0.9, never raw values", () => {
+    expect(confidenceBucketOf(0.99)).toBe("high");
+    expect(confidenceBucketOf("0.900")).toBe("high");
+    expect(confidenceBucketOf(0.5)).toBe("medium");
+    expect(confidenceBucketOf(null)).toBe("medium");
+  });
+
+  it("review state derives quarantine, live, dead, proposed-hide, refused", () => {
+    expect(
+      reviewStateOf({ quarantined: true, jobStatus: "pending", tier2Verdict: null, hidden: true }),
+    ).toBe("quarantined");
+    expect(
+      reviewStateOf({ quarantined: false, jobStatus: "pending", tier2Verdict: "hide", hidden: false }),
+    ).toBe("pending");
+    expect(
+      reviewStateOf({ quarantined: false, jobStatus: "dead", tier2Verdict: null, hidden: false }),
+    ).toBe("dead");
+    expect(
+      reviewStateOf({ quarantined: false, jobStatus: "done", tier2Verdict: "hide", hidden: false }),
+    ).toBe("proposed-hide");
+    expect(
+      reviewStateOf({ quarantined: false, jobStatus: "done", tier2Verdict: "hide", hidden: true }),
+    ).toBe("done");
+    expect(
+      reviewStateOf({ quarantined: false, jobStatus: "done", tier2Verdict: "refusal", hidden: false }),
+    ).toBe("refused");
+    expect(
+      reviewStateOf({ quarantined: false, jobStatus: null, tier2Verdict: null, hidden: false }),
+    ).toBe("none");
   });
 });

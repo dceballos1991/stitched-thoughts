@@ -84,6 +84,7 @@ function bellRowToNotification(row: BellRowShape): Notification {
       : {}),
     stitchLead: row.stitchLead,
     colorSeq: row.colorSeq,
+    moderationCategory: row.moderationCategory ?? null,
     createdAt: row.createdAt,
     read: row.read,
   };

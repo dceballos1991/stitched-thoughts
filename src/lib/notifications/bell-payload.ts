@@ -21,9 +21,43 @@ export type BellRow = {
   stitchLead: string | null;
   threadLabel: string;
   colorSeq: number | null;
+  /** AI-hide category (plan 20): non-null only on system-arm rows. */
+  moderationCategory?: string | null;
   createdAt: string;
   read: boolean;
 };
+
+/** Category sentences for AI-hide bell rows (plan 20 writer copy). */
+export const MODERATION_CATEGORY_SENTENCES: Record<string, string> = {
+  "legal-dox":
+    "hidden because it reads as a real person's private details.",
+  "legal-threat":
+    "hidden because it reads as a threat aimed at a real person.",
+  "legal-minor":
+    "hidden because it reads as sexual content involving a minor.",
+  "legal-harassment":
+    "hidden because it reads as targeted harassment of a real person.",
+  "spam-repeat": "hidden as advertising or repeated posting.",
+  graphic:
+    "hidden because the explicit detail was the point of it, not the writing.",
+  "not-writing": "hidden because it did not read as writing with the thread.",
+  "second-read-kept": "a second read kept your words. publish them when ready.",
+};
+
+export const MODERATION_SECOND_READ_ROUTE =
+  "a steward reads every hidden stitch again on request — report the stitch to ask.";
+
+/** The writer-facing sentence for one AI bell category, or null. */
+export function moderationCategorySentence(
+  category: string | null,
+): string | null {
+  if (category === null) return null;
+  const sentence = MODERATION_CATEGORY_SENTENCES[category];
+  if (sentence === undefined) return null;
+  return category === "second-read-kept"
+    ? sentence
+    : `${sentence} ${MODERATION_SECOND_READ_ROUTE}`;
+}
 
 /** A notifications row as stored (fan-out stamps actor/lead/label/colour). */
 export type StoredNotificationRow = {
@@ -35,6 +69,7 @@ export type StoredNotificationRow = {
   stitch_lead: string | null;
   thread_label: string | null;
   color_seq: number | null;
+  moderation_category?: string | null;
   read_at: Date | string | null;
   created_at: Date | string;
 };
@@ -177,6 +212,8 @@ export function toBellRow(
     stitchLead,
     threadLabel: row.thread_label ?? ctx.threadLabelFallback ?? "",
     colorSeq,
+    moderationCategory:
+      kind === "moderation" ? (row.moderation_category ?? null) : null,
     createdAt: truncateToMinute(toDate(row.created_at)).toISOString(),
     read: row.read_at !== null,
   };
