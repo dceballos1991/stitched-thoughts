@@ -441,3 +441,101 @@ two Playwright specs; passkey rpID derives from `BETTER_AUTH_URL`
 host (localhost/127.0.0.1 e2e needs the localhost origin). The
 simulator remains the default provider; nothing in providers.tsx
 changed.
+## 06 read-paths-cache
+
+Shipped: `src/lib/reads/{serialize,feed,thread-body,overlay,profile,me,
+invalidate}.ts` plus `src/data/read-actions.ts` ("use server" wrappers:
+fetchFeedPage/fetchThread/fetchProfilePage/getInviteCandidates/
+fetchSeed/fetchSentInvites/getMyStats/getMeState — signatures match
+plan 04's client methods; search/suggestTags left for 07 in the same
+file). One visibility predicate in serialize.ts applies everywhere
+(hidden opening/thread excluded, non-opening hidden excluded,
+current-minute withholding for feed cards with whole-thread feed
+exclusion while the newest stitch is in the bucket, opening-block
+exclusion with display-only block filtering otherwise). FeedCards
+assemble through domain `feedCardForThread` (counts/slice/colorSeq
+parity by construction); open feed = ≤150 partial-index candidates +
+visible-count bucket/ageing read computation + FNV rotation keyed by
+HMAC-SHA256(FEED_ORDER_SECRET, `${localDate}:${accountId}`) with
+base64url offset cursors; knotted/following keysets; cached public
+body (`'use cache'`, thread:<id> tag, open 60/300 s, knotted
+3600/604800 s) split from the uncached per-viewer overlay;
+profile/`/me`/invite/seed loaders; newest-pin resolution owned here
+and re-exported from profile.ts. Verification on throwaway Postgres
+port 54006: `TEST_DB_PORT=54006 npm run test:db` green twice
+consecutively (4 files, 53 tests, incl. golden parity vs sim and the
+02b/02a suites); reads unit tests 13 green; typecheck + lint +
+tokens green. `npm run check` reached the test stage with 992
+passing; its only failure is the pre-existing sim timeout flake
+`caps notifications at MAX_NOTIFICATIONS` under parallel-wave machine
+load — reproduced identically on the clean tree with this plan's
+files stashed (not a regression; no shared file was touched).
+No Postgres or dev server left running. No new tokens, no env edits
+(FEED_ORDER_SECRET was already declared by 01).
+
+Deviations and interpretations (smallest sound choices):
+
+- **`setWriterGuc` is carried locally in serialize.ts.** Plan 03
+  lands in this wave and its `require-writer.ts` does not exist yet,
+  so the identical one-liner (`set_config('app.session_token_hash',
+  ..., true)` first in every definer transaction) lives here and is
+  exported. Integrator: swap to 03's helper at merge if preferred;
+  the SQL and signature are already identical.
+- **Viewer resolution lives in read-actions.ts.** With 03's
+  `sessionTokenHash()`/`getSessionWriter()` absent, resolveViewer
+  reads the better-auth session cookie, SHA-256-hashes the token
+  here (only the hash reaches SQL), looks the session up, and
+  re-reads claimed/pen/readLanguages from writer_profiles. Any
+  failure reads signed-out ([] = all languages server-side). Swap
+  for 03's helpers at merge.
+- **FNV-1a replicated in feed.ts.** `hashSeed` is unexported in
+  domain/rules.ts, and plan 06's golden parity must be green now, so
+  the six-line hash is mirrored (input `${dateKey}:${viewerKey}:
+  ${threadId}`, viewerKey = the HMAC hex). Follow-up request for a
+  04 re-run: export hashSeed (or an orderOpenCandidates core) from
+  rules.ts and dedupe.
+- **EXPLAIN acceptance not met as written (schema-owned finding).**
+  On an empty migrated DB as app_runtime: knotted candidates use
+  `threads_knotted_feed_idx` but then Sort on knotted_at (the 02a
+  index keys last_stitch_at; there is no knotted_at index) and heap
+  fetch knotted_at; following candidates Seq Scan threads + Sort
+  (lang ANY + 'und' OR cannot use the lang-leading partial indexes,
+  and ORDER BY last_stitch_at has no seekable shape across langs).
+  Neither is index-only. 02a owns the schema; a baseline
+  regeneration adding `(knotted_at desc, id)` partial and a
+  following-friendly index is an integrator/02 decision, flagged
+  here rather than silently absorbed.
+- **getMeState returns null for signed-out/unclaimed** (outer-null
+  reading of the plan's type); claimed viewers get {me, sentInvites}.
+- **getSeed lives in profile.ts; resolveNewestPinMarkIds is
+  implemented in serialize.ts** (06's stated newest-pin owner) and
+  re-exported from profile.ts for 07.
+- **postgres.js Date parameters fail binding** (`Received an
+  instance of Date` in extended protocol): every timestamp parameter
+  in reads is sent as an ISO string. Later write-path plans: pass
+  `date.toISOString()`, never a Date, into sql templates.
+
+Later plans must know:
+- 05: call `invalidateThreads(ids)` / `invalidateWriter(penName)`
+  (src/lib/reads/invalidate.ts, synchronous void, safe outside a
+  Next scope) post-commit inside publish/knot/delete actions before
+  responding — read-your-own-writes is tested against exactly that
+  sequence. `fetchThread` then applies the overlay to the fresh body.
+- 07: `assembleFeedCards(threadIds, viewer, deps?)` from
+  serialize.ts is your card assembler (predicate + marks + isMine
+  included; input order preserved, ineligible threads dropped);
+  `resolveNewestPinMarkIds(penNames, deps?)` from profile.ts for the
+  writers group; add search/suggestTags to read-actions.ts.
+- 11: after clearMarkPins/setHandMark commits, call
+  invalidateThreads(affectedThreadIds).
+- 14a: loaders take an explicit Viewer (serialize.ts) + optional
+  ReadDeps {sql, now, feedOrderSecret, viewerKey} — injection points
+  used by every 06 test. `loadPublicThreadBodyUncached` is the
+  test/script entry; only read-actions' fetchThread touches the
+  'use cache' wrapper. No getPublicStats action ships in 06 (the
+  profile page carries publicStats per writer); the client method
+  is optional in the frozen contract.
+- All: page size is 20 (FEED_PAGE_SIZE/PROFILE_PAGE_SIZE); tampered
+  cursors restart at page one; open-feed page-boundary duplicates
+  under concurrent stitches are accepted per E36 (page-1 golden
+  parity is the pinned guarantee).
