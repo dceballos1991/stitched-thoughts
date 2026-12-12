@@ -152,7 +152,7 @@ describe("AppHeader words left", () => {
     expect(meter.getAttribute("aria-valuenow")).toBe("77");
     expect(meter.getAttribute("aria-valuemin")).toBe("0");
     expect(meter.getAttribute("aria-valuemax")).toBe("100");
-    expect(meter.getAttribute("aria-valuetext")).toBe("77 of 100 words left");
+    expect(meter.getAttribute("aria-valuetext")).toBe("77 words left today");
     expect(meter.textContent).toContain("77");
     expect(screen.getByText("77 words left today")).toBeTruthy();
     expect(screen.getByText("Stitched Thoughts")).toBeTruthy();
@@ -161,7 +161,7 @@ describe("AppHeader words left", () => {
   it("reads one word left with a singular tooltip", () => {
     renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 99 }) })));
     const meter = screen.getByRole("meter", { name: "words left today" });
-    expect(meter.getAttribute("aria-valuetext")).toBe("1 of 100 words left");
+    expect(meter.getAttribute("aria-valuetext")).toBe("1 word left today");
     expect(meter.textContent).toContain("1");
     expect(screen.getByText("1 word left today")).toBeTruthy();
     expect(screen.queryByText("1 words left today")).toBeNull();
@@ -171,7 +171,7 @@ describe("AppHeader words left", () => {
     renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 100 }) })));
     const meter = screen.getByRole("meter", { name: "words left today" });
     expect(meter.getAttribute("aria-valuenow")).toBe("0");
-    expect(meter.getAttribute("aria-valuetext")).toBe("0 of 100 words left");
+    expect(meter.getAttribute("aria-valuetext")).toBe("0 words left today");
     expect(meter.textContent).toContain("0");
     expect(meter.className).toContain("text-ink-faint");
     expect(screen.getByText("0 words left today")).toBeTruthy();
@@ -186,7 +186,7 @@ describe("AppHeader words left", () => {
   it("orders the meter, bell and pen name left to right", () => {
     renderHeader(makeClient(baseState()));
     const meter = screen.getByRole("meter", { name: "words left today" });
-    const bell = screen.getByRole("button", { name: "notifications" });
+    const bell = screen.getByRole("button", { name: /notifications/ });
     const penName = screen.getByRole("button", { name: "late_ferry" });
     expect(meter.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bell.compareDocumentPosition(penName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -212,7 +212,7 @@ describe("AppHeader notifications", () => {
     expect(dot?.className).toContain("rounded-full");
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "notifications" }));
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
     await waitFor(() => expect(container.querySelector(".bg-seal")).toBeNull());
   });
 
@@ -220,7 +220,7 @@ describe("AppHeader notifications", () => {
     const client = makeClient(baseState({ notifications: [unread] }));
     renderHeader(client);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "notifications" }));
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
 
     expect(client.markNotificationsRead).toHaveBeenCalledTimes(1);
     const penNameLink = await screen.findByRole("link", { name: "late_ferry", hidden: true });
@@ -236,7 +236,7 @@ describe("AppHeader notifications", () => {
     const invited: Notification = { ...unread, id: "n-invited", kind: "invited", penName: "moth" };
     renderHeader(makeClient(baseState({ notifications: [invited] })));
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "notifications" }));
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
     const penNameLink = await screen.findByRole("link", { name: "moth", hidden: true });
     expect(penNameLink.getAttribute("href")).toBe("/w/moth");
     expect(penNameLink.closest("li")?.textContent).toBe(
@@ -249,7 +249,7 @@ describe("AppHeader notifications", () => {
     const anonymous: Notification = { ...unread, id: "n2", penName: null };
     renderHeader(makeClient(baseState({ notifications: [anonymous] })));
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "notifications" }));
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
     const threadLink = await screen.findByRole("link", { name: "Harbour lights", hidden: true });
     expect(threadLink.closest("li")?.textContent).toBe(
       "someone added a stitch to Harbour lights",
@@ -278,7 +278,7 @@ describe("AppHeader notifications", () => {
     };
     renderHeader(makeClient(baseState({ threads: [makeThread(), knottedThread], notifications: [knotted] })));
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "notifications" }));
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
     const threadLink = await screen.findByRole("link", { name: "Night train", hidden: true });
     expect(threadLink.getAttribute("href")).toBe("/t/t2");
     expect(threadLink.closest("li")?.textContent).toBe("Night train was knotted. 2 hands.");
@@ -311,7 +311,7 @@ describe("AppHeader notifications", () => {
     }));
     renderHeader(makeClient(baseState({ threads: [makeThread(), untitled], notifications: many })));
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "notifications" }));
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
 
     expect(
       await screen.findByRole("link", { name: "one two three four five...", hidden: true }),
@@ -324,8 +324,8 @@ describe("AppHeader notifications", () => {
   it("shows nothing yet when there are no notifications", async () => {
     renderHeader(makeClient(baseState()));
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "notifications" }));
-    expect(await screen.findByText("Nothing yet.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
+    expect(await screen.findByText("nothing yet.")).toBeTruthy();
   });
 });
 
@@ -346,9 +346,60 @@ describe("AppHeader account", () => {
   it("offers sign in when signed out and opens the dialog", async () => {
     renderHeader(makeClient(baseState({ me: null })));
     expect(screen.queryByRole("meter")).toBeNull();
-    expect(screen.queryByRole("button", { name: "notifications" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /notifications/ })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "sign in" }));
-    expect(await screen.findByText("Choose a pen name")).toBeTruthy();
+    expect(await screen.findByText("choose a pen name")).toBeTruthy();
+  });
+});
+
+describe("AppHeader narrow-width structure", () => {
+  it("keeps every header piece inside phone widths structurally", () => {
+    renderHeader(makeClient(baseState()));
+    const meter = screen.getByRole("meter", { name: "words left today" });
+    /* The spool is a reading, not a tab stop. */
+    expect(meter.tabIndex).toBe(-1);
+    /* Its track drops away below sm; the bare number carries the count. */
+    const track = meter.querySelector('[data-slot="meter-track"]');
+    expect(track).toBeTruthy();
+    expect(track?.className).toContain("hidden");
+    expect(track?.className).toContain("sm:block");
+    /* The wordmark shrinks below sm instead of pushing the controls out. */
+    const wordmark = screen.getByText("Stitched Thoughts");
+    expect(wordmark.className).toContain("text-meta");
+    expect(wordmark.className).toContain("sm:text-title");
+    /* The sound toggle steps aside below sm (the account menu carries it). */
+    const soundButton = screen.getByRole("button", { name: /sound: sounds on\. press for/ });
+    expect(soundButton.closest("span")?.className).toContain("hidden");
+    expect(soundButton.closest("span")?.className).toContain("sm:inline-flex");
+  });
+
+  it("names the unread count on the bell and labels the popover by its caption", async () => {
+    const unread: Notification = {
+      id: "n-structure",
+      kind: "stitched",
+      threadId: "t1",
+      penName: "moth",
+      createdAt: "2026-12-11T10:00:00",
+      read: false,
+    };
+    renderHeader(makeClient(baseState({ notifications: [unread] })));
+    const bell = screen.getByRole("button", { name: "notifications, 1 unread" });
+    const user = userEvent.setup();
+    await user.click(bell);
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const labelId = dialog.getAttribute("aria-labelledby");
+    expect(labelId).toBeTruthy();
+    expect(document.getElementById(labelId ?? "")?.textContent).toBe("notifications");
+  });
+
+  it("cycles sound from the account menu", async () => {
+    renderHeader(makeClient(baseState()));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "late_ferry" }));
+    await user.click(await screen.findByText("sound: sounds on"));
+    expect(
+      screen.getByRole("button", { name: /sound: sounds and music on\. press for sound off\./ }),
+    ).toBeTruthy();
   });
 });

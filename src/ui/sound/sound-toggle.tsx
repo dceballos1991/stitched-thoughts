@@ -2,13 +2,15 @@
 
 /*
   The header sound control: one IconButton cycling
-  off -> sounds -> sounds + music. The aria-label states the current
-  setting. Turning off plays its click before the engine mutes, so the
-  last thing heard is the switch itself.
+  off -> sounds -> sounds + music. The name and tooltip state both the
+  current setting and the next one a press reaches, so the cycle is
+  legible before it is pressed. Turning off plays its click before the
+  engine mutes, so the last thing heard is the switch itself.
 */
 import { Music2, Volume1, VolumeX } from "lucide-react";
 import { nextSoundSetting, type SoundSetting } from "@/styles/sound-tokens";
 import { IconButton } from "../button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import { useSound } from "./provider";
 
 const STATE_LABELS: Record<SoundSetting, string> = {
@@ -31,15 +33,24 @@ export function SoundToggle({ className }: { className?: string }) {
     }
   };
 
+  const label = `sound: ${STATE_LABELS[setting]}. press for ${STATE_LABELS[nextSoundSetting(setting)]}.`;
+
   return (
-    <IconButton variant="quiet" className={className} aria-label={STATE_LABELS[setting]} onClick={cycle}>
-      {setting === "off" ? (
-        <VolumeX className="size-4" aria-hidden="true" />
-      ) : setting === "sounds" ? (
-        <Volume1 className="size-4" aria-hidden="true" />
-      ) : (
-        <Music2 className="size-4" aria-hidden="true" />
-      )}
-    </IconButton>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <IconButton variant="quiet" className={className} aria-label={label} onClick={cycle}>
+            {setting === "off" ? (
+              <VolumeX className="size-4" aria-hidden="true" />
+            ) : setting === "sounds" ? (
+              <Volume1 className="size-4" aria-hidden="true" />
+            ) : (
+              <Music2 className="size-4" aria-hidden="true" />
+            )}
+          </IconButton>
+        }
+      />
+      <TooltipContent sideOffset={6}>{label}</TooltipContent>
+    </Tooltip>
   );
 }

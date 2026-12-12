@@ -69,9 +69,9 @@ export function MePage(): ReactNode {
     return (
       <div className="flex flex-col gap-6">
         <Text as="h1" variant="display">
-          Your page
+          your page
         </Text>
-        <Text variant="meta">Sign in to see your kept days, your threads, and the threads you keep.</Text>
+        <Text variant="meta">sign in to see your kept days, your threads, and the threads you keep.</Text>
         <div>
           <Button variant="primary" className="min-h-11" onClick={() => setSignInOpen(true)}>
             sign in
@@ -90,7 +90,11 @@ export function MePage(): ReactNode {
 
   const runText = `${kept.currentRun} ${kept.currentRun === 1 ? "day" : "days"} in a row`;
   const totalText = `${kept.total} kept ${kept.total === 1 ? "day" : "days"}`;
+  /* The run is named only once it means something; below two days the
+     lifetime total carries the line on its own. */
+  const keptLine = kept.currentRun >= 2 ? `${runText} · ${totalText}` : totalText;
   const freezesText = `${kept.freezesLeftThisMonth} ${kept.freezesLeftThisMonth === 1 ? "freeze" : "freezes"} left this month`;
+  const fromDate = me.keptDates.length > 0 ? [...me.keptDates].sort()[0] : today;
 
   const removeHandMark = async (): Promise<void> => {
     setRemovingHand(true);
@@ -111,14 +115,12 @@ export function MePage(): ReactNode {
           {me.penName}
         </Text>
         <div className="flex flex-col gap-4">
-          <KeptDays month={kept.month} today={today} />
+          <KeptDays month={kept.month} today={today} fromDate={fromDate} showLegend={kept.total === 0} />
           <div className="flex flex-col gap-2">
             <Text variant="meta" className="text-ink-faint">
               {freezesText}
             </Text>
-            <Text variant="meta">
-              {runText} · {totalText}
-            </Text>
+            <Text variant="meta">{keptLine}</Text>
           </div>
         </div>
       </div>
@@ -147,7 +149,7 @@ export function MePage(): ReactNode {
         ) : (
           <>
             <Text variant="meta" className="font-serif italic text-ink-soft">
-              no hand mark yet. draw one if you like — it appears when your threads are knotted.
+              no hand mark yet. draw one if you like — it shows beside your named stitches.
             </Text>
             <div>
               <Button variant="secondary" size="sm" onClick={() => setHandOpen(true)}>
@@ -159,17 +161,17 @@ export function MePage(): ReactNode {
         <HandMarkDialog open={handOpen} onOpenChange={setHandOpen} />
       </section>
 
-      <Section title="your threads" emptyText="You have not stitched a thread yet." isEmpty={myThreads.length === 0}>
+      <Section title="your threads" emptyText="you have not stitched a thread yet." isEmpty={myThreads.length === 0}>
         <ThreadList threads={myThreads} />
       </Section>
 
-      <Section title="kept" emptyText="Threads you keep will rest here." isEmpty={keptThreads.length === 0}>
+      <Section title="kept threads" emptyText="threads you keep rest here." isEmpty={keptThreads.length === 0}>
         <ThreadList threads={keptThreads} />
       </Section>
 
       <Section
         title="following"
-        emptyText="Pen names you follow will rest here."
+        emptyText="pen names you follow rest here."
         isEmpty={me.following.length === 0}
       >
         {me.following.length === 0 ? null : (

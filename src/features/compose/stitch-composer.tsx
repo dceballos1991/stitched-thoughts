@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import {
   canAddStitch,
@@ -25,9 +25,14 @@ import {
   SeedHint,
   SignatureControl,
   stitchLimitReason,
+  ThresholdAnnouncer,
   WordCounts,
+  wordsLabel,
   ZeroWordsHint,
 } from "./controls";
+
+/** Pause after publish before the auto-knot sound, so the two moments land in sequence. */
+export const AUTOKNOT_DELAY_MS = 200;
 
 /** localStorage key remembering that the hand-mark offer was dismissed. */
 export const HAND_OFFER_KEY = "st-hand-offer";
@@ -73,6 +78,36 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const [publishing, setPublishing] = useState(false);
   const [showHandOffer, setShowHandOffer] = useState(false);
   const [handDialogOpen, setHandDialogOpen] = useState(false);
+  const statusRef = useRef<HTMLParagraphElement | null>(null);
+  const composerRootRef = useRef<HTMLDivElement | null>(null);
+  /* Publish-sound and focus-landing timers, cancelled on unmount so a
+     settled publish can never reach into a later screen. */
+  const pendingTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const pendingFrameRef = useRef<number | null>(null);
+  useEffect(() => {
+    const timers = pendingTimersRef.current;
+    return () => {
+      for (const timer of timers) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+      if (pendingFrameRef.current !== null) {
+        cancelAnimationFrame(pendingFrameRef.current);
+        pendingFrameRef.current = null;
+      }
+    };
+  }, []);
+  const scheduleAfterPublish = (ms: number, run: () => void) => {
+    const timer = setTimeout(() => {
+      pendingTimersRef.current.delete(timer);
+      run();
+    }, ms);
+    pendingTimersRef.current.add(timer);
+  };
+  const describedByBase = useId();
+  const countsId = `${describedByBase}-counts`;
+  const zeroHintId = `${describedByBase}-zero-hint`;
+  const reasonId = `${describedByBase}-reason`;
 
   const dismissHandOffer = () => {
     setShowHandOffer(false);
@@ -94,7 +129,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       {showHandOffer ? (
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule pt-4">
           <p className="font-serif text-meta text-ink-soft italic">
-            sign your work? make a hand mark — it appears when people look closer.
+            a hand mark, if you like — it shows beside your named stitches.
           </p>
           <Button type="button" variant="secondary" size="sm" onClick={drawHandOffer}>
             draw it
@@ -117,8 +152,10 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   if (!gate.ok) {
     return (
       <>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <p className="font-serif text-piece text-ink-soft">{BLOCKED_COPY[gate.reason]}</p>
+        <div ref={composerRootRef} className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p ref={statusRef} tabIndex={-1} className="font-serif text-piece text-ink-soft outline-none">
+            {BLOCKED_COPY[gate.reason]}
+          </p>
           {gate.reason === "signed-out" ? (
             <>
               <Button type="button" variant="quiet" onClick={() => setSignInOpen(true)}>
@@ -142,6 +179,9 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const reason = stitchLimitReason(limit, THREAD_MAX_WORDS - threadWords(thread), left);
   const punctuationOnly = text.trim() !== "" && count === 0;
   const canPublish = count > 0 && count <= limit && !publishing;
+  const describedBy = [countsId, punctuationOnly ? zeroHintId : null, reason !== null ? reasonId : null]
+    .filter((id) => id !== null)
+    .join(" ");
 
   async function publish() {
     if (!canPublish || me === null) {
@@ -160,30 +200,69 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       }
     }
     const namedMineBefore = namedMineIds.size;
+    const willOfferHand =
+      signature === "named" && namedMineBefore === 0 && !hadHandMark && !handOfferDismissed();
     try {
       const stitch = await client.addStitch({ threadId: thread.id, text: text.trim(), signature });
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
+      const wordsAfter = wordsLeftBefore - countWords(stitch.text);
       setText("");
       sound?.play("stitch.publish");
+      const offerNote = willOfferHand
+        ? " a hand mark, if you like — it shows beside your named stitches."
+        : "";
       if (isFull(updated)) {
-        sound?.play("thread.autoknot");
+        /* Staggered like the seal sequel, so publish and auto-knot land
+           as two moments instead of one layered cluster. */
+        scheduleAfterPublish(AUTOKNOT_DELAY_MS, () => {
+          sound?.play("thread.autoknot");
+        });
         const hands = new Set(updated.stitches.map((entry) => entry.hand)).size;
-        toast(`stitched. the thread is knotted — ${hands === 1 ? "1 hand" : `${hands} hands`}.`);
+        toast(
+          `stitched. the thread is knotted — ${hands === 1 ? "1 hand" : `${hands} hands`}. ${wordsLabel(wordsAfter)} left today.${offerNote}`,
+        );
       } else {
-        toast("stitched.");
+        toast(`stitched. ${wordsLabel(wordsAfter)} left today.${offerNote}`);
       }
       publishSequel({
         seal: !keptTodayBefore,
-        spoolEmpty: wordsLeftBefore - countWords(stitch.text) === 0,
+        spoolEmpty: wordsAfter === 0,
       });
-      if (
-        signature === "named" &&
-        namedMineBefore === 0 &&
-        !hadHandMark &&
-        !handOfferDismissed()
-      ) {
+      if (willOfferHand) {
         setShowHandOffer(true);
       }
+      /* Publishing lands focus on the new stitch's knot (my stitch is
+         always the last visible one in this thread), never dropped on
+         <body>; the gate status line is the fallback where no knot
+         renders. Scoped to this thread's article because the router
+         retains visited pages (with their knots) in the DOM, and
+         retried briefly while the publish render settles. */
+      const focusPublishedKnot = (): boolean => {
+        const root = composerRootRef.current;
+        const scope = root?.closest("article") ?? root?.parentElement ?? document;
+        const knots = scope.querySelectorAll<HTMLElement>("[data-knot]");
+        const knot = knots[knots.length - 1];
+        if (knot === undefined) {
+          return false;
+        }
+        knot.scrollIntoView?.({ block: "center" });
+        knot.focus();
+        return document.activeElement === knot;
+      };
+      let attempts = 0;
+      const tryFocus = () => {
+        pendingFrameRef.current = null;
+        if (focusPublishedKnot()) {
+          return;
+        }
+        attempts += 1;
+        if (attempts <= 10) {
+          scheduleAfterPublish(60, tryFocus);
+        } else {
+          statusRef.current?.focus();
+        }
+      };
+      pendingFrameRef.current = requestAnimationFrame(tryFocus);
     } catch (error) {
       /* The toast explains the failure on screen, so no error sound. */
       toast(composeErrorCopy(error));
@@ -193,11 +272,11 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={composerRootRef} className="flex flex-col gap-2">
       {/* The next stitch in the thread: the textarea shares the stitch
           text's left edge, and the open seam continues down beside it to a
           hollow knot at its first line. */}
-      <div className="relative">
+      <div className="relative border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
         <span
           aria-hidden="true"
           data-composer-seam=""
@@ -211,15 +290,18 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           <KnotMark variant="next" />
         </span>
         <Textarea
-          aria-label="Add a stitch"
+          aria-label="add a stitch"
           placeholder="continue the thread..."
           autosize
           value={text}
           onValueChange={setText}
           onKeyDown={typing.onKeyDown}
+          onInput={typing.onInput}
+          aria-describedby={describedBy}
         />
       </div>
-      {punctuationOnly ? <ZeroWordsHint /> : null}
+      {punctuationOnly ? <ZeroWordsHint id={zeroHintId} /> : null}
+      <ThresholdAnnouncer count={count} limit={limit} wordsLeft={left} />
       <SeedHint seed={seed} />
       {/* Footer: above 1024px one row (signature left; counts then the
           button right). At 1024px and below it stacks: the signature row
@@ -235,13 +317,17 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           )}
         </div>
         <div className="flex items-center justify-between gap-4 wide:justify-end">
-          <WordCounts count={count} limit={limit} wordsLeft={left} />
+          <WordCounts id={countsId} count={count} limit={limit} wordsLeft={left} />
           <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
             add a stitch
           </Button>
         </div>
       </div>
-      {reason !== null ? <p className="font-mono text-meta text-ink-faint">{reason}</p> : null}
+      {reason !== null ? (
+        <p id={reasonId} className="font-mono text-meta text-ink-faint">
+          {reason}
+        </p>
+      ) : null}
       {handOffer}
     </div>
   );

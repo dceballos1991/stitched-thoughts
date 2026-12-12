@@ -25,7 +25,7 @@ export function ThreadPage({ id }: { id: string }) {
         return;
       }
       const composer = pageRef.current?.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Add a stitch"]',
+        'textarea[aria-label="add a stitch"]',
       );
       // Only take focus from nowhere (landing) or the composer itself, so a
       // later state update never steals focus from another control. Right

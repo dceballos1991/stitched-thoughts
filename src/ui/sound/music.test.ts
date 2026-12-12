@@ -198,7 +198,7 @@ describe("startMusic scheduling", () => {
 });
 
 describe("ducking", () => {
-  it("typing duck: -7 dB and 2400->1700 Hz within 300 ms, release 1.4 s after duck(false)", () => {
+  it("typing duck: -7 dB and 2400->1700 Hz within 300 ms, release ramp starts at duck(false)", () => {
     const { ctx, handle } = startWithFake();
     const duckGain = ctx.gains[1];
     const duckFilter = ctx.filters[0];
@@ -217,10 +217,10 @@ describe("ducking", () => {
     handle.duck("typing", false);
     const releaseRamp = duckGain.gain.events.filter((e) => e.kind === "linear").at(-1);
     expect(releaseRamp?.value).toBeCloseTo(1, 6);
-    expect(releaseRamp?.time).toBeCloseTo(20 + 1.4 + 0.6, 6);
+    expect(releaseRamp?.time).toBeCloseTo(20.6, 6);
     const filterRelease = duckFilter.frequency.events.filter((e) => e.kind === "linear").at(-1);
     expect(filterRelease?.value).toBe(2400);
-    expect(filterRelease?.time).toBeCloseTo(22, 6);
+    expect(filterRelease?.time).toBeCloseTo(20.6, 6);
     handle.stop();
   });
 
