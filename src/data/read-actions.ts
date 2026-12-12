@@ -9,11 +9,23 @@
 // (route headers are plan 14b's, S18); no 'use cache' in this file.
 //
 // Plan 07 owns the search/suggestTags exports in this same file
-// (pf-read2) — they are added below this section when 07 lands.
+// (pf-read2) — signatures identical to plan 04's client methods.
+// Search words travel in the POST body only, never a URL (P8).
+import { headers } from "next/headers";
 import { getDbClientFromEnv } from "@/db/client";
+import { getClientIp } from "@/lib/auth/core";
 import { getFreshSession } from "@/lib/auth/require-writer";
 import type { FeedKind, FeedPage, ProfilePage } from "@/data/feed-card";
-import type { InviteCandidate, Me, MyStats, Thread } from "@/domain/types";
+import type {
+  InviteCandidate,
+  Me,
+  MyStats,
+  SearchQuery,
+  SearchResults,
+  Thread,
+} from "@/domain/types";
+import { search as searchService } from "@/lib/search/search";
+import { suggestTags as suggestTagsService } from "@/lib/search/suggest-tags";
 import { getFollowingPage, getKnottedPage, getOpenFeedPage } from "@/lib/reads/feed";
 import { getThreadOverlay } from "@/lib/reads/overlay";
 import {
@@ -139,4 +151,30 @@ export async function getMeState(): Promise<{
     return null;
   }
   return { me: data.me, sentInvites: data.sentInvites };
+}
+
+/**
+ * Client IP for the search-ip rate bucket. Any failure to read the
+ * request headers (outside a request scope) yields no bucket subject
+ * and the service skips the limiter rather than searching unbudgeted
+ * under a shared "unknown" subject in tests.
+ */
+async function resolveSearchIp(): Promise<string | undefined> {
+  try {
+    return getClientIp(await headers());
+  } catch {
+    return undefined;
+  }
+}
+
+export async function search(query: SearchQuery): Promise<SearchResults> {
+  const viewer = await resolveViewer();
+  const ip = await resolveSearchIp();
+  return searchService(viewer, query, ip === undefined ? undefined : { ip });
+}
+
+export async function suggestTags(prefix: string): Promise<string[]> {
+  const viewer = await resolveViewer();
+  const ip = await resolveSearchIp();
+  return suggestTagsService(viewer, prefix, ip === undefined ? undefined : { ip });
 }
