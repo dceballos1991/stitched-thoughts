@@ -613,19 +613,19 @@ describe("ThreadView card", () => {
     expect(screen.getByText("your two stitches are in.")).toBeTruthy();
   });
 
-  it("offers no door at zero words left, and says why", () => {
+  it("offers no door at zero words left, and leaves the reason to the header", () => {
     renderWith(
       makeState({ me: makeMe({ wordsUsedToday: 100 }) }),
       <ThreadView thread={openThread} variant="card" />,
     );
     expect(screen.queryByRole("link", { name: /add a stitch to The tide was turning/ })).toBeNull();
-    expect(screen.getByText("no words left today — back tomorrow.")).toBeTruthy();
+    expect(screen.queryByText("no words left today — back tomorrow.")).toBeNull();
   });
 
-  it("offers no door signed out, and says why", () => {
+  it("keeps the door for signed-out readers (the thread page asks for a pen name)", () => {
     renderWith(makeState({ me: null }), <ThreadView thread={openThread} variant="card" />);
-    expect(screen.queryByRole("link", { name: /add a stitch to The tide was turning/ })).toBeNull();
-    expect(screen.getByText("sign in to add a stitch.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /add a stitch to The tide was turning/ })).toBeTruthy();
+    expect(screen.queryByText("sign in to add a stitch.")).toBeNull();
   });
 
   it("offers no door on a knotted card", () => {

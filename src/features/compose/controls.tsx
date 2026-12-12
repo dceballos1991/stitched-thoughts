@@ -32,7 +32,7 @@ export const COMPOSE_ERROR_COPY: Record<StitchedErrorCode, string> = {
   "max-per-hand": STITCH_BLOCK_COPY["max-per-hand"],
   "no-words": NO_WORDS_COPY,
   empty: "words need a letter or a number.",
-  "too-long": "a stitch is at most 50 words.",
+  "too-long": "a stitch is at most 50 words and 400 characters.",
   "thread-full": "this thread has no room left.",
   "title-too-long": "titles are up to 6 words.",
   "invalid-pen-name": "that pen name does not work.",

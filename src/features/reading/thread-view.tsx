@@ -242,6 +242,11 @@ function CardThread({ thread }: { thread: Thread }) {
      words before any tap (council-final #15). A knotted thread's meta
      line already says knotted, so it needs no second line. */
   const gate = canAddStitch(thread, me);
+  /* Signed-out readers still get the door (the thread page asks for a pen
+     name); an empty spool is already said once in the header, so cards
+     only name reasons that belong to this thread. */
+  const door = gate.ok || gate.reason === "signed-out";
+  const reason = !gate.ok && (gate.reason === "twice-in-row" || gate.reason === "max-per-hand") ? gate.reason : null;
   const titled = hasTitle(thread);
 
   return (
@@ -271,7 +276,7 @@ function CardThread({ thread }: { thread: Thread }) {
 
       <Colophon thread={thread} variant="card" />
 
-      {hasMore || gate.ok || (!gate.ok && gate.reason !== "knotted") ? (
+      {hasMore || door || reason ? (
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
           {hasMore ? (
             <Link
@@ -284,7 +289,7 @@ function CardThread({ thread }: { thread: Thread }) {
               <span className="whitespace-nowrap"> read the whole thread</span>
             </Link>
           ) : null}
-          {gate.ok ? (
+          {door ? (
             <Link
               href={{ pathname: `/t/${thread.id}`, hash: "add" }}
               aria-label={`add a stitch to ${threadLabel(thread)}`}
@@ -292,8 +297,8 @@ function CardThread({ thread }: { thread: Thread }) {
             >
               add a stitch
             </Link>
-          ) : gate.reason !== "knotted" ? (
-            <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[gate.reason]}</p>
+          ) : reason ? (
+            <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[reason]}</p>
           ) : null}
         </div>
       ) : null}
