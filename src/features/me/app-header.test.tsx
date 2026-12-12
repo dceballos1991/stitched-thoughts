@@ -143,21 +143,50 @@ function baseState(overrides: Partial<ClientState> = {}): ClientState {
 }
 
 describe("AppHeader words left", () => {
-  it("shows the words left today for a signed-in user", () => {
+  it("shows the words left today as a spool meter for a signed-in user", () => {
     renderHeader(makeClient(baseState()));
-    expect(screen.getByText("77 words left")).toBeTruthy();
+    const meter = screen.getByRole("meter", { name: "words left today" });
+    expect(meter.getAttribute("aria-valuenow")).toBe("77");
+    expect(meter.getAttribute("aria-valuemin")).toBe("0");
+    expect(meter.getAttribute("aria-valuemax")).toBe("100");
+    expect(meter.getAttribute("aria-valuetext")).toBe("77 of 100 words left");
+    expect(meter.textContent).toContain("77");
+    expect(screen.getByText("77 words left today")).toBeTruthy();
     expect(screen.getByText("Stitched Thoughts")).toBeTruthy();
   });
 
-  it("uses the singular for one word left", () => {
+  it("reads one word left with a singular tooltip", () => {
     renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 99 }) })));
-    expect(screen.getAllByText("1 word left").length).toBeGreaterThan(0);
-    expect(screen.queryByText("1 words left")).toBeNull();
+    const meter = screen.getByRole("meter", { name: "words left today" });
+    expect(meter.getAttribute("aria-valuetext")).toBe("1 of 100 words left");
+    expect(meter.textContent).toContain("1");
+    expect(screen.getByText("1 word left today")).toBeTruthy();
+    expect(screen.queryByText("1 words left today")).toBeNull();
   });
 
-  it("says no words left when the spool is spent", () => {
+  it("reads zero and turns faint when the spool is spent", () => {
     renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 100 }) })));
-    expect(screen.getAllByText("no words left").length).toBeGreaterThan(0);
+    const meter = screen.getByRole("meter", { name: "words left today" });
+    expect(meter.getAttribute("aria-valuenow")).toBe("0");
+    expect(meter.getAttribute("aria-valuetext")).toBe("0 of 100 words left");
+    expect(meter.textContent).toContain("0");
+    expect(meter.className).toContain("text-ink-faint");
+    expect(screen.getByText("0 words left today")).toBeTruthy();
+  });
+
+  it("has no write button in the header", () => {
+    renderHeader(makeClient(baseState()));
+    expect(screen.queryByRole("button", { name: /write/i })).toBeNull();
+    expect(screen.queryByText("write")).toBeNull();
+  });
+
+  it("orders the meter, bell and pen name left to right", () => {
+    renderHeader(makeClient(baseState()));
+    const meter = screen.getByRole("meter", { name: "words left today" });
+    const bell = screen.getByRole("button", { name: "notifications" });
+    const penName = screen.getByRole("button", { name: "late_ferry" });
+    expect(meter.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bell.compareDocumentPosition(penName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
@@ -313,6 +342,8 @@ describe("AppHeader account", () => {
 
   it("offers sign in when signed out and opens the dialog", async () => {
     renderHeader(makeClient(baseState({ me: null })));
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.queryByRole("button", { name: "notifications" })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "sign in" }));
     expect(await screen.findByText("Choose a pen name")).toBeTruthy();

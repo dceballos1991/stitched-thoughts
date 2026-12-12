@@ -235,6 +235,19 @@ export {
 
 export { Separator, type SeparatorProps } from "./separator";
 
+export {
+  Meter,
+  MeterIndicator,
+  MeterLabel,
+  MeterTrack,
+  MeterValue,
+  type MeterIndicatorProps,
+  type MeterLabelProps,
+  type MeterProps,
+  type MeterTrackProps,
+  type MeterValueProps,
+} from "./meter";
+
 export { SoundProvider, useSound, type SoundApi } from "./sound/provider";
 export { SoundToggle } from "./sound/sound-toggle";
 export { renderSoundOffline } from "./sound/engine";
