@@ -1291,7 +1291,8 @@ describe("new-thread summary, draft and read back", () => {
 });
 
 describe("hand mark offer", () => {
-  const offerText = "a hand mark, if you like — it shows beside your named stitches.";
+  const offerTitle = "a hand mark, if you like.";
+  const offerText = "it appears beside your named stitches";
 
   beforeEach(() => {
     window.localStorage.removeItem("st-hand-offer");
@@ -1315,22 +1316,26 @@ describe("hand mark offer", () => {
       makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
     );
     renderWith(client, <StitchComposer thread={thread} />);
-    expect(screen.queryByText(offerText)).toBeNull();
+    expect(screen.queryByText(offerTitle)).toBeNull();
 
     const user = await publishFirstNamed();
-    expect(await screen.findByText(offerText)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "draw it" })).toBeTruthy();
+    /* A sheet of its own after the publish settles — never inside the toast. */
+    const toastEl = await screen.findByText(/^stitched\. \d+ words? left today\.$/);
+    expect(toastEl.textContent).not.toContain("hand mark");
+    expect(await screen.findByText(offerTitle, {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByText(new RegExp(offerText))).toBeTruthy();
     expect(screen.getByRole("button", { name: "not now" })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "not now" }));
-    expect(screen.queryByText(offerText)).toBeNull();
+    await waitFor(() => expect(screen.queryByText(offerTitle)).toBeNull());
     expect(window.localStorage.getItem("st-hand-offer")).not.toBeNull();
 
     // A later named stitch does not bring it back.
     await user.type(screen.getByPlaceholderText("continue the thread..."), "a second named stitch");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
     expect((await screen.findAllByText(/^stitched\. \d+ words? left today\./)).length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByText(offerText)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(screen.queryByText(offerTitle)).toBeNull();
   });
 
   it("does not appear when the offer was already dismissed", async () => {
@@ -1342,7 +1347,7 @@ describe("hand mark offer", () => {
     renderWith(client, <StitchComposer thread={thread} />);
     await publishFirstNamed();
     expect(await screen.findByText(/^stitched\. \d+ words? left today\./)).toBeTruthy();
-    expect(screen.queryByText(offerText)).toBeNull();
+    expect(screen.queryByText(offerTitle)).toBeNull();
   });
 
   it("does not appear after an anonymous first stitch, or when a mark already exists", async () => {
@@ -1351,7 +1356,7 @@ describe("hand mark offer", () => {
     const { unmount } = renderWith(anon.client, <StitchComposer thread={thread} />);
     await publishFirstNamed();
     expect(await screen.findByText(/^stitched\. \d+ words? left today\./)).toBeTruthy();
-    expect(screen.queryByText(offerText)).toBeNull();
+    expect(screen.queryByText(offerTitle)).toBeNull();
     unmount();
 
     window.localStorage.removeItem("st-hand-offer");
@@ -1367,18 +1372,53 @@ describe("hand mark offer", () => {
     renderWith(marked.client, <StitchComposer thread={thread} />);
     await publishFirstNamed();
     expect(await screen.findByText(/^stitched\. \d+ words? left today\./)).toBeTruthy();
-    expect(screen.queryByText(offerText)).toBeNull();
+    expect(screen.queryByText(offerTitle)).toBeNull();
   });
 
-  it("draw it opens the hand mark dialog", async () => {
+  it("the offer sheet holds the pad and the typed-initials way in", async () => {
     const thread = makeThread();
     const { client } = makeFakeClient(
       makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
     );
     renderWith(client, <StitchComposer thread={thread} />);
-    const user = await publishFirstNamed();
-    await user.click(await screen.findByRole("button", { name: "draw it" }));
-    expect(await screen.findByText("your hand mark")).toBeTruthy();
-    expect(window.localStorage.getItem("st-hand-offer")).not.toBeNull();
+    await publishFirstNamed();
+    expect(await screen.findByText(offerTitle, {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByTestId("hand-mark-pad")).toBeTruthy();
+    expect(screen.getByLabelText("type your initials")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "not now" })).toBeTruthy();
+  });
+});
+
+describe("outside invite landing (?next)", () => {
+  const thread = makeThread();
+
+  beforeEach(() => {
+    window.history.pushState({}, "", "/t/thread-1?next");
+  });
+
+  afterEach(() => {
+    window.history.pushState({}, "", "/");
+  });
+
+  it("lands a signed-out reader on the composer, asking to sign in only when writing starts", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    expect(await screen.findByText("reading needs no account. writing asks for a pen name.")).toBeTruthy();
+    const box = screen.getByPlaceholderText("continue the thread...");
+    expect(screen.queryByText("Sign in dialog")).toBeNull();
+
+    await user.type(box, "h");
+    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
+  });
+
+  it("without ?next, a signed-out reader still meets the sign-in gate", async () => {
+    window.history.pushState({}, "", "/t/thread-1");
+    const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    expect(await screen.findByText(/sign in to add a stitch/)).toBeTruthy();
+    expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
   });
 });

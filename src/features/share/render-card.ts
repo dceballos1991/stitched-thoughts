@@ -378,13 +378,22 @@ type LayoutInput = {
   bodyPx: number;
   selected: Stitch[];
   handMarks: CardHandMark[];
+  /** single-stitch slip overrides (heading, footer, colours, seam ending) */
+  headingText?: string;
+  footerText?: string;
+  colorByStitchId?: Map<string, number>;
+  totalStitchesOverride?: number;
+  hideSeamEnding?: boolean;
 };
 
 function layoutAt(input: LayoutInput): Omit<CardPlan, "grain" | "bodyPx"> & { bodyBottom: number } {
   const { thread, measure, bodyPx, selected } = input;
   const textWidth = CARD_WIDTH - TEXT_X - RIGHT_MARGIN;
   const lineHeight = Math.round(bodyPx * LINE_HEIGHT_FACTOR);
-  const heading = cardHeading(thread);
+  const heading =
+    input.headingText !== undefined
+      ? { text: input.headingText, isTitle: true }
+      : cardHeading(thread);
   const headingKind: CardFontKind = heading.isTitle ? "serif" : "italic";
   const rawHeadingLines = wrapText(heading.text, textWidth, (text) =>
     measure(text, HEADING_PX, headingKind),
@@ -419,7 +428,7 @@ function layoutAt(input: LayoutInput): Omit<CardPlan, "grain" | "bodyPx"> & { bo
     const bylineBaselineY = lastBaseline + BYLINE_RISE;
     blocks.push({
       stitchId: stitch.id,
-      colorIndex: colours.get(stitch.hand) ?? 1,
+      colorIndex: input.colorByStitchId?.get(stitch.id) ?? colours.get(stitch.hand) ?? 1,
       lines,
       byline: byline.text,
       bylineAnonymous: byline.anonymous,
@@ -440,13 +449,13 @@ function layoutAt(input: LayoutInput): Omit<CardPlan, "grain" | "bodyPx"> & { bo
     block.segmentBottom = next !== undefined ? next.knotY : block.bylineBaselineY + 14;
   }
 
-  const totalStitches = thread.stitches.length;
+  const totalStitches = input.totalStitchesOverride ?? thread.stitches.length;
   const hasMore = selected.length < totalStitches;
   const moreCount = totalStitches - selected.length;
   const lastBlock = blocks[blocks.length - 1];
   const lastBylineY = lastBlock !== undefined ? lastBlock.bylineBaselineY : cursor;
   const knotted = thread.knottedAt !== null;
-  const closingKnot = knotted && !hasMore && lastBlock !== undefined;
+  const closingKnot = knotted && !hasMore && lastBlock !== undefined && !input.hideSeamEnding;
   const closingKnotY = closingKnot ? lastBylineY + 40 : null;
   const moreLine =
     hasMore && moreCount > 0
@@ -482,8 +491,8 @@ function layoutAt(input: LayoutInput): Omit<CardPlan, "grain" | "bodyPx"> & { bo
     knotted,
     closingKnot,
     closingKnotY,
-    dashedTailTop: closingKnot ? null : seamEndY - 6,
-    footer: cardFooter(thread),
+    dashedTailTop: closingKnot || input.hideSeamEnding ? null : seamEndY - 6,
+    footer: input.footerText ?? cardFooter(thread),
     footerBaselineY: FOOTER_BASELINE,
     bodyBottom,
     handMarks: input.handMarks,
@@ -521,6 +530,66 @@ export function planCard(
     layout = layoutAt({ thread, measure, bodyPx: fallbackBodyPx, selected, handMarks });
   }
   return { ...layout, bodyPx: fallbackBodyPx, grain: planGrain() };
+}
+
+/**
+ * Plan a narrow single-stitch slip: only that stitch's words, its knot in
+ * its thread colour, its byline as authored, headed "stitch 3 of 7". The
+ * seam ends with the stitch (no closing knot, no tail, no more-line).
+ */
+export function planStitchCard(
+  thread: Thread,
+  stitch: Stitch,
+  position: number,
+  total: number,
+  measure: CardMeasure,
+): CardPlan {
+  const caption = `stitch ${position} of ${total}`;
+  const colors = threadColors(thread);
+  const layout = layoutAt({
+    thread,
+    measure,
+    bodyPx: 40,
+    selected: [stitch],
+    handMarks: [],
+    headingText: caption,
+    footerText: `${caption} · stitchedthoughts.com`,
+    colorByStitchId: new Map([[stitch.id, colors.get(stitch.hand) ?? 1]]),
+    totalStitchesOverride: 1,
+    hideSeamEnding: true,
+  });
+  return { ...layout, bodyPx: 40, grain: planGrain() };
+}
+
+/** File name for a downloaded stitch slip: stitched-stitch-3-of-7.png */
+export function stitchCardFileName(position: number, total: number): string {
+  return `stitched-stitch-${position}-of-${total}.png`;
+}
+
+/** Copy-as-text for a whole thread: heading, each stitch with its byline as authored, then the link. */
+export function threadShareText(thread: Thread, url: string): string {
+  const heading = cardHeading(thread).text;
+  const lines: string[] = [];
+  if (heading !== "") {
+    lines.push(heading, "");
+  }
+  for (const stitch of thread.stitches) {
+    lines.push(stitch.text.trim(), `— ${cardByline(stitch).text}`, "");
+  }
+  lines.push(url);
+  return lines.join("\n");
+}
+
+/** Copy-as-text for one stitch: its caption, its words, its byline as authored, then the link. */
+export function stitchShareText(stitch: Stitch, position: number, total: number, url: string): string {
+  return [
+    `stitch ${position} of ${total}`,
+    "",
+    stitch.text.trim(),
+    `— ${cardByline(stitch).text}`,
+    "",
+    url,
+  ].join("\n");
 }
 
 function threadColour(colours: CardColours, colorIndex: number): string {
@@ -742,11 +811,7 @@ export function readCardColours(): CardColours {
   };
 }
 
-/** Render the card canvas for a thread using the page theme and loaded fonts. */
-export async function renderCardCanvas(
-  thread: Thread,
-  options?: CardRenderOptions,
-): Promise<HTMLCanvasElement> {
+async function canvasForPlan(buildPlan: (measure: CardMeasure) => CardPlan): Promise<HTMLCanvasElement> {
   if (typeof document.fonts !== "undefined") {
     await document.fonts.ready;
   }
@@ -769,14 +834,29 @@ export async function renderCardCanvas(
     }
     return ctx.measureText(text).width;
   };
-  const plan = planCard(thread, measure, options);
-  drawCard(ctx, plan, colours, fonts);
+  drawCard(ctx, buildPlan(measure), colours, fonts);
   return canvas;
 }
 
-/** Render the card and encode it as a PNG blob. */
-export async function renderCardBlob(thread: Thread, options?: CardRenderOptions): Promise<Blob> {
-  const canvas = await renderCardCanvas(thread, options);
+/** Render the card canvas for a thread using the page theme and loaded fonts. */
+export async function renderCardCanvas(
+  thread: Thread,
+  options?: CardRenderOptions,
+): Promise<HTMLCanvasElement> {
+  return canvasForPlan((measure) => planCard(thread, measure, options));
+}
+
+/** Render the narrow single-stitch slip canvas using the page theme and loaded fonts. */
+export async function renderStitchCardCanvas(
+  thread: Thread,
+  stitch: Stitch,
+  position: number,
+  total: number,
+): Promise<HTMLCanvasElement> {
+  return canvasForPlan((measure) => planStitchCard(thread, stitch, position, total, measure));
+}
+
+function canvasToPng(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob !== null) {
@@ -787,3 +867,19 @@ export async function renderCardBlob(thread: Thread, options?: CardRenderOptions
     }, "image/png");
   });
 }
+
+/** Render the card and encode it as a PNG blob. */
+export async function renderCardBlob(thread: Thread, options?: CardRenderOptions): Promise<Blob> {
+  return canvasToPng(await renderCardCanvas(thread, options));
+}
+
+/** Render the narrow stitch slip and encode it as a PNG blob. */
+export async function renderStitchCardBlob(
+  thread: Thread,
+  stitch: Stitch,
+  position: number,
+  total: number,
+): Promise<Blob> {
+  return canvasToPng(await renderStitchCardCanvas(thread, stitch, position, total));
+}
+

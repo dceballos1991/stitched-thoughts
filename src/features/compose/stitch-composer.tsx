@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import {
   canAddStitch,
@@ -61,6 +61,23 @@ function rememberHandOfferDismissed(): void {
   }
 }
 
+function subscribeLocation(onChange: () => void): () => void {
+  window.addEventListener("popstate", onChange);
+  window.addEventListener("hashchange", onChange);
+  return () => {
+    window.removeEventListener("popstate", onChange);
+    window.removeEventListener("hashchange", onChange);
+  };
+}
+
+function invitedFromLocation(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).has("next");
+  } catch {
+    return false;
+  }
+}
+
 const BLOCKED_COPY: Record<StitchBlock, string> = STITCH_BLOCK_COPY;
 
 /** Inline composer at the end of a full thread view. Renders the reason instead when canAddStitch is not ok. */
@@ -97,8 +114,15 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const suppressSaveRef = useRef(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  const [showHandOffer, setShowHandOffer] = useState(false);
-  const [handDialogOpen, setHandDialogOpen] = useState(false);
+  const [handOfferOpen, setHandOfferOpen] = useState(false);
+  /* Landing from an outside invite (?next): the composer shows before any
+     sign-in; signing in is asked for only when writing starts. Read from
+     the location store so server and first client render agree. */
+  const invitedNext = useSyncExternalStore(
+    subscribeLocation,
+    invitedFromLocation,
+    () => false,
+  );
   const statusRef = useRef<HTMLParagraphElement | null>(null);
   const composerRootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -204,38 +228,18 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     void client.discardDraft?.({ kind: "stitch", threadId: thread.id })?.catch(() => undefined);
   };
 
-  const dismissHandOffer = () => {
-    setShowHandOffer(false);
-    rememberHandOfferDismissed();
-  };
-
-  const drawHandOffer = () => {
-    setShowHandOffer(false);
-    rememberHandOfferDismissed();
-    setHandDialogOpen(true);
-  };
-
-  /* Offered once, quietly, right after the first named stitch (never a
-     modal, never again once dismissed). Rendered in both the gate branch
+  /* Offered once, as a sheet (never a toast, so nothing can cover it),
+     right after the first named stitch; "not now" dismisses it for good
+     through the dialog's onDismiss. Rendered in both the gate branch
      below — publishing usually makes this stitch the latest, which gates
      the composer — and under the composer itself. */
   const handOffer = (
-    <>
-      {showHandOffer ? (
-        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule pt-4">
-          <p className="font-serif text-meta text-ink-soft italic">
-            a hand mark, if you like — it shows beside your named stitches.
-          </p>
-          <Button type="button" variant="secondary" size="sm" onClick={drawHandOffer}>
-            draw it
-          </Button>
-          <Button type="button" variant="quiet" size="sm" onClick={dismissHandOffer}>
-            not now
-          </Button>
-        </div>
-      ) : null}
-      <HandMarkDialog open={handDialogOpen} onOpenChange={setHandDialogOpen} />
-    </>
+    <HandMarkDialog
+      offer
+      open={handOfferOpen}
+      onOpenChange={setHandOfferOpen}
+      onDismiss={rememberHandOfferDismissed}
+    />
   );
 
   /* Sound hooks run before the gate return, on the same pure counts. */
@@ -244,6 +248,54 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   useWordLimitSound(draftCount, draftLimit);
 
   const gate = canAddStitch(thread, me);
+  if (!gate.ok && gate.reason === "signed-out" && invitedNext) {
+    /* An outside invite lands on the composer itself: reading needed no
+       account, and signing in is asked for only when writing starts. */
+    return (
+      <>
+        <div ref={composerRootRef} className="flex flex-col gap-2">
+          <p className="font-mono text-meta text-ink-faint">
+            reading needs no account. writing asks for a pen name.
+          </p>
+          <div className="relative border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
+            <span
+              aria-hidden="true"
+              data-composer-seam=""
+              className="absolute inset-y-0 -left-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6"
+            />
+            <span
+              aria-hidden="true"
+              data-composer-knot=""
+              className="absolute top-2 -left-3 -translate-x-1/2 sm:-left-6"
+            >
+              <KnotMark variant="next" />
+            </span>
+            <Textarea
+              aria-label="add a stitch"
+              placeholder="continue the thread..."
+              autosize
+              value={text}
+              onValueChange={(value) => {
+                setText(value);
+                if (value.trim() !== "" && !signInOpen) {
+                  setSignInOpen(true);
+                }
+              }}
+              onKeyDown={typing.onKeyDown}
+              onInput={typing.onInput}
+            />
+          </div>
+          <div className="flex items-center gap-4">
+            <Button type="button" variant="quiet" onClick={() => setSignInOpen(true)}>
+              sign in
+            </Button>
+          </div>
+          <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
+        </div>
+        {handOffer}
+      </>
+    );
+  }
   if (!gate.ok) {
     return (
       <>
@@ -345,9 +397,6 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       void client.discardDraft?.({ kind: "stitch", threadId: thread.id })?.catch(() => undefined);
       setText("");
       sound?.play("stitch.publish");
-      const offerNote = willOfferHand
-        ? " a hand mark, if you like — it shows beside your named stitches."
-        : "";
       if (isFull(updated)) {
         /* Staggered like the seal sequel, so publish and auto-knot land
            as two moments instead of one layered cluster. */
@@ -356,17 +405,19 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         });
         const hands = new Set(updated.stitches.map((entry) => entry.hand)).size;
         toast(
-          `stitched. the thread is knotted — ${hands === 1 ? "1 hand" : `${hands} hands`}. ${wordsLabel(wordsAfter)} left today.${offerNote}`,
+          `stitched. the thread is knotted — ${hands === 1 ? "1 hand" : `${hands} hands`}. ${wordsLabel(wordsAfter)} left today.`,
         );
       } else {
-        toast(`stitched. ${wordsLabel(wordsAfter)} left today.${offerNote}`);
+        toast(`stitched. ${wordsLabel(wordsAfter)} left today.`);
       }
       publishSequel({
         seal: !keptTodayBefore,
         spoolEmpty: wordsAfter === 0,
       });
+      /* The offer is a sheet of its own, after the publish settles —
+         never words inside the toast, where it could be covered. */
       if (willOfferHand) {
-        setShowHandOffer(true);
+        scheduleAfterPublish(450, () => setHandOfferOpen(true));
       }
       /* Publishing lands focus on the new stitch's knot (my stitch is
          always the last visible one in this thread), never dropped on

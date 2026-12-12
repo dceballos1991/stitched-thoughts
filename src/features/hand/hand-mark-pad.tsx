@@ -29,6 +29,8 @@ export type HandMarkDraft = Omit<HandMark, "id" | "createdAt">;
 export type HandMarkPadProps = {
   onSave: (mark: HandMarkDraft) => void | Promise<void>;
   onCancel: () => void;
+  /** label for the cancel press (the offer sheet says "not now") */
+  cancelLabel?: string;
   /** an existing mark, ghosted under the new attempt (practice slip only) */
   initial?: HandMark | null;
   penName?: string;
@@ -148,7 +150,7 @@ function coalesced(event: React.PointerEvent, el: HTMLElement): CapturedPoint[] 
   return list.map((p) => toCapturedPoint(p, rect, includePressure));
 }
 
-export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: HandMarkPadProps): ReactNode {
+export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial = null, penName = "" }: HandMarkPadProps): ReactNode {
   const sound = useOptionalSound();
   const initialsId = useId();
   const surfaceRef = useRef<HTMLDivElement | null>(null);
@@ -714,7 +716,7 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
 
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="quiet" size="sm" onClick={onCancel}>
-          cancel
+          {cancelLabel}
         </Button>
         <span className="flex-1" />
         <Button variant="quiet" size="sm" disabled={currentPoints !== null || done.length === 0} onClick={undo}>

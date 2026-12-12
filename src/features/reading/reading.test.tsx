@@ -57,11 +57,19 @@ vi.mock("@/features/people", async () => {
 vi.mock("@/features/share", async () => {
   const React = await import("react");
   return {
-    ShareButton: ({ thread }: { thread: Thread }) =>
+    ShareButton: ({ thread, hideTrigger }: { thread: Thread; hideTrigger?: boolean }) =>
+      hideTrigger
+        ? null
+        : React.createElement(
+            "button",
+            { type: "button", "aria-label": `share thread ${thread.id}` },
+            "share",
+          ),
+    ShareStitchButton: ({ stitch }: { stitch: Stitch }) =>
       React.createElement(
         "button",
-        { type: "button", "aria-label": `share thread ${thread.id}` },
-        "share",
+        { type: "button", "aria-label": `share stitch ${stitch.id}` },
+        "share this stitch",
       ),
   };
 });
@@ -1090,6 +1098,53 @@ describe("inviting a writer", () => {
     await waitFor(() => expect(document.body.contains(dialog)).toBe(false));
   });
 
+  it("shows one recent line by each writer as a taster", async () => {
+    const user = userEvent.setup();
+    renderInviteThread(makeMe({ following: ["moth light", "heron"] }));
+
+    await user.click(screen.getByRole("button", { name: "invite a writer" }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    expect(within(dialog).getByText("Heron writes here.")).toBeTruthy();
+    expect(within(dialog).getByText("Pale finch writes next.")).toBeTruthy();
+    expect(within(dialog).getByText("A second voice joins.")).toBeTruthy();
+  });
+
+  it("marks an already-invited writer and disables the repeat", async () => {
+    const user = userEvent.setup();
+    renderWith(
+      makeState({
+        me: makeMe({ following: ["moth light", "heron"] }),
+        threads: [inviteThread, writersThread],
+        sentInvites: [{ threadId: "invite-1", penName: "heron" }],
+      }),
+      <ThreadView thread={inviteThread} variant="full" />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "invite a writer" }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const invitedRow = within(dialog).getByRole("button", { name: "heron (invited)", hidden: true }) as HTMLButtonElement;
+    expect(invitedRow.disabled).toBe(true);
+    expect(invitedRow.textContent).toContain("invited");
+    const mothRow = within(dialog).getByRole("button", { name: "moth light (following)", hidden: true }) as HTMLButtonElement;
+    expect(mothRow.disabled).toBe(false);
+  });
+
+  it("puts invite a writer beside follow in a named stitch's note", async () => {
+    const user = userEvent.setup();
+    renderInviteThread(makeMe({ following: [] }));
+
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    knot.focus();
+    const note = await screen.findByRole("group", { hidden: true });
+    // Two "invite a writer" doors exist on the page (note + footer); the note's is inside the group.
+    expect(within(note).getByRole("button", { name: "invite a writer" })).toBeTruthy();
+
+    await user.click(within(note).getByRole("button", { name: "invite a writer" }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    expect(within(dialog).getByRole("button", { name: "moth light", hidden: true })).toBeTruthy();
+    expect(within(dialog).getByText("A second voice joins.")).toBeTruthy();
+  });
+
   it("maps invite errors to quiet copy, never the client message, and stays open", async () => {
     const user = userEvent.setup();
     const client = renderInviteThread(makeMe({ following: ["moth light", "heron"] }));
@@ -1173,6 +1228,33 @@ describe("ThreadView full", () => {
     expect(confirmButtons).toHaveLength(1);
     await user.click(confirmButtons[0] as HTMLElement);
     expect(client.knot).toHaveBeenCalledWith("mine-1");
+  });
+
+  it("previews the finished colophon before knotting: closing knot, hands in order, no counts", async () => {
+    const user = userEvent.setup();
+    const mine = makeThread({
+      id: "mine-preview",
+      title: "Mine to knot",
+      stitches: [
+        makeStitch({ id: "pv1", threadId: "mine-preview", isMine: true, signature: "named", penName: "wren" }),
+        makeStitch({ id: "pv2", threadId: "mine-preview", hand: "hand-2", signature: "named", penName: "heron", text: "Another hand joins." }),
+        makeStitch({ id: "pv3", threadId: "mine-preview", hand: "hand-3", text: "And a third voice." }),
+      ],
+    });
+    renderWith(makeState({ threads: [mine] }), <ThreadView thread={mine} variant="full" />);
+
+    await user.click(screen.getByRole("button", { name: "knot it" }));
+    await screen.findByText("it will be complete. no one can add a stitch to it.");
+
+    const preview = document.querySelector("[data-colophon-preview]");
+    expect(preview).not.toBeNull();
+    expect(preview?.querySelector('[data-knot-mark="closing"]')).not.toBeNull();
+    expect(preview?.textContent).toContain("wren");
+    expect(preview?.textContent).toContain("heron");
+    expect((preview?.textContent ?? "").indexOf("wren")).toBeLessThan((preview?.textContent ?? "").indexOf("heron"));
+    expect(preview?.textContent).toContain("anonymous hands leave no mark.");
+    expect(preview?.textContent).not.toMatch(/\d+\s+(hands|signed)/);
+    expect(preview?.textContent).not.toContain("signed");
   });
 
   it("keeps the knot confirm open and toasts mapped copy when knotting fails", async () => {

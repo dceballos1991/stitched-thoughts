@@ -105,6 +105,13 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   "the seed <word>, show/hide its meaning"); its gloss is one mono meta line, "word — gloss.",
   directly under it. Silent by design (SOUND.md: no token for seed hide/show). No gloss from the
   client means plain text, never a dead button.
+## Share slips, invites and offers (playtest ideas 7–11)
+
+- **Slip preview**: a `bg-paper-raised` bordered slip (`data-share-preview`) with the seam dots in thread colours and bylines as authored; the stitch slip is the same sheet narrowed (`max-w-72`, centred) and captioned "stitch 3 of 7". Whole-thread shares are labelled "shows everyone's words." No counts on any slip.
+- **Colophon preview** (knot confirm): the closing knot + "hands" micro label, marks at `colophon` size in first-appearance order, then "anonymous hands leave no mark." — names only.
+- **Invite rows**: pen name with a quiet status ("following" / "invited", the invited row disabled), and one recent line beneath in serif italic `text-meta`.
+- **Outside invite**: the share sheet's invite block sits below a hairline; its line stays editable and its link read-only, like the thread link.
+- **Hand offer**: a sheet, never a toast; the pad keeps its colophon-size preview beneath, and its dismiss reads "not now".
 
 ## Ink tones after the contrast pass (a11y#13/#14)
 

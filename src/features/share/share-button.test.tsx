@@ -1,9 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
-import { ShareButton } from "./index";
+import { ShareButton, ShareStitchButton } from "./index";
 
 const thread: Thread = {
   id: "thread-1",
@@ -89,6 +89,29 @@ beforeAll(() => {
   );
   if (typeof Element.prototype.scrollIntoView !== "function") {
     Element.prototype.scrollIntoView = () => {};
+  }
+  // jsdom has no Popover API, which the sheet components present with; show
+  // and hide by display instead (focus then behaves as in a browser).
+  if (!("showPopover" in HTMLElement.prototype)) {
+    Object.defineProperty(HTMLElement.prototype, "showPopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "block";
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "hidePopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "none";
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "togglePopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "block";
+        return true;
+      },
+    });
   }
 });
 
@@ -278,5 +301,132 @@ describe("ShareButton", () => {
     await user.click(screen.getByText("save as image"));
     expect(await screen.findByText("couldn't make the image. try again.")).toBeTruthy();
     expect(screen.queryByText("could not encode image")).toBeNull();
+  });
+
+  it("previews the slip first, labelled as showing everyone's words", async () => {
+    stubMatchMedia(false);
+    renderShare();
+    await openShareDialog();
+    const preview = document.querySelector('[data-share-preview="thread"]');
+    expect(preview?.textContent).toContain("Eleven forty, and the last passenger climbs aboard.");
+    expect(preview?.textContent).toContain("late_ferry");
+    expect(screen.getByText("shows everyone's words.")).toBeTruthy();
+  });
+
+  it("copies the whole thread as text", async () => {
+    stubMatchMedia(false);
+    renderShare();
+    const session = userEvent.setup();
+    const writeText = vi.fn(async () => {});
+    const user = await openShareDialog(session);
+    stubClipboard(writeText);
+    await user.click(screen.getByText("copy as text"));
+    expect(writeText).toHaveBeenCalledWith(
+      `The Night Bus\n\nEleven forty, and the last passenger climbs aboard.\n— late_ferry\n\n${window.location.origin}/t/thread-1`,
+    );
+    expect(await screen.findByText("copied as text.")).toBeTruthy();
+  });
+
+  it("offers an outside invite on an open thread, with an editable line", async () => {
+    stubMatchMedia(false);
+    renderShare();
+    const session = userEvent.setup();
+    const writeText = vi.fn(async () => {});
+    const user = await openShareDialog(session);
+    stubClipboard(writeText);
+
+    expect(screen.getByText("ask someone for the next stitch")).toBeTruthy();
+    const line = screen.getByLabelText("invitation line") as HTMLInputElement;
+    expect(line.value).toBe("write a few words with me.");
+    const link = screen.getByLabelText("invite link") as HTMLInputElement;
+    expect(link.value).toBe(`${window.location.origin}/t/thread-1?next`);
+    expect(link.readOnly).toBe(true);
+
+    await user.click(line);
+    await user.keyboard("{Control>}a{/Control}come and finish this.");
+    expect(line.value).toBe("come and finish this.");
+    await user.click(screen.getByText("copy invite"));
+    expect(writeText).toHaveBeenCalledWith(
+      `come and finish this. ${window.location.origin}/t/thread-1?next`,
+    );
+    expect(await screen.findByText("invite copied.")).toBeTruthy();
+  });
+
+  it("does not offer the outside invite on a knotted thread", async () => {
+    stubMatchMedia(false);
+    render(
+      <Toaster>
+        <ShareButton thread={{ ...thread, knottedAt: "2026-12-11T10:00:00.000Z" }} />
+      </Toaster>,
+    );
+    await openShareDialog();
+    expect(screen.queryByText("ask someone for the next stitch")).toBeNull();
+    expect(screen.queryByLabelText("invite link")).toBeNull();
+  });
+
+  it("greets a just-knotted slip when opened by the parent", async () => {
+    stubMatchMedia(false);
+    render(
+      <Toaster>
+        <ShareButton thread={thread} open justKnotted hideTrigger />
+      </Toaster>,
+    );
+    expect(await screen.findByText("knotted. here is the slip, if you would like to pass it on.")).toBeTruthy();
+    expect(screen.getByText("shows everyone's words.")).toBeTruthy();
+  });
+});
+
+describe("ShareStitchButton", () => {
+  const multi: Thread = {
+    ...thread,
+    stitches: [
+      thread.stitches[0] as Thread["stitches"][number],
+      {
+        id: "stitch-2",
+        threadId: "thread-1",
+        hand: "h2",
+        signature: "anonymous",
+        penName: null,
+        isMine: false,
+        text: "The bus sighs at the corner.",
+        createdAt: "2026-12-11T09:30:00.000Z",
+      },
+    ],
+  };
+
+  it("opens a narrow slip with the stitch's place and byline as authored", async () => {
+    stubMatchMedia(false);
+    const user = userEvent.setup();
+    render(
+      <Toaster>
+        <ShareStitchButton thread={multi} stitch={multi.stitches[1] as Thread["stitches"][number]} index={1} total={2} />
+      </Toaster>,
+    );
+    await user.click(screen.getByRole("button", { name: "share this stitch, stitch 2 of 2" }));
+    expect(await screen.findByText("stitch 2 of 2")).toBeTruthy();
+    const preview = document.querySelector('[data-share-preview="stitch"]');
+    expect(preview?.textContent).toContain("stitch 2 of 2");
+    expect(preview?.textContent).toContain("The bus sighs at the corner.");
+    expect(preview?.textContent).toContain("anonymous");
+    expect(preview?.textContent).not.toContain("Eleven forty");
+  });
+
+  it("copies only that stitch as text", async () => {
+    stubMatchMedia(false);
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => {});
+    render(
+      <Toaster>
+        <ShareStitchButton thread={multi} stitch={multi.stitches[1] as Thread["stitches"][number]} index={1} total={2} />
+      </Toaster>,
+    );
+    stubClipboard(writeText);
+    await user.click(screen.getByRole("button", { name: "share this stitch, stitch 2 of 2" }));
+    await screen.findByText("stitch 2 of 2");
+    await user.click(screen.getByText("copy as text"));
+    expect(writeText).toHaveBeenCalledWith(
+      `stitch 2 of 2\n\nThe bus sighs at the corner.\n— anonymous\n\n${window.location.origin}/t/thread-1`,
+    );
+    expect(await screen.findByText("copied as text.")).toBeTruthy();
   });
 });

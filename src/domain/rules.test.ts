@@ -24,6 +24,7 @@ import {
   normalizePenName,
   openFeed,
   penNameSkeleton,
+  recentLineByWriter,
   seedFeed,
   stitchWordLimit,
   threadColors,
@@ -1635,5 +1636,56 @@ describe("keptToday", () => {
     expect(keptToday(me, "2026-06-01T23:59:00")).toBe(true);
     expect(keptToday(me, "2026-06-02T00:01:00")).toBe(false);
     expect(keptToday(null, "2026-06-01T12:00:00")).toBe(false);
+  });
+});
+
+describe("recentLineByWriter", () => {
+  it("returns the first line of the writer's newest named stitch", () => {
+    const state = makeState({
+      threads: [
+        makeThread("a", [
+          makeStitch({
+            signature: "named",
+            penName: "heron",
+            hand: "h1",
+            text: "older line\nsecond line",
+            createdAt: "2026-06-01T12:00:00Z",
+          }),
+        ]),
+        makeThread("b", [
+          makeStitch({
+            signature: "named",
+            penName: "heron",
+            hand: "h2",
+            text: "  newest first line  \nrest",
+            createdAt: "2026-06-03T12:00:00Z",
+          }),
+          makeStitch({
+            signature: "anonymous",
+            penName: "heron",
+            hand: "h3",
+            text: "anonymous words never show",
+            createdAt: "2026-06-04T12:00:00Z",
+          }),
+        ]),
+      ],
+    });
+    expect(recentLineByWriter(state, "heron")).toBe("newest first line");
+  });
+
+  it("trims a long line at a word boundary and returns null without named stitches", () => {
+    const long = Array.from({ length: 30 }, () => "word").join(" ");
+    const state = makeState({
+      threads: [
+        makeThread("a", [
+          makeStitch({ signature: "named", penName: "heron", hand: "h1", text: long }),
+        ]),
+      ],
+    });
+    const line = recentLineByWriter(state, "heron");
+    expect(line).not.toBeNull();
+    expect(line?.endsWith("...")).toBe(true);
+    expect((line ?? "").length).toBeLessThan(long.length);
+    expect(recentLineByWriter(state, "nobody")).toBeNull();
   });
 });

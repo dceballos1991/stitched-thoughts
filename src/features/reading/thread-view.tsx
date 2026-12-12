@@ -10,7 +10,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, Bookmark } from "lucide-react";
 import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, visibleStitches } from "@/domain/rules";
-import type { Me, Thread } from "@/domain/types";
+import type { HandMark, Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import {
   Button,
@@ -31,6 +31,7 @@ import { HandMarkView } from "@/features/hand";
 import { PenNameLink } from "@/features/people";
 import { ShareButton } from "@/features/share";
 import { InviteControl } from "./invite-control";
+import { KnotMark } from "./knot-mark";
 import { ThreadBody } from "./thread-body";
 import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, openingWords, threadLabel } from "./format";
 
@@ -170,6 +171,72 @@ function watchColophon(el: Element, seen: () => void): () => void {
   };
 }
 
+type ColophonEntryData = { penName: string; handMark: HandMark | null };
+
+function ColophonEntry({
+  entry,
+  replay,
+  replayDelayMs = 0,
+}: {
+  entry: ColophonEntryData;
+  replay: boolean;
+  replayDelayMs?: number;
+}) {
+  return (
+    <li className="flex flex-col items-start gap-1.5">
+      {entry.handMark !== null ? (
+        <HandMarkView
+          mark={entry.handMark}
+          penName={entry.penName}
+          size="colophon"
+          replay={replay}
+          replayDelayMs={replayDelayMs}
+        />
+      ) : (
+        <span aria-hidden="true" className="block h-6" />
+      )}
+      {entry.handMark !== null ? (
+        <PenNameLink penName={entry.penName} className="font-mono text-meta text-ink-soft" />
+      ) : (
+        <PenNameLink penName={entry.penName} className="font-serif text-meta italic text-ink-soft" />
+      )}
+    </li>
+  );
+}
+
+/**
+ * The finished colophon, previewed before knotting: the closing knot, the
+ * named hands in order with their marks at colophon size (names only, no
+ * counts), and the promise that anonymous hands leave no mark.
+ */
+function ColophonPreview({ thread }: { thread: Thread }) {
+  const me = useStitched((state) => state.me);
+  const entries = colophon({ ...thread, stitches: visibleStitches(thread, me) });
+  return (
+    <div
+      data-colophon-preview=""
+      className="flex flex-col gap-3 rounded-xs border border-rule bg-paper-raised p-4"
+    >
+      <span className="flex items-center gap-2">
+        <KnotMark variant="closing" />
+        <Text variant="micro" className="text-ink-faint">
+          hands
+        </Text>
+      </span>
+      {entries.length > 0 ? (
+        <ul className="flex flex-wrap gap-x-6 gap-y-4">
+          {entries.map((entry) => (
+            <ColophonEntry key={entry.penName} entry={entry} replay={false} />
+          ))}
+        </ul>
+      ) : null}
+      <Text variant="meta" className="text-ink-faint">
+        anonymous hands leave no mark.
+      </Text>
+    </div>
+  );
+}
+
 function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full" }) {
   const me = useStitched((state) => state.me);
   const ref = useRef<HTMLDivElement>(null);
@@ -209,24 +276,7 @@ function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full
       </Text>
       <ul className={variant === "card" ? "flex flex-wrap gap-x-6 gap-y-4" : "flex flex-wrap gap-x-10 gap-y-5"}>
         {entries.map((entry, index) => (
-          <li key={entry.penName} className="flex flex-col items-start gap-1.5">
-            {entry.handMark !== null ? (
-              <HandMarkView
-                mark={entry.handMark}
-                penName={entry.penName}
-                size="colophon"
-                replay={seen}
-                replayDelayMs={index * 150}
-              />
-            ) : (
-              <span aria-hidden="true" className="block h-6" />
-            )}
-            {entry.handMark !== null ? (
-              <PenNameLink penName={entry.penName} className="font-mono text-meta text-ink-soft" />
-            ) : (
-              <PenNameLink penName={entry.penName} className="font-serif text-meta italic text-ink-soft" />
-            )}
-          </li>
+          <ColophonEntry key={entry.penName} entry={entry} replay={seen} replayDelayMs={index * 150} />
         ))}
       </ul>
     </div>
@@ -314,10 +364,13 @@ function KnotButton({
   thread,
   open,
   onOpenChange,
+  onKnotted,
 }: {
   thread: Thread;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** called once the confirm sheet has closed, so the slip can be offered */
+  onKnotted?: () => void;
 }) {
   const client = useClient();
   const toast = useToast();
@@ -340,6 +393,7 @@ function KnotButton({
         <ResponsiveDialogDescription>
           it will be complete. no one can add a stitch to it.
         </ResponsiveDialogDescription>
+        <ColophonPreview thread={thread} />
         <div className="flex items-center justify-end gap-3">
           <ResponsiveDialogClose variant="quiet">not yet</ResponsiveDialogClose>
           <Button
@@ -350,8 +404,12 @@ function KnotButton({
                 sound?.play("thread.knot");
                 /* Close after the foreground window, so sheet.close is
                    heard instead of dropped (sound#5). The parent keeps
-                   this sheet mounted while open, so the close lands. */
-                closeTimerRef.current = setTimeout(() => onOpenChange(false), KNOT_CLOSE_DELAY_MS);
+                   this sheet mounted while open, so the close lands.
+                   Then the slip is offered, once the confirm is gone. */
+                closeTimerRef.current = setTimeout(() => {
+                  onOpenChange(false);
+                  onKnotted?.();
+                }, KNOT_CLOSE_DELAY_MS);
               } catch (error) {
                 toast(errorToastCopy(error));
               }
@@ -389,6 +447,15 @@ function FullThread({ thread }: { thread: Thread }) {
   }
   const newSinceIndex = capture !== null && capture.key === entryKey ? capture.firstIndex : null;
   const [landingWash, setLandingWash] = useState(false);
+  /* The slip is offered once, right after knotting, in its own sheet. */
+  const [shareOpen, setShareOpen] = useState(false);
+  const [justKnotted, setJustKnotted] = useState(false);
+  const handleShareOpenChange = (next: boolean) => {
+    setShareOpen(next);
+    if (!next) {
+      setJustKnotted(false);
+    }
+  };
 
   /* Opening a thread lifts a fresh sheet (docs/SOUND.md). Keyed on the
      pathname rather than mount: the router cache keeps a visited thread
@@ -544,6 +611,13 @@ function FullThread({ thread }: { thread: Thread }) {
         <KeepToggle thread={thread} />
         <InviteControl thread={thread} />
       </div>
+      <ShareButton
+        thread={thread}
+        open={shareOpen}
+        onOpenChange={handleShareOpenChange}
+        hideTrigger
+        justKnotted={justKnotted}
+      />
 
       {canKnot(thread, me) || knotOpen ? (
         <div
@@ -552,7 +626,15 @@ function FullThread({ thread }: { thread: Thread }) {
           <p className="font-mono text-ui text-ink-soft">
             You opened this thread. Knot it when it feels complete.
           </p>
-          <KnotButton thread={thread} open={knotOpen} onOpenChange={setKnotOpen} />
+          <KnotButton
+            thread={thread}
+            open={knotOpen}
+            onOpenChange={setKnotOpen}
+            onKnotted={() => {
+              setJustKnotted(true);
+              setShareOpen(true);
+            }}
+          />
         </div>
       ) : null}
 

@@ -11,7 +11,11 @@ import {
   planCard,
   planGrain,
   planHandMarks,
+  planStitchCard,
   selectCardStitches,
+  stitchCardFileName,
+  stitchShareText,
+  threadShareText,
   wrapText,
   type CardColours,
   type CardMeasure,
@@ -350,5 +354,70 @@ describe("planCard", () => {
     expect(planGrain(42)).toEqual(planGrain(42));
     expect(planGrain(42).specks).toHaveLength(2200);
     expect(planGrain(42).fibres).toHaveLength(160);
+  });
+});
+
+describe("narrow stitch slip", () => {
+  const thread = makeThread([
+    makeStitch("hand-1", words(6), { penName: "moth light" }),
+    makeStitch("hand-2", words(8), { penName: "heron" }),
+    makeStitch("hand-3", words(4), { signature: "anonymous", penName: null }),
+  ]);
+
+  it("plans one stitch only, headed by its place, in its own thread colour", () => {
+    const second = thread.stitches[1] as Stitch;
+    const plan = planStitchCard(thread, second, 2, 3, measure);
+    expect(plan.heading).toBe("stitch 2 of 3");
+    expect(plan.stitches).toHaveLength(1);
+    expect(plan.stitches[0]?.stitchId).toBe(second.id);
+    expect(plan.stitches[0]?.colorIndex).toBe(threadColors(thread).get("hand-2"));
+    expect(plan.stitches[0]?.byline).toBe("heron");
+    expect(plan.hasMore).toBe(false);
+    expect(plan.moreLine).toBeNull();
+    expect(plan.closingKnot).toBe(false);
+    expect(plan.dashedTailTop).toBeNull();
+    expect(plan.footer).toBe("stitch 2 of 3 · stitchedthoughts.com");
+  });
+
+  it("keeps an anonymous byline anonymous on the slip", () => {
+    const third = thread.stitches[2] as Stitch;
+    const plan = planStitchCard(thread, third, 3, 3, measure);
+    expect(plan.stitches[0]?.byline).toBe("anonymous");
+    expect(plan.stitches[0]?.bylineAnonymous).toBe(true);
+  });
+
+  it("names the slip file by its place", () => {
+    expect(stitchCardFileName(2, 3)).toBe("stitched-stitch-2-of-3.png");
+  });
+});
+
+describe("share texts", () => {
+  const thread = makeThread([
+    makeStitch("hand-1", "eleven forty, and the last passenger climbs aboard.", { penName: "late_ferry" }),
+    makeStitch("hand-2", "the bus sighs at the corner.", { signature: "anonymous", penName: null }),
+  ]);
+  const url = "https://stitched.example/t/thread-1";
+
+  it("copies a whole thread as heading, stitches with bylines, and link", () => {
+    expect(threadShareText(thread, url)).toBe(
+      [
+        "The Night Bus",
+        "",
+        "eleven forty, and the last passenger climbs aboard.",
+        "— late_ferry",
+        "",
+        "the bus sighs at the corner.",
+        "— anonymous",
+        "",
+        url,
+      ].join("\n"),
+    );
+  });
+
+  it("copies one stitch narrowly, as authored", () => {
+    const second = thread.stitches[1] as Stitch;
+    expect(stitchShareText(second, 2, 2, url)).toBe(
+      ["stitch 2 of 2", "", "the bus sighs at the corner.", "— anonymous", "", url].join("\n"),
+    );
   });
 });

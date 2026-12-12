@@ -107,6 +107,8 @@ export type ClientState = {
   me: Me | null;
   threads: Thread[];
   notifications: Notification[];
+  /** invites I have sent, one per writer per thread; absent until the client reports them */
+  sentInvites?: { threadId: string; penName: string }[];
   seed: string;
   /** One-line meaning of today's seed (idea 6), or null when the client has none. Optional while clients grow into it. */
   seedGloss?: string | null;
