@@ -47,24 +47,22 @@ export const FULL_METRICS: DiagramMetrics = {
 };
 
 /**
- * The folded strip's frame: the same shape on a short frame, shown at
- * 40px tall. The frame keeps the fork's drop so the miniature still
- * reads as the diagram (trunk, parting strands, fringe), not a row.
+ * The folded strip's frame: the same upright shape at miniature
+ * scale, shown 64px tall beside its text line (Opus taste round).
+ * The frame keeps the full diagram's proportions — trunk, parting
+ * strands, fringe — so the miniature reads as the tree stood on end,
+ * never as a flattened row.
  */
 export const STRIP_METRICS: DiagramMetrics = {
-  // Wide frame (integration round): at the strip's fixed 40px display
-  // height the old 360-wide frame letterboxed to a ~110px scribble in
-  // the column. 480 wide with lanes near the edges fills a phone's
-  // width at that height and stays a legible miniature on desktop.
-  width: 480,
-  height: 54,
+  width: 96,
+  height: 106,
   knotY: 8,
-  topY: 13,
-  bottomY: 38,
-  trunkStep: 2.5,
-  laneMargin: 0.18,
-  dotRadius: 5,
-  openingDotRadius: 5.5,
+  topY: 18,
+  bottomY: 88,
+  trunkStep: 9,
+  laneMargin: 0.17,
+  dotRadius: 4,
+  openingDotRadius: 5,
 };
 
 export type DiagramLayout = {

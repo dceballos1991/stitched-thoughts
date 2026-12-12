@@ -318,8 +318,8 @@ changed there either. What is pinned here for them:
 - **Feed card contract.** A card shows the default strand (most recent stitch's
   strand): slice, stitch/word/char counts and snippets are that path's; `handCount`
   stays whole-thread. The card carries `strands`, `strandCount` and
-  `defaultStrandEndId` (D-52); rendering the "3 strands." meta is ST3's. Unsplit
-  cards read exactly as before.
+  `defaultStrandEndId` (D-52); rendering the count is the card footer's
+  ("read 3 strands."). Unsplit cards read exactly as before.
 - **Reading contract for ST1–ST3.** `Thread.strands` is creation-ordered and stable
   while strands grow; a stitch's number is its depth on its strand; the URL names
   the chosen strand by its end stitch (`?s=<endStitchId>`, ST2). Colours stay
@@ -344,7 +344,11 @@ changed there either. What is pinned here for them:
 - **Knot, not beam**: the opening is a small tied knot (two pinched loops,
   `stroke-ink-soft`) with a short tie to the opening dot. Stitch dots sit on
   mostly-vertical S-curves (`data-thread` + `stroke-thread`/`fill-thread`,
-  paper halo); at rest segments sit at `opacity-55`. Splits land at real
+  paper halo); at rest segments sit at `opacity-70`, and slack strands
+  never below `opacity-55`, so the whole shape stays readable in dark
+  mode (Opus taste round). The drawing is height-capped (`h-80` on a
+  phone, `h-96` at `sm` and up, centred) so the ending cards share its
+  viewport. Splits land at real
   depths: the shared prefix runs down the centre trunk, each strand then
   eases to its lane, shared stitches averaging their strands' positions so
   a nested split still forks. All endings share the bottom fringe line.
@@ -355,20 +359,26 @@ changed there either. What is pinned here for them:
   thread-colour sample, the end stitch's first words (five, sixteen
   characters without spaces) in serif italic `text-meta`, then mono micro
   "8 stitches." / "knotted."; the picked ending lifts onto `bg-paper-raised
-  shadow-sheet` with `aria-pressed`. Header row: "this thread splits here."
-  left, "pick an ending." right, mono meta in `text-ink-faint`.
+  shadow-sheet` with `aria-pressed`. No header row stands over the
+  drawing: "this thread splits here." is a tiny mono label in the
+  drawing beside the first split node, and "pick an ending." stands
+  directly over the ending cards, mono meta in `text-ink-faint`.
 - **Lit path**: picking draws the path on from its tassel to the knot —
   a `pathLength=100` dash settling over `duration-calm ease-ink`,
   stagger from the end upward (`delay-*` utilities), keyed by the picked
   end so re-picking redraws. The one globals.css addition is the
   dashoffset transition for `[data-lit-segment]` (token durations, no new
-  raw values). Off-path strands slacken: `opacity-20` with a deeper seeded
-  bow; the lit path bows less (taut). Reduced motion drops the stagger and
+  raw values). Off-path strands slacken to `opacity-55` (dots
+  `opacity-60`, tassels `opacity-70`) with a deeper seeded bow; the lit
+  path bows less (taut) at full ink. Reduced motion drops the stagger and
   the global rule zeroes the duration, so the path is simply lit.
-- **Folded strip** (`variant="strip"`): the same drawing on a wide-short
-  frame (narrower lanes, so the parting still falls steeply), shown 40px
-  tall, chosen path lit, others slack; the whole strip is one button
-  ("unfold the strands.") when `onUnfold` is given, resting quietly without.
+- **Folded strip** (`variant="strip"`, Opus taste round): the same
+  upright drawing at miniature scale, 64px tall and left-aligned,
+  chosen path lit, others slack; beside it the read strand's first
+  words in serif italic with "· 6 stitches." in mono meta, and a quiet
+  "see all strands." text. The whole strip is one button when
+  `onUnfold` is given — a tap anywhere unfolds — resting quietly
+  without (no "see all strands." then).
 - **Stability**: jitter and per-segment bow come from a mulberry32 seed over
   the stitch ids — the same thread lays out identically on every render,
   different threads differ slightly. Endings keep the fringe line (y fixed).
@@ -399,10 +409,11 @@ changed there either. What is pinned here for them:
   "this strand has room for 10 more words." An open collision keeps the
   composer standing even if the aim strand closed meanwhile.
 - **Card footer meta** (`CardFooter` in thread-view, label from
-  `strandsLabel` in format.ts): "3 strands." joins the one footer row after
-  the hands part, only when the thread has split; unsplit cards unchanged.
-  The body slice and "read all N stitches." stay the default strand's (ST0),
-  and the hands part takes the card's whole-thread `handCount`
+  `strandsLabel` in format.ts): a split thread names its count once, in
+  the read action — "read 3 strands." — never again in the meta line
+  (Opus taste round); unsplit cards unchanged ("read all N stitches." /
+  "read the whole thread"). The body slice stays the default strand's
+  (ST0), and the hands part takes the card's whole-thread `handCount`
   (`handCountOverride` from `FeedCardView`) rather than the slice's hands.
 - **Bell rows** (`NotificationRow` in app-header; helpers in format.ts):
   path-only verb — "continued:" for a parent's first continuation,
@@ -446,15 +457,16 @@ the contract ST1 builds to. No new tokens, no new `src/ui` primitives, no new
 sounds (the fork chooser reuses `nav.tab`).
 
 - **Diagram block** (`FullThread` in `thread-view.tsx`, split threads only):
-  under the title, a mono `text-meta text-ink-faint` header row — "this thread
-  splits here." left, "pick an ending." right — over the full diagram. The
+  under the title, the full diagram (height-capped, split label beside its
+  node, "pick an ending." over its cards — see the ST1 section). The
   default strand already reads below it. Picking an ending writes
   `?s=<endStitchId>` (scroll preserved, hash kept) and folds after a held beat
   (650 ms, instant under reduced motion) so ST1's lit-path draw-on is seen.
 - **Strip**: the folded miniature pinned under the header (`sticky top-14 z-30`,
-  `bg-texture-paper`), wrapped by ST2 in one quiet button ("show the whole
-  thread.") that unfolds — ST1's strip variant is presentational and emits no
-  picks. Open/fold is local state: auto follows the URL (open with no valid
+  `bg-texture-paper`): ST1's strip variant draws the upright miniature
+  beside the read strand's words and is itself the one quiet button
+  ("see all strands."; a tap anywhere unfolds). Open/fold is local state:
+  auto follows the URL (open with no valid
   `?s=`, folded with one), picks freeze it, revisits return it to auto.
 - **Fork chooser** (`strands/fork-chooser.tsx`, rendered by `ThreadBody`'s
   `forkSlot` after the shared trunk): one kit `Toggle` (icon variant) per

@@ -174,12 +174,13 @@ export function CardTitle({ threadId, title }: { threadId: string; title: string
 
 /**
  * The card's one footer row (ui1): quiet meta at the left — form, hands,
- * the strand count when the thread has split ("3 strands.", ST3), the
- * seed when the thread used it, time, then knotted / an outside
+ * the seed when the thread used it, time, then knotted / an outside
  * language / the daily-line origin when they apply — and at the right
- * the card action ("read all 4 stitches." when the slice is cut, else
- * "read the whole thread"), "add a stitch" secondary beside it (or the
- * reason in words), and the caller's toggles (keep, share). Under the
+ * the card action ("read 3 strands." when the thread has split, else
+ * "read all 4 stitches." when the slice is cut, else "read the whole
+ * thread"), "add a stitch" secondary beside it (or the reason in words),
+ * and the caller's toggles (keep, share). A split thread names its
+ * strand count once, in the read action. Under the
  * row, the tags sit in one faint row that never wraps; overflow fades
  * into the paper instead of breaking the line.
  */
@@ -224,16 +225,18 @@ export function CardFooter({
   const parts: string[] = [
     FORM_LABELS[thread.form],
     hands,
-    ...(strands !== null ? [strands] : []),
     ...(thread.seed !== null && thread.seed !== "" ? [`seed: ${thread.seed}`] : []),
     when,
     ...(thread.knottedAt !== null ? ["knotted"] : []),
     ...(inReaderLanguages(thread, readLanguages) ? [] : [languageLabel(thread.lang)]),
     ...(thread.dailyLineId !== null ? ["began with today's line."] : []),
   ];
-  const readLabel = hasMore
-    ? `read all ${totalStitches} ${totalStitches === 1 ? "stitch" : "stitches"}.`
-    : "read the whole thread";
+  const readLabel =
+    strands !== null
+      ? `read ${strands}`
+      : hasMore
+        ? `read all ${totalStitches} ${totalStitches === 1 ? "stitch" : "stitches"}.`
+        : "read the whole thread";
   return (
     <>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">

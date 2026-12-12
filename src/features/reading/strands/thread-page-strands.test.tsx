@@ -300,7 +300,8 @@ describe("split thread page", () => {
       expect(document.querySelector("[data-thread-diagram-strip]")).toBeTruthy();
     });
     expect(screen.getByText("In spring i wove the last row tied.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "unfold the strands." }));
+    expect(screen.getByText("see all strands.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "see all strands." }));
     expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
     expect(document.querySelector('[data-ending="s8"]')?.getAttribute("aria-pressed")).toBe("true");
   });

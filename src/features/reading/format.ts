@@ -54,10 +54,9 @@ export function handsLabel(thread: Thread): string {
 }
 
 /**
- * The card footer's strand meta (strands round, ST3; plan item 6): a
- * split thread says how many strands it has split into — "3 strands." —
- * as one quiet part of the footer meta row. An unsplit thread (one
- * strand) says nothing, so its card reads exactly as before.
+ * A split thread's strand count — "3 strands." — named once on its
+ * card, in the read action ("read 3 strands."). An unsplit thread
+ * (one strand) says nothing, so its card reads exactly as before.
  */
 export function strandsLabel(thread: Pick<Thread, "strands">): string | null {
   const count = thread.strands.length;

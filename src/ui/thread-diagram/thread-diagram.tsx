@@ -11,10 +11,13 @@
 // and fade. Pure SVG over a strands model: the caller owns the state
 // (`activeEndId`, the fold to the strip) and the reading column.
 //
-// Copy: "this thread splits here." / "pick an ending." over the
-// diagram; under the tassels each ending reads its first words in
-// serif italic over "8 stitches." / "knotted.". Lowercase, terminal
-// periods, no counts beyond a strand's own length (never a ranking).
+// Copy: a tiny "this thread splits here." beside the first split
+// node in the drawing; "pick an ending." directly over the ending
+// cards; under the tassels each ending reads its first words in
+// serif italic over "8 stitches." / "knotted.". The folded strip
+// shows the upright miniature beside the read strand's first words
+// and its count. Lowercase, terminal periods, no counts beyond a
+// strand's own length (never a ranking).
 
 import { useEffect, useMemo, useState } from "react";
 import type { ThreadIndex } from "@/styles/sound-tokens";
@@ -152,18 +155,26 @@ function DiagramSvg({
 
   const edges = useMemo(() => collectEdges(strands), [strands]);
   const centreX = metrics.width / 2;
-  const knotScale = metrics === STRIP_METRICS ? 0.55 : 1;
+  const isStrip = metrics === STRIP_METRICS;
+  const knotScale = isStrip ? 0.6 : 1;
   const bowFor = (stitch: DiagramStitch, onPath: boolean) => {
     const seeded = layout.bowOf.get(stitch.id) ?? 0;
     const slack = activeStrand === null ? 1 : onPath ? 0.4 : 1.9;
-    return seeded * 7 * slack * (metrics === STRIP_METRICS ? 0.4 : 1);
+    return seeded * 7 * slack * (isStrip ? 0.4 : 1);
   };
+  /* The first split node: the last stitch of the shared trunk, where
+     the strands part. Its label stands beside it in the drawing. */
+  const forkStitch = layout.shared > 0 ? layout.stitches[layout.shared - 1] : undefined;
+  const forkPoint = forkStitch !== undefined ? layout.points.get(forkStitch.id) : undefined;
 
+  /* Capped heights (Opus taste round): the full diagram never grows
+     past ~384px tall on desktop (320px on a phone), so the ending
+     cards stay in the same viewport; the strip miniature stands 64px
+     tall, upright and left-aligned. */
   return (
     <svg
       viewBox={`0 0 ${metrics.width} ${metrics.height}`}
-      preserveAspectRatio={metrics === STRIP_METRICS ? "xMidYMid meet" : undefined}
-      className={metrics === STRIP_METRICS ? "block h-10 w-full" : "block h-auto w-full"}
+      className={isStrip ? "block h-16 w-auto shrink-0" : "mx-auto block h-80 w-auto sm:h-96"}
       aria-hidden="true"
       focusable="false"
       data-thread-diagram-svg=""
@@ -173,7 +184,7 @@ function DiagramSvg({
         <path
           d={openingKnotPath(centreX, metrics.knotY, knotScale)}
           fill="none"
-          strokeWidth={metrics === STRIP_METRICS ? 1.6 : 2}
+          strokeWidth={isStrip ? 2.6 : 2}
           strokeLinecap="round"
           className="stroke-ink-soft"
         />
@@ -183,12 +194,27 @@ function DiagramSvg({
             y1={metrics.knotY + 6 * knotScale}
             x2={layout.points.get(layout.stitches[0].id)?.x ?? centreX}
             y2={(layout.points.get(layout.stitches[0].id)?.y ?? metrics.topY) - metrics.dotRadius}
-            strokeWidth={1.5}
+            strokeWidth={isStrip ? 2.4 : 1.5}
             strokeLinecap="round"
             className="stroke-rule-strong"
           />
         ) : null}
       </g>
+
+      {/* the split named where it happens: a tiny quiet label beside
+          the first split node, in the empty space the parting strands
+          leave to its right (full diagram only) */}
+      {!isStrip && forkPoint !== undefined ? (
+        <text
+          data-split-label=""
+          x={forkPoint.x + 12}
+          y={forkPoint.y + 3.5}
+          fontSize={10.5}
+          className="fill-ink-faint font-mono"
+        >
+          this thread splits here.
+        </text>
+      ) : null}
 
       {/* the threads themselves: each segment in its stitch's hand colour */}
       <g data-diagram-segments="">
@@ -209,8 +235,11 @@ function DiagramSvg({
               strokeLinecap="round"
               className={cx(
                 "stroke-thread transition-opacity duration-slow ease-ink",
-                activeStrand === null ? "opacity-55" : onPath ? "opacity-100" : "opacity-20",
-                dimmed ? "opacity-20" : null,
+                /* Slack strands stay clearly readable in both themes
+                   (Opus taste round): never below the resting tone,
+                   still secondary to the lit path's full ink. */
+                activeStrand === null ? "opacity-70" : onPath ? "opacity-100" : "opacity-55",
+                dimmed ? "opacity-55" : null,
               )}
             />
           );
@@ -265,7 +294,7 @@ function DiagramSvg({
               strokeWidth={2}
               className={cx(
                 "fill-thread stroke-paper transition-opacity duration-slow ease-ink",
-                dimmed ? "opacity-35" : "opacity-100",
+                dimmed ? "opacity-60" : "opacity-100",
               )}
             />
           );
@@ -281,24 +310,24 @@ function DiagramSvg({
           if (point === undefined) return null;
           const colour = colourOf(hands, end.hand);
           const dimmed = activeStrand !== null && strand.endStitchId !== activeEndId;
-          const drop = metrics === STRIP_METRICS ? 5 : 15;
-          const beadR = metrics === STRIP_METRICS ? 2 : 3;
+          const drop = isStrip ? 10 : 15;
+          const beadR = 3;
           return (
             <g
               key={strand.endStitchId}
               data-thread={colour}
               data-tassel={strand.endStitchId}
               data-knotted={strand.knotted ? "true" : "false"}
-              className={cx("transition-opacity duration-slow ease-ink", dimmed ? "opacity-35" : "opacity-100")}
+              className={cx("transition-opacity duration-slow ease-ink", dimmed ? "opacity-70" : "opacity-100")}
             >
               {[-5, 0, 5].map((offset) => (
                 <line
                   key={offset}
-                  x1={point.x + offset * (metrics === STRIP_METRICS ? 0.6 : 1)}
+                  x1={point.x + offset * (isStrip ? 0.6 : 1)}
                   y1={point.y + metrics.dotRadius + 2}
-                  x2={point.x + offset * 1.4 * (metrics === STRIP_METRICS ? 0.6 : 1)}
+                  x2={point.x + offset * 1.4 * (isStrip ? 0.6 : 1)}
                   y2={point.y + metrics.dotRadius + 2 + drop}
-                  strokeWidth={metrics === STRIP_METRICS ? 1.2 : 1.6}
+                  strokeWidth={isStrip ? 2.2 : 1.6}
                   strokeLinecap="round"
                   className="stroke-thread"
                 />
@@ -336,21 +365,48 @@ export function ThreadDiagram({
   if (drawable.length < 2) return null;
 
   if (variant === "strip") {
-    const svg = (
-      <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={STRIP_METRICS} lit={false} />
+    /* The folded strip (Opus taste round): the upright miniature at
+       the left, lit path in its colours, the others slack; beside it
+       the read strand's first words in serif italic with its count,
+       and a quiet "see all strands." Tap anywhere unfolds. */
+    const active = drawable.find((strand) => strand.endStitchId === activeEndId) ?? drawable[0];
+    const activeEnd = active?.stitches[active.stitches.length - 1];
+    const lead = activeEnd !== undefined ? strandLead(activeEnd.text) : { text: "", hasMore: false };
+    const leadText = lead.hasMore ? `${lead.text}...` : lead.text.replace(/\.$/, "");
+    const countText = active !== undefined ? strandCountLabel(active.stitches.length) : "";
+    const content = (
+      <span className="flex w-full items-center gap-4">
+        <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={STRIP_METRICS} lit={false} />
+        <span className="flex min-w-0 flex-col items-start gap-1">
+          <span className="flex min-w-0 items-baseline gap-x-2 font-serif text-meta text-ink sm:text-ui">
+            <span className="min-w-0 flex-1 italic">
+              <span className="line-clamp-1">{leadText}</span>
+            </span>
+            <span className="shrink-0 whitespace-nowrap font-mono text-meta text-ink-faint">
+              · {countText}
+              {active?.knotted ? " knotted." : ""}
+            </span>
+          </span>
+          {onUnfold !== undefined ? (
+            <span className="font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong group-hover:underline">
+              see all strands.
+            </span>
+          ) : null}
+        </span>
+      </span>
     );
     if (onUnfold === undefined) {
-      return <div data-thread-diagram-strip="">{svg}</div>;
+      return <div data-thread-diagram-strip="">{content}</div>;
     }
     return (
       <button
         type="button"
         data-thread-diagram-strip=""
         onClick={onUnfold}
-        aria-label="unfold the strands."
-        className="block min-h-11 w-full cursor-pointer rounded-xs px-2 py-1 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+        aria-label="see all strands."
+        className="group block min-h-11 w-full cursor-pointer rounded-xs px-2 py-1.5 text-left transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
       >
-        {svg}
+        {content}
       </button>
     );
   }
@@ -365,18 +421,13 @@ export function ThreadDiagram({
 
   return (
     <section data-thread-diagram="" aria-label="the strands of this thread" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <Text variant="meta" className="text-ink-faint">
-          this thread splits here.
-        </Text>
+      <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={FULL_METRICS} lit />
+
+      <div className="flex flex-col gap-2">
         <Text variant="meta" className="text-ink-faint">
           pick an ending.
         </Text>
-      </div>
-
-      <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={FULL_METRICS} lit />
-
-      <div className="flex gap-2" role="group" aria-label="strand endings">
+        <div className="flex gap-2" role="group" aria-label="strand endings">
         {drawable.map((strand) => {
           const end = strand.stitches[strand.stitches.length - 1];
           if (end === undefined) return null;
@@ -401,7 +452,7 @@ export function ThreadDiagram({
                 data-thread={colourOf(hands, end.hand)}
                 className={cx(
                   "h-1.5 w-8 rounded-full bg-thread transition-opacity duration-calm ease-ink",
-                  selected ? "opacity-100" : "opacity-45",
+                  selected ? "opacity-100" : "opacity-70",
                 )}
               />
               <span className={cx("min-w-0 font-serif text-meta italic", selected ? "text-ink" : "text-ink-soft")}>
@@ -417,6 +468,7 @@ export function ThreadDiagram({
             </button>
           );
         })}
+        </div>
       </div>
     </section>
   );

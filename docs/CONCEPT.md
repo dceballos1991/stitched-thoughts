@@ -691,13 +691,12 @@ no stitches (the wire loses the payload until plan 19) falls back to the
 quiet toast "someone stitched while you wrote. your words are kept." and the
 draft is kept either way.
 
-**The card footer.** A split thread's card footer meta gains its strand count
-after the hands — "story · 12 hands · 3 strands. · 1d ago" on the loom seed —
-in the founder's one footer row, while the card body and stitch counts stay
-the default strand's (ST0): "read all 6 stitches." counts within the strand
-shown, and the hands part is the whole thread's (`FeedCard.handCount`,
-per-thread by rules §6), not the bounded slice's. An unsplit card says
-nothing about strands and reads exactly as before.
+**The card footer.** A split thread names its strand count once, in its
+read action — "read 3 strands." on the loom seed — never again in the
+footer meta line (Opus taste round). The card body stays the default
+strand's (ST0), and the hands part is the whole thread's
+(`FeedCard.handCount`, per-thread by rules §6), not the bounded slice's.
+An unsplit card says nothing about strands and reads exactly as before.
 
 **The bell speaks for the path.** Notifications already follow the strand at
 fan-out (ST0: a stitch notifies writers on its own path only); the row's copy

@@ -196,9 +196,12 @@ describe("ThreadDiagram full", () => {
     expect(container.querySelector("[data-opening-knot]")).not.toBeNull();
   });
 
-  it("shows the header copy and one ending button per strand with its lead and count", () => {
-    render(<ThreadDiagram strands={threeStrands()} hands={hands} activeEndId={null} onPick={() => undefined} />);
+  it("names the split beside its node, says pick an ending over the cards, and shows one ending button per strand", () => {
+    const { container } = render(
+      <ThreadDiagram strands={threeStrands()} hands={hands} activeEndId={null} onPick={() => undefined} />,
+    );
     expect(screen.getByText("this thread splits here.")).toBeTruthy();
+    expect(container.querySelector("[data-split-label]")).not.toBeNull();
     expect(screen.getByText("pick an ending.")).toBeTruthy();
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(3);
@@ -245,8 +248,8 @@ describe("ThreadDiagram full", () => {
     // the segment nearest the tassel draws first: no delay on l, a delay on the trunk
     expect(container.querySelector('[data-lit-segment="l"]')?.getAttribute("class")).not.toContain("delay-");
     expect(container.querySelector('[data-lit-segment="b"]')?.getAttribute("class")).toContain("delay-");
-    // off-path segments fade, on-path segments stay full
-    expect(container.querySelector('[data-diagram-segment="h"]')?.getAttribute("class")).toContain("opacity-20");
+    // off-path segments slacken but stay readable, on-path segments stay full
+    expect(container.querySelector('[data-diagram-segment="h"]')?.getAttribute("class")).toContain("opacity-55");
     expect(container.querySelector('[data-diagram-segment="l"]')?.getAttribute("class")).toContain("opacity-100");
     const pressed = screen.getByLabelText(/read the strand ending Winter closed/);
     expect(pressed.getAttribute("aria-pressed")).toBe("true");
@@ -257,7 +260,7 @@ describe("ThreadDiagram full", () => {
       <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId="missing" onPick={() => undefined} />,
     );
     expect(container.querySelector("[data-lit-path]")).toBeNull();
-    expect(container.querySelector('[data-diagram-segment="s4"]')?.getAttribute("class")).toContain("opacity-55");
+    expect(container.querySelector('[data-diagram-segment="s4"]')?.getAttribute("class")).toContain("opacity-70");
   });
 
   it("is stable across renders: the same thread lays out identically", () => {
@@ -300,7 +303,7 @@ describe("ThreadDiagram reduced motion", () => {
 });
 
 describe("ThreadDiagram strip", () => {
-  it("renders the miniature as one unfold button, with no endings or header", () => {
+  it("renders the upright miniature beside the read strand's words as one see-all-strands button, with no endings or header", () => {
     const onUnfold = vi.fn();
     const { container } = render(
       <ThreadDiagram
@@ -316,8 +319,15 @@ describe("ThreadDiagram strip", () => {
     expect(screen.queryByText("this thread splits here.")).toBeNull();
     expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(container.querySelector("[data-thread-diagram-svg]")).not.toBeNull();
-    fireEvent.click(screen.getByLabelText("unfold the strands."));
+    // The text line beside the miniature: the read strand's first words and its count.
+    expect(screen.getByText("In spring i wove the...")).toBeTruthy();
+    expect(screen.getByText("· 8 stitches. knotted.")).toBeTruthy();
+    expect(screen.getByText("see all strands.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("see all strands."));
     expect(onUnfold).toHaveBeenCalledOnce();
+    // A tap anywhere on the strip — the miniature itself — also unfolds.
+    fireEvent.click(container.querySelector("[data-thread-diagram-svg]") as Element);
+    expect(onUnfold).toHaveBeenCalledTimes(2);
   });
 
   it("rests without a button when no unfold handler is given, and renders nothing unsplit", () => {
@@ -325,6 +335,8 @@ describe("ThreadDiagram strip", () => {
       <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId="s5" onPick={() => undefined} variant="strip" />,
     );
     expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("see all strands.")).toBeNull();
+    expect(screen.getByText(/4 stitches\./)).toBeTruthy();
     expect(container.querySelector("[data-thread-diagram-svg]")).not.toBeNull();
     const single = render(
       <ThreadDiagram

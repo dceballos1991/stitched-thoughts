@@ -253,7 +253,7 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     expect(screen.queryByText(/strands?\./)).toBeNull();
   });
 
-  it("joins the footer meta when split: '2 strands.' after the hands (ST3)", () => {
+  it("names the split once, in the read action: 'read 2 strands.' (Opus taste round)", () => {
     const splitThread: Thread = {
       ...uiThread,
       id: "ui1-split",
@@ -272,16 +272,16 @@ describe("FeedCardView card hierarchy (ui1)", () => {
       ],
     };
     renderCard(splitThread);
-    expect(screen.getByText("2 strands.")).toBeTruthy();
     expect(screen.getByText("3 hands")).toBeTruthy();
     expect(screen.queryByText("1 hand")).toBeNull();
+    /* The count lives only in the read action, never again in the meta line. */
     const footer = screen.getByText("lyric").closest("p");
     expect(footer?.textContent).toContain("lyric");
     expect(footer?.textContent).toContain("3 hands");
-    expect(footer?.textContent).toContain("2 strands.");
-    expect(footer?.textContent?.indexOf("2 strands.")).toBeGreaterThan(
-      footer?.textContent?.indexOf("3 hands") ?? -1,
-    );
+    expect(footer?.textContent).not.toContain("strands");
+    const read = screen.getByRole("link", { name: "read 2 strands." });
+    expect(read.getAttribute("href")).toBe("/t/ui1-split");
+    expect(screen.getAllByText(/2 strands\./)).toHaveLength(1);
   });
 
   it("folds the cut count into the read action", () => {
