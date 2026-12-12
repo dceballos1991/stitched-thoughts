@@ -1,0 +1,72 @@
+// Per-viewer thread overlay (plan 06, D-35): isMine via the
+// lookup-only my_hand definer (never creates a hand, S32), keptByMe
+// from a keeps primary-key lookup. The cached body is never mutated
+// and carries neither field; this overlay runs uncached per request.
+// Signed-out viewers make zero definer calls and get both false.
+import type { Thread } from "@/domain/types";
+import type { PublicThreadBody } from "./thread-body";
+import {
+  fetchHandMarksById,
+  isSignedIn,
+  resolveExec,
+  withViewerTx,
+  type ReadDeps,
+  type Viewer,
+} from "./serialize";
+
+/** Apply the viewer's isMine/keptByMe (and full hand-mark objects) to a cached body. */
+export async function getThreadOverlay(
+  viewer: Viewer,
+  body: PublicThreadBody,
+  deps?: ReadDeps,
+): Promise<Thread> {
+  const exec = resolveExec(deps);
+  let myHand: string | null = null;
+  let keptByMe = false;
+  if (isSignedIn(viewer)) {
+    await withViewerTx(deps, viewer, async (tx) => {
+      const handRows = (await tx`
+        select restricted.my_hand(${body.id}) as hand_id`) as unknown as {
+        hand_id: string | null;
+      }[];
+      myHand = handRows[0]?.hand_id ?? null;
+      const keepRows = (await tx`
+        select 1 as kept from keeps
+        where user_id = ${viewer.userId} and thread_id = ${body.id} limit 1`) as unknown as {
+        kept: number;
+      }[];
+      keptByMe = keepRows.length > 0;
+    });
+  }
+  const marks = await fetchHandMarksById(
+    exec,
+    body.stitches
+      .map((stitch) => stitch.handMarkId)
+      .filter((id): id is string => id !== null),
+  );
+  return {
+    id: body.id,
+    form: body.form,
+    title: body.title,
+    seed: body.seed,
+    tags: [...body.tags],
+    lang: body.lang,
+    createdAt: body.createdAt,
+    knottedAt: body.knottedAt,
+    keptByMe,
+    stitches: body.stitches.map((stitch) => ({
+      id: stitch.id,
+      threadId: body.id,
+      hand: stitch.hand,
+      signature: stitch.signature,
+      penName: stitch.penName,
+      isMine: myHand !== null && stitch.hand === myHand,
+      handMark:
+        stitch.handMarkId !== null
+          ? (marks.get(stitch.handMarkId) ?? null)
+          : null,
+      text: stitch.text,
+      createdAt: stitch.createdAt,
+    })),
+  };
+}
