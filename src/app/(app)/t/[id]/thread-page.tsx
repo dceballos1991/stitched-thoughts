@@ -33,6 +33,18 @@ export function ThreadPage({ id }: { id: string }) {
     };
   }, [ready, thread]);
 
+  // A missing thread: title the thread not-found page, then throw into
+  // its boundary. The boundary's own metadata does not apply to a
+  // client-side throw, so the title is set here first.
+  const missing = ready && thread === null;
+  useEffect(() => {
+    if (!missing) {
+      return;
+    }
+    document.title = "this thread isn't here · stitched thoughts";
+    notFound();
+  }, [missing]);
+
   // Landing on a thread with the add hash (an invite, or "add a stitch"
   // from a card) puts the writer in the composer ready to write. The
   // browser's own hash scroll still happens; focus does not scroll again.
@@ -85,7 +97,7 @@ export function ThreadPage({ id }: { id: string }) {
     return null;
   }
   if (thread === null) {
-    notFound();
+    return null;
   }
   return (
     <div ref={pageRef}>

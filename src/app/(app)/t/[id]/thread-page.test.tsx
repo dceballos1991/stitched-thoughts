@@ -109,8 +109,9 @@ describe("ThreadPage readiness", () => {
     expect(screen.queryByText(/isn't here/)).toBeNull();
   });
 
-  it("404s once ready when the thread is truly absent", () => {
+  it("404s once ready when the thread is truly absent, titled for the thread not-found", () => {
     expect(() => renderPage(makeState({ threads: [] }), "nope")).toThrow("NEXT_NOT_FOUND");
+    expect(document.title).toBe("this thread isn't here · stitched thoughts");
   });
 
   it("renders the thread once ready", () => {

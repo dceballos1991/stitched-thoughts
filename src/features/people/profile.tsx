@@ -3,7 +3,7 @@
 // The /w/<pen name> page: how a writer's named work rests in the timeline.
 // Only named stitches count toward a profile (writerProfile guarantees
 // anonymous work never appears); there are no follower counts, ever.
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { useStitched } from "@/data/provider";
@@ -26,13 +26,26 @@ export function ProfilePage(props: { penName: string }): ReactNode {
     [state, props.penName],
   );
 
+  // A missing writer: title the writer not-found page, then throw into
+  // its boundary. The boundary's own metadata does not apply to a
+  // client-side throw, so the title is set here first. This effect sits
+  // with the other hooks, above the ready early return below.
+  const missing = state.ready && profile === null;
+  useEffect(() => {
+    if (!missing) {
+      return;
+    }
+    document.title = "this pen name isn't here · stitched thoughts";
+    notFound();
+  }, [missing]);
+
   // Before the client is ready the snapshot may be only the server snapshot:
   // render nothing rather than 404ing a writer created this session.
   if (!state.ready) {
     return null;
   }
   if (profile === null) {
-    notFound();
+    return null;
   }
 
   return (

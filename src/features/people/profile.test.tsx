@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({
 
 afterEach(() => {
   cleanup();
+  document.title = "Stitched Thoughts";
 });
 
 beforeAll(() => {
@@ -290,15 +291,31 @@ describe("ProfilePage", () => {
     expect(screen.queryByRole("button", { name: /follow/i })).toBeNull();
   });
 
-  it("404s once ready when the pen name has no named stitches", () => {
+  it("404s once ready when the pen name has no named stitches, titled for the writer not-found", () => {
     const { client } = makeClient(makeState({ threads: [makeThread("t1")] }));
     expect(() => renderPage(client, "ghost")).toThrow("NEXT_NOT_FOUND");
+    expect(document.title).toBe("this pen name isn't here · stitched thoughts");
   });
 
   it("renders nothing before ready instead of 404ing", () => {
     const { client } = makeClient(makeState({ ready: false, threads: [] }));
     const { container } = renderPage(client, "moth");
     expect(container.textContent).toBe("");
+  });
+
+  it("appears when the client becomes ready after first rendering nothing", () => {
+    const notReady = makeClient(makeState({ ready: false, threads: [makeThread("t1")] }));
+    const { rerender } = renderPage(notReady.client, "moth");
+    expect(screen.queryByRole("heading", { name: "moth" })).toBeNull();
+    const ready = makeClient(makeState({ threads: [makeThread("t1")] }));
+    rerender(
+      <StitchedProvider client={ready.client}>
+        <Toaster>
+          <ProfilePage penName="moth" />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(screen.getByRole("heading", { name: "moth" })).toBeTruthy();
   });
 
   it("shows the large hand mark specimen under the pen name when the writer has one", () => {
