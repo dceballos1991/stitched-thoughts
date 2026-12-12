@@ -424,6 +424,33 @@ changed there either. What is pinned here for them:
   `src/ui` primitives; every part is existing kit over tokens. Captures:
   `docs/shots/st3-*.png`.
 
+## Strands in the feed — the rail forks (prototype a)
+
+- **The fork** (`ForkRail` in `src/features/reading/fork-rail.tsx`, drawn by
+  `ThreadBody`'s `forkRail`): on a split card the seam does not fade below the
+  last shown stitch — it drops a short trunk, then parts at a small knot into
+  one curve per ending, dyed by the ending hand's thread colour
+  (`data-thread` + `stroke-thread`/`fill-thread`), each ending in a stitch dot
+  and a three-tick tassel, tied with an ink bead when that strand is knotted —
+  the thread page diagram's fringe grown out of the card's own rail. The shown
+  (default) strand rests at full ink; siblings rest at `opacity-70` and warm
+  to full ink on the card's hover (the seam's first tier). Pure SVG over
+  tokens, `aria-hidden`: the footer's "read 3 strands." already says it in
+  words. The fork band (`h-15`/`sm:h-18`) replaces the plain seam ending on
+  split cards only; unsplit and full-page reading are unchanged.
+- **Card data**: `FeedCard.strandEndColors` (optional, aligned with
+  `strands`): each ending hand's first-appearance colour rank (0–5) from
+  `feedCardForThread`, the same ranks the slice stitches carry — endings off
+  the shown slice contribute no words and no hand beyond this rank. Older
+  payloads without the ranks fall back to the slice's rank for an ending they
+  hold. Snapshot cards derive the same fork from the whole thread
+  (`forkRailFromThread`), so one drawing serves both card shapes.
+- **Windowing**: split cards render without `cv-auto` in `feed.tsx` —
+  content-visibility's paint containment clips anything painted outside the
+  wrapper's box, which cut the hanging rail and fork at the text edge
+  (measured headless Chromium); split threads are rare, and every other card
+  keeps the windowing exactly as before. No new tokens.
+
 ## Founder feedback round — chips, cards, the bell (ui1)
 
 - **Option chips**: one quiet row under the new-thread textarea (`flex flex-wrap gap-2`), five

@@ -35,6 +35,7 @@ import { PenNameLink } from "@/features/people";
 import { ShareButton } from "@/features/share";
 import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
+import { forkRailFromThread } from "./fork-rail";
 import { WallSheet } from "./wall-sheet";
 import { ThreadBody } from "./thread-body";
 import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel, threadLangAttrs } from "./format";
@@ -592,7 +593,14 @@ function CardThread({ thread }: { thread: Thread }) {
 
       <div className={titled ? "mt-3" : undefined}>
         <DailyLineHead headText={thread.dailyLineHead} />
-        <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
+        <ThreadBody
+          thread={thread}
+          stitches={stitches}
+          me={me}
+          client={client}
+          now={now}
+          forkRail={forkRailFromThread(thread, me)}
+        />
       </div>
 
       <Colophon thread={thread} variant="card" />

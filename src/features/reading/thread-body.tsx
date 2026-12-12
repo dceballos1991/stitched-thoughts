@@ -20,6 +20,7 @@ import { FollowButton, PenNameLink } from "@/features/people";
 import { ShareStitchButton } from "@/features/share";
 import { InviteAuthorButton } from "./invite-control";
 import { ago, errorToastCopy, threadLangAttrs, wordsLabel, type DisplayStitch } from "./format";
+import { ForkRail, type ForkRailStrand } from "./fork-rail";
 import { KnotMark } from "./knot-mark";
 
 const POEM_FORMS = new Set(["poem", "lyric"]);
@@ -55,6 +56,7 @@ export function ThreadBody({
   forkSlot = null,
   forkAfterIndex = null,
   onStartStrand,
+  forkRail = null,
 }: {
   thread: Thread;
   stitches: DisplayStitch[];
@@ -81,6 +83,13 @@ export function ThreadBody({
    * shown only when `canSplitFrom` allows. Absent on cards.
    */
   onStartStrand?: (stitch: Stitch) => void;
+  /**
+   * A split card's forking rail (feed cards only): below the last
+   * shown stitch the seam parts into one dyed strand per ending
+   * instead of the plain seam ending. Null (the full page, unsplit
+   * cards) keeps the ending exactly as before.
+   */
+  forkRail?: readonly ForkRailStrand[] | null;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
@@ -564,7 +573,15 @@ export function ThreadBody({
         );
       })}
 
-      {showsSeamEnding ? (
+      {forkRail !== null && forkRail.length > 1 ? (
+        <div aria-hidden="true" data-fork-ending="" className="relative h-15 sm:h-18">
+          <ForkRail
+            strands={forkRail}
+            lit={threadHovered && active === null}
+            className="absolute top-0 -left-3 w-12 -translate-x-1/2 sm:-left-6 sm:w-14"
+          />
+        </div>
+      ) : showsSeamEnding ? (
         <div aria-hidden="true" data-seam-ending={seamIsKnotted ? "knotted" : "open"} className="relative h-8">
           {seamIsKnotted ? (
             <>

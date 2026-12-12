@@ -290,6 +290,48 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     expect(mark?.querySelectorAll("circle")).toHaveLength(2);
   });
 
+  it("parts the card's rail into a neutral fork on a split card, and only there", () => {
+    const forkThread: Thread = {
+      ...uiThread,
+      id: "ui1-fork",
+      stitches: [
+        stitch({ id: "f1", threadId: "ui1-fork", text: "The opening.", createdAt: AT }),
+        stitch({ id: "f2", threadId: "ui1-fork", parentStitchId: "f1", hand: "hand-2", text: "One way ends here.", createdAt: AT }),
+        stitch({ id: "f3", threadId: "ui1-fork", parentStitchId: "f1", hand: "hand-3", text: "Another way goes on.", createdAt: AT }),
+        stitch({ id: "f4", threadId: "ui1-fork", parentStitchId: "f3", hand: "hand-4", text: "And ends further on.", createdAt: AT }),
+      ],
+      strands: [
+        { endStitchId: "f2", length: 2, knotted: true },
+        { endStitchId: "f4", length: 3, knotted: false },
+      ],
+    };
+    const { container, unmount } = render(
+      <StitchedProvider client={makeFakeStitchedClient(state())}>
+        <Toaster>
+          <FeedCardView card={feedCardForThread(forkThread, forkThread.stitches)} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const fork = container.querySelector("[data-fork-rail]");
+    expect(fork).not.toBeNull();
+    const drawn = [...container.querySelectorAll("[data-fork-strand]")];
+    // Neutral ink (founder): the feed fork is never dyed by hands.
+    expect(drawn.every((g) => g.getAttribute("data-thread") === null)).toBe(true);
+    expect(drawn.map((g) => g.getAttribute("data-fork-strand"))).toEqual(["f2", "f4"]);
+    expect(container.querySelectorAll("[data-fork-bead]")).toHaveLength(1);
+    unmount();
+
+    const plain = render(
+      <StitchedProvider client={makeFakeStitchedClient(state())}>
+        <Toaster>
+          <FeedCardView card={feedCardForThread(uiThread, uiThread.stitches)} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(plain.container.querySelector("[data-fork-rail]")).toBeNull();
+    expect(plain.container.querySelector("[data-fork-ending]")).toBeNull();
+  });
+
   it("folds the cut count into the read action", () => {
     const client = makeFakeStitchedClient(state());
     const full = feedCardForThread(uiThread, uiThread.stitches);
