@@ -3846,3 +3846,47 @@ no live model API calls):
 - `TEST_DB_PORT=54520 npm run test:db` exit 0 (348 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
 - `next build` exit 0.
+
+## wave 2 — cross-package requests
+
+### w2-sound (W1/W2) requests to other wave-2 packages
+
+w2-sound wired the owned wrappers (Menu, Popover, Toggle/ToggleGroup;
+Dialog/Drawer/Tabs already sounded). The Toggle wrapper now plays
+`toggle.on`/`toggle.off` on every user press unless `sound={false}`.
+Requests, in integration order:
+
+1. **KeepToggle** (`src/features/reading/thread-view.tsx`): pass
+   `sound={false}`. It plays the semantic `keep.on`/`keep.off` itself;
+   without the opt-out a keep press sounds wrapper click + keep foley.
+2. **FollowToggle** (`src/features/people/index.tsx`): pass
+   `sound={false}` for the same reason (`follow.on`/`follow.off`).
+3. **Fork chooser** (`src/features/reading/strands/fork-chooser.tsx`):
+   **done in w2-sound** (one-line cross-Owns edit, flagged here):
+   removed the hand-rolled `sound?.play("nav.tab")` and its test now
+   expects the wrapper's `toggle.on`. The strands owner may prefer the
+   old `nav.tab` character — restoring it means passing a cue override
+   on the Toggle wrapper, not a per-feature play. Owner: please confirm
+   at integration.
+4. **SegmentedControl wrapper** (`src/ui/segmented-control.tsx`, not in
+   w2-sound Owns): sound user value changes like Tabs — `nav.tab` on
+   changed values with reason `item-press` (SDK `onValueChange`
+   details), silent on mount/imperative. Covers the form and signing
+   pickers. Mirror the hook in `src/ui/tabs.tsx`.
+5. **Select wrapper** (`src/ui/select.tsx`, not in w2-sound Owns):
+   sound open/close like Menu — reuse `useOpenSound`
+   (`src/ui/sound/use-open-sound.ts`) with `menu.open`/`menu.close` on
+   the root `onOpenChange`. Covers the language picker dropdown.
+6. **Checkbox wrapper** (`src/ui/checkbox.tsx`, not in w2-sound Owns):
+   sound user checks like Toggle — `toggle.on`/`toggle.off` when
+   `details.reason` is the press (not imperative), with a
+   `sound={false}` opt-out mirroring Toggle. Covers /me languages.
+
+For the record (no action): HoverCard and Tooltip stay silent —
+hover-triggered surfaces, per SOUND.md "earned, not constant".
+
+Tokens added by w2-sound: six cues in `src/styles/sound-tokens.ts`
+(`menu.open/close`, `popover.open/close`, `toggle.on/off`) and
+`--animate-sound-hint` in `src/styles/tokens.css`. The /kit Sound
+section gained the three W1 control prototypes (labelled chime won and
+is the shipped `SoundToggle`).

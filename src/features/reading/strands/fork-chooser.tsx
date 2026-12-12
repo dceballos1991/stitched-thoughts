@@ -9,7 +9,7 @@
 //
 // Tabs are kit Toggle buttons (aria-pressed), not document tabs: there
 // is no panel behind them, the column below the split is the reading.
-import { Toggle, cx, useSoundOptional } from "@/ui";
+import { Toggle, cx } from "@/ui";
 import { strandLengthLabel, type ForkTab } from "./model";
 
 export function ForkChooser({
@@ -21,7 +21,6 @@ export function ForkChooser({
   activeEndId: string;
   onPick: (endStitchId: string) => void;
 }) {
-  const sound = useSoundOptional();
   if (tabs.length <= 1) {
     return null;
   }
@@ -45,8 +44,10 @@ export function ForkChooser({
                 selected ? "bg-paper-raised shadow-sheet hover:bg-paper-raised" : "hover:bg-ink-wash",
               )}
               onPressedChange={(pressed) => {
+                /* The press sound is the Toggle wrapper's (W2); the
+                   chooser only picks. Pressing the current strand
+                   changes nothing and sounds nothing. */
                 if (pressed && !selected) {
-                  sound?.play("nav.tab");
                   onPick(tab.endStitchId);
                 }
               }}

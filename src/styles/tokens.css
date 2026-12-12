@@ -148,6 +148,18 @@
     from { transform: scaleX(1); }
     to { transform: scaleX(0); }
   }
+
+  /* Wave 2 (W1): the one-time sway that invites the first sound choice.
+     Hangs from the top edge like the chime itself; plays once, settles. */
+  --animate-sound-hint: sound-hint 2.2s ease-in-out 1;
+  @keyframes sound-hint {
+    0% { transform: rotate(0deg); }
+    18% { transform: rotate(-7deg); }
+    38% { transform: rotate(5deg); }
+    58% { transform: rotate(-3deg); }
+    78% { transform: rotate(1.5deg); }
+    100% { transform: rotate(0deg); }
+  }
 }
 
 /* Inline so bg-thread and friends resolve --st-thread on the element inside

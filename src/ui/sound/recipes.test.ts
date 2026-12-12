@@ -36,6 +36,8 @@ describe("recipe pitches (sound#16)", () => {
     "spool.empty",
     "sound.on",
     "sound.off",
+    "toggle.on",
+    "toggle.off",
     "hand.dip",
     "notify.stitched",
     "error",

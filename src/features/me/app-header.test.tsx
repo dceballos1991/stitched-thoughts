@@ -739,10 +739,13 @@ describe("AppHeader narrow-width structure", () => {
     const wordmark = screen.getByText("Stitched Thoughts");
     expect(wordmark.className).toContain("text-meta");
     expect(wordmark.className).toContain("sm:text-title");
-    /* The sound toggle steps aside below sm (the account menu carries it). */
+    /* The sound control sits in the header bar at every width,
+       signed in or out (W1): icon only below sm, short label at sm. */
     const soundButton = screen.getByRole("button", { name: "sound: no sound." });
-    expect(soundButton.closest("span")?.className).toContain("hidden");
-    expect(soundButton.closest("span")?.className).toContain("sm:inline-flex");
+    const shortLabel = soundButton.querySelector("span[aria-hidden]");
+    expect(shortLabel?.textContent).toBe("sound off.");
+    expect(shortLabel?.className).toContain("hidden");
+    expect(shortLabel?.className).toContain("sm:inline");
   });
 
   it("names the unread count on the bell and labels the popover by its caption", async () => {
@@ -764,10 +767,20 @@ describe("AppHeader narrow-width structure", () => {
     expect(document.getElementById(labelId ?? "")?.textContent).toBe("notifications");
   });
 
-  it("chooses sound from the account menu", async () => {
+  it("chooses sound from the header control, never the account menu (W1)", async () => {
     renderHeader(makeClient(baseState()));
     const user = userEvent.setup();
+    /* The account menu carries no sound choices of its own. */
     await user.click(screen.getByRole("button", { name: "late_ferry" }));
+    const signOut = await screen.findByText("sign out");
+    const accountMenu = signOut.closest('[role="menu"]') as HTMLElement;
+    expect(accountMenu).toBeTruthy();
+    expect(accountMenu.querySelector('[role="menuitemradio"]')).toBeNull();
+    expect(accountMenu.textContent).not.toContain("sound effects.");
+    await user.keyboard("{Escape}");
+
+    /* The header chime opens the three-choice menu, current checked. */
+    await user.click(screen.getByRole("button", { name: "sound: no sound." }));
     const effects = (await screen.findByText("sound effects.")).closest('[role="menuitemradio"]');
     expect(effects?.getAttribute("aria-checked")).toBe("false");
     expect(
@@ -775,6 +788,8 @@ describe("AppHeader narrow-width structure", () => {
     ).toBe("true");
     await user.click(effects as HTMLElement);
     expect(screen.getByRole("button", { name: "sound: sound effects." })).toBeTruthy();
+    /* The short header label follows the choice. */
+    expect(screen.getByRole("button", { name: "sound: sound effects." }).textContent).toContain("sound.");
   });
 
   it("links to the languages section from the account menu", async () => {

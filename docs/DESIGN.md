@@ -499,3 +499,35 @@ sounds (the fork chooser reuses `nav.tab`).
   declares the not-yet-landed module's types; a `vitest.config.ts` alias resolves
   `@/ui/thread-diagram` to `strands/__fixtures__/thread-diagram-stub.tsx` in
   tests. Production imports the real path throughout.
+
+## Header sound control and surface sounds (wave 2, W1/W2)
+
+- **The control** (`SoundToggle`, `src/ui/sound/sound-toggle.tsx`): the
+  chime in a quiet button with a short state label at `sm` and up —
+  "sound off." / "sound." / "music." (full choice names stay in the
+  menu and the aria-label). Icon-only below `sm`. It sits in the
+  header bar in the same place signed in or out; the account menu
+  carries no sound choices. Three variants were prototyped in the kit
+  Sound section (labelled quiet chime, bordered pill inviting "music.",
+  icon-only); the labelled quiet chime won — calm beside the bell and
+  account, honest about state, still inviting.
+- **The hint**: before any choice has been made (`hasExplicitSetting`
+  false while off), the chime sways once from its top edge
+  (`animate-sound-hint` token, 2.2s settle) and rests. Reduced motion
+  drops it. Once a choice exists — in this or any later visit — no sway.
+- **Phone fit**: with the control always present, the signed-in cluster
+  tightens below `sm` only (sound icon `px-1`, bell and account
+  `min-w-8`/`w-8`, all restoring size-11 at `sm`; coarse pointers keep
+  44px targets), so 320px signed in still fits with the seal dot shown.
+- **Surface sounds** (W2, wired once in the wrappers): Menu and Popover
+  open/close (`menu.*`/`popover.*`, via `useOpenSound`: trigger-press
+  opens and deliberate dismissals sound; hover, focus-out, window-blur,
+  anchor-hidden, parent-close and imperative changes stay silent),
+  Toggle/ToggleGroup presses (`toggle.on`/`toggle.off`, press reason
+  only; items inside a group stay silent so one press sounds once;
+  `sound={false}` opts out where a semantic sound plays). Tabs and
+  Dialog/Drawer already sounded from their wrappers. The setting gates
+  every cue through the engine, so "no sound." means silence everywhere.
+  New tokens: six cues in `src/styles/sound-tokens.ts` (sheet foley,
+  lighter) and `--animate-sound-hint` in `src/styles/tokens.css`.
+  Captures: wave-2 `w2-sound` shots (before/after header, variants, menus).

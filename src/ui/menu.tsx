@@ -24,6 +24,7 @@ import {
 import type { ButtonSize, ButtonVariant } from "./button";
 import { buttonClassName } from "./button";
 import { cx } from "./cx";
+import { useOpenSound } from "./sound/use-open-sound";
 
 export type MenuProps = ComponentProps<typeof SdkMenu>;
 export type MenuContentProps = Omit<ComponentProps<typeof SdkMenuContent>, "className"> & { className?: string };
@@ -52,8 +53,22 @@ export type MenuSubProps = ComponentProps<typeof SdkMenuSub>;
 const itemClasses =
   "flex min-h-9 cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-calm ease-ink pointer-coarse:min-h-11 data-highlighted:bg-ink-wash data-disabled:text-ink-faint data-disabled:opacity-60 data-destructive:text-danger";
 
+/*
+ * The menu sounds its own opening and closing (W2): a trigger press
+ * flicks it open, a deliberate dismissal settles it shut. Hover
+ * submenus, background dismissals and imperative opens stay silent.
+ */
 export function Menu(props: MenuProps) {
-  return <SdkMenu {...props} />;
+  const onOpenChange = useOpenSound({
+    open: props.open,
+    defaultOpen: props.defaultOpen,
+    onOpenChange: props.onOpenChange as
+      | ((open: boolean, details?: { reason?: string; canceled?: boolean }) => void)
+      | undefined,
+    openName: "menu.open",
+    closeName: "menu.close",
+  });
+  return <SdkMenu {...props} onOpenChange={onOpenChange as MenuProps["onOpenChange"]} />;
 }
 
 export function MenuTrigger({ variant = "secondary", size = "md", className, render, ...props }: MenuTriggerProps) {

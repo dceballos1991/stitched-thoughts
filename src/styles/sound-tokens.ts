@@ -155,6 +155,12 @@ export type SoundName =
   | "nav.tab"
   | "sheet.open"
   | "sheet.close"
+  | "menu.open"
+  | "menu.close"
+  | "popover.open"
+  | "popover.close"
+  | "toggle.on"
+  | "toggle.off"
   | "keep.on"
   | "keep.off"
   | "follow.on"
@@ -205,6 +211,14 @@ export const SOUND_TOKENS: Record<SoundName, SoundToken> = {
   "nav.tab": { gainDb: -15, sendDb: null, priority: 40, minIntervalMs: 250, durationS: 0.55 },
   "sheet.open": { gainDb: -13, sendDb: null, priority: 50, minIntervalMs: 300, group: "sheet", durationS: 0.85 },
   "sheet.close": { gainDb: -12, sendDb: null, priority: 50, minIntervalMs: 300, group: "sheet", durationS: 0.75 },
+  /* Wave 2 (W2): lighter than the sheet — a menu flicks open, a popover
+     lifts; toggles click like the desk switch, quieter. */
+  "menu.open": { gainDb: -15, sendDb: null, priority: 48, minIntervalMs: 250, group: "menu", durationS: 0.5 },
+  "menu.close": { gainDb: -14, sendDb: null, priority: 48, minIntervalMs: 250, group: "menu", durationS: 0.45 },
+  "popover.open": { gainDb: -16, sendDb: null, priority: 46, minIntervalMs: 250, group: "popover", durationS: 0.55 },
+  "popover.close": { gainDb: -15, sendDb: null, priority: 46, minIntervalMs: 250, group: "popover", durationS: 0.5 },
+  "toggle.on": { gainDb: -17, sendDb: null, priority: 42, minIntervalMs: 180, group: "toggle", durationS: 0.3 },
+  "toggle.off": { gainDb: -18, sendDb: null, priority: 42, minIntervalMs: 180, group: "toggle", durationS: 0.3 },
   "keep.on": { gainDb: -14, sendDb: null, priority: 45, minIntervalMs: 500, group: "keep", durationS: 0.45 },
   "keep.off": { gainDb: -15, sendDb: null, priority: 45, minIntervalMs: 500, group: "keep", durationS: 0.45 },
   "follow.on": { gainDb: -13, sendDb: null, priority: 45, minIntervalMs: 400, group: "follow", durationS: 0.65 },
@@ -242,6 +256,12 @@ export const SOUND_EVENTS: readonly SoundName[] = [
   "nav.tab",
   "sheet.open",
   "sheet.close",
+  "menu.open",
+  "menu.close",
+  "popover.open",
+  "popover.close",
+  "toggle.on",
+  "toggle.off",
   "keep.on",
   "keep.off",
   "follow.on",
