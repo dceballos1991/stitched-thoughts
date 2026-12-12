@@ -3897,3 +3897,87 @@ TEST_DB_PORT=54540, harness-stopped):
 - `npm run check` exit 0, zero warnings (1745 passed, 296 skipped).
 - `TEST_DB_PORT=54540 npm run test:db` exit 0 (355 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
+
+## lifecycle WP-S
+
+Plan 21 WP-S shipped (simulator surface, G6): preferences toggles
+for the demo writer plus a fake "letters sent" outbox in the
+simulator panel. Nothing sends; the master switch stays off by
+default and no mailer is imported anywhere under this change.
+
+New files (the parallel UX package also touches src/sim, so all
+substance lives here for a clean integrator merge):
+
+- `src/sim/letters.ts` — pure helpers: `normalizeSimEmailPreferences`
+  (unknown cadence reads off, window never survives an off cadence,
+  strict booleans, only real spool days survive as `pausedUntil`),
+  `isSimPaused` / `simPauseUntilDate` (pause = today + 30 spool
+  days), and `simLettersFor`, which derives what WP-C would have
+  queued from the snapshot: daily line letter (skipped on a kept
+  day), weekly line letter for Mondays, one coalesced text-free
+  digest (unseen stitched/knotted rows only; moderation and
+  invited excluded; knotted noted once), one generic invite prompt
+  for unseen invitations, and the bound-month note at month end
+  after a kept day. Slots coalesce to one per spool day, line
+  first, later streams rolling to the next slot. Subjects are
+  copied from plan 21's frozen catalogue (WP-B's templates module
+  is not merged on this branch, so importing it would break the
+  standalone build).
+- `src/sim/outbox-panel.tsx` — the "letters" panel group: cadence
+  segmented control (off/weekly/daily), morning/evening window
+  shown only while cadence is on with neither preselected (G1),
+  toggles for digest/invites/bound month/product notes, pause and
+  resume, and the "letters sent" fake outbox. Deep-link words
+  ("continue it." and kin) are inert spans with `aria-disabled`,
+  never anchors. Signed out, every control is disabled.
+- `src/sim/letters.test.ts`, `src/sim/outbox-panel.test.tsx` — the
+  above plus per-writer persistence across clients and sign-out.
+
+Minimal wiring in shared sim files (integrator conflict zones):
+
+- `src/sim/client.ts` (+49/-6): `emailPreferencesByPenName` on
+  `StoredSim` (persisted via `persist`, parsed via `parseStored`'s
+  cast + normalisation, restored in `hydrate`/`signIn`, saved in
+  `signOut` and on the identity, cleared in `reset`);
+  `setEmailPreferences` now normalises, stores per pen name, and
+  persists. No new client method: the panel derives letters from
+  the snapshot it already renders.
+- `src/sim/panel.tsx` (+3): import and one `<SimLettersPanel />`
+  between strands and time.
+
+Deviations and readings:
+
+- The outbox is derived on read, not persisted as queued rows, so
+  toggles and world buttons update it immediately and a reload
+  reproduces it from persisted prefs + notifications. Preferences
+  themselves persist per writer (above).
+- Onboarding letters, return touches, and product notes are not
+  derived: the sim has no claim-age/capacity machinery and no
+  material-change trigger. Their toggles persist and simply queue
+  nothing yet; the product-note subject in the copied catalogue
+  ("a material change.") is a sim placeholder for WP-B's copy.
+- The demo invite prompt never names the inviter (stricter than
+  the bell's F12 rule, and always safe). The only quoted text in
+  any fake letter is the handless daily line head, line stream
+  only; leads, actor names, and thread ids are pinned out by test.
+
+For the integrator: if the deterministic-seed-ids package changes
+`StoredSim`, `parseStored`'s cast, or the random-id helpers, keep
+the `emailPreferencesByPenName` field and its hydrate/sign-in
+restore lines. Re-point `SIM_LETTER_SUBJECTS` at WP-B's catalogue
+when it lands. Legacy payloads without the new field read as {}
+(all-off) — WP-A's stub was in-memory, so there is nothing to
+migrate. No new design tokens; no `if simulated` branch anywhere
+outside `src/sim`.
+
+Verification (dev server on 4589 stopped; no DB/server code
+touched, so `test:db` was not run):
+
+- `npm run check` exit 0 with pipefail (typecheck, lint, tokens,
+  1766 passed / 296 skipped; no warnings from WP-S files).
+- Targeted: `src/sim/letters.test.ts` + `outbox-panel.test.tsx` +
+  `panel.test.tsx` + `client.test.ts` — 152 passed.
+- Browser probe (headless Chromium, localhost:4589): signed in,
+  picked daily + morning + digest in the panel; the outbox showed
+  the line letter with its head, "queued for today, morning ·
+  not sent", and zero anchors in the panel (shot in /tmp).

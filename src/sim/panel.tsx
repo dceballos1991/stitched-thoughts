@@ -7,6 +7,7 @@ import { useClient, useStitched } from "@/data/provider";
 import { localDate } from "@/domain/rules";
 import { Button, Separator, Sheet, Text, Toggle } from "@/ui";
 import type { SimClient } from "./client";
+import { SimLettersPanel } from "./outbox-panel";
 
 type PanelButtonProps = {
   label: string;
@@ -237,6 +238,8 @@ export function SimPanel() {
                 )}
               />
             </PanelGroup>
+            <Separator />
+            <SimLettersPanel />
             <Separator />
             <PanelGroup title="time">
               <PanelButton
