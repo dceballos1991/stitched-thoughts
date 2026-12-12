@@ -509,3 +509,52 @@ describe("sim client publish and settle (WP-E wiring)", () => {
     expect((error as StitchedError).code).toBe("not-a-stitch");
   });
 });
+
+describe("moderation on strands publishes (integrator, plan 19 x 20)", () => {
+  it("judges a splitting stitch (startStrand) before it publishes", async () => {
+    const client = await signedInClient();
+    const snap = client.getSnapshot();
+    const thread = snap.threads.find(
+      (entry) =>
+        entry.stitches.length >= 2 &&
+        entry.knottedAt === null &&
+        entry.stitches[0]?.penName !== snap.me?.penName,
+    );
+    expect(thread).toBeDefined();
+    const first = thread!.stitches[0]!;
+    await expect(
+      client.addStitch({
+        threadId: thread!.id,
+        text: "asdfghjkl asdfghjkl asdfghjkl",
+        signature: "named",
+        clientMutationId: "split-mash-1",
+        afterStitchId: first.id,
+        startStrand: true,
+      }),
+    ).rejects.toMatchObject({ code: "not-a-stitch" });
+  });
+
+  it("judges a continuing stitch after a parent with the legal rule", async () => {
+    const client = await signedInClient();
+    const snap = client.getSnapshot();
+    const thread = snap.threads.find(
+      (entry) =>
+        entry.stitches.length >= 1 &&
+        entry.knottedAt === null &&
+        entry.stitches[entry.stitches.length - 1]?.penName !== snap.me?.penName,
+    );
+    expect(thread).toBeDefined();
+    // Continue from a strand end (the last stitch): no collision, so
+    // the publish reaches the quarantine insert.
+    const first = thread!.stitches[thread!.stitches.length - 1]!;
+    await expect(
+      client.addStitch({
+        threadId: thread!.id,
+        text: "a 14 year old girl in an erotic scene by the pool house",
+        signature: "named",
+        clientMutationId: "continue-legal-1",
+        afterStitchId: first.id,
+      }),
+    ).rejects.toMatchObject({ code: "second-read" });
+  });
+});

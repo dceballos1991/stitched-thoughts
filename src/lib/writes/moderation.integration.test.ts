@@ -718,3 +718,79 @@ describeDb("must-match contract rows (server arm)", () => {
     });
   }
 });
+
+describeDb("moderation on strands publishes (plan 19 x 20)", () => {
+  it("judges a splitting stitch before the thread lock takes it", async () => {
+    const a = await seedWriter();
+    const b = await seedWriter({ moderate: contractModerate, mode: "enforce" });
+    const thread = await openThreadCore(
+      {
+        form: "fragment",
+        title: null,
+        text: "an opening stitch stands here for strands",
+        signature: "named",
+        useSeed: false,
+        tags: [],
+        clientMutationId: mid(),
+      },
+      a.plainDeps,
+    );
+    const firstId = thread.stitches[0]?.id ?? "";
+    const second = await addStitchCore(
+      {
+        threadId: thread.id,
+        text: "a continuation follows the opening quietly",
+        signature: "named",
+        clientMutationId: mid(),
+      },
+      a.plainDeps,
+    ).catch(() => null);
+    // Opener continuing own thread may refuse twice-in-row; the split
+    // target only needs a stitch that already has a continuation, so
+    // fall back to splitting from the opening with another writer.
+    const parentId = second?.id ?? firstId;
+    await expect(
+      addStitchCore(
+        {
+          threadId: thread.id,
+          text: "asdfghjkl asdfghjkl asdfghjkl",
+          signature: "named",
+          clientMutationId: mid(),
+          afterStitchId: parentId,
+          startStrand: true,
+        },
+        b.deps,
+      ),
+    ).rejects.toMatchObject({ code: "not-a-stitch" });
+  });
+
+  it("judges a continuing stitch after its parent (legal quarantine)", async () => {
+    const a = await seedWriter();
+    const b = await seedWriter({ moderate: contractModerate, mode: "enforce" });
+    const thread = await openThreadCore(
+      {
+        form: "story",
+        title: null,
+        text: "an opening stands here for the continuing case",
+        signature: "named",
+        useSeed: false,
+        tags: [],
+        clientMutationId: mid(),
+      },
+      a.plainDeps,
+    );
+    const firstId = thread.stitches[0]?.id ?? "";
+    await expect(
+      addStitchCore(
+        {
+          threadId: thread.id,
+          text: "a 14 year old girl in an erotic scene by the pool house",
+          signature: "named",
+          clientMutationId: mid(),
+          afterStitchId: firstId,
+        },
+        b.deps,
+      ),
+    ).rejects.toMatchObject({ code: "second-read" });
+  });
+});

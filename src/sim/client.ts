@@ -2993,6 +2993,39 @@ export function createSimClient(): SimClient {
         }
       }
       const snapThread = snapshotThread(draft, thread);
+      // Fake tier 1 at write (plan 20, WP-E + strands integrator),
+      // before the strand gates and any mutation — the server judges
+      // before the thread lock too (collision/limits verdict after):
+      // reject keeps the draft and spends no spool; quarantine records
+      // the unpublished stitch below. The tier-1 context is the parent
+      // stitch being continued (or split from), served-side — the
+      // same previous-stitch rule the server publish flow applies.
+      const visibleThreadStitches = thread.stitches.filter(isServedStitch);
+      const parentVisible =
+        (afterStitchId
+          ? visibleThreadStitches.find((entry) => entry.id === afterStitchId)
+          : visibleThreadStitches[visibleThreadStitches.length - 1]) ?? null;
+      const tier1Input = {
+        candidateText: text,
+        previousText: parentVisible?.text ?? null,
+        sameHandAsPrevious:
+          parentVisible !== null && parentVisible.ownerPenName === me.penName,
+        form: thread.form,
+      };
+      const outcome = await moderateSimAtWrite(
+        fakeModerator,
+        tier1Input,
+        simScreenFlags(tier1Input, {
+          threadTexts: visibleThreadStitches.map((entry) => entry.text),
+          writerRecentTexts: writerRecentTexts(draft, me.penName),
+        }),
+      );
+      if (outcome.disposition === "reject") {
+        recordModerationAttempt(draft, null, outcome, thread.form, null);
+        commitPublish(draft);
+        throw new StitchedError("not-a-stitch", "this one doesn't read as a stitch yet");
+      }
+      const quarantined = outcome.disposition === "quarantine";
       const targetChildren = childrenMap(thread).get(target.id) ?? [];
       // Collision is never silent (rules §2): the writer continued a
       // stitch that has since gained a continuation. It verdicts
@@ -3027,36 +3060,6 @@ export function createSimClient(): SimClient {
         ...snapThread,
         stitches: strandOf(snapThread, target.id),
       });
-      // Fake tier 1 at write (plan 20, WP-E + strands integrator),
-      // after the strand gates above and before any mutation: reject
-      // keeps the draft and spends no spool; quarantine records the
-      // unpublished stitch below. The tier-1 context is the parent
-      // stitch being continued (or split from), served-side — the
-      // same previous-stitch rule the server publish flow applies.
-      const visibleThreadStitches = thread.stitches.filter(isServedStitch);
-      const parentVisible =
-        visibleThreadStitches.find((entry) => entry.id === target.id) ?? null;
-      const tier1Input = {
-        candidateText: text,
-        previousText: parentVisible?.text ?? null,
-        sameHandAsPrevious:
-          parentVisible !== null && parentVisible.ownerPenName === me.penName,
-        form: thread.form,
-      };
-      const outcome = await moderateSimAtWrite(
-        fakeModerator,
-        tier1Input,
-        simScreenFlags(tier1Input, {
-          threadTexts: visibleThreadStitches.map((entry) => entry.text),
-          writerRecentTexts: writerRecentTexts(draft, me.penName),
-        }),
-      );
-      if (outcome.disposition === "reject") {
-        recordModerationAttempt(draft, null, outcome, thread.form, null);
-        commitPublish(draft);
-        throw new StitchedError("not-a-stitch", "this one doesn't read as a stitch yet");
-      }
-      const quarantined = outcome.disposition === "quarantine";
       let hand = mine?.hand ?? null;
       if (hand === null) {
         hand = randomId("hand");

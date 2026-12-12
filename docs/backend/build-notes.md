@@ -3614,3 +3614,125 @@ http mode: zero sync-IO errors in build or server logs across
 tag/sitemap/thread/writer/OG requests; host gates, JSON-LD
 gate, OG cache headers, and the extended checker all asserted
 live as above. Every server and cluster started was stopped.
+
+## moderation integration
+
+Branch `mod/all` (= WP-A) + `mod/b`..`mod/f` merged in that order
+(docs conflicts unioned via `git merge-file --union`), every seam in
+the WP-B..F sections above closed, then `main` merged after the
+strands-shipped flag (strands: thread splits, per-strand caps,
+`afterStitchId`/`startStrand`). No live model API call was made at
+any point: registry paths were exercised only by injected fakes.
+
+Seams closed:
+
+- One deterministic screens/hash implementation: WP-B's
+  `deterministicScreens`/`textHash` in
+  `src/lib/moderation/deterministic.ts` now backs the publish flow
+  (`src/lib/writes/stitch.ts` — interim `computeWriteScreens`,
+  `moderationTextHash`, and per-screen copies deleted), the sim fake
+  (`src/sim/moderator.ts` — local mash/spam/repeat/routing deleted;
+  the fake model's own verdict rules, incl. its legal-reading
+  breakdown, remain as model emulation, corroborated by WP-B
+  screens), the eval runner (`scripts/moderation-eval.ts` — local
+  screens/`dispositionForTier1` routing deleted), and the tier-2
+  worker cache (`review-worker.ts` — local `textCacheHash` deleted;
+  it hashed `form\ntext` where publish hashed `form\0text`, so
+  second-read keeps never matched publish lookups before).
+  `stitch-moderation.test.ts` rewritten against WP-B behaviour.
+- Publish wiring calls WP-B's `moderateAtWriteDetailed(moderator,
+  input, { screens, mode, timeoutMs })` (was the disposition-only
+  wrapper with no screens, so legal quarantine fired only via the
+  reason). `WriteModerationResult.computedDisposition` carries the
+  enforce-shaped value to the attempt row in observe mode.
+- One `PROMPT_VERSION` (WP-B `prompts.ts`): stitch.ts stamps it
+  (interim `wp-c-interim-2026-12-12` deleted), the worker defaults
+  to it, `submitSecondRead` defaults to it, the eval runner
+  defaults to it (was literal `"unversioned"`), sim records stamp
+  it (`SIM_PROMPT_VERSION` re-export), and the cleanup-auth cron
+  route passes it (WP-D seam).
+- Eval runner loads production moderators via the new
+  `createModeratorForModelId(modelId, env)` alias in `models.ts`
+  (eval-only ids permitted there only); loader refusal path kept
+  for a missing factory. The runner's tier-2 diagnostic validation
+  stays local (it reports invalid shapes the production wrapper
+  would map to refusal — diagnostic only, noted WP-F).
+- Composer second read matches WP-D: new `requestSecondRead`
+  Server Action (`src/data/actions.ts`) binds `submitSecondRead`
+  (thread form fetched so the cache key matches publish), exposed
+  on the data layer (`StitchedClient.requestSecondRead?`, http
+  transport arm) and implemented in the sim (attempt + settle via
+  `fakeTier2` + category bell). The composer's computed-specifier
+  dynamic import is gone. Opening-form offer still not wired (the
+  new-thread sheet keeps the draft and toasts the gentle line;
+  recorded deviation from WP-C's handoff — stitch composer only).
+- Quarantine-keep fans out: new moderator definer
+  `restricted.ai_fanout_stitch_notifications(stitch_id, color_seq)`
+  (0006) derives thread/hand/author from the stitch row and inserts
+  `stitched` (+ `knotted` when the thread knotted) bell rows;
+  `aiPublishQuarantined` calls it in-tx and stamps lead/label.
+- Quarantined opening: insert-time hidden thread (server
+  `publishTx` sets `threads.hidden_at` with the stitch; guard
+  exemption for exactly hidden+quarantined stitches lives in 0003's
+  `guard_stitch_insert` so the strands path caps share one body;
+  sim mirrors via `InternalThread.hiddenAt`). Tier-2 keep clears
+  both stamps (existing); hide keeps both.
+- Budget meter reads WP-B prices: worker verdicts now carry serving
+  model + usage via `tier2Detailed` when present (plain `tier2()`
+  fakes unchanged), and `priceOf` resolves real registry prices
+  (zero-price fallback only for unknown ids).
+- Privacy page renders `subprocessorListForEnv(getEnv())` (WP-F
+  helper) with base-list fallback.
+- Grants consolidated: 0007 folded into 0006 and deleted — one AI
+  grant file inside the single pre-launch baseline set. Deviation
+  recorded: grants are raw SQL drizzle cannot generate, so they
+  stay in `drizzle-custom/0006` rather than the generated baseline;
+  `check:migrations` still sees exactly one baseline in `drizzle/`.
+- Must-match rows, server arm: `MODERATION_CONTRACT_ROWS` now also
+  run through the real publish cores (`moderation.integration.test.ts`,
+  fake tier-1 routed by `moderateAtWriteDetailed` over WP-B screens
+  computed from DB context) beside the sim arm. All 12 rows agree.
+- Strands x moderation: tier 1 runs before the thread lock for
+  continuing and splitting stitches (`prepareModeration` takes
+  `afterStitchId`; previous-stitch context = parent stitch);
+  publishTx rolled-back-attempt set gained strands refusal codes;
+  sim judge moved before strand gates with parent context. Tests:
+  sim + server split/continue cases in the moderation suites.
+- Baseline regenerated once for the merged schema (`0000_aspiring_emma_frost`,
+  pg_trgm line re-added): strands parent columns + AI tables.
+- Integration config: `fileParallelism: false`
+  (`vitest.integration.config.ts`) — the tier-2 worker drains the
+  global job queue and the reveal cap is database-global, so
+  parallel files claimed each other's jobs mid-test once the
+  moderation files shared one database. The 02b reveal-cap test is
+  now count-aware for the same shared-counter reason.
+
+Verification (port 4510 / Postgres 54510, all servers stopped after):
+
+- `npm run check` exit 0 (1717 passed, zero lint warnings; only the
+  baseline Vite/jsdom framework notices every branch prints).
+- `TEST_DB_PORT=54510 npm run test:db` exit 0 (333 passed, incl. the
+  12-row contract server arm and strands suites).
+- `npm run check:migrations` exit 0 (one baseline, matches schema);
+  scripts suite 39 passed; `next build` exit 0.
+- Playwright sim (`NEXT_PUBLIC_ENABLE_SIM=1`): mash stitch →
+  "this one doesn't read as a stitch yet. your words are kept."
+  with words kept and the second-read offer present; profane
+  sincere stitch publishes. Shots: `docs/shots/mod-sim-*.png`.
+- Playwright http (local Postgres, magic-link sign-in, owner
+  promoted, seeded attempt/verdict/job/report rows — plan 20
+  defines no env fake-moderator switch, so rows were seeded):
+  admin queue renders "tier 1 hold · legal-floor · quarantine ·
+  review quarantined · mode enforce". Shot:
+  `docs/shots/mod-http-admin-queue.png`. (Scratch-cluster setup
+  note: `app_moderator` needs `LOGIN` locally; the magic-link
+  sender needs `EMAIL_HMAC_KEY` >= 32 chars or sends suppress.)
+
+Open issues:
+
+- Opening-form second-read offer unwired (see above).
+- A quarantined stitch that itself caps/knots a strand keeps its
+  knot rows if tier 2 later hides it (mirrors moderator hides
+  generally); keep clears stamps and fans out correctly.
+- Observe-mode attempt rows record `computedDisposition`; dashboards
+  reading raw `disposition` must use the verdict/reason columns.
