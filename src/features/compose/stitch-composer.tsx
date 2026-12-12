@@ -95,16 +95,34 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
 
   return (
     <div className="flex flex-col gap-2">
-      <Textarea
-        aria-label="Add a stitch"
-        placeholder="continue the thread…"
-        autosize
-        value={text}
-        onValueChange={setText}
-      />
+      {/* The next stitch in the thread: the textarea shares the stitch
+          text's left edge, and the open seam continues down beside it to a
+          hollow knot at its first line. */}
+      <div className="relative">
+        <span
+          aria-hidden="true"
+          data-composer-seam=""
+          className="absolute inset-y-0 -left-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6"
+        />
+        <span
+          aria-hidden="true"
+          data-composer-knot=""
+          className="absolute top-2 -left-3 size-2.5 -translate-x-1/2 rounded-full border border-rule-strong bg-transparent sm:-left-6"
+        />
+        <Textarea
+          aria-label="Add a stitch"
+          placeholder="continue the thread…"
+          autosize
+          value={text}
+          onValueChange={setText}
+        />
+      </div>
       {punctuationOnly ? <ZeroWordsHint /> : null}
-      <div className="flex flex-col gap-3 pt-1">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      {/* One footer row on desktop (signature and seed left, counts and the
+          button right), stacked on phone. The seed sits under the signature
+          control so the row fits the column width. */}
+      <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="flex flex-col items-start gap-1.5">
           {lockedSignature !== undefined ? (
             <p className="font-mono text-meta text-ink-soft">
               signing as {lockedSignature === "named" ? (me?.penName ?? "anonymous") : "anonymous"}, like before
@@ -113,17 +131,15 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
             <SignatureControl value={signature} onChange={setSignatureChoice} penName={me?.penName ?? ""} />
           )}
           <SeedHint seed={seed} />
-          <div className="ml-auto">
-            <WordCounts count={count} limit={limit} wordsLeft={left} />
-          </div>
         </div>
-        {reason !== null ? <p className="font-mono text-meta text-ink-faint">{reason}</p> : null}
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between gap-4 sm:justify-end">
+          <WordCounts count={count} limit={limit} wordsLeft={left} />
           <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
             add a stitch
           </Button>
         </div>
       </div>
+      {reason !== null ? <p className="font-mono text-meta text-ink-faint">{reason}</p> : null}
     </div>
   );
 }

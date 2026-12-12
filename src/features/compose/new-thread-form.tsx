@@ -62,10 +62,10 @@ export function NewThreadForm({
       <div className="flex flex-wrap">
         <SegmentedControl aria-label="Form" value={form} onValueChange={(next) => onFormChange(next as Form)}>
           <SegmentedControlIndicator />
-          <SegmentedControlItem value="story">story</SegmentedControlItem>
-          <SegmentedControlItem value="poem">poem</SegmentedControlItem>
-          <SegmentedControlItem value="lyric">lyric</SegmentedControlItem>
-          <SegmentedControlItem value="fragment">fragment</SegmentedControlItem>
+          <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
+          <SegmentedControlItem value="poem" casing="none">poem</SegmentedControlItem>
+          <SegmentedControlItem value="lyric" casing="none">lyric</SegmentedControlItem>
+          <SegmentedControlItem value="fragment" casing="none">fragment</SegmentedControlItem>
         </SegmentedControl>
       </div>
 
@@ -79,9 +79,9 @@ export function NewThreadForm({
         }
         error={titleError}
       >
-        <FieldLabel>Title</FieldLabel>
+        <FieldLabel>title</FieldLabel>
         <Input
-          placeholder="title (optional, up to 6 words)"
+          placeholder="optional, up to 6 words"
           value={title}
           onValueChange={onTitleChange}
           aria-invalid={titleError !== undefined || undefined}

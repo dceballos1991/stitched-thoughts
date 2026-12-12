@@ -2,8 +2,9 @@
 
 // ThreadView: "card" in the feed (meta, title when there is one, whole stitches
 // to ~90 words, links out), "full" on /t/[id] (back link, whole thread, knot
-// it row for the opener, composer). Text, title and meta share one left edge;
-// the seam and knots hang in the 3.5rem margin to its left (pl-14 / gutter).
+// it row for the opener, composer). Meta, title, stitch text, links and the
+// composer all share the column's left edge (the tabs/intro edge); the seam,
+// knots and stitch numbers hang outside that edge to the left.
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Bookmark } from "lucide-react";
@@ -24,8 +25,6 @@ import {
 import { StitchComposer } from "@/features/compose";
 import { ThreadBody } from "./thread-body";
 import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel } from "./format";
-
-const EDGE = "pl-14";
 
 function MetaLine({
   thread,
@@ -89,7 +88,7 @@ function CardThread({ thread }: { thread: Thread }) {
 
   return (
     <article>
-      <div className={`flex items-start justify-between gap-4 ${EDGE}`}>
+      <div className="flex items-start justify-between gap-4">
         <MetaLine thread={thread} now={now} me={me} linkTime={!titled} />
         {me !== null ? (
           <Toggle
@@ -114,7 +113,7 @@ function CardThread({ thread }: { thread: Thread }) {
       </div>
 
       {titled ? (
-        <h2 className={`mt-2 font-serif text-title text-ink ${EDGE}`}>
+        <h2 className="mt-2 font-serif text-title text-ink">
           <Link
             href={`/t/${thread.id}`}
             className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
@@ -129,7 +128,7 @@ function CardThread({ thread }: { thread: Thread }) {
       </div>
 
       {hasMore || isOpen ? (
-        <div className={`mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 ${EDGE}`}>
+        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
           {hasMore ? (
             <Link href={`/t/${thread.id}`} className={quietLink}>
               {`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} · read the whole thread`}
@@ -189,19 +188,17 @@ function FullThread({ thread }: { thread: Thread }) {
 
   return (
     <article>
-      <div className={EDGE}>
-        <Link href="/" className={quietLink}>
-          <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
-          back to all threads
-        </Link>
-      </div>
+      <Link href="/" className={quietLink}>
+        <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
+        back to all threads
+      </Link>
 
-      <div className={`mt-8 ${EDGE}`}>
+      <div className="mt-8">
         <MetaLine thread={thread} now={now} me={me} />
       </div>
 
       {titled ? (
-        <h1 className={`mt-2 font-serif text-title text-ink ${EDGE}`}>{thread.title}</h1>
+        <h1 className="mt-2 font-serif text-title text-ink">{thread.title}</h1>
       ) : null}
 
       <div className="mt-4">
@@ -210,7 +207,7 @@ function FullThread({ thread }: { thread: Thread }) {
 
       {canKnot(thread, me) ? (
         <div
-          className={`mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-rule pt-5 ${EDGE}`}
+          className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-rule pt-5"
         >
           <p className="font-mono text-ui text-ink-soft">
             You opened this thread. Knot it when it feels complete.
