@@ -107,7 +107,7 @@ describe("SoundProvider", () => {
     act(() => {
       document.dispatchEvent(new window.Event("pointerdown"));
     });
-    const button = screen.getByRole("button", { name: "sounds on" });
+    const button = screen.getByRole("button", { name: /^sound: sounds on\./ });
     act(() => {
       button.click();
     });
