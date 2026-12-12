@@ -3897,3 +3897,66 @@ TEST_DB_PORT=54540, harness-stopped):
 - `npm run check` exit 0, zero warnings (1745 passed, 296 skipped).
 - `TEST_DB_PORT=54540 npm run test:db` exit 0 (355 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
+
+## lifecycle WP-G
+
+Plan 21 WP-G shipped (metrics): `preference_changed {kind}` is the
+one PostHog addition (D-54), and `src/lib/metrics/cohorts.ts` computes
+the nightly SQL cohorts (A1/A2/A3, real-writer share, D1/D7/D30,
+send-to-kept <=48h by template and shard) with cells under 20
+suppressed. No schema, env, or cron-route change (none in Owns);
+`computeCohorts(sql, {now})` is read-only and persists nothing.
+
+Definitions pinned in the module header (growth plan section 3):
+cohort key = writer-local claim date derived in SQL; kept day =
+distinct `daily_spool.local_date` with units_used > 0; answered =
+visible direct continuation (`parent_stitch_id`) by another hand;
+A3 = kept on a later local day within 7d of claim; D1/D7/D30 =
+kept exactly at claimDate + offset; real writer = >=3 kept days in
+the first 30 local days from claim plus >=1 answered stitch.
+Per-metric denominators count only writers whose window had fully
+elapsed in their own local days at the run instant (A1/A2 use the
+whole cohort). Consent joins by email HMAC only (the row open at
+send time supplies recipient + shard locale); no writer id,
+timezone, address, or stitch text leaves SQL.
+
+Deviations (smallest sound choices):
+- **Owner connection required.** `app_runtime` cannot execute these
+  queries: `writer_profiles.timezone` has no general SELECT grant
+  (S24), `daily_spool` is RLS-scoped to own rows, and
+  `restricted.author_links` is owner-only. `computeCohorts` refuses
+  `app_runtime`/`app_moderator` loudly (current_user check) rather
+  than returning empty cohorts. The integrator's nightly cron must
+  run on `DATABASE_MIGRATION_URL`. WP-C will hit the same wall for
+  bulk timezone reads.
+- **`kind` vocabulary:** the five `LifecycleStream` values plus
+  `"pause"` for pause-only changes (pausedUntil touches no stream).
+  WP-D emits exactly these spellings; validation rejects all else.
+- **Send-to-kept, not click-to-kept.** No click store exists by
+  design (no pixel, no tokens in links); the send is the denominator
+  event and kept = a visible stitch by the recipient in
+  (sentAt, sentAt+48h]. Window is trailing 30 days because the
+  `email_log` retention purge bounds history anyway.
+- **Timezone changers:** claim dates re-derive against the current
+  timezone (no tz history stored); a monthly changer's claim date
+  can shift a day. Accepted for a Sunday diagnostic, documented in
+  the module header.
+- **Digest rejection test updated deliberately** (per Owns):
+  `digest_sent`/`email_sent`/`email_clicked` remain rejected as
+  unknown events; the test now says so explicitly beside the new
+  `preference_changed` coverage.
+
+For the integrator: wire a nightly cron route on the owner
+connection calling `computeCohorts` (no route ships in WP-G — none
+is in Owns) and decide where the report is recorded; WP-D calls
+`trackAggregate("preference_changed", {kind})` from the preference
+surface only. Master switch untouched: no lifecycle sends exist in
+this package and nothing here can send.
+
+Verification (no dev server started; Postgres 54577 via
+TEST_DB_PORT=54577, harness-stopped; one fixture-expectation fix
+during the run — five writers kept at +30, not three):
+
+- `npm run check` exit 0, zero warnings (1754 passed, 301 skipped).
+- `TEST_DB_PORT=54577 npm run test:db` exit 0 (360 passed).
+- `npm run check:migrations` exit 0 (one baseline matches schema).

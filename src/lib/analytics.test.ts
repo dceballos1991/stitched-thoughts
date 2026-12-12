@@ -80,11 +80,23 @@ describe("trackAggregate allowlist", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("throws on unknown events, including the future digest event", async () => {
+  // Deliberate WP-G update (plan 21 §WP-G, D-54/G1): this test used to
+  // pin digest_sent as the emblematic rejected future event. Email
+  // counters still never enter PostHog, so digest_sent and its kin stay
+  // rejected; the one deliberate addition is preference_changed {kind},
+  // covered in the describe block below.
+  it("still throws on email-counter events and unknown events", async () => {
     const { client } = fakeClient();
-    await expect(
-      trackAggregate("digest_sent" as never, {}, { client, now: NOW }),
-    ).rejects.toThrow(/Unknown analytics event/);
+    for (const event of [
+      "digest_sent",
+      "email_sent",
+      "email_clicked",
+      "lifecycle_sent",
+    ]) {
+      await expect(
+        trackAggregate(event as never, {}, { client, now: NOW }),
+      ).rejects.toThrow(/Unknown analytics event/);
+    }
   });
 
   it("requires every allowlisted property with a sound shape", async () => {
@@ -113,6 +125,57 @@ describe("trackAggregate allowlist", () => {
         now: NOW,
       }),
     ).rejects.toThrow(/boolean/);
+  });
+});
+
+describe("preference_changed (plan 21 WP-G, D-54)", () => {
+  it("sends each lifecycle stream kind and pause, hour-bucketed", async () => {
+    const { client, sent } = fakeClient();
+    for (const kind of [
+      "line",
+      "digest",
+      "invites",
+      "bound-month",
+      "product-notes",
+      "pause",
+    ] as const) {
+      await trackAggregate("preference_changed", { kind }, { client, now: NOW });
+    }
+    expect(sent).toHaveLength(6);
+    for (const message of sent) {
+      expect(message.event).toBe("preference_changed");
+      expect(Object.keys(message.properties)).toEqual(["kind"]);
+      expect(message.timestamp.toISOString()).toBe("2026-12-12T14:00:00.000Z");
+      expect(message.distinctId).toBe("anonymous");
+    }
+    expect(sent.map((m) => m.properties["kind"])).toEqual([
+      "line",
+      "digest",
+      "invites",
+      "bound-month",
+      "product-notes",
+      "pause",
+    ]);
+  });
+
+  it("rejects kinds outside the stream set and any extra property", async () => {
+    const { client, sent } = fakeClient();
+    for (const kind of ["", "user-123", "Europe/Paris", "magic-link"]) {
+      await expect(
+        trackAggregate("preference_changed", { kind }, { client, now: NOW }),
+      ).rejects.toThrow(/kind/);
+    }
+    await expect(
+      trackAggregate("preference_changed", {} as never, { client, now: NOW }),
+    ).rejects.toThrow(/kind/);
+    await expect(
+      trackAggregate(
+        "preference_changed",
+        { kind: "line", timezone: "Europe/Paris" },
+        { client, now: NOW },
+      ),
+    ).rejects.toThrow(/timezone/);
+    expect(sent).toHaveLength(0);
   });
 });
 
