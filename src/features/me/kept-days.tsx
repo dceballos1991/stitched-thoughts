@@ -42,7 +42,7 @@ function DayMark({ day, today }: { day: MonthDay; today: string }): ReactNode {
       data-date={day.date}
       data-state={day.state}
       title={day.date}
-      className="size-2 rounded-full bg-ink-ghost"
+      className="size-1 rounded-full bg-rule-strong"
     />
   );
 }

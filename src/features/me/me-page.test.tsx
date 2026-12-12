@@ -165,7 +165,7 @@ describe("KeptDays calendar", () => {
     expect(missed.className).not.toContain("rounded-full");
 
     const future = mark(container, "2026-12-04");
-    expect(future.className).toContain("bg-ink-ghost");
+    expect(future.className).toContain("size-1");
     expect(future.className).toContain("rounded-full");
     expect(future.className).not.toContain("bg-seal");
     expect(future.className).not.toContain("border");
