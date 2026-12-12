@@ -1,7 +1,7 @@
 // Fake in-memory StitchedClient for local testing. Deleted with src/sim one day.
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
-import type { ClientState, Form, HandId, HandMark, Me, Notification, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, Form, HandId, HandMark, Me, Notification, Signature, Stitch, Thread } from "@/domain/types";
 import {
   MAX_STITCHES_PER_HAND,
   STITCH_MAX_GRAPHEMES,
@@ -25,6 +25,7 @@ import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS } from "./seed/threads";
 import { WRITERS } from "./seed/writers";
 import { SEED_WORDS } from "./seed/seeds";
+import { SEED_GLOSSES } from "./seed/glosses";
 import { INCOMING, OPENINGS } from "./seed/incoming";
 
 export const SIM_STORAGE_KEY = "st-sim-v5";
@@ -35,11 +36,16 @@ export const SIM_QUARANTINE_KEY = "st-sim-v5-quarantine";
 export const MAX_NOTIFICATIONS = 100;
 export const MAX_SENT_INVITES = 100;
 export const MAX_THREADS = 400;
+/** Resting drafts kept per device (idea 2): newest fifty, quietly. */
+export const MAX_DRAFTS = 50;
 
 /** Quiet persistence notices for the host to toast (perf#2/perf#3). */
 export type SimPersistenceNotice = "save-failed" | "recovered-backup" | "reseeded";
 
-export type SimClient = StitchedClient & {
+export type SimClient = Omit<StitchedClient, "saveDraft" | "discardDraft"> & {
+  /** The simulator implements resting drafts (idea 2); the base seam keeps them optional while other clients grow into them. */
+  saveDraft(draft: Draft): Promise<void>;
+  discardDraft(key: DraftKey): Promise<void>;
   hydrate(): void;
   dispose(): void;
   reset(): void;
@@ -111,6 +117,8 @@ type InternalState = Omit<ClientState, "threads" | "me"> & {
   handMarks: Record<string, HandMark>;
   /** stitch ids already reported this browser session; a second report is refused */
   reportedStitchIds: string[];
+  /** drafts resting on this device (idea 2); always present internally */
+  drafts: Draft[];
 };
 
 type Identity = { me: Me; notifications: Notification[]; day: string };
@@ -224,6 +232,8 @@ function toSnapshot(internal: InternalState): ClientState {
     })),
     notifications: clone(internal.notifications),
     seed: internal.seed,
+    seedGloss: SEED_GLOSSES[internal.seed] ?? null,
+    drafts: clone(internal.drafts ?? []),
     now: internal.now,
   };
 }
@@ -300,6 +310,7 @@ function buildSeedState(now: Date): InternalState {
     now: now.toISOString(),
     handMarks,
     reportedStitchIds: [],
+    drafts: [],
   };
 }
 
@@ -460,7 +471,9 @@ function migrateState(raw: unknown): InternalState | null {
   const reportedStitchIds = Array.isArray(raw.reportedStitchIds)
     ? raw.reportedStitchIds.filter((entry): entry is string => typeof entry === "string")
     : [];
-  return { ...raw, threads, me, handMarks: store, reportedStitchIds } as InternalState;
+  // Drafts are newer than the stored shape: older payloads rest none.
+  const drafts = Array.isArray(raw.drafts) ? (clone(raw.drafts) as Draft[]) : [];
+  return { ...raw, threads, me, handMarks: store, reportedStitchIds, drafts } as InternalState;
 }
 
 /** Drop the oldest notifications first (read ones before unread) down to `keep`. */
@@ -495,7 +508,36 @@ function pruneThreadsFrom(target: InternalState, count: number): boolean {
   const dropIds = new Set(drop.map((thread) => thread.id));
   target.threads = target.threads.filter((thread) => !dropIds.has(thread.id));
   target.notifications = target.notifications.filter((entry) => !dropIds.has(entry.threadId));
+  // A draft resting in a pruned thread rests nowhere: let it go quietly.
+  target.drafts = (target.drafts ?? []).filter(
+    (draft) => draft.kind !== "stitch" || !dropIds.has(draft.threadId),
+  );
   return true;
+}
+
+// ---------- resting drafts (idea 2) ----------
+
+function draftKeyOf(draft: Draft): DraftKey {
+  return draft.kind === "stitch" ? { kind: "stitch", threadId: draft.threadId } : { kind: "new-thread" };
+}
+
+function draftMatchesKey(draft: Draft, key: DraftKey): boolean {
+  if (key.kind === "new-thread") return draft.kind === "new-thread";
+  return draft.kind === "stitch" && draft.threadId === key.threadId;
+}
+
+/** An empty draft rests nothing: blank words and nothing else chosen yet. */
+function draftIsEmpty(draft: Draft): boolean {
+  if (draft.text.trim() !== "") return false;
+  if (draft.kind === "stitch") return draft.signature === null;
+  return draft.signature === null && draft.title.trim() === "" && draft.form === "fragment";
+}
+
+function sameDraftContent(a: Draft, b: Draft): boolean {
+  if (a.kind !== b.kind || a.text !== b.text || a.signature !== b.signature) return false;
+  if (a.kind === "stitch" && b.kind === "stitch") return a.threadId === b.threadId;
+  if (a.kind === "new-thread" && b.kind === "new-thread") return a.form === b.form && a.title === b.title;
+  return false;
 }
 
 function isValidState(value: unknown): value is InternalState {
@@ -521,6 +563,14 @@ function isValidState(value: unknown): value is InternalState {
       value.reportedStitchIds.some((entry) => typeof entry !== "string"))
   ) {
     return false;
+  }
+  if (value.drafts !== undefined) {
+    if (!Array.isArray(value.drafts)) return false;
+    for (const draft of value.drafts) {
+      if (!isRecord(draft) || typeof draft.text !== "string") return false;
+      if (draft.kind === "stitch" && typeof draft.threadId !== "string") return false;
+      if (draft.kind !== "stitch" && draft.kind !== "new-thread") return false;
+    }
   }
   if (!isRecord(value.handMarks)) return false;
   for (const mark of Object.values(value.handMarks)) {
@@ -1519,6 +1569,34 @@ export function createSimClient(): SimClient {
         createdAt: draft.now,
       });
       commit(draft);
+    },
+
+    async saveDraft(draft) {
+      const key = draftKeyOf(draft);
+      const existing = (state.drafts ?? []).find((entry) => draftMatchesKey(entry, key));
+      const resting: Draft = { ...draft, updatedAt: new Date().toISOString() };
+      if (draftIsEmpty(resting)) {
+        // Saving nothing rests nothing; only a real change commits.
+        if (existing === undefined) return;
+        const next = freshDraft();
+        next.drafts = (next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key));
+        commit(next);
+        return;
+      }
+      if (existing !== undefined && sameDraftContent(existing, resting)) return;
+      const next = freshDraft();
+      const stamped: Draft = { ...resting, updatedAt: next.now };
+      next.drafts = [...(next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key)), stamped].slice(
+        -MAX_DRAFTS,
+      );
+      commit(next);
+    },
+
+    async discardDraft(key) {
+      if (!(state.drafts ?? []).some((entry) => draftMatchesKey(entry, key))) return;
+      const next = freshDraft();
+      next.drafts = (next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key));
+      commit(next);
     },
 
     setPersistenceHandler(handler) {

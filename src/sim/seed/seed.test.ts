@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { WRITERS } from "./writers";
 import { SEED_THREADS } from "./threads";
 import { SEED_WORDS } from "./seeds";
+import { SEED_GLOSSES } from "./glosses";
 import { INCOMING, OPENINGS } from "./incoming";
 
 const FORMS = ["story", "poem", "lyric", "fragment"] as const;
@@ -28,6 +29,7 @@ const allStitches = SEED_THREADS.flatMap((thread) => thread.stitches);
 const allProse: string[] = [
   ...WRITERS.map((writer) => writer.voice),
   ...SEED_WORDS,
+  ...Object.values(SEED_GLOSSES),
   ...SEED_THREADS.flatMap((thread) => [
     ...(thread.title ? [thread.title] : []),
     ...thread.stitches.map((stitch) => stitch.text),
@@ -67,6 +69,16 @@ describe("seed words", () => {
     for (const word of SEED_WORDS) {
       expect(countWords(word), `"${word}" is one word`).toBe(1);
       expect(word, `"${word}" is a plain lowercase word`).toMatch(/^[a-z]+$/);
+    }
+  });
+
+  it("has a one-line lowercase gloss for every seed word, and no extras", () => {
+    expect([...Object.keys(SEED_GLOSSES)].sort()).toEqual([...SEED_WORDS].sort());
+    for (const [word, gloss] of Object.entries(SEED_GLOSSES)) {
+      expect(gloss.trim().length, `${word} gloss is present`).toBeGreaterThan(0);
+      expect(gloss, `${word} gloss is one line`).not.toContain("\n");
+      expect(gloss, `${word} gloss carries no terminal stop`).not.toMatch(/\.$/);
+      expect(gloss, `${word} gloss is lowercase`).toBe(gloss.toLowerCase());
     }
   });
 });

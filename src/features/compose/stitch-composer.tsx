@@ -10,19 +10,24 @@ import {
   stitchWordLimit,
   THREAD_MAX_WORDS,
   threadWords,
+  visibleStitches,
   wordsLeftToday,
   type StitchBlock,
 } from "@/domain/rules";
-import type { Signature, Thread } from "@/domain/types";
+import type { Signature, Stitch, StitchDraft, Thread } from "@/domain/types";
 import { HandMarkDialog } from "@/features/hand";
 import { SignInDialog } from "@/features/me";
 import { KnotMark } from "@/features/reading/knot-mark";
-import { Button, Textarea, useSoundOptional, useToast } from "@/ui";
+import { ThreadBody } from "@/features/reading/thread-body";
+import { Button, Textarea, Toggle, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
   composeErrorCopy,
+  DRAFT_SAVE_DEBOUNCE_MS,
+  DraftBanner,
   insertSeedAt,
   SeedInsert,
+  signingStatement,
   SignatureControl,
   STITCH_BLOCK_COPY,
   stitchLimitReason,
@@ -31,6 +36,8 @@ import {
   wordsLabel,
   ZeroWordsHint,
 } from "./controls";
+
+const EMPTY_DRAFTS: StitchDraft[] = [];
 
 /** Pause after publish before the auto-knot sound, so the two moments land in sequence. */
 export const AUTOKNOT_DELAY_MS = 200;
@@ -64,11 +71,30 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const seed = useStitched((state) => state.seed);
   const now = useStitched((state) => state.now);
   const allThreads = useStitched((state) => state.threads);
+  const drafts = useStitched((state) => state.drafts ?? EMPTY_DRAFTS);
   const sound = useSoundOptional();
   const typing = useTypingSound();
   const publishSequel = usePublishSequelSounds();
-  const [text, setText] = useState("");
-  const [signatureChoice, setSignatureChoice] = useState<Signature | null>(null);
+  /* A draft resting in this thread is picked up where it was left
+     (idea 2): words and signing choice return, under the kept-aside row. */
+  const initialDraft = drafts.find(
+    (draft): draft is StitchDraft => draft.kind === "stitch" && draft.threadId === thread.id,
+  );
+  const [text, setText] = useState(initialDraft?.text ?? "");
+  const [signatureChoice, setSignatureChoice] = useState<Signature | null>(initialDraft?.signature ?? null);
+  /* The kept-aside row shows once a resting draft has been adopted — at
+     mount, or when this thread is shown again after the router kept it
+     alive (pageshow / popstate / cache restore all re-run the effect
+     below). `adoptedAt` pins which rested words were adopted. */
+  const [adoptedAt, setAdoptedAt] = useState<string | null>(initialDraft?.updatedAt ?? null);
+  const restored = adoptedAt !== null;
+  const adoptedRef = useRef(adoptedAt);
+  const draftsRef = useRef(drafts);
+  const typedRef = useRef(false);
+  const [readBack, setReadBack] = useState(false);
+  /* Autosave held off right after an explicit discard/publish, so a pending
+     settle can never resurrect words just spent. */
+  const suppressSaveRef = useRef(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [showHandOffer, setShowHandOffer] = useState(false);
@@ -105,6 +131,78 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const countsId = `${describedByBase}-counts`;
   const zeroHintId = `${describedByBase}-zero-hint`;
   const reasonId = `${describedByBase}-reason`;
+
+  const changeText = (next: string) => {
+    typedRef.current = true;
+    suppressSaveRef.current = false;
+    setText(next);
+  };
+
+  const changeSignature = (next: Signature) => {
+    typedRef.current = true;
+    suppressSaveRef.current = false;
+    setSignatureChoice(next);
+  };
+
+  useEffect(() => {
+    draftsRef.current = drafts;
+  });
+
+  /* Adopt a resting draft when this thread is shown again. The router may
+     keep a visited thread alive, so mount alone is not the only arrival:
+     pageshow/popstate and cache-restore effect re-runs all land here.
+     Typing in this visit marks itself, so mid-draft autosaves are never
+     announced as found-again; leaving resets the mark. */
+  useEffect(() => {
+    const adopt = () => {
+      if (adoptedRef.current !== null || typedRef.current) {
+        return;
+      }
+      const live = draftsRef.current.find(
+        (entry): entry is StitchDraft => entry.kind === "stitch" && entry.threadId === thread.id,
+      );
+      if (live !== undefined) {
+        adoptedRef.current = live.updatedAt;
+        setAdoptedAt(live.updatedAt);
+      }
+    };
+    const frame = requestAnimationFrame(adopt);
+    window.addEventListener("pageshow", adopt);
+    window.addEventListener("popstate", adopt);
+    return () => {
+      cancelAnimationFrame(frame);
+      typedRef.current = false;
+      window.removeEventListener("pageshow", adopt);
+      window.removeEventListener("popstate", adopt);
+    };
+  }, [thread.id]);
+
+  /* Autosave (idea 2): the words rest on this device a breath after they
+     settle. Saving blank words rests nothing (the client drops the draft). */
+  useEffect(() => {
+    if (suppressSaveRef.current) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void client.saveDraft?.({
+        kind: "stitch",
+        threadId: thread.id,
+        text,
+        signature: signatureChoice,
+        updatedAt: new Date().toISOString(),
+      })?.catch(() => undefined);
+    }, DRAFT_SAVE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [client, signatureChoice, text, thread.id]);
+
+  const discardRestored = () => {
+    suppressSaveRef.current = true;
+    adoptedRef.current = null;
+    setAdoptedAt(null);
+    setText("");
+    setSignatureChoice(null);
+    void client.discardDraft?.({ kind: "stitch", threadId: thread.id })?.catch(() => undefined);
+  };
 
   const dismissHandOffer = () => {
     setShowHandOffer(false);
@@ -179,6 +277,24 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const describedBy = [countsId, punctuationOnly ? zeroHintId : null, reason !== null ? reasonId : null]
     .filter((id) => id !== null)
     .join(" ");
+  const carriedOver =
+    lockedSignature === undefined && signatureChoice === null && me?.lastSignature != null;
+  /* Read back (idea 4): the thread exactly as readers will see it, with
+     this draft in place at the end — same seam, knots and typesetting. */
+  const trimmedText = text.trim();
+  const draftStitch: Stitch = {
+    id: "draft-readback",
+    threadId: thread.id,
+    hand: mine?.hand ?? "hand-readback",
+    signature,
+    penName: signature === "named" ? (me?.penName ?? null) : null,
+    isMine: true,
+    ...(signature === "named" && me?.handMark ? { handMark: me.handMark } : {}),
+    text: trimmedText,
+    createdAt: now,
+  };
+  const previewList = count > 0 ? [...visibleStitches(thread, me), draftStitch] : visibleStitches(thread, me);
+  const previewThread: Thread = { ...thread, stitches: previewList };
 
   /* "use seed" inserts the word at the cursor, deleting nothing. */
   const insertSeed = () => {
@@ -187,7 +303,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     }
     const start = textareaRef.current?.selectionStart ?? cursorRef.current ?? text.length;
     const result = insertSeedAt(text, seed, start);
-    setText(result.text);
+    changeText(result.text);
     cursorRef.current = result.cursor;
     requestAnimationFrame(() => {
       const node = textareaRef.current;
@@ -221,6 +337,12 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       const stitch = await client.addStitch({ threadId: thread.id, text: text.trim(), signature });
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
       const wordsAfter = wordsLeftBefore - countWords(stitch.text);
+      /* Published words no longer rest: the draft is spent, quietly. */
+      suppressSaveRef.current = true;
+      adoptedRef.current = null;
+      setAdoptedAt(null);
+      setReadBack(false);
+      void client.discardDraft?.({ kind: "stitch", threadId: thread.id })?.catch(() => undefined);
       setText("");
       sound?.play("stitch.publish");
       const offerNote = willOfferHand
@@ -288,51 +410,88 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
 
   return (
     <div ref={composerRootRef} className="flex flex-col gap-2">
-      {/* The next stitch in the thread: the textarea shares the stitch
-          text's left edge, and the open seam continues down beside it to a
-          hollow knot at its first line. */}
-      <div className="relative border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
-        <span
-          aria-hidden="true"
-          data-composer-seam=""
-          className="absolute inset-y-0 -left-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6"
-        />
-        <span
-          aria-hidden="true"
-          data-composer-knot=""
-          className="absolute top-2 -left-3 -translate-x-1/2 sm:-left-6"
-        >
-          <KnotMark variant="next" />
-        </span>
-        <Textarea
-          ref={textareaRef}
-          aria-label="add a stitch"
-          placeholder="continue the thread..."
-          autosize
-          value={text}
-          onValueChange={setText}
-          onKeyDown={typing.onKeyDown}
-          onInput={typing.onInput}
-          onSelect={(event) => {
-            cursorRef.current = event.currentTarget.selectionStart;
-          }}
-          aria-describedby={describedBy}
-        />
-      </div>
-      {punctuationOnly ? <ZeroWordsHint id={zeroHintId} /> : null}
+      {restored ? <DraftBanner onDiscard={discardRestored} /> : null}
+      {readBack ? (
+        /* Read back (idea 4): the thread as readers will see it, draft in
+           place. Turning the toggle off returns to the same words. */
+        <div className="flex flex-col gap-2">
+          <p className="font-mono text-meta text-ink-soft">once added, a stitch stays. short is fine.</p>
+          <ThreadBody
+            thread={previewThread}
+            stitches={previewList.map((stitch, index) => ({ stitch, index }))}
+            me={me}
+            client={client}
+            now={now}
+          />
+        </div>
+      ) : (
+        <>
+          {/* The next stitch in the thread: the textarea shares the stitch
+              text's left edge, and the open seam continues down beside it to a
+              hollow knot at its first line. */}
+          <div className="relative border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
+            <span
+              aria-hidden="true"
+              data-composer-seam=""
+              className="absolute inset-y-0 -left-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6"
+            />
+            <span
+              aria-hidden="true"
+              data-composer-knot=""
+              className="absolute top-2 -left-3 -translate-x-1/2 sm:-left-6"
+            >
+              <KnotMark variant="next" />
+            </span>
+            <Textarea
+              ref={textareaRef}
+              aria-label="add a stitch"
+              placeholder="continue the thread..."
+              autosize
+              value={text}
+              onValueChange={changeText}
+              onKeyDown={typing.onKeyDown}
+              onInput={typing.onInput}
+              onSelect={(event) => {
+                cursorRef.current = event.currentTarget.selectionStart;
+              }}
+              aria-describedby={describedBy}
+            />
+          </div>
+          {punctuationOnly ? <ZeroWordsHint id={zeroHintId} /> : null}
+        </>
+      )}
       <ThresholdAnnouncer count={count} limit={limit} wordsLeft={left} />
-      {seed !== "" && left > 0 ? <SeedInsert seed={seed} onUseSeed={insertSeed} /> : null}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        {seed !== "" && left > 0 ? <SeedInsert seed={seed} onUseSeed={insertSeed} /> : <span aria-hidden="true" />}
+        <Toggle
+          pressed={readBack}
+          disabled={count === 0}
+          className="shrink-0"
+          onPressedChange={(next) => {
+            setReadBack(next);
+            if (!next) {
+              requestAnimationFrame(() => textareaRef.current?.focus());
+            }
+          }}
+        >
+          read it back
+        </Toggle>
+      </div>
       {/* Footer: above 1024px one row (signature left; counts then the
           button right). At 1024px and below it stacks: the signature row
           full width, then counts left and the button right. */}
       <div className="flex flex-col gap-3 pt-1 wide:flex-row wide:items-center wide:justify-between wide:gap-4">
-        <div className="w-full wide:w-auto">
-          {lockedSignature !== undefined ? (
-            <p className="font-mono text-meta text-ink-soft">
-              signing as {lockedSignature === "named" ? (me?.penName ?? "anonymous") : "anonymous"}, like before
-            </p>
-          ) : (
-            <SignatureControl value={signature} onChange={setSignatureChoice} penName={me?.penName ?? ""} />
+        <div className="flex w-full flex-col gap-2 wide:w-auto">
+          <p className="font-mono text-meta text-ink-soft">
+            {signingStatement({
+              signature,
+              penName: me?.penName ?? "",
+              locked: lockedSignature !== undefined,
+              carriedOver,
+            })}
+          </p>
+          {lockedSignature !== undefined ? null : (
+            <SignatureControl value={signature} onChange={changeSignature} penName={me?.penName ?? ""} />
           )}
         </div>
         <div className="flex items-center justify-between gap-4 wide:justify-end">
