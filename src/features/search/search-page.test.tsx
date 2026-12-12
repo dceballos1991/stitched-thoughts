@@ -1,0 +1,202 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { StitchedProvider } from "@/data/provider";
+import type { StitchedClient } from "@/data/client";
+import type { ClientState, SearchQuery, SearchResults, Stitch, Thread } from "@/domain/types";
+import { SearchPage } from "./search-page";
+
+const nav = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  params: new URLSearchParams("q=ferry"),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
+  usePathname: () => "/search",
+  useSearchParams: () => nav.params,
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  nav.params = new URLSearchParams("q=ferry");
+});
+
+beforeAll(() => {
+  if (typeof Element.prototype.scrollIntoView !== "function") {
+    Element.prototype.scrollIntoView = () => {};
+  }
+  vi.stubGlobal(
+    "matchMedia",
+    (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return false;
+      },
+    }),
+  );
+});
+
+const RANK = 13579;
+
+function stitch(overrides: Partial<Stitch> = {}): Stitch {
+  return {
+    id: "s1",
+    threadId: "t1",
+    hand: "h1",
+    signature: "anonymous",
+    penName: null,
+    isMine: false,
+    text: "the ferry was late again.",
+    createdAt: "2026-12-10T09:00:00",
+    ...overrides,
+  };
+}
+
+function thread(overrides: Partial<Thread> = {}): Thread {
+  return {
+    id: "t1",
+    form: "story",
+    title: null,
+    seed: null,
+    tags: [],
+    lang: "en",
+    rank: RANK,
+    createdAt: "2026-12-10T09:00:00",
+    knottedAt: null,
+    stitches: [stitch()],
+    ...overrides,
+  };
+}
+
+function poolThreads(count: number): Thread[] {
+  return Array.from({ length: count }, (_, index) =>
+    thread({
+      id: `t${index + 1}`,
+      title: `thread ${index + 1}`,
+      stitches: [stitch({ id: `s${index + 1}`, threadId: `t${index + 1}` })],
+    }),
+  );
+}
+
+function makeClient(searchImpl: (query: SearchQuery) => Promise<SearchResults>) {
+  const state: ClientState = {
+    ready: true,
+    me: null,
+    threads: [],
+    notifications: [],
+    seed: "ferry",
+    now: "2026-12-11T12:00:00",
+    readLanguages: [],
+  };
+  const client: StitchedClient = {
+    subscribe: () => () => {},
+    getSnapshot: () => state,
+    getServerSnapshot: () => state,
+    signIn: vi.fn(async () => {}),
+    signOut: vi.fn(async () => {}),
+    openThread: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+    search: vi.fn(searchImpl),
+    suggestTags: vi.fn(async () => ["harbour", "night train"]),
+    setReadLanguages: vi.fn(async () => {}),
+    getMyStats: vi.fn(async () => ({
+      threadsStitched: 0,
+      keptCount: 0,
+      anonymousStitches: 0,
+      namedStitches: 0,
+    })),
+    addStitch: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+    knot: vi.fn(async () => {}),
+    invite: vi.fn(async () => {}),
+    toggleKeep: vi.fn(async () => {}),
+    toggleFollow: vi.fn(async () => {}),
+    block: vi.fn(async () => {}),
+    report: vi.fn(async () => {}),
+    markNotificationsRead: vi.fn(async () => {}),
+    setHandMark: vi.fn(async () => {}),
+  };
+  return client;
+}
+
+function renderPage(client: StitchedClient) {
+  return render(
+    <StitchedProvider client={client}>
+      <SearchPage />
+    </StitchedProvider>,
+  );
+}
+
+describe("SearchPage", () => {
+  it("shows the words from the address in full, then pages by limit", async () => {
+    const pool = poolThreads(25);
+    const client = makeClient(async (query) => {
+      const limit = query.limit ?? 20;
+      return { writers: [], tags: [], threads: pool.slice(0, limit).map((entry) => ({ thread: entry, snippet: null, matchedStitchId: null })) };
+    });
+    renderPage(client);
+    const input = await screen.findByLabelText("search", { selector: "input" });
+    expect((input as HTMLInputElement).value).toBe("ferry");
+    expect(await screen.findByText("thread 1")).toBeTruthy();
+    await waitFor(() => expect(client.search).toHaveBeenCalledWith(expect.objectContaining({ limit: 21 })));
+    expect(screen.getAllByRole("option")).toHaveLength(20);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "more." }));
+    await waitFor(() => expect(client.search).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 41 })));
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(25));
+    expect(screen.queryByRole("button", { name: "more." })).toBeNull();
+  });
+
+  it("never renders thread.rank on the page", async () => {
+    const client = makeClient(async () => ({
+      writers: [],
+      tags: [{ tag: "harbour", threadCount: 3 }],
+      threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+    }));
+    renderPage(client);
+    expect(await screen.findByText("Harbour lights")).toBeTruthy();
+    expect(document.body.textContent).not.toContain(String(RANK));
+  });
+
+  it("lands on a tag search from a tag link's address", async () => {
+    nav.params = new URLSearchParams(`q=${encodeURIComponent("#harbour")}`);
+    const client = makeClient(async (query) => {
+      expect(query.q).toBe("#harbour");
+      return {
+        writers: [],
+        tags: [{ tag: "harbour", threadCount: 4 }],
+        threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+      };
+    });
+    renderPage(client);
+    expect(await screen.findByText("tags only.")).toBeTruthy();
+    expect(await screen.findByText("#harbour")).toBeTruthy();
+    expect(await screen.findByText("Harbour lights")).toBeTruthy();
+  });
+
+  it("starts from the seed and tags with no words, and rewrites the address as words change", async () => {
+    nav.params = new URLSearchParams();
+    const client = makeClient(async () => ({ writers: [], tags: [], threads: [] }));
+    renderPage(client);
+    const input = await screen.findByLabelText("search", { selector: "input" });
+    expect(await screen.findByRole("button", { name: "ferry" })).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.type(input, "night");
+    await waitFor(() =>
+      expect(nav.replace).toHaveBeenCalledWith("/search?q=night", { scroll: false }),
+    );
+  });
+});

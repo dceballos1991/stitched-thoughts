@@ -138,3 +138,26 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Counts**: the profile line renders only the frozen daily snapshot (`publicStats`), never live
   numbers, and `thread.rank` never reaches the DOM. WP0 added no tokens and no components; the search
   sheet, tag input and language controls are WP1–WP3 work on the existing kit.
+
+## Universal search sheet and page (round 3, WP2)
+
+- **Entry**: one quiet header icon button (44px) and the `/` key, outside text fields. The header
+  cluster keeps fitting 320px signed in and out through mobile-only tightening (header and cluster
+  gaps step down below `sm`, the sign-in button's side padding steps down, the search button tucks
+  4px into the wordmark gap); at `sm` and up the header is unchanged.
+- **Rows**: whole-row links in `writers` / `tags` / `threads` micro groups, in that order. Writer
+  rows carry the hand mark at small size (`note` shrunk to `w-8`) beside the pen name; tag rows are
+  mono `#tag` with no count; thread rows set the title or opening words in serif, the snippet in
+  serif `text-ink-soft`, and a named match's "— pen name" in mono meta. Highlighted ranges are
+  `<mark>` in `bg-ink-wash` with `rounded-xs` — a wash, never yellow. The active row takes the same
+  wash as hover.
+- **Quiet lines**: a `#` or `@` scope reads "tags only." / "writers only." under the input, sharing
+  its row with the "all languages." toggle (shown only when the reader's language list filters
+  anything). The empty state is today's seed word as a serif italic button plus a few `#tags`, both
+  filling the search; no-results is "nothing here yet. try fewer letters."
+- **Keyboard and announcements**: focus stays in the combobox input (`role="combobox"`,
+  `aria-activedescendant`, rows as listbox options); arrows and Home/End move, Enter opens or
+  submits, Escape closes the sheet. The result count sits in an `sr-only` polite live line and is
+  the only announcement. Sounds reuse `sheet.open`/`sheet.close` (the dialog's own) and the ui
+  Input's typing sounds; no new tokens and no new ui primitive — the mark styling is token classes
+  in the feature.

@@ -32,6 +32,7 @@ import {
   type SoundSetting,
 } from "@/ui";
 import { nextSoundSetting } from "@/styles/sound-tokens";
+import { SearchEntry } from "@/features/search";
 import { ago, quoteLead, stitchActorName, truncateWords } from "../reading/format";
 import { useNotificationSounds } from "./notification-sounds";
 import { SignInDialog } from "./sign-in-dialog";
@@ -336,7 +337,7 @@ export function AppHeader(): ReactNode {
 
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-2 pl-10 pr-6 sm:gap-4 sm:pl-12 wide:pl-6">
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-1 pl-10 pr-6 sm:gap-4 sm:pl-12 wide:pl-6">
         <Link
           href="/"
           className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-meta text-ink sm:text-title"
@@ -344,14 +345,16 @@ export function AppHeader(): ReactNode {
           Stitched Thoughts
         </Link>
         {!ready ? null : me === null ? (
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0 sm:gap-1">
+            <SearchEntry />
             <SoundToggle className="size-11 shrink-0" />
-            <Button variant="quiet" className="min-h-11 shrink-0" onClick={() => setSignInOpen(true)}>
+            <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
               sign in
             </Button>
           </div>
         ) : (
-          <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-4">
+          <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-4">
+            <SearchEntry />
             <SpoolMeter wordsLeft={wordsLeft} />
             {keptToday(me, stateNow) ? (
               <span
