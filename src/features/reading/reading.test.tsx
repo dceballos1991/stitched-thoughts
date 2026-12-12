@@ -329,7 +329,7 @@ function makeFakeClient(initial: ClientState) {
 
 function seedRows(): HTMLElement[] {
   return screen
-    .getAllByRole("link", { name: /word1 word2/ })
+    .queryAllByRole("link", { name: /word1 word2/ })
     .filter((link) => link.getAttribute("href") === "/t/seed-1") as HTMLElement[];
 }
 
@@ -432,9 +432,9 @@ describe("Feed tabs", () => {
 
   it("shows a quiet intro above the tabs when signed out", () => {
     renderWith(makeState({ me: null }), <Feed />);
-    expect(screen.getByText("A few words a day.")).toBeTruthy();
-    expect(screen.getByText("Continue someone’s thread.")).toBeTruthy();
-    expect(screen.getByText("...or start a thread for others.")).toBeTruthy();
+    expect(screen.getByText("a few words a day.")).toBeTruthy();
+    expect(screen.getByText("continue a stranger’s thread.")).toBeTruthy();
+    expect(screen.getByText("threads can split into strands.")).toBeTruthy();
   });
 
   it("shows the start-a-thread prompt at the top of the Open tab", () => {
@@ -456,7 +456,7 @@ describe("Feed tabs", () => {
   it("renders nothing before the client is ready", () => {
     renderWith(makeState({ ready: false, me: null }), <Feed />);
     expect(screen.queryByRole("tab", { name: "open" })).toBeNull();
-    expect(screen.queryByText("A few words a day.")).toBeNull();
+    expect(screen.queryByText("a few words a day.")).toBeNull();
   });
 
   it("at zero words left, the open empty state names the spool instead of offering a thread", async () => {
@@ -476,18 +476,23 @@ describe("Feed tabs", () => {
 
     await user.click(screen.getByRole("tab", { name: "following" }));
     expect(
-      await screen.findByText("follow a pen name from any stitch to see their threads here."),
+      await screen.findByText(/follow a pen name from any stitch to see their threads here\./),
     ).toBeTruthy();
+    expect(screen.getByRole("link", { name: "search writers." }).getAttribute("href")).toBe("/search");
   });
 });
 
 describe("the seed strip", () => {
-  it("shows today's seed, its explanation, and compact seed rows on the Open tab", () => {
+  it("shows today's seed, its explanation, and compact seed rows on the Open tab", async () => {
+    const user = userEvent.setup();
     renderWith(makeState({ threads: [seedThread, openThread] }), <Feed />);
 
     expect(screen.getByText("today's seed")).toBeTruthy();
     expect(screen.getByText("tide")).toBeTruthy();
-    expect(screen.getByText("a word to start from, if you want one")).toBeTruthy();
+    expect(screen.getByText("a word to start from, if you want one.")).toBeTruthy();
+    /* R1: seed rows rest behind "more ways in." until opened. */
+    expect(seedRows()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "more ways in." }));
 
     const row = seedRows()[0];
     expect(row.getAttribute("href")).toBe("/t/seed-1");
@@ -496,11 +501,13 @@ describe("the seed strip", () => {
     expect(row.textContent).not.toContain("word13");
   });
 
-  it("aligns the seed start door to the text edge and keeps the seed word a 44px touch target", () => {
+  it("aligns the seed start door to the text edge and keeps the seed word a 44px touch target", async () => {
+    const user = userEvent.setup();
     renderWith(
       makeState({ threads: [seedThread], seedGloss: "white frost on grass" }),
       <Feed />,
     );
+    await user.click(screen.getByRole("button", { name: "more ways in." }));
     const door = screen.getByRole("button", { name: "start a thread on tide" });
     expect(door.parentElement?.className).toContain("-ml-4");
     const seedWord = screen.getByRole("button", { name: "the seed tide, show its meaning" });
@@ -511,6 +518,7 @@ describe("the seed strip", () => {
     const user = userEvent.setup();
     const client = renderWith(makeState({ threads: [seedThread] }), <Feed />);
 
+    await user.click(screen.getByRole("button", { name: "more ways in." }));
     await user.click(screen.getByRole("button", { name: "start a thread on tide" }));
     const dialog = await screen.findByRole("dialog", { hidden: true });
     expect(within(dialog).getByRole("button", { name: "use seed", hidden: true })).toBeTruthy();
@@ -542,13 +550,14 @@ describe("the seed strip", () => {
     const state = makeState({ threads: [seedThread, openThread] });
     renderWith(state, <Feed />);
 
+    await user.click(screen.getByRole("button", { name: "more ways in." }));
     await waitFor(() => expect(seedRows()).toHaveLength(1));
     const hide = screen.getByRole("button", { name: "hide today's seed" });
     expect(hide.getAttribute("aria-expanded")).toBe("true");
     await user.click(hide);
 
     expect(seedRows()).toHaveLength(0);
-    expect(screen.queryByText("a word to start from, if you want one")).toBeNull();
+    expect(screen.queryByText("a word to start from, if you want one.")).toBeNull();
     expect(screen.queryByRole("button", { name: "start a thread on tide" })).toBeNull();
     expect(screen.getByText("tide")).toBeTruthy();
     expect(screen.getByRole("button", { name: "show today's seed" }).getAttribute("aria-expanded")).toBe("false");
