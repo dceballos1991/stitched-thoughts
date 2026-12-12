@@ -145,7 +145,7 @@ function baseState(overrides: Partial<ClientState> = {}): ClientState {
 }
 
 describe("AppHeader words left", () => {
-  it("shows the words left today as a spool meter for a signed-in user", () => {
+  it("shows the words left today as a spool meter for a signed-in user", async () => {
     renderHeader(makeClient(baseState()));
     const meter = screen.getByRole("meter", { name: "words left today" });
     expect(meter.getAttribute("aria-valuenow")).toBe("77");
@@ -153,17 +153,26 @@ describe("AppHeader words left", () => {
     expect(meter.getAttribute("aria-valuemax")).toBe("100");
     expect(meter.getAttribute("aria-valuetext")).toBe("77 words left today");
     expect(meter.textContent).toContain("77");
-    expect(screen.getByText("77 words left today")).toBeTruthy();
+    /* R7: the number carries its unit below sm, and the desktop meter
+       carries its caption; tapping the spool explains it (no hover). */
+    expect(screen.getByText("77 words.")).toBeTruthy();
+    expect(screen.getByText("words left")).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /your spool/ }));
+    expect(await screen.findByText(/77 words left today\. a new spool/)).toBeTruthy();
     expect(screen.getByText("Stitched Thoughts")).toBeTruthy();
   });
 
-  it("reads one word left with a singular tooltip", () => {
+  it("reads one word left with a singular unit", async () => {
     renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 99 }) })));
     const meter = screen.getByRole("meter", { name: "words left today" });
     expect(meter.getAttribute("aria-valuetext")).toBe("1 word left today");
     expect(meter.textContent).toContain("1");
-    expect(screen.getByText("1 word left today")).toBeTruthy();
-    expect(screen.queryByText("1 words left today")).toBeNull();
+    expect(screen.getByText("1 word.")).toBeTruthy();
+    expect(screen.queryByText("1 words.")).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /your spool/ }));
+    expect(await screen.findByText(/1 word left today\. a new spool/)).toBeTruthy();
   });
 
   it("reads zero and turns faint when the spool is spent", () => {
@@ -173,7 +182,7 @@ describe("AppHeader words left", () => {
     expect(meter.getAttribute("aria-valuetext")).toBe("0 words left today");
     expect(meter.textContent).toContain("0");
     expect(meter.className).toContain("text-ink-faint");
-    expect(screen.getByText("0 words left today")).toBeTruthy();
+    expect(screen.getByText("0 words.")).toBeTruthy();
   });
 
   it("has no write button in the header", () => {
@@ -265,7 +274,7 @@ describe("AppHeader notifications", () => {
     const quote = row.querySelector(".font-serif.italic");
     expect(quote?.textContent).toBe(`"From the doorway I'd only watched..."`);
     expect(row.closest("li")?.textContent).toBe(
-      `moth continued: "From the doorway I'd only watched..."Harbour lights · 2h ago`,
+      `moth continued: "From the doorway I'd only watched..."Harbour lights2h ago`,
     );
   });
 
@@ -380,7 +389,7 @@ describe("AppHeader notifications", () => {
     const row = await screen.findByRole("link", { name: /invited you to add a stitch/, hidden: true });
     expect(row.getAttribute("href")).toBe("/t/t1#" + "add");
     expect(row.closest("li")?.textContent).toBe(
-      "moth invited you to add a stitchHarbour lights · 2h ago",
+      "moth invited you to add a stitchHarbour lights2h ago",
     );
     expect(screen.queryByRole("link", { name: "moth", hidden: true })).toBeNull();
   });
@@ -394,7 +403,7 @@ describe("AppHeader notifications", () => {
     expect(row.getAttribute("href")).toBe("/t/t1#new");
     // No recorded stitchId: no quote is guessed (privacy F16).
     expect(row.closest("li")?.textContent).toBe(
-      `someone continued: Harbour lights · 2h ago`,
+      `someone continued: Harbour lights2h ago`,
     );
     expect(row.querySelector(".font-serif.italic")).toBeNull();
   });
@@ -624,7 +633,8 @@ describe("AppHeader notifications", () => {
     const items = document.querySelectorAll("li");
     const row = items[0]?.querySelector("a");
     expect(row?.getAttribute("href")).toBe("/t/t9#new");
-    expect(items[0]?.textContent).toContain("one two three four five... · 1h ago");
+    expect(items[0]?.textContent).toContain("one two three four five...");
+    expect(items[0]?.textContent).toContain("1h ago");
     expect(items[0]?.querySelector(".font-serif.italic")).toBeNull();
   });
 
@@ -632,7 +642,9 @@ describe("AppHeader notifications", () => {
     renderHeader(makeClient(baseState()));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
-    expect(await screen.findByText("nothing yet.")).toBeTruthy();
+    expect(
+      await screen.findByText("nothing yet. stitches, knots, and invites land here."),
+    ).toBeTruthy();
   });
 });
 
@@ -649,7 +661,7 @@ describe("AppHeader seal where you are", () => {
     expect(seal.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("shows one vermilion mark in the header: the seal stands, the bell dot stands down (code#14)", () => {
+  it("shows one vermilion mark in the header: the seal stands, the bell dot goes ink (code#14, UXME-07)", () => {
     const unreadNotice: Notification = {
       id: "n-seal",
       kind: "stitched",
@@ -669,6 +681,9 @@ describe("AppHeader seal where you are", () => {
     const marks = container.querySelectorAll(".bg-seal");
     expect(marks).toHaveLength(1);
     expect(marks[0]?.className).toContain("size-2");
+    /* Unread stays glanceable beside the seal as an ink dot on the bell. */
+    const bell = screen.getByRole("button", { name: "notifications, 1 unread" });
+    expect(bell.querySelector("span.bg-ink")).toBeTruthy();
     // The unread count still reaches the reader through the label.
     expect(screen.getByRole("button", { name: "notifications, 1 unread" })).toBeTruthy();
   });
@@ -699,6 +714,13 @@ describe("AppHeader account", () => {
 
     const yourPage = await screen.findByText("your page");
     expect(yourPage.closest("a")?.getAttribute("href")).toBe("/me");
+    /* UXME-31: identity first, then anchors for the /me sections. */
+    expect(screen.getAllByText("late_ferry").length).toBeGreaterThanOrEqual(2);
+    expect((await screen.findByText("kept days")).closest("a")?.getAttribute("href")).toBe("/me#kept");
+    expect((await screen.findByText("your hand")).closest("a")?.getAttribute("href")).toBe("/me#hand");
+    /* F32/UXME-31: the sound radios carry their heading in the menu. */
+    const soundLabel = await screen.findByText("sound");
+    expect(soundLabel.className).toContain("sm:hidden");
 
     await user.click(screen.getByText("sign out"));
     expect(client.signOut).toHaveBeenCalledTimes(1);
@@ -718,13 +740,14 @@ describe("AppHeader narrow-width structure", () => {
   it("keeps every header piece inside phone widths structurally", () => {
     renderHeader(makeClient(baseState()));
     const meter = screen.getByRole("meter", { name: "words left today" });
-    /* The spool is a reading, not a tab stop. */
+    /* The meter stays a reading; the spool button around it is the tab
+       stop and the tap target (R7 popover). */
     expect(meter.tabIndex).toBe(-1);
-    /* Its track drops away below sm; the bare number carries the count. */
-    const track = meter.querySelector('[data-slot="meter-track"]');
-    expect(track).toBeTruthy();
-    expect(track?.className).toContain("hidden");
-    expect(track?.className).toContain("sm:block");
+    expect(screen.getByRole("button", { name: /your spool/ })).toBeTruthy();
+    /* Below sm the unit rides with the number; at sm+ the meter shows. */
+    expect(screen.getByText("77 words.")).toBeTruthy();
+    expect(meter.className).toContain("hidden");
+    expect(meter.className).toContain("sm:flex");
     /* The header mirrors the column's left padding at every width, so
        the wordmark shares the text edge with the threads below. */
     const bar = screen.getByText("Stitched Thoughts").parentElement;
@@ -733,12 +756,17 @@ describe("AppHeader narrow-width structure", () => {
     expect(bar?.className).toContain("wide:pl-6");
     /* Signed in at 320px the right padding steps down so the account
        button keeps breathing room instead of touching the edge (flows#7). */
-    expect(bar?.className).toContain("pr-2");
+    expect(bar?.className).toContain("pr-1");
     expect(bar?.className).toContain("sm:pr-6");
-    /* The wordmark shrinks below sm instead of pushing the controls out. */
+    /* R8: the wordmark holds text-ui below sm (never meta size) and
+       title size from sm up. */
     const wordmark = screen.getByText("Stitched Thoughts");
-    expect(wordmark.className).toContain("text-meta");
+    expect(wordmark.className).toContain("text-ui");
+    expect(wordmark.className).not.toContain("text-meta");
     expect(wordmark.className).toContain("sm:text-title");
+    /* UXME-30: the pen name itself rides in the trigger at every width. */
+    const accountTrigger = screen.getByRole("button", { name: "late_ferry" });
+    expect(accountTrigger.textContent).toContain("late_ferry");
     /* The sound toggle steps aside below sm (the account menu carries it). */
     const soundButton = screen.getByRole("button", { name: "sound: no sound." });
     expect(soundButton.closest("span")?.className).toContain("hidden");

@@ -299,6 +299,20 @@ describe("SearchEntry", () => {
     await user.keyboard("/");
     expect(screen.queryByLabelText("search", { selector: "input" })).toBeNull();
   });
+
+  it("opens with the slash key while another dialog is only closing (F-25)", async () => {
+    render(
+      <StitchedProvider client={makeClient()}>
+        <SearchEntry />
+        <div role="dialog" aria-label="compose" data-ending-style="">
+          <button type="button">inside a sheet</button>
+        </div>
+      </StitchedProvider>,
+    );
+    const user = userEvent.setup();
+    await user.keyboard("/");
+    expect(await screen.findByLabelText("search", { selector: "input" })).toBeTruthy();
+  });
 });
 
 describe("search sheet", () => {

@@ -17,7 +17,6 @@ import {
 import { buttonClassName } from "./button";
 import { cx } from "./cx";
 import { WIDE_MEDIA_QUERY, useMediaQuery } from "./media-query";
-import { useOverlayOpen } from "./overlay-open";
 
 export { createToaster, globalToast as toast };
 export type ToasterApi = SdkToaster<ReactNode>;
@@ -93,19 +92,19 @@ export function ToastProgress({ className, ...props }: ToastProgressProps) {
 }
 
 /*
- * Placement (flows#3, binding): at the wide breakpoint toasts sit
+ * Placement (flows#3, UXME-29): at the wide breakpoint toasts sit
  * bottom-right, outside the centred column, so they never cover the
- * composer or dialogs; below wide they sit top-centre just under the
- * header (h-14, so top-16 clears it). While any dialog or drawer is
- * open they render above the scrim offset to the bottom (bottom-right
- * at wide, bottom-centre below it), so they never cover its title.
- * An explicit `side` keeps the old centred placement.
+ * composer or dialogs; below wide they sit bottom-centre above the
+ * safe area instead of as a top banner over the header (and over the
+ * spool count a publish toast refers to). While any dialog or drawer
+ * is open the same bottom placement keeps them above the scrim and
+ * clear of its title. An explicit `side` keeps the old centred
+ * placement.
  */
 export function ToastRegion({ className, side, align, children, ...props }: ToastRegionProps) {
   const wide = useMediaQuery(WIDE_MEDIA_QUERY);
-  const overlayOpen = useOverlayOpen();
   const responsive = side === undefined;
-  const resolvedSide = side ?? (wide || overlayOpen ? "bottom" : "top");
+  const resolvedSide = side ?? "bottom";
   const placement = !responsive
     ? cx(
         "left-1/2 w-full max-w-sm -translate-x-1/2",
@@ -113,9 +112,10 @@ export function ToastRegion({ className, side, align, children, ...props }: Toas
       )
     : wide
       ? "bottom-4 right-4 w-full max-w-72"
-      : overlayOpen
-        ? "bottom-4 left-1/2 w-full max-w-sm -translate-x-1/2"
-        : "top-16 left-1/2 w-full max-w-sm -translate-x-1/2";
+      : // Phone placement (UXME-29): bottom-centre with a gutter, capped
+        // at the column width; overlay-open keeps the same spot above
+        // the scrim, so `overlayOpen` no longer changes geometry.
+        "bottom-4 left-1/2 w-full max-w-column -translate-x-1/2 px-4";
   return (
     <SdkToastRegion
       {...props}
