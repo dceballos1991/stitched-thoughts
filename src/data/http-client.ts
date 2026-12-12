@@ -13,6 +13,7 @@ import type {
   ClientState,
   Draft,
   DraftKey,
+  HandMark,
   InviteCandidate,
   Me,
   MyStats,
@@ -24,7 +25,7 @@ import type {
   Thread,
   YourMoveHead,
 } from "@/domain/types";
-import type { FeedKind, FeedPage, ProfilePage } from "./feed-card";
+import type { FeedCard, FeedKind, FeedPage, ProfilePage } from "./feed-card";
 import {
   accountHashFor,
   createDraftStore,
@@ -170,6 +171,8 @@ export type HttpTransport = {
   fetchFeedPage(kind: FeedKind, cursor?: string): Promise<FeedPage>;
   fetchThread(id: string): Promise<Thread | null>;
   fetchProfilePage(penName: string, cursor?: string): Promise<ProfilePage>;
+  /** Optional: transports predating the D-51 lookup may omit it. */
+  fetchHandMarksByIds?(markIds: string[]): Promise<HandMark[]>;
   getInviteCandidates(threadId: string): Promise<InviteCandidate[]>;
   fetchSeed(lang?: string): Promise<{ word: string; gloss: string | null }>;
   fetchSentInvites(): Promise<{ threadId: string; penName: string }[]>;
@@ -211,6 +214,7 @@ export function defaultHttpTransport(): HttpTransport {
     fetchFeedPage: (kind, cursor) => readActions.fetchFeedPage(kind, cursor),
     fetchThread: (id) => readActions.fetchThread(id),
     fetchProfilePage: (penName, cursor) => readActions.fetchProfilePage(penName, cursor),
+    fetchHandMarksByIds: (markIds) => readActions.fetchHandMarksByIds(markIds),
     getInviteCandidates: (threadId) => readActions.getInviteCandidates(threadId),
     fetchSeed: (lang) => readActions.fetchSeed(lang),
     fetchSentInvites: () => readActions.fetchSentInvites(),
@@ -325,6 +329,11 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
   const profileCache = new Map<string, ProfilePage>();
   const inviteCandidateCache = new Map<string, InviteCandidate[]>();
   const publicStatsByPenName = new Map<string, PublicStats>();
+  // Public hand marks are viewer-independent (D-51): cached across
+  // identities, unlike the per-viewer caches wipeCaches clears. A
+  // cleared/hidden mark stops resolving server-side; memoized
+  // copies stay renderable only until the next page fetch.
+  const handMarkById = new Map<string, HandMark>();
 
   const listeners = new Set<() => void>();
   const surfaceListeners: Record<ClientSurface, Set<() => void>> = {
@@ -470,6 +479,39 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       notify(["me"]);
     } catch {
       /* keep the last known list */
+    }
+  }
+
+  /**
+   * Warm the public-mark cache for the visible slice ids of these
+   * cards in one batched lookup (D-51). Best-effort: a failed prime
+   * leaves cards rendering name-only colophons, exactly the
+   * pre-D-51 behaviour, never a failed page.
+   */
+  async function primeHandMarks(cards: readonly FeedCard[]): Promise<void> {
+    const fetchMarks = transport.fetchHandMarksByIds;
+    if (fetchMarks === undefined) {
+      return;
+    }
+    const missing = [
+      ...new Set(
+        cards.flatMap((card) =>
+          card.visibleStitches.flatMap((stitch) =>
+            stitch.handMarkId !== null ? [stitch.handMarkId] : [],
+          ),
+        ),
+      ),
+    ].filter((id) => !handMarkById.has(id));
+    if (missing.length === 0) {
+      return;
+    }
+    try {
+      const marks = await fetchMarks(missing);
+      for (const mark of marks ?? []) {
+        handMarkById.set(mark.id, mark);
+      }
+    } catch {
+      /* name-only colophons until a later fetch resolves them */
     }
   }
 
@@ -777,19 +819,21 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       const page = await guard(() => transport.fetchFeedPage(kind, cursor));
       feedCache.set(`${kind}:${cursor ?? ""}`, page);
       notify(["feed"]);
-      if (me !== null || signedOutReadLanguages.length === 0) {
-        return page;
-      }
       // Signed-out viewer: the server cannot filter by a local
       // preference, so cards outside it are dropped here.
       // Undetermined-language cards show for every reader (sim parity).
-      return {
-        cards: page.cards.filter(
-          (card) =>
-            card.lang === "und" || signedOutReadLanguages.includes(card.lang),
-        ),
-        nextCursor: page.nextCursor,
-      };
+      const result =
+        me !== null || signedOutReadLanguages.length === 0
+          ? page
+          : {
+              cards: page.cards.filter(
+                (card) =>
+                  card.lang === "und" || signedOutReadLanguages.includes(card.lang),
+              ),
+              nextCursor: page.nextCursor,
+            };
+      await primeHandMarks(result.cards);
+      return result;
     },
 
     async fetchThread(id) {
@@ -814,7 +858,24 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
         }
         notify(["profile"]);
       }
+      await primeHandMarks(page.profile?.threads ?? []);
       return page;
+    },
+
+    async fetchHandMarksByIds(markIds) {
+      const wanted = [...new Set(markIds.filter((id) => typeof id === "string" && id !== ""))];
+      const missing = wanted.filter((id) => !handMarkById.has(id));
+      const fetchMarks = transport.fetchHandMarksByIds;
+      if (missing.length > 0 && fetchMarks !== undefined) {
+        const marks = await guard(() => fetchMarks(missing));
+        for (const mark of marks ?? []) {
+          handMarkById.set(mark.id, mark);
+        }
+      }
+      return wanted.flatMap((id) => {
+        const mark = handMarkById.get(id);
+        return mark === undefined ? [] : [mark];
+      });
     },
 
     async fetchNotificationsPage(cursor) {

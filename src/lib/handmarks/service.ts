@@ -166,6 +166,8 @@ export async function insertHandMarkVersion(
 export type ClearHandMarkResult = {
   /** Distinct thread ids whose pins were nulled (exact, sorted). */
   affectedThreadIds: string[];
+  /** Every mark version id this writer had (D-51 invalidation input). */
+  markIds: string[];
   penName: string | null;
   /** The tombstoned current mark row id, when one existed. */
   clearedMarkId: string | null;
@@ -232,6 +234,7 @@ export async function clearHandMarkForWriter(
   }
   return {
     affectedThreadIds,
+    markIds: markRows.map((row) => row.id),
     penName: profile.pen_name,
     clearedMarkId: currentMarkId,
   };

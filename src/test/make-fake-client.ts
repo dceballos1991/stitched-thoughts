@@ -35,7 +35,7 @@ import {
   writerProfile,
   type CountUnit,
 } from "@/domain/rules";
-import type { ClientState, Draft, DraftKey, Me, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, HandMark, Me, Signature, Stitch, Thread } from "@/domain/types";
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -458,6 +458,25 @@ export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient
     async fetchThread(id) {
       const thread = state.threads.find((entry) => entry.id === id);
       return thread === undefined ? null : clone(thread);
+    },
+
+    async fetchHandMarksByIds(markIds) {
+      // D-51 public lookup, fake arm: only marks pinned on named
+      // stitches in the fixture state resolve.
+      const wanted = new Set(markIds);
+      const found = new Map<string, HandMark>();
+      for (const thread of state.threads) {
+        for (const stitch of thread.stitches) {
+          if (stitch.signature !== "named" || !stitch.handMark) continue;
+          if (wanted.has(stitch.handMark.id) && !found.has(stitch.handMark.id)) {
+            found.set(stitch.handMark.id, clone(stitch.handMark));
+          }
+        }
+      }
+      return [...new Set(markIds)].flatMap((id) => {
+        const mark = found.get(id);
+        return mark === undefined ? [] : [mark];
+      });
     },
 
     async fetchMyAnonymousThreads() {

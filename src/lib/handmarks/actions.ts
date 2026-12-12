@@ -1,6 +1,10 @@
 "use server";
 
-import { invalidateThreads, invalidateWriter } from "@/lib/reads/invalidate";
+import {
+  invalidateHandMarks,
+  invalidateThreads,
+  invalidateWriter,
+} from "@/lib/reads/invalidate";
 import { authSql } from "@/lib/auth/core";
 import { requireWriter, setWriterGuc } from "@/lib/auth/require-writer";
 import {
@@ -73,6 +77,7 @@ export async function clearHandMark(headers?: Headers): Promise<void> {
     return clearHandMarkForWriter(tx, { userId: writer.userId });
   });
   invalidateThreads(result.affectedThreadIds);
+  invalidateHandMarks(result.markIds);
   if (result.penName !== null) {
     invalidateWriter(result.penName);
   }

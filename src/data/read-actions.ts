@@ -17,6 +17,7 @@ import { getClientIp } from "@/lib/auth/core";
 import { getFreshSession } from "@/lib/auth/require-writer";
 import type { FeedKind, FeedPage, ProfilePage } from "@/data/feed-card";
 import type {
+  HandMark,
   InviteCandidate,
   Me,
   MyStats,
@@ -39,6 +40,7 @@ import {
   getMyAnonymousThreadIds,
   type SentInvite,
 } from "@/lib/reads/me";
+import { getPublicHandMarks } from "@/lib/reads/hand-marks";
 import { getPublicThreadBody } from "@/lib/reads/thread-body";
 import { signedOutViewer, type Viewer } from "@/lib/reads/serialize";
 
@@ -104,6 +106,19 @@ export async function fetchThread(id: string): Promise<Thread | null> {
     return null;
   }
   return getThreadOverlay(viewer, body);
+}
+
+/**
+ * Public hand-mark bodies for a set of mark ids (D-51, plan 14c):
+ * the additive lookup behind feed-card colophons. FeedCard itself
+ * is unchanged (ids only); deleted, hidden, unpinned, and unknown
+ * ids resolve to nothing, and no writer id is ever in the payload.
+ * Viewer-independent, so no viewer resolution runs here.
+ */
+export async function fetchHandMarksByIds(
+  markIds: string[],
+): Promise<HandMark[]> {
+  return getPublicHandMarks(markIds);
 }
 
 export async function fetchProfilePage(

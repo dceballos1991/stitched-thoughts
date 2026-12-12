@@ -5,6 +5,7 @@ import { setWriterGuc } from "@/lib/auth/require-writer";
 import { clearMarkPins } from "@/lib/handmarks/service";
 import { threadLabel } from "@/lib/notifications/bell-payload";
 import {
+  invalidateHandMarks as defaultInvalidateHandMarks,
   invalidateThreads as defaultInvalidateThreads,
   invalidateWriter as defaultInvalidateWriter,
 } from "@/lib/reads/invalidate";
@@ -43,6 +44,7 @@ export type ModerationDeps = {
   now?: Date;
   invalidateThreads?: (ids: readonly string[]) => void;
   invalidateWriter?: (penName: string) => void;
+  invalidateHandMarks?: (ids: readonly string[]) => void;
   captureError?: (err: unknown, ctx: ServerErrorContext) => void;
 };
 
@@ -98,6 +100,10 @@ async function runAction<T>(
 
 function invalidateThreadsOf(deps: ModerationDeps, ids: readonly string[]): void {
   (deps.invalidateThreads ?? defaultInvalidateThreads)(ids);
+}
+
+function invalidateHandMarksOf(deps: ModerationDeps, ids: readonly string[]): void {
+  (deps.invalidateHandMarks ?? defaultInvalidateHandMarks)(ids);
 }
 
 function invalidateWriterOf(deps: ModerationDeps, penName: string | null): void {
@@ -463,6 +469,7 @@ export async function hideHandMark(
     where user_id = ${result.ownerUserId} limit 1
   `) as unknown as { pen_name: string | null }[];
   invalidateThreadsOf(deps, affectedThreadIds);
+  invalidateHandMarksOf(deps, [markId]);
   invalidateWriterOf(deps, penRows[0]?.pen_name ?? null);
   return { affectedThreadIds };
 }

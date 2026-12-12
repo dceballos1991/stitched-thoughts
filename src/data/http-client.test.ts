@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Me, Thread } from "@/domain/types";
+import type { FeedCard } from "@/domain/types";
+import type { HandMark, Me, Thread } from "@/domain/types";
 import type { PollResponse } from "@/lib/notifications/poll-service";
 import { StitchedError } from "./errors";
 import {
@@ -78,6 +79,42 @@ function bellRow(overrides: Partial<PollResponse["notifications"][number]> = {})
 
 function emptyPoll(overrides: Partial<PollResponse> = {}): PollResponse {
   return { cursor: null, nextCursor: null, notifications: [], yourMove: [], unreadCount: 0, ...overrides };
+}
+
+const MARK: HandMark = {
+  id: "mark-1",
+  width: 100,
+  height: 40,
+  strokes: [
+    [10, 10, 90, 10, 90, 30, 10, 30],
+  ],
+  createdAt: NOW,
+};
+
+function cardWithMark(overrides: Partial<FeedCard> = {}): FeedCard {
+  return {
+    id: "thread-1",
+    form: "story",
+    title: "Marked",
+    lang: "en",
+    seed: null,
+    tags: [],
+    stitchCount: 3,
+    wordCount: 9,
+    charCount: 27,
+    handCount: 2,
+    knottedAt: NOW,
+    lastStitchAt: NOW,
+    lastSnippet: null,
+    openingSnippet: null,
+    bucket: "just-opened",
+    visibleStitches: [
+      { id: "s1", text: "one two three", signature: "named", penName: "marrow", isMine: false, handMarkId: "mark-1", colorSeq: 0 },
+      { id: "s2", text: "four five six", signature: "anonymous", penName: null, isMine: false, handMarkId: null, colorSeq: 1 },
+      { id: "s3", text: "seven eight nine", signature: "named", penName: "marrow", isMine: false, handMarkId: "mark-1", colorSeq: 0 },
+    ],
+    ...overrides,
+  };
 }
 
 type FakeState = {
@@ -261,6 +298,79 @@ describe("http client", () => {
       keptCount: 4,
       asOf: "2026-06-11",
     });
+  });
+
+  it("fetchFeedPage primes visible hand marks in one batched lookup (D-51)", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    const lookups: string[][] = [];
+    transport.fetchFeedPage = async () => ({ cards: [cardWithMark()], nextCursor: null });
+    transport.fetchHandMarksByIds = async (ids) => {
+      lookups.push([...ids]);
+      return [MARK];
+    };
+    const page = await client.fetchFeedPage("knotted");
+    expect(page.cards).toHaveLength(1);
+    // One batched call, the repeated pin deduped, anonymous excluded.
+    expect(lookups).toEqual([["mark-1"]]);
+    await expect(client.fetchHandMarksByIds!(["mark-1"])).resolves.toEqual([MARK]);
+    expect(lookups).toHaveLength(1);
+  });
+
+  it("fetchProfilePage primes hand marks for the profile cards (D-51)", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    const lookups: string[][] = [];
+    transport.fetchProfilePage = async (penName) => ({
+      profile: {
+        penName,
+        isMe: false,
+        isFollowing: false,
+        threads: [cardWithMark()],
+        namedStitchCount: 2,
+        handMark: MARK,
+        publicStats: null,
+      },
+      nextCursor: null,
+    });
+    transport.fetchHandMarksByIds = async (ids) => {
+      lookups.push([...ids]);
+      return [MARK];
+    };
+    await client.fetchProfilePage("marrow");
+    expect(lookups).toEqual([["mark-1"]]);
+    await expect(client.fetchHandMarksByIds!(["mark-1"])).resolves.toEqual([MARK]);
+    expect(lookups).toHaveLength(1);
+  });
+
+  it("fetchHandMarksByIds fetches only missing ids and dedupes its input", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    const other: HandMark = { ...MARK, id: "mark-2" };
+    const lookups: string[][] = [];
+    transport.fetchHandMarksByIds = async (ids) => {
+      lookups.push([...ids]);
+      return ids.flatMap((id) => (id === "mark-1" ? [MARK] : id === "mark-2" ? [other] : []));
+    };
+    await expect(client.fetchHandMarksByIds!(["mark-1", "mark-1"])).resolves.toEqual([MARK]);
+    await expect(client.fetchHandMarksByIds!(["mark-1", "mark-2", "mark-unknown"])).resolves.toEqual([MARK, other]);
+    expect(lookups).toEqual([["mark-1"], ["mark-2", "mark-unknown"]]);
+  });
+
+  it("a failed hand-mark prime never fails the feed page (D-51)", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    transport.fetchFeedPage = async () => ({ cards: [cardWithMark()], nextCursor: null });
+    transport.fetchHandMarksByIds = async () => {
+      throw new TypeError("failed to fetch");
+    };
+    const page = await client.fetchFeedPage("open");
+    expect(page.cards).toHaveLength(1);
+    await expect(client.fetchHandMarksByIds!(["mark-1"])).rejects.toMatchObject({ code: "offline" });
   });
 
   it("identity change wipes feed/thread/profile/notification caches", async () => {

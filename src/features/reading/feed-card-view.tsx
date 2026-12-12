@@ -10,13 +10,17 @@
 // beyond the slice (stitchCount is the full visible count).
 //
 // The frozen FeedCard carries hand ids only as colour ranks and mark
-// ids without mark bodies, so the synthesized thread stands hands up
-// by colour rank and leaves marks null: the card colophon shows pen
-// names without drawn marks (the full thread page, fetched whole,
-// still draws them). No keepCount or rank is rendered anywhere (R9).
+// ids without mark bodies (D-34), so the synthesized thread stands
+// hands up by colour rank and resolves the slice's public marks
+// through the client's D-51 lookup: once resolved, the card draws
+// them exactly as the full thread page does (colophon and stitch
+// note). Until then — or when a mark no longer resolves — the
+// colophon shows pen names without drawn marks. No keepCount or
+// rank is rendered anywhere (R9).
 import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { canAddStitch } from "@/domain/rules";
-import type { FeedCard, Me, Thread } from "@/domain/types";
+import type { FeedCard, HandMark, Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import { STITCH_BLOCK_COPY } from "@/features/compose/controls";
 import { ShareButton } from "@/features/share";
@@ -25,7 +29,11 @@ import { threadLabel } from "./format";
 import { Colophon, KeepToggle, MetaLine, quietLink } from "./thread-view";
 
 /** The card as a thread-shaped view model for the shared card pieces. */
-export function threadFromCard(card: FeedCard, me: Me | null): Thread {
+export function threadFromCard(
+  card: FeedCard,
+  me: Me | null,
+  marksById?: ReadonlyMap<string, HandMark>,
+): Thread {
   return {
     id: card.id,
     form: card.form,
@@ -43,7 +51,10 @@ export function threadFromCard(card: FeedCard, me: Me | null): Thread {
       signature: stitch.signature,
       penName: stitch.penName,
       isMine: stitch.isMine,
-      handMark: null,
+      handMark:
+        stitch.signature === "named" && stitch.handMarkId !== null
+          ? (marksById?.get(stitch.handMarkId) ?? null)
+          : null,
       text: stitch.text,
       createdAt: card.lastStitchAt,
     })),
@@ -57,7 +68,46 @@ export function FeedCardView({ card }: { card: FeedCard }) {
     now: state.now,
     readLanguages: state.readLanguages,
   }));
-  const thread = threadFromCard(card, me);
+  // Resolve this slice's public marks (D-51). The HTTP client has
+  // usually primed its cache during the page fetch, so this is a
+  // cache hit there; sim/fake clients resolve from their snapshot.
+  const markIds = useMemo(
+    () => [
+      ...new Set(
+        card.visibleStitches.flatMap((stitch) =>
+          stitch.signature === "named" && stitch.handMarkId !== null
+            ? [stitch.handMarkId]
+            : [],
+        ),
+      ),
+    ],
+    [card],
+  );
+  const [marksById, setMarksById] = useState<ReadonlyMap<string, HandMark>>(
+    new Map(),
+  );
+  useEffect(() => {
+    const fetchMarks = client.fetchHandMarksByIds;
+    if (fetchMarks === undefined || markIds.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    void fetchMarks
+      .call(client, markIds)
+      .then((marks) => {
+        if (!cancelled && marks.length > 0) {
+          setMarksById(new Map(marks.map((mark) => [mark.id, mark])));
+        }
+      })
+      .catch(() => {
+        // Name-only colophon: the pre-D-51 rendering is the fallback.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, markIds]);
+
+  const thread = threadFromCard(card, me, marksById);
   const titled = card.title !== null && card.title !== "";
   const gate = canAddStitch(thread, me);
   const door = gate.ok || gate.reason === "signed-out";
