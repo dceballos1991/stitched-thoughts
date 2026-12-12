@@ -73,6 +73,15 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Seal dot**: `size-2 rounded-full bg-seal` beside the spool meter, only on a kept day, `role="img"`
   with aria-label "today is kept." It clears at local midnight with the spool.
 
+## Open stops burying mid-thread (playtest idea 5)
+
+- **Order only, nothing shown**: the Open feed rotates just-opened, moving and nearly-knotted
+  threads slot by slot (see CONCEPT.md). No bucket labels, stitch counts, promotion marks or
+  ordering reasons appear anywhere in the UI; cards, tabs and spacing are unchanged, and no new
+  tokens, components or sounds were needed.
+- **Quiet stability**: the rotation is fixed per local day and per reader, so the list never
+  jumps on re-render while reading; it turns over silently at local midnight.
+
 ## The reveal (original spec)
 - Thread body: stitches flow as one text. A seam (1px `border-rule-strong` line) runs down the left gutter.
 - Each stitch starts with a **knot**: a `size-2.5 rounded-full` dot on the seam, `bg-thread` when revealed, `bg-rule-strong` at rest; its hit area is 44px. Next to it, on reveal, a `text-micro` stitch number.

@@ -301,6 +301,8 @@ export const SEED_THREADS: SeedThread[] = [
       { by: "ruth talbot", anonymous: false, minutesAfterPrevious: 1440, text: "A name I borrowed once and never returned:\nto be the reliable one. People call it\nfor warmth, for lifts, for bad news weather.\nI wear it thin at the elbows. It still fits." },
       { by: "milo finch", anonymous: true, minutesAfterPrevious: 300, text: "His father’s spanner, engraved with initials\nthat aren’t mine. I’ve used it weekly\nfor eleven years. At some point use\nbecomes a form of keeping. I’m keeping it." },
       { by: "ina lowe", anonymous: false, minutesAfterPrevious: 600, text: "I crossed one name off the ledger tonight:\nnot repaid, not forgiven, simply kept,\nthe way you keep a ladder against a wall.\nBorrowed things outlive their borrowers. So do lists." },
+      { by: "henry quick", anonymous: false, minutesAfterPrevious: 240, text: "Your good coat, returned\nwith the pocket mended shut —\nI never learned what was\nin it, so it stays mine\nby ignorance, which is a kind of keeping." },
+      { by: "sabel", anonymous: true, minutesAfterPrevious: 300, text: "A borrowed ladder, leaned\nagainst the shed at dusk,\nstill there at breakfast.\nSome loans keep their box\nlong after the house is packed." },
     ],
   },
   {
@@ -349,6 +351,22 @@ export const SEED_THREADS: SeedThread[] = [
     stitches: [
       { by: "otto brunn", anonymous: false, minutesAfterPrevious: 0, text: "Night shift at the aquarium, tank nine. The octopus has escaped again, which is to say she’s rearranged the locks. She’s in the staff room tonight, sitting in the sink, very calm, holding my torch in two arms like a cigarette." },
       { by: "late_ferry", anonymous: true, minutesAfterPrevious: 14, text: "I found her inspecting the lunch locker with professional interest, one arm in the crisp packets. We have an agreement, her and me: she returns by three, I forget the torch. Tonight she was already on her way back, ink trailing like punctuation." },
+    ],
+  },
+  {
+    // A resting mid-thread thread (idea 5): opened five days ago, last
+    // stitch four days ago, its gaps spanning only the first day. It is
+    // the seed the ageing promotion exists for.
+    form: "story",
+    title: "Kept in the Ferry Shed",
+    openedHoursAgo: 120,
+    knotted: false,
+    stitches: [
+      { by: "marrow", anonymous: false, minutesAfterPrevious: 0, text: "The ferry shed key hung by the door for thirty years, on a nail worn smooth, with a tag in pencil: tide times, 1987. This spring the roof began to leak exactly above it, drip by drip, onto the tag, until the year ran." },
+      { by: "joost v.", anonymous: true, minutesAfterPrevious: 360, text: "I reported the drip in the proper form, in triplicate, and photographed the tag before the pencil went. The photographs are clear. The pencil is not. This was judged, correctly, to be progress." },
+      { by: "pearl nash", anonymous: false, minutesAfterPrevious: 480, text: "My aunt kept the tag after they took the key down, in an envelope with the spare buttons, where it belongs with other small evidence. She reads it aloud when the tide is wrong, like weather from a year that behaved better." },
+      { by: "henry quick", anonymous: true, minutesAfterPrevious: 360, text: "Bucket placed. Second bucket placed after measurement showed the first was a hope rather than a plan. Roofing estimate requested twice, answered once, in pencil, which feels traditional now, though the pencil was mine." },
+      { by: "sabel", anonymous: false, minutesAfterPrevious: 240, text: "So we moved the key’s nail six inches left and the leak, offended, followed it for a week before giving up entirely. Some repairs are negotiations. The tag dried crooked on the wall, legible, like a small pardon." },
     ],
   },
 ];

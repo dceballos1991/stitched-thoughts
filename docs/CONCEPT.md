@@ -45,7 +45,7 @@ A **seed** word each day appears in the composer as an optional nudge. No points
 (default Anonymous for your first thread, then your last choice); the choice locks with your first stitch in that thread.
 Anonymous is forever: never claimable or linkable. Counts fully for spool and kept days. Logged out: read only.
 
-**Q6 Timeline.** Three tabs: **Open** (default — unknotted threads you can stitch, fewest stitches first, ties shuffled),
+**Q6 Timeline.** Three tabs: **Open** (default — unknotted threads you can stitch, in rotating stretches; see idea 5 below),
 **Knotted** (finished threads, newest first), **Following** (threads with stitches by pen names you follow).
 No likes, comments, or public counts. **Keep** is a private bookmark. The only public reply is a stitch.
 
@@ -75,6 +75,31 @@ continued". Relative time sits under the quote. No numbers anywhere in these lin
 **Seal where you are.** After my first stitch of the day, a small vermilion seal dot sits beside the
 spool until local midnight (aria: "today is kept."). It is the kept day itself, read where I am —
 never a streak, never a count.
+## Open stops burying mid-thread (playtest idea 5)
+
+**The rotation.** Open no longer sorts fewest stitches first. Open threads sit in three stretches
+of a thread's life — just opened (the opening and at most one reply), moving (mid-thread), and
+nearly knotted (the last three stitches before the cap) — and the feed rotates one slot at a time:
+just opened, moving, nearly knotted, repeat. While every stretch still has threads, a third of
+the slots are fresh, a third are moving, and a third are nearly knotted; a stretch that runs out
+is passed over. Mid-thread threads, which fewest-first sank below every fresh opening until they
+stalled, now always reach the top of the feed in turn. (This is the hybrid interleave from the
+scale simulation: knotted 77.0% against 55.8%, stalled 7.2% against 18.9%.)
+
+**Still, day by day.** Within a stretch, order is a hash of the local day, the reader, and the
+thread id. The same day, the same reader, and the same threads always produce the same order —
+nothing jumps on re-render or as the hours pass — and the order turns over at local midnight,
+differently for each reader. A thread that arrives mid-day slots in by hash without disturbing
+the order of the rest of its stretch.
+
+**Ageing promotion.** A thread with 3 or more stitches that has rested untouched for 3 or more
+whole local days heads the queue of its stretch, so it reaches an early slot in the rotation
+instead of waiting behind every newer thread. Just-opened threads never promote: under 3
+stitches they already hold the fresh slots.
+
+**Nothing is shown.** No stretch names, no stitch counts, no promotion marks, and no reason for
+a thread's place ever reach the reader. Every open, not-full thread is still listed (reading is
+free; only a blocked opening hand removes one), and Knotted and Following are unchanged.
 ## Playtest round — writing without friction (ideas 2, 3, 4, 6)
 
 **Drafts that rest.** Both composers autosave on this device — a stitch draft per thread, one draft

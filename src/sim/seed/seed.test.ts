@@ -84,10 +84,10 @@ describe("seed words", () => {
 });
 
 describe("seed threads", () => {
-  it("has 26 threads: 10 knotted and 16 open, with balanced forms", () => {
-    expect(SEED_THREADS).toHaveLength(26);
+  it("has 27 threads: 10 knotted and 17 open, with balanced forms", () => {
+    expect(SEED_THREADS).toHaveLength(27);
     expect(SEED_THREADS.filter((thread) => thread.knotted)).toHaveLength(10);
-    expect(SEED_THREADS.filter((thread) => !thread.knotted)).toHaveLength(16);
+    expect(SEED_THREADS.filter((thread) => !thread.knotted)).toHaveLength(17);
     const counts = countByForm(SEED_THREADS.map((thread) => thread.form));
     for (const form of FORMS) {
       const count = counts.get(form) ?? 0;
@@ -96,17 +96,33 @@ describe("seed threads", () => {
     }
   });
 
-  it("gives knotted threads 5-10 stitches and open threads 1-6", () => {
+  it("gives knotted threads 5-10 stitches and open threads 1-9", () => {
     SEED_THREADS.forEach((thread, index) => {
       const name = label(index, thread.form, thread.title);
       if (thread.knotted) {
         expect(thread.stitches.length, `${name} knotted length`).toBeGreaterThanOrEqual(5);
       } else {
         expect(thread.stitches.length, `${name} open length`).toBeGreaterThanOrEqual(1);
-        expect(thread.stitches.length, `${name} open length`).toBeLessThanOrEqual(6);
+        expect(thread.stitches.length, `${name} open length`).toBeLessThanOrEqual(9);
       }
       expect(thread.stitches.length, `${name} never exceeds 10 stitches`).toBeLessThanOrEqual(10);
     });
+  });
+
+  it("seeds every open bucket, plus a resting mid-thread thread for ageing promotion (idea 5)", () => {
+    const open = SEED_THREADS.filter((thread) => !thread.knotted);
+    // Just opened, moving and nearly knotted all reach the Open feed.
+    expect(open.some((thread) => thread.stitches.length <= 2), "a just-opened seed").toBe(true);
+    expect(open.some((thread) => thread.stitches.length >= 3 && thread.stitches.length <= 6), "a moving seed").toBe(true);
+    expect(open.some((thread) => thread.stitches.length >= 7), "a nearly-knotted seed").toBe(true);
+    // At least one seed has rested 3+ days past its last stitch with 3+
+    // stitches, so the ageing promotion has something to lift on day one.
+    const resting = open.filter((thread) => {
+      const gaps = thread.stitches.reduce((sum, stitch) => sum + stitch.minutesAfterPrevious, 0);
+      const idleMinutes = thread.openedHoursAgo * 60 - gaps;
+      return thread.stitches.length >= 3 && idleMinutes >= 3 * 24 * 60;
+    });
+    expect(resting.length, "resting mid-thread seeds").toBeGreaterThanOrEqual(1);
   });
 
   it("knots some threads early, by the opener, at 3-6 stitches", () => {

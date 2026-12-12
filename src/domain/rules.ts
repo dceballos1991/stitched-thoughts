@@ -507,8 +507,101 @@ function openingBlocked(thread: Thread, me: Me | null): boolean {
   return opening !== undefined && isHandBlocked(me, thread.id, opening.hand);
 }
 
+/**
+ * Which stretch of a thread's life an open thread sits in, for feed
+ * ordering only. Internal vocabulary: no bucket name, stitch count or
+ * promotion state is ever shown to a reader (CONCEPT.md, idea 5).
+ */
+export type OpenBucket = "just-opened" | "moving" | "nearly-knotted";
+
+/** Stitches at or below this count are just opened (the opening, plus one reply). */
+export const OPEN_BUCKET_JUST_OPENED_MAX = 2;
+/** Ageing promotion: idle at least this many whole local days... */
+export const OPEN_AGEING_IDLE_DAYS = 3;
+/** ...with at least this many stitches gets the front of its bucket queue. */
+export const OPEN_AGEING_MIN_STITCHES = 3;
+
+/**
+ * The bucket of an open thread: 1-2 stitches is just opened, 3 up to three
+ * short of the cap is moving, and the last three slots before the cap are
+ * nearly knotted. The boundaries ride on THREAD_MAX_STITCHES, so the
+ * nearly-knotted bucket is always the final stretch before auto-knotting.
+ */
+export function openBucket(thread: Thread): OpenBucket {
+  if (thread.stitches.length <= OPEN_BUCKET_JUST_OPENED_MAX) {
+    return "just-opened";
+  }
+  if (thread.stitches.length >= THREAD_MAX_STITCHES - 3) {
+    return "nearly-knotted";
+  }
+  return "moving";
+}
+
+/** Whole local days from `iso` to `nowIso`, or null when either date is unparsable. */
+export function idleLocalDays(lastStitchIso: string, nowIso: string): number | null {
+  const dayNumber = (iso: string): number | null => {
+    const date = localDate(iso);
+    const year = Number(date.slice(0, 4));
+    const month = Number(date.slice(5, 7));
+    const day = Number(date.slice(8, 10));
+    if (!Number.isFinite(year + month + day) || month < 1 || month > 12 || day < 1 || day > 31) {
+      return null;
+    }
+    return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+  };
+  const from = dayNumber(lastStitchIso);
+  const to = dayNumber(nowIso);
+  return from === null || to === null ? null : to - from;
+}
+
+/**
+ * Ageing promotion: a thread with 3+ stitches whose last stitch landed at
+ * least 3 whole local days ago has rested long enough to stop sinking.
+ * Whole calendar days (not elapsed hours) keep the answer fixed within a
+ * day, so a thread never jumps the queue mid-reading.
+ */
+export function isAgeingPromoted(thread: Thread, nowIso: string): boolean {
+  if (thread.stitches.length < OPEN_AGEING_MIN_STITCHES) {
+    return false;
+  }
+  const last = thread.stitches[thread.stitches.length - 1];
+  if (last === undefined) {
+    return false;
+  }
+  const idle = idleLocalDays(last.createdAt, nowIso);
+  return idle !== null && idle >= OPEN_AGEING_IDLE_DAYS;
+}
+
+/** The rotation the Open buckets take turns in: one slot each, in this order. */
+const OPEN_BUCKET_ROTATION: readonly OpenBucket[] = [
+  "just-opened",
+  "moving",
+  "nearly-knotted",
+];
+
+/**
+ * The Open feed (idea 5, hybrid interleave): buckets are rotated one slot
+ * at a time — just opened, moving, nearly knotted, repeat — so while every
+ * bucket still has threads, a third of the slots are fresh, a third are
+ * mid-thread, and a third are near the knot; no bucket can starve the
+ * others out of sight, and mid-thread threads stop sinking under fresh
+ * openings. Within a bucket the order is a hash of the local day, the
+ * viewer and the thread id, so the feed is stable for a whole day of
+ * reading (same day, same viewer, same data: same order, whenever it is
+ * recomputed) and turns over at local midnight; a newly arrived thread
+ * slots in by hash without disturbing the order of the rest of its bucket.
+ * Ageing-promoted threads head their bucket's queue, so each one reaches
+ * a slot in the first rotations of the day. Exhausted buckets are simply
+ * passed over. No counts or bucket labels reach the reader.
+ */
 export function openFeed(state: ClientState): Thread[] {
   const seedDate = localDate(state.now);
+  const viewerKey =
+    state.me !== null && state.me.id !== ""
+      ? state.me.id
+      : state.me !== null && state.me.penName !== ""
+        ? state.me.penName
+        : "signed-out";
   // Reading is always free: list every open, not-full thread regardless of
   // canAddStitch. Only a blocked opening hand removes a thread.
   const eligible = state.threads.filter(
@@ -517,26 +610,56 @@ export function openFeed(state: ClientState): Thread[] {
   );
   const hashes = new Map<string, number>();
   for (const thread of eligible) {
-    hashes.set(thread.id, hashSeed(`${seedDate}:${thread.id}`));
+    hashes.set(thread.id, hashSeed(`${seedDate}:${viewerKey}:${thread.id}`));
   }
-  eligible.sort((a, b) => {
-    if (a.stitches.length !== b.stitches.length) {
-      return a.stitches.length - b.stitches.length;
-    }
+  const byHash = (a: Thread, b: Thread): number => {
     const hashA = hashes.get(a.id) ?? 0;
     const hashB = hashes.get(b.id) ?? 0;
     if (hashA !== hashB) {
       return hashA - hashB;
     }
-    if (a.id < b.id) {
-      return -1;
+    if (a.id !== b.id) {
+      return a.id < b.id ? -1 : 1;
     }
-    if (a.id > b.id) {
-      return 1;
+    if (a.createdAt !== b.createdAt) {
+      return a.createdAt < b.createdAt ? -1 : 1;
     }
     return 0;
-  });
-  return eligible;
+  };
+  const queues = new Map<OpenBucket, Thread[]>([
+    ["just-opened", []],
+    ["moving", []],
+    ["nearly-knotted", []],
+  ]);
+  for (const bucket of OPEN_BUCKET_ROTATION) {
+    const members = eligible.filter((thread) => openBucket(thread) === bucket);
+    const promoted = members
+      .filter((thread) => isAgeingPromoted(thread, state.now))
+      .sort(byHash);
+    const resting = members
+      .filter((thread) => !isAgeingPromoted(thread, state.now))
+      .sort(byHash);
+    queues.set(bucket, [...promoted, ...resting]);
+  }
+  const cursors = new Map<OpenBucket, number>(
+    OPEN_BUCKET_ROTATION.map((bucket) => [bucket, 0]),
+  );
+  const ordered: Thread[] = [];
+  let took = true;
+  while (took) {
+    took = false;
+    for (const bucket of OPEN_BUCKET_ROTATION) {
+      const queue = queues.get(bucket) ?? [];
+      const cursor = cursors.get(bucket) ?? 0;
+      const next = queue[cursor];
+      if (next !== undefined) {
+        ordered.push(next);
+        cursors.set(bucket, cursor + 1);
+        took = true;
+      }
+    }
+  }
+  return ordered;
 }
 
 export function knottedFeed(state: ClientState): Thread[] {

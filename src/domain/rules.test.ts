@@ -18,10 +18,13 @@ import {
   isHandBlocked,
   keptDays,
   keptToday,
+  idleLocalDays,
+  isAgeingPromoted,
   knottedFeed,
   localDate,
   myHand,
   normalizePenName,
+  openBucket,
   openFeed,
   penNameSkeleton,
   recentLineByWriter,
@@ -668,7 +671,7 @@ describe("keptDays", () => {
 });
 
 describe("openFeed", () => {
-  it("includes every open, non-full thread regardless of canAddStitch, fewest first", () => {
+  it("includes every open, non-full thread regardless of canAddStitch, interleaved by bucket", () => {
     const state = makeState({
       threads: [
         makeThread("three", otherStitches(3)),
@@ -693,8 +696,13 @@ describe("openFeed", () => {
       "twice",
       "two",
     ]);
-    const lengths = feed.map((thread) => thread.stitches.length);
-    expect(lengths).toEqual([...lengths].sort((a, b) => a - b));
+    // Just opened (1-2) and moving (3-6) rotate: the first slot is fresh,
+    // the second is mid-thread, so a mid-thread thread is never buried
+    // below every fresh opening the way fewest-first buried it.
+    const buckets = feed.map((thread) => openBucket(thread));
+    expect(buckets[0]).toBe("just-opened");
+    expect(buckets[1]).toBe("moving");
+    expect(new Set(buckets)).toEqual(new Set(["just-opened", "moving"]));
   });
 
   it("still lists threads at zero words, since reading is always free", () => {
@@ -763,6 +771,249 @@ describe("openFeed", () => {
       "charlie",
       "bravo",
     ]);
+  });
+});
+
+describe("open buckets and ageing promotion", () => {
+  /** n stitches whose last stitch landed at `lastIso` (the rest keep the default morning). */
+  function threadLastTouched(id: string, n: number, lastIso: string): Thread {
+    const stitches = otherStitches(n);
+    const last = stitches[stitches.length - 1];
+    if (last !== undefined) {
+      stitches[stitches.length - 1] = { ...last, createdAt: lastIso };
+    }
+    return makeThread(id, stitches);
+  }
+
+  function bucketThreads(prefix: string, n: number, stitches: number): Thread[] {
+    return Array.from({ length: n }, (_, i) =>
+      makeThread(`${prefix}-${String(i).padStart(2, "0")}`, otherStitches(stitches)),
+    );
+  }
+
+  it("classifies buckets by stitch count against the cap", () => {
+    const at = (n: number) => openBucket(makeThread(`t-${n}`, otherStitches(n)));
+    expect(at(0)).toBe("just-opened");
+    expect(at(1)).toBe("just-opened");
+    expect(at(2)).toBe("just-opened");
+    expect(at(3)).toBe("moving");
+    expect(at(6)).toBe("moving");
+    expect(at(7)).toBe("nearly-knotted");
+    expect(at(8)).toBe("nearly-knotted");
+    expect(at(9)).toBe("nearly-knotted");
+  });
+
+  it("counts idle time in whole local days between the last stitch and now", () => {
+    expect(idleLocalDays("2026-06-07T12:00:00", "2026-06-10T12:00:00")).toBe(3);
+    expect(idleLocalDays("2026-06-09T23:59:00", "2026-06-10T00:01:00")).toBe(1);
+    expect(idleLocalDays("2026-06-10T12:00:00", "2026-06-10T13:00:00")).toBe(0);
+    expect(idleLocalDays("2026-06-11T12:00:00", "2026-06-10T12:00:00")).toBe(-1);
+    // Month and year edges stay calendar-true.
+    expect(idleLocalDays("2026-12-31T12:00:00", "2027-01-03T12:00:00")).toBe(3);
+    expect(idleLocalDays("not-a-date", "2026-06-10T12:00:00")).toBeNull();
+    expect(idleLocalDays("2026-06-10T12:00:00", "not-a-date")).toBeNull();
+  });
+
+  it("promotes only threads with 3+ stitches idle 3+ whole days", () => {
+    const now = "2026-06-10T12:00:00";
+    const at = (n: number, lastIso: string) => isAgeingPromoted(threadLastTouched("t", n, lastIso), now);
+    expect(at(5, "2026-06-07T12:00:00")).toBe(true);
+    expect(at(3, "2026-06-06T12:00:00")).toBe(true);
+    expect(at(9, "2026-06-01T12:00:00")).toBe(true);
+    expect(at(5, "2026-06-08T12:00:00")).toBe(false);
+    expect(at(5, "2026-06-10T11:00:00")).toBe(false);
+    // Fewer than 3 stitches never promotes, however long it has rested.
+    expect(at(2, "2026-05-01T12:00:00")).toBe(false);
+    expect(at(1, "2026-05-01T12:00:00")).toBe(false);
+    expect(at(0, "2026-05-01T12:00:00")).toBe(false);
+    // A stitch timestamped in the future (clock skew) is not idle either.
+    expect(at(5, "2026-06-12T12:00:00")).toBe(false);
+    expect(isAgeingPromoted(makeThread("empty", []), now)).toBe(false);
+  });
+
+  it("rotates buckets one slot at a time: a third fresh, a third moving, a third nearly knotted", () => {
+    const threads = [
+      ...bucketThreads("fresh", 12, 1),
+      ...bucketThreads("mid", 12, 4),
+      ...bucketThreads("deep", 12, 8),
+    ];
+    const feed = openFeed(makeState({ threads }));
+    expect(feed).toHaveLength(36);
+    const pattern = Array.from({ length: 36 }, (_, i) => ["just-opened", "moving", "nearly-knotted"][i % 3]);
+    expect(feed.map((thread) => openBucket(thread))).toEqual(pattern);
+    for (const window of [3, 9, 18, 36]) {
+      const fresh = feed.slice(0, window).filter((thread) => openBucket(thread) === "just-opened");
+      expect(fresh).toHaveLength(window / 3);
+    }
+  });
+
+  it("passes over an exhausted bucket and carries on rotating the rest", () => {
+    const threads = [
+      ...bucketThreads("fresh", 1, 2),
+      ...bucketThreads("mid", 4, 5),
+      ...bucketThreads("deep", 2, 9),
+    ];
+    const feed = openFeed(makeState({ threads }));
+    expect(feed.map((thread) => openBucket(thread))).toEqual([
+      "just-opened",
+      "moving",
+      "nearly-knotted",
+      "moving",
+      "nearly-knotted",
+      "moving",
+      "moving",
+    ]);
+  });
+
+  it("keeps a single-bucket feed in that bucket's hash order", () => {
+    const threads = bucketThreads("deep", 5, 8);
+    const feed = openFeed(makeState({ threads: [...threads].reverse() }));
+    expect(feed.map((thread) => openBucket(thread))).toEqual(Array(5).fill("nearly-knotted"));
+    expect(feed.map((thread) => thread.id)).toEqual(
+      openFeed(makeState({ threads })).map((thread) => thread.id),
+    );
+  });
+
+  it("puts an ageing-promoted mid-thread thread in the first moving slot of the day", () => {
+    const threads = [
+      ...bucketThreads("fresh", 6, 1),
+      // Recent moving threads: last stitch today, so none of them promotes.
+      ...Array.from({ length: 8 }, (_, i) =>
+        threadLastTouched(`mid-${String(i).padStart(2, "0")}`, 4, "2026-06-10T09:00:00"),
+      ),
+      threadLastTouched("resting", 5, "2026-06-06T12:00:00"),
+      ...bucketThreads("deep", 3, 8),
+    ];
+    const feed = openFeed(makeState({ threads }));
+    expect(feed[1]?.id).toBe("resting");
+    expect(feed[2]).toBeDefined();
+    expect(openBucket(feed[2] as Thread)).toBe("nearly-knotted");
+  });
+
+  it("puts an ageing-promoted nearly-knotted thread in the first nearly-knotted slot", () => {
+    const threads = [
+      ...bucketThreads("fresh", 4, 1),
+      ...bucketThreads("mid", 4, 4),
+      threadLastTouched("deep-resting", 8, "2026-06-05T12:00:00"),
+      ...Array.from({ length: 6 }, (_, i) =>
+        threadLastTouched(`deep-${i}`, 8, "2026-06-10T09:00:00"),
+      ),
+    ];
+    const feed = openFeed(makeState({ threads }));
+    expect(feed[2]?.id).toBe("deep-resting");
+  });
+
+  it("does not promote a just-opened thread, however long it has rested", () => {
+    const freshIds = Array.from({ length: 8 }, (_, i) => `fresh-${i}`);
+    const build = (lastIso: string) =>
+      makeState({
+        threads: [
+          makeThread("mover", otherStitches(4)),
+          ...freshIds.map((id) =>
+            id === "fresh-3" ? threadLastTouched(id, 2, lastIso) : makeThread(id, otherStitches(1)),
+          ),
+        ],
+      });
+    const rested = openFeed(build("2026-05-20T12:00:00")).map((thread) => thread.id);
+    const recent = openFeed(build("2026-06-10T09:00:00")).map((thread) => thread.id);
+    expect(rested).toEqual(recent);
+  });
+
+  it("does not promote a moving thread idle only two whole days", () => {
+    const build = (lastIso: string) =>
+      makeState({
+        threads: [
+          ...bucketThreads("fresh", 3, 1),
+          threadLastTouched("candidate", 4, lastIso),
+          ...Array.from({ length: 6 }, (_, i) =>
+            threadLastTouched(`mid-${i}`, 4, "2026-06-10T09:00:00"),
+          ),
+        ],
+      });
+    const twoDays = openFeed(build("2026-06-08T12:00:00")).map((thread) => thread.id);
+    const today = openFeed(build("2026-06-10T09:00:00")).map((thread) => thread.id);
+    expect(twoDays).toEqual(today);
+  });
+
+  it("is stable within a day for one viewer, whatever the hour or input order", () => {
+    const threads = [
+      ...bucketThreads("fresh", 5, 1),
+      ...bucketThreads("mid", 5, 4),
+      ...bucketThreads("deep", 5, 8),
+    ];
+    const morning = openFeed(makeState({ threads, now: "2026-06-10T08:00:00" })).map((t) => t.id);
+    const evening = openFeed(makeState({ threads, now: "2026-06-10T20:00:00" })).map((t) => t.id);
+    const shuffled = openFeed(
+      makeState({ threads: [...threads].reverse(), now: "2026-06-10T08:00:00" }),
+    ).map((t) => t.id);
+    expect(evening).toEqual(morning);
+    expect(shuffled).toEqual(morning);
+  });
+
+  it("turns over at local midnight and varies by viewer, keeping the same readers", () => {
+    const threads = bucketThreads("t", 16, 3);
+    const ids = (state: ClientState) => openFeed(state).map((thread) => thread.id);
+    const viewerA = makeState({ threads, now: "2026-06-10T12:00:00" });
+    const viewerB = makeState({
+      threads,
+      now: "2026-06-10T12:00:00",
+      me: makeMe({ id: "me-2", penName: "other viewer" }),
+    });
+    const nextDay = makeState({ threads, now: "2026-06-11T12:00:00" });
+    const signedOut = makeState({ threads, now: "2026-06-10T12:00:00", me: null });
+    const expectedSet = threads.map((thread) => thread.id).sort();
+    for (const state of [viewerA, viewerB, nextDay, signedOut]) {
+      expect([...ids(state)].sort()).toEqual(expectedSet);
+    }
+    expect(ids(viewerA)).toEqual(ids(viewerA));
+    expect(ids(viewerB)).not.toEqual(ids(viewerA));
+    expect(ids(nextDay)).not.toEqual(ids(viewerA));
+    expect(ids(signedOut)).not.toEqual(ids(viewerA));
+  });
+
+  it("slots a newly arrived thread in without disturbing its bucket's existing order", () => {
+    const before = makeState({
+      threads: [...bucketThreads("fresh", 6, 1), ...bucketThreads("mid", 6, 4)],
+    });
+    const beforeFresh = openFeed(before)
+      .filter((thread) => openBucket(thread) === "just-opened")
+      .map((thread) => thread.id);
+    const after = makeState({
+      threads: [
+        ...before.threads,
+        makeThread("fresh-new", otherStitches(1)),
+        makeThread("mid-new", otherStitches(6)),
+      ],
+    });
+    const afterFeed = openFeed(after);
+    const afterFresh = afterFeed
+      .filter((thread) => openBucket(thread) === "just-opened")
+      .map((thread) => thread.id)
+      .filter((id) => id !== "fresh-new");
+    const beforeMid = openFeed(before)
+      .filter((thread) => openBucket(thread) === "moving")
+      .map((thread) => thread.id);
+    const afterMid = afterFeed
+      .filter((thread) => openBucket(thread) === "moving")
+      .map((thread) => thread.id)
+      .filter((id) => id !== "mid-new");
+    expect(afterFresh).toEqual(beforeFresh);
+    expect(afterMid).toEqual(beforeMid);
+    expect(afterFeed).toHaveLength(14);
+  });
+
+  it("returns nothing when no thread is open and non-full", () => {
+    expect(openFeed(makeState({ threads: [] }))).toEqual([]);
+    expect(
+      openFeed(
+        makeState({
+          threads: [
+            makeThread("knotted", otherStitches(2), { knottedAt: "2026-06-09T12:00:00Z" }),
+            makeThread("full", otherStitches(10)),
+          ],
+        }),
+      ),
+    ).toEqual([]);
   });
 });
 
