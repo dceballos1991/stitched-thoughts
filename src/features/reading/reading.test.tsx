@@ -481,23 +481,34 @@ describe("the seed strip", () => {
     expect(row.textContent).not.toContain("word13");
   });
 
-  it("starts a thread on the seed with the toggle on, and publishes with useSeed", async () => {
+  it("starts a thread on the seed with the word inserted, and publishes with useSeed", async () => {
     const user = userEvent.setup();
     const client = renderWith(makeState({ threads: [seedThread] }), <Feed />);
 
     await user.click(screen.getByRole("button", { name: "start a thread on tide" }));
     const dialog = await screen.findByRole("dialog", { hidden: true });
-    const toggle = within(dialog).getByRole("button", { name: "use today's seed", hidden: true });
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(within(dialog).getByText("tide")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "use seed", hidden: true })).toBeTruthy();
+    const box = within(dialog).getByPlaceholderText("begin the thread...") as HTMLTextAreaElement;
+    expect(box.value).toBe("tide");
+    box.setSelectionRange(box.value.length, box.value.length);
 
-    await user.type(within(dialog).getByPlaceholderText("begin the thread..."), "from the tide");
+    await user.type(box, " from the shore");
     await user.click(within(dialog).getByRole("button", { name: "open thread", hidden: true }));
 
     expect(client.openThread).toHaveBeenCalledWith(
-      expect.objectContaining({ text: "from the tide", useSeed: true }),
+      expect.objectContaining({ text: "tide from the shore", useSeed: true }),
     );
     expect(nav.push).toHaveBeenCalledWith("/t/open-1");
+  });
+
+  it("hides the seed door at zero words left, but keeps the strip itself", () => {
+    renderWith(
+      makeState({ me: makeMe({ wordsUsedToday: 100 }), threads: [seedThread] }),
+      <Feed />,
+    );
+    expect(screen.getByText("today's seed")).toBeTruthy();
+    expect(screen.getByText("tide")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "start a thread on tide" })).toBeNull();
   });
 
   it("collapses to the seed word and remembers it for the session", async () => {
@@ -570,6 +581,56 @@ describe("ThreadView card", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
     expect(screen.queryByRole("link", { name: /read the whole thread/ })).toBeNull();
     expect(screen.getByRole("link", { name: "add a stitch to The tide was turning" })).toBeTruthy();
+  });
+
+  it("offers no add-a-stitch door when this hand wrote last, and says why", () => {
+    const mineLast = makeThread({
+      id: "mine-last",
+      title: "Mine last",
+      stitches: [
+        makeStitch({ id: "ml1", threadId: "mine-last", text: "A stranger opens." }),
+        makeStitch({ id: "ml2", threadId: "mine-last", hand: "hand-me", isMine: true, text: "I answered." }),
+      ],
+    });
+    renderWith(makeState(), <ThreadView thread={mineLast} variant="card" />);
+    expect(screen.queryByRole("link", { name: /add a stitch to Mine last/ })).toBeNull();
+    expect(screen.getByText("you wrote last — wait for another hand.")).toBeTruthy();
+  });
+
+  it("offers no door when both of this hand's stitches are in, and says why", () => {
+    const maxed = makeThread({
+      id: "maxed",
+      title: "Maxed out",
+      stitches: [
+        makeStitch({ id: "mx1", threadId: "maxed", hand: "hand-me", isMine: true, text: "My first." }),
+        makeStitch({ id: "mx2", threadId: "maxed", hand: "hand-2", text: "Another hand." }),
+        makeStitch({ id: "mx3", threadId: "maxed", hand: "hand-me", isMine: true, text: "My second." }),
+        makeStitch({ id: "mx4", threadId: "maxed", hand: "hand-3", text: "And another." }),
+      ],
+    });
+    renderWith(makeState(), <ThreadView thread={maxed} variant="card" />);
+    expect(screen.queryByRole("link", { name: /add a stitch to Maxed out/ })).toBeNull();
+    expect(screen.getByText("your two stitches are in.")).toBeTruthy();
+  });
+
+  it("offers no door at zero words left, and says why", () => {
+    renderWith(
+      makeState({ me: makeMe({ wordsUsedToday: 100 }) }),
+      <ThreadView thread={openThread} variant="card" />,
+    );
+    expect(screen.queryByRole("link", { name: /add a stitch to The tide was turning/ })).toBeNull();
+    expect(screen.getByText("no words left today — back tomorrow.")).toBeTruthy();
+  });
+
+  it("offers no door signed out, and says why", () => {
+    renderWith(makeState({ me: null }), <ThreadView thread={openThread} variant="card" />);
+    expect(screen.queryByRole("link", { name: /add a stitch to The tide was turning/ })).toBeNull();
+    expect(screen.getByText("sign in to add a stitch.")).toBeTruthy();
+  });
+
+  it("offers no door on a knotted card", () => {
+    renderWith(makeState(), <ThreadView thread={knottedThread} variant="card" />);
+    expect(screen.queryByRole("link", { name: /add a stitch/ })).toBeNull();
   });
 
   it("has no title line when untitled; the meta time links into the thread", () => {
@@ -1004,6 +1065,42 @@ describe("ThreadView full", () => {
     expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
     expect(screen.queryByText("raw knot prose")).toBeNull();
     expect(screen.getByText("it will be complete. no one can add a stitch to it.")).toBeTruthy();
+  });
+
+  it("plays thread.knot, then sheet.close after the foreground window (sound#5)", async () => {
+    const user = userEvent.setup();
+    const fake = makeFakeSound();
+    const mine = makeThread({
+      id: "mine-sound",
+      title: "Mine to knot",
+      stitches: [
+        makeStitch({ id: "ms1", threadId: "mine-sound", isMine: true, signature: "named", penName: "wren" }),
+        makeStitch({ id: "ms2", threadId: "mine-sound", hand: "hand-2", text: "Another hand joins." }),
+        makeStitch({ id: "ms3", threadId: "mine-sound", hand: "hand-3", text: "And a third voice." }),
+      ],
+    });
+    const client = makeFakeClient(makeState({ threads: [mine] }));
+    render(
+      <StitchedProvider client={client}>
+        <FakeSoundProvider api={fake.api}>
+          <Toaster>
+            <ThreadView thread={mine} variant="full" />
+          </Toaster>
+        </FakeSoundProvider>
+      </StitchedProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "knot it" }));
+    const confirm = (await screen.findAllByRole("button", { name: "knot it", hidden: true })).find(
+      (button) => button.closest('[role="dialog"]') !== null,
+    ) as HTMLElement;
+    await user.click(confirm);
+
+    expect(client.knot).toHaveBeenCalledWith("mine-sound");
+    await waitFor(() => expect(fake.names()).toContain("sheet.close"), { timeout: 3000 });
+    const names = fake.names();
+    expect(names.indexOf("thread.knot")).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf("sheet.close")).toBeGreaterThan(names.indexOf("thread.knot"));
   });
 });
 

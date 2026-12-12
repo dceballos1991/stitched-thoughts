@@ -109,6 +109,18 @@ describe("ShareButton", () => {
     expect(screen.queryByText("share...")).toBeNull();
   });
 
+  it("keeps the sheet scrollable with close inside it, so close stays reachable on short screens", async () => {
+    stubMatchMedia(false);
+    renderShare();
+    await openShareDialog();
+    const content = document.querySelector('[data-slot="dialog-content"]') as HTMLElement;
+    expect(content).not.toBeNull();
+    expect(content.className).toContain("overflow-y-auto");
+    expect(content.className).toContain("max-h-dvh");
+    const close = screen.getByRole("button", { name: "close", hidden: true });
+    expect(content.contains(close)).toBe(true);
+  });
+
   it("shows the thread URL in a read-only selectable input (a11y#21)", async () => {
     stubMatchMedia(false);
     renderShare();

@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Bookmark } from "lucide-react";
-import { canKnot, colophon, visibleStitches } from "@/domain/rules";
+import { canAddStitch, canKnot, colophon, visibleStitches } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import {
@@ -25,6 +25,7 @@ import {
   useToast,
 } from "@/ui";
 import { StitchComposer } from "@/features/compose";
+import { STITCH_BLOCK_COPY } from "@/features/compose/controls";
 import { HandMarkView } from "@/features/hand";
 import { PenNameLink } from "@/features/people";
 import { ShareButton } from "@/features/share";
@@ -236,7 +237,11 @@ function CardThread({ thread }: { thread: Thread }) {
   const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
   const visible = visibleStitches(thread, me);
   const { stitches, hasMore, moreCount } = cardStitches(thread, visible);
-  const isOpen = thread.knottedAt === null;
+  /* The card offers "add a stitch" only when this hand can actually
+     stitch (domain verdict); otherwise the footer states the reason in
+     words before any tap (council-final #15). A knotted thread's meta
+     line already says knotted, so it needs no second line. */
+  const gate = canAddStitch(thread, me);
   const titled = hasTitle(thread);
 
   return (
@@ -266,7 +271,7 @@ function CardThread({ thread }: { thread: Thread }) {
 
       <Colophon thread={thread} variant="card" />
 
-      {hasMore || isOpen ? (
+      {hasMore || gate.ok || (!gate.ok && gate.reason !== "knotted") ? (
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
           {hasMore ? (
             <Link
@@ -279,7 +284,7 @@ function CardThread({ thread }: { thread: Thread }) {
               <span className="whitespace-nowrap"> read the whole thread</span>
             </Link>
           ) : null}
-          {isOpen ? (
+          {gate.ok ? (
             <Link
               href={{ pathname: `/t/${thread.id}`, hash: "add" }}
               aria-label={`add a stitch to ${threadLabel(thread)}`}
@@ -287,6 +292,8 @@ function CardThread({ thread }: { thread: Thread }) {
             >
               add a stitch
             </Link>
+          ) : gate.reason !== "knotted" ? (
+            <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[gate.reason]}</p>
           ) : null}
         </div>
       ) : null}
@@ -294,14 +301,33 @@ function CardThread({ thread }: { thread: Thread }) {
   );
 }
 
-function KnotButton({ thread }: { thread: Thread }) {
+/** Delay before the knot sheet closes, so sheet.close waits out thread.knot's 350 ms foreground window and is heard (sound#5). */
+export const KNOT_CLOSE_DELAY_MS = 350;
+
+function KnotButton({
+  thread,
+  open,
+  onOpenChange,
+}: {
+  thread: Thread;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const client = useClient();
   const toast = useToast();
   const sound = useSoundOptional();
-  const [open, setOpen] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   return (
-    <ResponsiveDialog open={open} onOpenChange={setOpen}>
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
       <ResponsiveDialogTrigger variant="secondary">knot it</ResponsiveDialogTrigger>
       <ResponsiveDialogContent>
         <ResponsiveDialogTitle>knot this thread?</ResponsiveDialogTitle>
@@ -316,7 +342,10 @@ function KnotButton({ thread }: { thread: Thread }) {
               try {
                 await client.knot(thread.id);
                 sound?.play("thread.knot");
-                setOpen(false);
+                /* Close after the foreground window, so sheet.close is
+                   heard instead of dropped (sound#5). The parent keeps
+                   this sheet mounted while open, so the close lands. */
+                closeTimerRef.current = setTimeout(() => onOpenChange(false), KNOT_CLOSE_DELAY_MS);
               } catch (error) {
                 toast(errorToastCopy(error));
               }
@@ -334,6 +363,9 @@ function FullThread({ thread }: { thread: Thread }) {
   const client = useClient();
   const sound = useSoundOptional();
   const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
+  /* The knot sheet stays mounted while open even after knotting makes
+     canKnot false, so its delayed close (and sheet.close) can land. */
+  const [knotOpen, setKnotOpen] = useState(false);
 
   /* Opening a thread lifts a fresh sheet (docs/SOUND.md). Keyed on the
      pathname rather than mount: the router cache keeps a visited thread
@@ -406,14 +438,14 @@ function FullThread({ thread }: { thread: Thread }) {
         <InviteControl thread={thread} />
       </div>
 
-      {canKnot(thread, me) ? (
+      {canKnot(thread, me) || knotOpen ? (
         <div
           className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-rule pt-5"
         >
           <p className="font-mono text-ui text-ink-soft">
             You opened this thread. Knot it when it feels complete.
           </p>
-          <KnotButton thread={thread} />
+          <KnotButton thread={thread} open={knotOpen} onOpenChange={setKnotOpen} />
         </div>
       ) : null}
 

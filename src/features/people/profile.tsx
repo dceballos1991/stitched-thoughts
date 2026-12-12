@@ -13,12 +13,6 @@ import { HandMarkView } from "@/features/hand";
 import { ThreadView } from "@/features/reading";
 import { FollowButton } from "./index";
 
-function countsLine(namedStitches: number, threads: number): string {
-  const stitchWord = namedStitches === 1 ? "stitch" : "stitches";
-  const threadWord = threads === 1 ? "thread" : "threads";
-  return `${namedStitches} named ${stitchWord} · ${threads} ${threadWord}`;
-}
-
 export function ProfilePage(props: { penName: string }): ReactNode {
   const state = useStitched((clientState) => clientState);
   const profile = useMemo(
@@ -53,9 +47,6 @@ export function ProfilePage(props: { penName: string }): ReactNode {
       <div className="flex flex-col items-start gap-4">
         <Text as="h1" variant="display">
           {profile.penName}
-        </Text>
-        <Text variant="meta" className="text-ink-faint">
-          {countsLine(profile.namedStitchCount, profile.threads.length)}
         </Text>
         {profile.handMark !== null ? (
           <HandMarkView mark={profile.handMark} penName={profile.penName} size="profile" />

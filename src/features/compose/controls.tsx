@@ -2,11 +2,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
-import { STITCH_MAX_WORDS } from "@/domain/rules";
+import { STITCH_MAX_WORDS, type StitchBlock } from "@/domain/rules";
 import type { Signature } from "@/domain/types";
-import { cx, SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@/ui";
+import { Button, cx, SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@/ui";
 
-export const NO_WORDS_COPY = "no words left today. your spool refills at midnight.";
+/**
+ * Why this hand cannot stitch right now, in words before any tap
+ * (council-final #15/#21): cards and the thread footer state the reason
+ * from the domain's canAddStitch verdict instead of offering a door.
+ */
+export const STITCH_BLOCK_COPY: Record<StitchBlock, string> = {
+  "signed-out": "sign in to add a stitch.",
+  knotted: "this thread is knotted.",
+  "twice-in-row": "you wrote last — wait for another hand.",
+  "max-per-hand": "your two stitches are in.",
+  "no-words": "no words left today — back tomorrow.",
+};
+
+export const NO_WORDS_COPY = STITCH_BLOCK_COPY["no-words"];
 
 /*
  * StitchedError codes mapped to quiet copy (code#11): the UI never shows
@@ -14,9 +27,9 @@ export const NO_WORDS_COPY = "no words left today. your spool refills at midnigh
  */
 export const COMPOSE_ERROR_COPY: Record<StitchedErrorCode, string> = {
   "signed-out": "sign in to write here.",
-  knotted: "this thread is knotted.",
-  "twice-in-row": "your stitch is the latest. wait for another hand.",
-  "max-per-hand": "you've added your two stitches here.",
+  knotted: STITCH_BLOCK_COPY.knotted,
+  "twice-in-row": STITCH_BLOCK_COPY["twice-in-row"],
+  "max-per-hand": STITCH_BLOCK_COPY["max-per-hand"],
   "no-words": NO_WORDS_COPY,
   empty: "words need a letter or a number.",
   "too-long": "a stitch is at most 50 words.",
@@ -53,9 +66,52 @@ export function stitchLimitReason(limit: number, threadRoom: number | null, spoo
   return null;
 }
 
-/** The day's seed, offered as a quiet nudge on its own line under the textarea. */
-export function SeedHint({ seed }: { seed: string }) {
-  return <p className="whitespace-nowrap font-mono text-meta text-ink-faint">{"today's seed: "}{seed}</p>;
+/**
+ * Insert the seed word at `start` in `text`, deleting nothing (council-final
+ * #8): a space is added only where the neighbours need one, and the returned
+ * cursor rests just after the seed word.
+ */
+export function insertSeedAt(
+  text: string,
+  seed: string,
+  start: number,
+): { text: string; cursor: number } {
+  const at = Math.min(Math.max(start, 0), text.length);
+  const before = text.slice(0, at);
+  const after = text.slice(at);
+  const spaceBefore = before !== "" && !/\s$/u.test(before);
+  const spaceAfter = after !== "" && !/^\s/u.test(after);
+  const inserted = `${spaceBefore ? " " : ""}${seed}${spaceAfter ? " " : ""}`;
+  return {
+    text: `${before}${inserted}${after}`,
+    cursor: at + (spaceBefore ? 1 : 0) + seed.length,
+  };
+}
+
+/** True when the seed word itself stands in the text (so a thread is never tagged wordlessly). */
+export function textUsesSeed(text: string, seed: string): boolean {
+  if (seed === "") {
+    return false;
+  }
+  const escaped = seed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, "iu").test(text);
+}
+
+/**
+ * The day's seed with its one action (council-final #8): "use seed" inserts
+ * the word at the cursor in the active composer. It never replaces the
+ * draft, never tags a thread wordlessly and never removes the word —
+ * pressing it again inserts the word again.
+ */
+export function SeedInsert({ seed, onUseSeed }: { seed: string; onUseSeed: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <p className="font-mono text-meta text-ink-faint">{"today's seed: "}{seed}</p>
+      <Button type="button" variant="quiet" size="sm" onClick={onUseSeed}>
+        use seed
+      </Button>
+    </div>
+  );
 }
 
 /** Shown when the writing holds characters but no word a letter or digit makes. */

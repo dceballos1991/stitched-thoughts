@@ -1,9 +1,10 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { TITLE_MAX_WORDS } from "@/domain/rules";
 import type { Form, Signature } from "@/domain/types";
 import {
+  Button,
   cx,
   Field,
   FieldLabel,
@@ -12,9 +13,8 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
   Textarea,
-  Toggle,
 } from "@/ui";
-import { SignatureControl, ThresholdAnnouncer, WordCounts, ZeroWordsHint } from "./controls";
+import { insertSeedAt, SignatureControl, ThresholdAnnouncer, WordCounts, ZeroWordsHint } from "./controls";
 import { useTypingSound, useWordLimitSound } from "./sound-hooks";
 
 /** The fields of the new-thread sheet. All values are controlled by the caller, so a draft survives closing the sheet. */
@@ -27,8 +27,6 @@ export function NewThreadForm({
   text,
   onTextChange,
   seed,
-  useSeed,
-  onUseSeedChange,
   count,
   limit,
   limitReason,
@@ -46,8 +44,6 @@ export function NewThreadForm({
   text: string;
   onTextChange: (text: string) => void;
   seed: string;
-  useSeed: boolean;
-  onUseSeedChange: (useSeed: boolean) => void;
   count: number;
   limit: number;
   limitReason: string | null;
@@ -75,6 +71,26 @@ export function NewThreadForm({
   const describedBy = [countsId, punctuationOnly ? zeroHintId : null, limitReason !== null ? reasonId : null]
     .filter((id) => id !== null)
     .join(" ");
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const cursorRef = useRef<number | null>(null);
+
+  /* "use seed" inserts the word at the cursor, deleting nothing. */
+  const insertSeed = () => {
+    if (seed === "") {
+      return;
+    }
+    const start = textareaRef.current?.selectionStart ?? cursorRef.current ?? text.length;
+    const result = insertSeedAt(text, seed, start);
+    onTextChange(result.text);
+    cursorRef.current = result.cursor;
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (node !== null) {
+        node.focus();
+        node.setSelectionRange(result.cursor, result.cursor);
+      }
+    });
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -109,18 +125,17 @@ export function NewThreadForm({
       </Field>
 
       <div className="flex flex-col gap-2">
-        {seed !== "" ? (
-          <div className="flex flex-col items-start gap-2">
-            <Toggle pressed={useSeed} onPressedChange={onUseSeedChange}>
-              use today&apos;s seed
-            </Toggle>
-            {useSeed ? (
-              <p className="font-serif text-title italic text-ink">{seed}</p>
-            ) : null}
+        {seed !== "" && wordsLeft > 0 ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="font-serif text-title italic text-ink">{seed}</p>
+            <Button type="button" variant="quiet" size="sm" onClick={insertSeed}>
+              use seed
+            </Button>
           </div>
         ) : null}
         <div className="border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
           <Textarea
+            ref={textareaRef}
             aria-label="opening stitch"
             placeholder="begin the thread..."
             autosize
@@ -128,6 +143,9 @@ export function NewThreadForm({
             onValueChange={onTextChange}
             onKeyDown={typing.onKeyDown}
             onInput={typing.onInput}
+            onSelect={(event) => {
+              cursorRef.current = event.currentTarget.selectionStart;
+            }}
             aria-describedby={describedBy}
           />
         </div>

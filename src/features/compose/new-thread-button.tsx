@@ -15,7 +15,7 @@ import {
   useSoundOptional,
   useToast,
 } from "@/ui";
-import { composeErrorCopy, NO_WORDS_COPY, stitchLimitReason, wordsLabel } from "./controls";
+import { composeErrorCopy, insertSeedAt, NO_WORDS_COPY, stitchLimitReason, textUsesSeed, wordsLabel } from "./controls";
 import { usePublishSequelSounds } from "./sound-hooks";
 import { NewThreadForm } from "./new-thread-form";
 
@@ -33,8 +33,9 @@ const PROMPT_LINE =
  * The "start a thread" entry points (header, empty feed, seed strip, and
  * the feed prompt); each opens the new-thread sheet (Dialog desktop,
  * Drawer phone). The "seed" variant is the seed strip's quiet start link;
- * with `startWithSeed` the sheet opens with "use today's seed" on. Signed
- * out, every entry point opens the sign-in dialog instead.
+ * with `startWithSeed` opening the sheet inserts the seed word into the
+ * draft (the one "use seed" behaviour, at the cursor's rest at the end).
+ * Signed out, every entry point opens the sign-in dialog instead.
  */
 function NewThreadEntry({
   variant = "header",
@@ -57,7 +58,6 @@ function NewThreadEntry({
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [signatureChoice, setSignatureChoice] = useState<Signature | null>(null);
-  const [useSeedChoice, setUseSeedChoice] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const titleInputId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-title`;
 
@@ -73,15 +73,15 @@ function NewThreadEntry({
   const spoolEmpty = me !== null && left === 0;
 
   function openSheet() {
-    if (startWithSeed) {
-      setUseSeedChoice(true);
-    }
     if (me === null) {
       setSignInOpen(true);
     } else if (spoolEmpty) {
       /* At 0 words left the entry point explains instead of opening a dead form (code#21). */
       toast(NO_WORDS_COPY);
     } else {
+      if (startWithSeed && seed !== "") {
+        setText((draft) => insertSeedAt(draft, seed, draft.length).text);
+      }
       setSheetOpen(true);
     }
   }
@@ -100,7 +100,9 @@ function NewThreadEntry({
         title: trimmedTitle === "" ? null : trimmedTitle,
         text: text.trim(),
         signature,
-        useSeed: useSeedChoice,
+        /* A thread is tagged with the seed only when the word itself
+           stands in the opening — never wordlessly (council-final #8). */
+        useSeed: textUsesSeed(text, seed),
       });
       sound?.play("thread.open");
       publishSequel({
@@ -110,7 +112,6 @@ function NewThreadEntry({
       setSheetOpen(false);
       setText("");
       setTitle("");
-      setUseSeedChoice(false);
       toast(
         `thread opened. others can stitch to it now. ${wordsLabel(wordsLeftBefore - count)} left today.`,
       );
@@ -144,8 +145,6 @@ function NewThreadEntry({
       text={text}
       onTextChange={setText}
       seed={seed}
-      useSeed={useSeedChoice}
-      onUseSeedChange={setUseSeedChoice}
       count={count}
       limit={limit}
       limitReason={limitReason}
