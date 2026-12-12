@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Bell, User } from "lucide-react";
 import { useClient, useStitched } from "@/data/provider";
-import { wordsLeftToday } from "@/domain/rules";
+import { SPOOL_WORDS, wordsLeftToday } from "@/domain/rules";
 import type { Notification, Thread } from "@/domain/types";
 import {
   Button,
@@ -14,14 +14,19 @@ import {
   MenuItem,
   MenuSeparator,
   MenuTrigger,
+  Meter,
+  MeterIndicator,
+  MeterTrack,
+  MeterValue,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Text,
-  useMediaQuery,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   useToast,
 } from "@/ui";
-import { NewThreadButton } from "@/features/compose";
 import { PenNameLink } from "@/features/people";
 import { truncateWords } from "../reading/format";
 import { SignInDialog } from "./sign-in-dialog";
@@ -89,14 +94,35 @@ function NotificationLabel({
   );
 }
 
-function spoolCopy(wordsLeft: number): string {
-  if (wordsLeft === 0) {
-    return "no words left";
-  }
-  if (wordsLeft === 1) {
-    return "1 word left";
-  }
-  return `${wordsLeft} words left`;
+function spoolTooltip(wordsLeft: number): string {
+  return wordsLeft === 1 ? "1 word left today" : `${wordsLeft} words left today`;
+}
+
+/** The spool: a quiet meter of the words left today. No control, just a reading. */
+function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Meter
+            value={wordsLeft}
+            max={SPOOL_WORDS}
+            format={(value) => `${value}`}
+            getValueLabel={(value, details) => `${value} of ${details.max} words left`}
+            aria-label="words left today"
+            tabIndex={0}
+            className={wordsLeft === 0 ? "shrink-0 gap-1 text-ink-faint sm:gap-2" : "shrink-0 gap-1 sm:gap-2"}
+          >
+            <MeterValue />
+            <MeterTrack>
+              <MeterIndicator />
+            </MeterTrack>
+          </Meter>
+        }
+      />
+      <TooltipContent sideOffset={6}>{spoolTooltip(wordsLeft)}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 function NotificationsButton(): ReactNode {
@@ -165,72 +191,54 @@ function NotificationsButton(): ReactNode {
   );
 }
 
-/** Sticky app header: wordmark, words left today, write button (from compose), notifications, account menu / sign in. */
+/** Sticky app header: wordmark, then the spool meter, notifications and the pen-name menu (sign in when signed out). */
 export function AppHeader(): ReactNode {
   const client = useClient();
   const toast = useToast();
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
   const [signInOpen, setSignInOpen] = useState(false);
-  /* Below 640px the wordmark keeps its size and the right cluster collapses instead. */
-  const isPhone = useMediaQuery("(max-width: 639px)");
 
   const wordsLeft = wordsLeftToday(me);
-  const spool = spoolCopy(wordsLeft);
 
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
-      <div className="mx-auto flex w-full max-w-column items-center justify-between gap-6 px-6 py-2">
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-4 px-6">
         <Link
           href="/"
-          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-title text-ink"
+          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-piece text-ink sm:text-title"
         >
           Stitched Thoughts
         </Link>
         {!ready ? null : me === null ? (
-          <div className="flex min-w-0 items-center gap-3">
-            <Button variant="quiet" className="min-h-11 shrink-0" onClick={() => setSignInOpen(true)}>
-              sign in
-            </Button>
-          </div>
+          <Button variant="quiet" className="min-h-11 shrink-0" onClick={() => setSignInOpen(true)}>
+            sign in
+          </Button>
         ) : (
-          <div className="flex min-w-0 items-center gap-1 sm:gap-3">
-            <span className="hidden min-h-11 items-center whitespace-nowrap font-mono text-meta text-ink-soft sm:flex">
-              <span aria-hidden="true">{spool.replace(/ words? left$/, " left")}</span>
-              <span className="sr-only">{spool}</span>
-            </span>
-            <NewThreadButton variant="header" />
-            <span className="hidden shrink-0 sm:block">
+          <div className="flex min-w-0 shrink-0 items-center gap-4">
+            <SpoolMeter wordsLeft={wordsLeft} />
+            <div className="flex shrink-0 items-center gap-1">
               <NotificationsButton />
-            </span>
-            <Menu
-              onAction={(value) => {
-                if (value === "sign-out") {
-                  void client.signOut().catch(() => {
-                    toast("Something went wrong. Try again.");
-                  });
-                }
-              }}
-            >
-              {isPhone ? (
-                <MenuTrigger
-                  render={
-                    <IconButton aria-label={me.penName} variant="quiet" className="size-11 shrink-0">
-                      <User className="size-4" aria-hidden="true" />
-                    </IconButton>
+              <Menu
+                onAction={(value) => {
+                  if (value === "sign-out") {
+                    void client.signOut().catch(() => {
+                      toast("Something went wrong. Try again.");
+                    });
                   }
-                />
-              ) : (
-                <MenuTrigger variant="quiet" className="min-h-11 min-w-11 max-w-32 truncate px-2">
-                  {me.penName}
+                }}
+              >
+                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-11 shrink-0 px-2">
+                  <span className="hidden max-w-32 truncate sm:block">{me.penName}</span>
+                  <User className="size-4 sm:hidden" strokeWidth={1.5} aria-hidden="true" />
                 </MenuTrigger>
-              )}
-              <MenuContent align="end" sideOffset={8}>
-                <MenuItem render={<Link href="/me" />}>your page</MenuItem>
-                <MenuSeparator />
-                <MenuItem value="sign-out">sign out</MenuItem>
-              </MenuContent>
-            </Menu>
+                <MenuContent align="end" sideOffset={8}>
+                  <MenuItem render={<Link href="/me" />}>your page</MenuItem>
+                  <MenuSeparator />
+                  <MenuItem value="sign-out">sign out</MenuItem>
+                </MenuContent>
+              </Menu>
+            </div>
           </div>
         )}
       </div>
