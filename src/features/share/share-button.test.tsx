@@ -106,7 +106,7 @@ describe("ShareButton", () => {
     await openShareDialog();
     expect(screen.getByText("share")).toBeTruthy();
     expect(screen.getByText("save as image")).toBeTruthy();
-    expect(screen.queryByText("share…")).toBeNull();
+    expect(screen.queryByText("share...")).toBeNull();
   });
 
   it("offers include hand marks as a checkbox, off by default", async () => {
@@ -157,7 +157,7 @@ describe("ShareButton", () => {
     stubNativeShare(share);
     renderShare();
     const user = await openShareDialog();
-    await user.click(screen.getByText("share…"));
+    await user.click(screen.getByText("share..."));
     expect(share).toHaveBeenCalledWith({
       title: "The Night Bus",
       url: `${window.location.origin}/t/thread-1`,

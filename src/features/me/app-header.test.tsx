@@ -314,11 +314,11 @@ describe("AppHeader notifications", () => {
     await user.click(screen.getByRole("button", { name: "notifications" }));
 
     expect(
-      await screen.findByRole("link", { name: "one two three four five…", hidden: true }),
+      await screen.findByRole("link", { name: "one two three four five...", hidden: true }),
     ).toBeTruthy();
     const items = document.querySelectorAll("li");
     expect(items.length).toBe(20);
-    expect(items[0]?.textContent).toBe("someone added a stitch to one two three four five…");
+    expect(items[0]?.textContent).toBe("someone added a stitch to one two three four five...");
   });
 
   it("shows nothing yet when there are no notifications", async () => {

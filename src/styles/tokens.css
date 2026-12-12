@@ -61,6 +61,15 @@
   }
 }
 
+/* Shippori Mincho draws U+2026 vertically centred (Japanese style). Borrow only that glyph
+   from a Latin serif already on the device, so typed/truncated ellipses sit on the baseline. */
+@font-face {
+  font-family: "st-latin-ellipsis";
+  src: local("Georgia"), local("Times New Roman"), local("Times"), local("Noto Serif"),
+    local("NotoSerif-Regular"), local("DejaVu Serif"), local("Liberation Serif");
+  unicode-range: U+2026;
+}
+
 @theme {
   --color-*: initial;
   --font-*: initial;
@@ -92,7 +101,7 @@
   /* the active author's thread, set per section via data-thread (see globals.css) */
   --color-thread: var(--st-thread, var(--st-ink));
 
-  --font-serif: var(--font-shippori), "Iowan Old Style", Georgia, serif;
+  --font-serif: "st-latin-ellipsis", var(--font-shippori), "Iowan Old Style", Georgia, serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 
   /* type scale: meta (mono labels), ui, piece (the writing), title, display */

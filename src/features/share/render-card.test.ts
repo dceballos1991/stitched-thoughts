@@ -125,7 +125,7 @@ describe("cardHeading and cardFileName", () => {
       { title: null },
     );
     expect(cardHeading(thread)).toEqual({
-      text: "one two three four five six…",
+      text: "one two three four five six...",
       isTitle: false,
     });
   });

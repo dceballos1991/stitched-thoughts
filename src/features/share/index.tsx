@@ -141,7 +141,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
           </Button>
           {canNativeShare ? (
             <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleNativeShare}>
-              share…
+              share...
             </Button>
           ) : null}
           <Button
@@ -151,7 +151,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
             aria-busy={busy}
             onClick={handleSaveImage}
           >
-            {busy ? "making the image…" : "save as image"}
+            {busy ? "making the image..." : "save as image"}
           </Button>
         </div>
         {previewUrl !== null ? (

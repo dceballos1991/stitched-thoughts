@@ -45,7 +45,7 @@ function threadLabel(thread: Thread | undefined): string {
     return "this thread";
   }
   const { text, hasMore } = truncateWords(opening.text.trim(), 5);
-  return hasMore ? `${text}…` : text;
+  return hasMore ? `${text}...` : text;
 }
 
 function NotificationLabel({

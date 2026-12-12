@@ -158,7 +158,7 @@ export function cardHeading(thread: Thread): { text: string; isTitle: boolean } 
     return { text: "", isTitle: false };
   }
   const { text, hasMore } = truncateCountedWords(opening.text.trim(), 6);
-  return { text: hasMore ? `${text}…` : text, isTitle: false };
+  return { text: hasMore ? `${text}...` : text, isTitle: false };
 }
 
 export function cardByline(stitch: Stitch): { text: string; anonymous: boolean } {
@@ -390,7 +390,7 @@ function layoutAt(input: LayoutInput): Omit<CardPlan, "grain" | "bodyPx"> & { bo
     measure(text, HEADING_PX, headingKind),
   );
   const headingLinesText =
-    rawHeadingLines.length > 3 ? [...rawHeadingLines.slice(0, 2), `${rawHeadingLines[2] ?? ""}…`] : rawHeadingLines;
+    rawHeadingLines.length > 3 ? [...rawHeadingLines.slice(0, 2), `${rawHeadingLines[2] ?? ""}...`] : rawHeadingLines;
   let cursor = TOP;
   const headingLines: CardLine[] = headingLinesText.map((text) => {
     cursor += HEADING_PX;
