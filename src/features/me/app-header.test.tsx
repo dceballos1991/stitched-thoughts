@@ -642,7 +642,7 @@ describe("AppHeader narrow-width structure", () => {
     expect(wordmark.className).toContain("text-meta");
     expect(wordmark.className).toContain("sm:text-title");
     /* The sound toggle steps aside below sm (the account menu carries it). */
-    const soundButton = screen.getByRole("button", { name: /sound: sounds on\. press for/ });
+    const soundButton = screen.getByRole("button", { name: /sound: sound off\. press for/ });
     expect(soundButton.closest("span")?.className).toContain("hidden");
     expect(soundButton.closest("span")?.className).toContain("sm:inline-flex");
   });
@@ -670,9 +670,9 @@ describe("AppHeader narrow-width structure", () => {
     renderHeader(makeClient(baseState()));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "late_ferry" }));
-    await user.click(await screen.findByText("sound: sounds on"));
+    await user.click(await screen.findByText("sound: off"));
     expect(
-      screen.getByRole("button", { name: /sound: sounds and music on\. press for sound off\./ }),
+      screen.getByRole("button", { name: /sound: sounds on\. press for sounds and music on\./ }),
     ).toBeTruthy();
   });
 
