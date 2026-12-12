@@ -235,8 +235,8 @@ describe("Feed tabs", () => {
   it("shows a quiet intro above the tabs when signed out", () => {
     renderWith(makeState({ me: null }), <Feed />);
     expect(screen.getByText("A few words a day.")).toBeTruthy();
-    expect(screen.getByText("Threads written by many hands.")).toBeTruthy();
-    expect(screen.getByText("Tap a knot to see who wrote what.")).toBeTruthy();
+    expect(screen.getByText("Continue someone’s thread.")).toBeTruthy();
+    expect(screen.getByText("…or start one for others to continue.")).toBeTruthy();
   });
 
   it("hides the Following tab when signed out", () => {

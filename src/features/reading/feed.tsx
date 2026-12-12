@@ -50,8 +50,8 @@ export function Feed(): React.ReactNode {
       {signedOut ? (
         <div className="mb-10 flex flex-col gap-1">
           <p className="font-serif text-title text-balance text-ink-soft">A few words a day.</p>
-          <p className="font-serif text-title text-balance text-ink-soft">Threads written by many hands.</p>
-          <p className="font-serif text-title text-balance text-ink-soft">Tap a knot to see who wrote what.</p>
+          <p className="font-serif text-title text-balance text-ink-soft">Continue someone’s thread.</p>
+          <p className="font-serif text-title text-balance text-ink-soft">…or start one for others to continue.</p>
         </div>
       ) : null}
 
