@@ -67,7 +67,11 @@ export function ReadLanguagesControl({
     if (next) {
       onChange([]);
     } else {
-      onChange(materialized());
+      const picked = materialized();
+      // R10: never land on an empty pick, which would mean all again.
+      if (picked.length > 0) {
+        onChange(picked);
+      }
     }
   };
 
@@ -81,11 +85,25 @@ export function ReadLanguagesControl({
     const ordered = options
       .filter((option) => base.has(option.code))
       .map((option) => option.code);
-    onChange([...ordered, ...extras.filter((extra) => base.has(extra))]);
+    const result = [...ordered, ...extras.filter((extra) => base.has(extra))];
+    // Ruling R10: unticking the last language keeps one instead of
+    // silently flipping to all languages ([]).
+    if (result.length === 0) {
+      return;
+    }
+    onChange(result);
   };
 
   const rowClass =
     "flex min-h-11 cursor-pointer items-center gap-3 font-mono text-ui text-ink-soft";
+  // While "all languages" holds, the preselection rows stand disabled
+  // and visibly faint (UXME-05), boxes included.
+  const disabledRowClass =
+    "flex min-h-11 cursor-default items-center gap-3 font-mono text-ui text-ink-faint";
+  const checkedCount = allSelected
+    ? checked.size
+    : stored.filter((code) => COMMON_READ_LANGUAGES.includes(code)).length + extras.length;
+  const showingNames = stored.map((code) => languageName(code).toLowerCase()).join(", ");
 
   return (
     <div className="flex flex-col gap-1">
@@ -100,24 +118,37 @@ export function ReadLanguagesControl({
         all languages
       </label>
       <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
-        {options.map((option) => (
-          <label key={option.code} className={rowClass}>
-            <Checkbox
-              checked={checked.has(option.code)}
-              disabled={allSelected}
-              onCheckedChange={(next) => handleOne(option.code, next === true)}
-              aria-label={option.name}
+        {options.map((option) => {
+          // The last checked language stays ticked and disabled (R10):
+          // one language always shows, never a silent flip to all.
+          const isSoleChecked =
+            !allSelected && checked.has(option.code) && checkedCount === 1;
+          const rowDisabled = allSelected || isSoleChecked;
+          return (
+            <label
+              key={option.code}
+              className={rowDisabled && allSelected ? disabledRowClass : rowClass}
             >
-              <CheckboxIndicator />
-            </Checkbox>
-            {option.name}
-          </label>
-        ))}
+              <Checkbox
+                checked={checked.has(option.code)}
+                disabled={rowDisabled}
+                className={
+                  allSelected ? "opacity-40" : isSoleChecked ? "data-disabled:text-paper" : undefined
+                }
+                onCheckedChange={(next) => handleOne(option.code, next === true)}
+                aria-label={option.name}
+              >
+                <CheckboxIndicator />
+              </Checkbox>
+              {option.name}
+            </label>
+          );
+        })}
       </div>
       <Text variant="meta" className="text-ink-faint">
         {allSelected
           ? "every language is showing."
-          : "threads in other languages stay out of your feeds."}
+          : `showing ${showingNames}. threads in other languages stay out of your feeds.`}
       </Text>
     </div>
   );

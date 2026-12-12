@@ -296,6 +296,20 @@ describe("HandMarkPad", () => {
     expect(mark.strokes.length).toBeLessThanOrEqual(6);
   });
 
+  it("previews typed initials without a second step (UXME-27)", async () => {
+    const onSave = vi.fn();
+    render(<HandMarkPad onSave={onSave} onCancel={() => {}} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("type your initials"), "mj");
+    expect(keepButton().disabled).toBe(false);
+  });
+
+  it("names the empty pad and labels the inkwell (UXME-24/28)", () => {
+    render(<HandMarkPad onSave={() => {}} onCancel={() => {}} />);
+    expect(screen.getByText("draw here")).toBeTruthy();
+    expect(screen.getByText("inkwell")).toBeTruthy();
+  });
+
   it("asks for letters when initials make no mark, and sounds error (sound#11)", async () => {
     const fake = makeFakeSound();
     render(

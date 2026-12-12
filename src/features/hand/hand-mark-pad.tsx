@@ -495,21 +495,29 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
     }
   };
 
-  const makeFromInitials = () => {
-    if (currentRef.current !== null) return;
-    const strokes = initialsStrokes(initials);
+  // UXME-27: typing initials previews the mark at once; the button
+  // re-applies it and is the path that reports unusable letters.
+  const applyInitials = (text: string, report: boolean): boolean => {
+    if (currentRef.current !== null) return false;
+    const strokes = initialsStrokes(text);
     if (strokes === null) {
-      setInitialsHint("type one to three letters.");
-      playSafe("error");
-      return;
+      if (report) {
+        setInitialsHint("type one to three letters.");
+        playSafe("error");
+      }
+      return false;
     }
     const mark = buildHandMark(strokes, { startLoads: strokes.map(() => 1) });
     if (mark.strokes.length === 0 || mark.strokes.length > 6) {
-      setInitialsHint("keep initials to three letters.");
-      playSafe("error");
-      return;
+      if (report) {
+        setInitialsHint("keep initials to three letters.");
+        playSafe("error");
+      }
+      return false;
     }
-    setInitialsHint(null);
+    if (report) {
+      setInitialsHint(null);
+    }
     doneRef.current = strokes.map((points) => ({
       points,
       polygons: strokeToPolygons(points, 1).polygons,
@@ -519,6 +527,11 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
     loadRef.current = 1;
     setDryingIndex(null);
     bump();
+    return true;
+  };
+
+  const makeFromInitials = () => {
+    applyInitials(initials, true);
   };
 
   const dip = () => {
@@ -665,15 +678,45 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
             />
           ) : null}
         </svg>
-        <IconButton
-          variant="secondary"
-          className="absolute right-3 bottom-3 rounded-full"
-          aria-label="dip the nib"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={dip}
-        >
-          <span className="size-2.5 rounded-full bg-ink" aria-hidden="true" />
-        </IconButton>
+        {/* UXME-24: a quiet ghost names the empty pad; UXME-28: the
+            inkwell carries its micro label beside the dot. */}
+        {done.length === 0 && currentPoints === null && !initial ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex items-start justify-center pt-4"
+          >
+            <span className="font-serif italic text-ink-faint">draw here</span>
+          </div>
+        ) : null}
+        <div className="absolute right-3 bottom-3 flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none font-mono text-micro text-ink-faint"
+          >
+            inkwell
+          </span>
+          <IconButton
+            variant="secondary"
+            className="rounded-full"
+            aria-label="dip the nib"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={dip}
+          >
+            <span className="size-2.5 rounded-full bg-ink" aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
+
+      {/* UXME-26: the colophon-size preview sits directly under the
+          pad, inside the visible drawer area, not below the fold. */}
+      <div className="flex h-12 items-center justify-center">
+        {previewMark && previewMark.strokes.length > 0 ? (
+          <HandMarkView
+            mark={{ id: "preview", createdAt: "", ...previewMark }}
+            penName={penName}
+            size="colophon"
+          />
+        ) : null}
       </div>
 
       <div aria-live="polite" className="flex min-h-6 items-center">
@@ -694,8 +737,12 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
               id={initialsId}
               value={initials}
               onValueChange={(value) => {
-                setInitials(value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3));
+                const next = value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+                setInitials(next);
                 setInitialsHint(null);
+                if (next !== "") {
+                  applyInitials(next, false);
+                }
               }}
               placeholder="mj"
               maxLength={3}
@@ -714,30 +761,23 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
         ) : null}
       </div>
 
+      {/* UXME-25: quiet actions rest on their own row; the primary
+          save stands right-aligned on the row below it. */}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="quiet" size="sm" onClick={onCancel}>
           {cancelLabel}
         </Button>
-        <span className="flex-1" />
         <Button variant="quiet" size="sm" disabled={currentPoints !== null || done.length === 0} onClick={undo}>
           undo stroke
         </Button>
         <Button variant="quiet" size="sm" disabled={currentPoints === null && done.length === 0} onClick={startOver}>
           start over
         </Button>
-        <Button variant="primary" size="sm" disabled={keepDisabled} onClick={keep}>
+      </div>
+      <div className="flex">
+        <Button variant="primary" size="sm" className="ml-auto" disabled={keepDisabled} onClick={keep}>
           use this mark
         </Button>
-      </div>
-
-      <div className="flex h-12 items-center justify-center">
-        {previewMark && previewMark.strokes.length > 0 ? (
-          <HandMarkView
-            mark={{ id: "preview", createdAt: "", ...previewMark }}
-            penName={penName}
-            size="colophon"
-          />
-        ) : null}
       </div>
     </div>
   );

@@ -577,13 +577,19 @@ describe("F15: ids are random and non-sequential", () => {
     }
     expect(first.id).not.toBe(second.id);
     expect(first.stitches[0]?.hand).not.toBe(second.stitches[0]?.hand);
-    // Seed ids are random too: no seed-thread-N / hand-seed patterns.
+    // Ruling R9: seed ids are deterministic (derived from the seedKey)
+    // so shared links resolve in any browser; runtime ids above stay
+    // random. Two fresh clients agree on every seed thread id.
+    const other = makeClient();
+    const otherById = new Map(other.getSnapshot().threads.map((t) => [t.id, t]));
     for (const thread of client.getSnapshot().threads) {
-      expect(thread.id).not.toMatch(/^seed-thread-\d+$/);
-      for (const stitch of thread.stitches) {
-        expect(stitch.hand).not.toMatch(/^hand-seed-/);
-        expect(stitch.id).not.toMatch(/^stitch-seed-/);
-      }
+      if (!thread.id.startsWith("thread-seed-")) continue;
+      expect(otherById.has(thread.id)).toBe(true);
+      const seedIndex = thread.id.slice("thread-seed-".length);
+      thread.stitches.forEach((stitch, index) => {
+        expect(stitch.id).toBe(`stitch-seed-${seedIndex}-${index}`);
+        expect(stitch.hand).toMatch(new RegExp(`^hand-seed-${seedIndex}-`));
+      });
     }
   });
 });

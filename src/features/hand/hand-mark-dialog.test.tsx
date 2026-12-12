@@ -140,9 +140,12 @@ describe("HandMarkDialog", () => {
     renderDialog(makeClient(false), () => {});
     expect(await screen.findByText("your hand mark")).toBeTruthy();
     expect(
-      screen.getByText(
-        "draw your name, initials, or a small mark. hold still to let the ink pool. or focus the pad and use the arrow keys to move the nib — space lays ink, enter lifts the stroke. or type your initials below and have a mark made for you.",
-      ),
+      screen.getByText(/draw your name, initials, or a small mark\. hold still to let the ink pool\./),
+    ).toBeTruthy();
+    /* UXME-24: the keyboard sentence is present for fine pointers
+       (CSS hides it on coarse pointers; jsdom keeps the text). */
+    expect(
+      screen.getByText(/focus the pad and use the arrow keys to move the nib/),
     ).toBeTruthy();
   });
 

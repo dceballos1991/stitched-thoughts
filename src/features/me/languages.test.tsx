@@ -105,7 +105,8 @@ describe("ReadLanguagesControl", () => {
     expect(isChecked("spanish")).toBe(true);
     expect(isChecked("french")).toBe(false);
     expect(isChecked("all languages")).toBe(false);
-    expect(screen.getByText("threads in other languages stay out of your feeds.")).toBeTruthy();
+    expect(screen.getByText(/threads in other languages stay out of your feeds\./)).toBeTruthy();
+    expect(screen.getByText(/showing spanish, english\./)).toBeTruthy();
   });
 
   it("preselects the browser languages while the stored list is empty, with all languages on", () => {
@@ -138,12 +139,20 @@ describe("ReadLanguagesControl", () => {
 
   it("toggles one language on and off, keeping common-list order", async () => {
     stubNavigatorLanguages(["en-US"]);
-    const { onChange } = renderControl(["en"]);
+    const { onChange } = renderControl(["en", "es"]);
     const user = userEvent.setup();
-    await user.click(checkbox("spanish"));
-    expect(onChange).toHaveBeenLastCalledWith(["en", "es"]);
     await user.click(checkbox("english"));
-    expect(onChange).toHaveBeenLastCalledWith([]);
+    expect(onChange).toHaveBeenLastCalledWith(["es"]);
+  });
+
+  it("keeps the last language ticked instead of flipping to all (R10)", async () => {
+    stubNavigatorLanguages(["en-US"]);
+    const { onChange } = renderControl(["en"]);
+    expect(isChecked("english")).toBe(true);
+    expect(isDisabled("english")).toBe(true);
+    const user = userEvent.setup();
+    await user.click(checkbox("english"));
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("materializes a ukrainian-only browser when all languages is unticked (code#10)", async () => {

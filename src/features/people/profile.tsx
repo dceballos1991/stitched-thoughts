@@ -10,7 +10,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { useClient, useProfilePage } from "@/data/provider";
+import { useClient, useProfilePage, useStitched } from "@/data/provider";
 import type { PublicStats, WriterProfile } from "@/domain/types";
 import { Button, Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
@@ -98,7 +98,39 @@ export function ProfilePage(props: {
   // identical): title the writer not-found page, then throw into its
   // boundary. The boundary's own metadata does not apply to a
   // client-side throw, so the title is set here first.
-  const missing = status === "ready" && profile === null;
+  //
+  // UXME-01: the paged hook's first "ready + null" can come from the
+  // pre-hydration http shell while the simulator chunk is still
+  // loading, and notFound() is irreversible. A null profile is only
+  // confirmed missing when a fetch through the current client, after
+  // the provider is ready, also returns null.
+  const ready = useStitched((state) => state.ready);
+  const me = useStitched((state) => state.me);
+  const [confirmedFor, setConfirmedFor] = useState<{
+    client: ReturnType<typeof useClient>;
+    penName: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!ready || status !== "ready" || profile !== null) {
+      return;
+    }
+    let cancelled = false;
+    void client
+      .fetchProfilePage(props.penName)
+      .then((page) => {
+        if (!cancelled && page.profile === null) {
+          setConfirmedFor({ client, penName: props.penName });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [client, props.penName, ready, status, profile]);
+  const missing =
+    confirmedFor !== null &&
+    confirmedFor.client === client &&
+    confirmedFor.penName === props.penName;
   useEffect(() => {
     if (!missing) {
       return;
@@ -129,21 +161,38 @@ export function ProfilePage(props: {
             {statsLine}
           </Text>
         ) : null}
-        {profile.handMark !== null ? (
-          <HandMarkView mark={profile.handMark} penName={profile.penName} size="profile" />
+        {/* UXME-19: the mark sits capped at profile size beside the
+            follow action on one baseline row, quieter than the stats. */}
+        {profile.handMark !== null || (me !== null && !profile.isMe) ? (
+          <div className="flex flex-wrap items-center gap-4">
+            {profile.handMark !== null ? (
+              <HandMarkView mark={profile.handMark} penName={profile.penName} size="profile" />
+            ) : null}
+            {profile.isMe ? null : <FollowButton penName={profile.penName} />}
+          </div>
         ) : null}
         {profile.isMe ? (
           <Text variant="meta">
-            this is how others see your named work.{" "}
+            this is your named work.{" "}
             <Link
               href="/me"
-              className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+              className="whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
             >
               your page
             </Link>
+            {profile.handMark === null ? (
+              <>
+                {" · "}
+                <Link
+                  href="/me#hand"
+                  className="whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+                >
+                  make your hand mark
+                </Link>
+              </>
+            ) : null}
           </Text>
         ) : null}
-        <FollowButton penName={profile.penName} />
       </div>
 
       {profile.threads.length === 0 ? (
