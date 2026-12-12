@@ -620,12 +620,15 @@ async function publishTx(
         throw new StitchedError("strand-limit");
       }
       // Word room along the target path (the existing room term,
-      // swapped from the whole thread to the path).
+      // swapped from the whole thread to the path). The verdict is
+      // `thread-full`, the ST0 contract's word-room code — the same
+      // answer the simulator gives (integration round: the server's
+      // older `too-long` here diverged from sim and contract alike).
       if (
         (unit === "word" && units.word + addWord > LIMITS.word.thread) ||
         (unit === "char" && units.char + addChar > LIMITS.char.thread)
       ) {
-        throw new StitchedError("too-long");
+        throw new StitchedError("thread-full");
       }
     }
 
