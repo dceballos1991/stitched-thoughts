@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Sql } from "postgres";
 import { Resend } from "resend";
+import type { Mailer } from "@/lib/auth/mailer-contract";
 import { getDbClientFromEnv } from "@/db/client";
 import { getEnv } from "@/lib/env";
 import { truncateToMinute } from "@/lib/time";
@@ -38,22 +39,9 @@ import {
 // Idempotency-Key = dedupe key → log outcome. Only {sent: true} lets the
 // caller record a successful-send rate-limit bucket (03).
 
-/** Structural match of 03's mailer-contract.ts Mailer (03 owns that file
- * and it has not merged yet; when it lands, this type should be replaced
- * by an import of theirs — the shapes below are the contract verbatim). */
-export interface Mailer {
-  sendMagicLink(input: { to: string; url: string }): Promise<{ sent: boolean }>;
-  sendPasskeyNotice(input: {
-    to: string;
-    kind: "added" | "removed";
-  }): Promise<void>;
-  sendOwnerRevealAlert(input: {
-    to: string;
-    stitchId: string;
-    moderatorId: string;
-    at: Date;
-  }): Promise<void>;
-}
+// The Mailer contract is owned by plan 03 (mailer-contract.ts); this
+// module implements it. Re-exported so plan-12 call sites keep one path.
+export type { Mailer };
 
 /** The injectable provider seam: production wraps the Resend SDK, tests
  * inject a fake. The idempotency key is the email_log dedupe key. */

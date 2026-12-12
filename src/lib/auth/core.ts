@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { passkey } from "@better-auth/passkey";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import {
@@ -18,6 +18,13 @@ import {
   users,
   verifications,
 } from "@/db/schema/auth";
+import { insertEmailLog } from "@/lib/email/log";
+import { createResendMailer } from "@/lib/email/mailer";
+import {
+  computeEmailHmac,
+  resolveEmailHmacKey,
+} from "@/lib/email/suppression";
+import { MAGIC_LINK_TEMPLATE_KEY } from "@/lib/email/templates";
 import { truncateToMinute } from "@/lib/time";
 import {
   domainSubject,
@@ -89,41 +96,16 @@ export function getClientIp(headers: Headers): string {
 
 // --- mailer selection -------------------------------------------------
 
-// Plan 12 swaps the production factory below to createResendMailer
-// (named post-merge patch, one line + import). Until then the
-// production branch delegates via a lazy import and fails loudly.
-
-async function loadProductionMailer(): Promise<Mailer> {
-  const specifier: string = "@/lib/email/mailer";
-  try {
-    const mod = (await import(/* turbopackIgnore: true */ specifier)) as {
-      createResendMailer?: () => Mailer;
-    };
-    if (mod.createResendMailer) return mod.createResendMailer();
-  } catch {
-    // Fall through to the explicit error below.
-  }
-  throw new Error("production mailer is not wired yet (plan 12).");
-}
-
-const lazyResendMailer: Mailer = {
-  async sendMagicLink(input) {
-    return (await loadProductionMailer()).sendMagicLink(input);
-  },
-  async sendPasskeyNotice(input) {
-    return (await loadProductionMailer()).sendPasskeyNotice(input);
-  },
-  async sendOwnerRevealAlert(input) {
-    return (await loadProductionMailer()).sendOwnerRevealAlert(input);
-  },
-};
+// Production mailer is plan 12's Resend implementation (the named
+// post-merge patch, applied at wave-2a integration): a direct static
+// import, created lazily per send by createResendMailer itself.
 
 export function createAuthMailer(): Mailer {
   if (process.env.MAIL_TRANSPORT === "fake") {
     assertFakeTransportAllowed({ RESEND_API_KEY: process.env.RESEND_API_KEY });
     return createFakeMailer();
   }
-  return lazyResendMailer;
+  return createResendMailer();
 }
 
 // Eager: a fake+production-key misconfiguration throws at auth init.
@@ -136,15 +118,11 @@ export function getMailer(): Mailer {
 // --- magic-link send sequence ----------------------------------------
 
 /** HMAC-SHA256 hex of the canonical email under EMAIL_HMAC_KEY (the
- * plan-12 suppression/log keying). Without a configured key (dev
- * only) falls back to a plain sha256 so the suppressed-path log row
- * still has a stable, email-free key. */
+ * plan-12 suppression/log keying; derivation owned by plan 12's
+ * suppression.ts — a missing key throws, exactly as every Resend
+ * send already requires it). */
 export function emailHmac(canonical: string): string {
-  const key = process.env.EMAIL_HMAC_KEY?.trim();
-  if (key) {
-    return createHmac("sha256", key).update(canonical, "utf8").digest("hex");
-  }
-  return createHash("sha256").update(canonical, "utf8").digest("hex");
+  return computeEmailHmac(canonical, resolveEmailHmacKey());
 }
 
 async function writeSuppressedMagicLog(
@@ -153,11 +131,14 @@ async function writeSuppressedMagicLog(
 ): Promise<void> {
   const hmac = emailHmac(canonical);
   const dedupeKey = `magic:${hmac}:${createHash("sha256").update(rawToken, "utf8").digest("hex")}`;
-  await authSql`
-    insert into email_log (template_key, dedupe_key, email_hmac, status, attempts, sent_at, created_at)
-    values ('magic-link', ${dedupeKey}, ${hmac}, 'suppressed', 1, null, ${truncateToMinute(new Date()).toISOString()}::timestamptz)
-    on conflict (dedupe_key) do nothing
-  `;
+  await insertEmailLog(authSql, {
+    templateKey: MAGIC_LINK_TEMPLATE_KEY,
+    dedupeKey,
+    emailHmac: hmac,
+    status: "suppressed",
+    attempts: 1,
+    providerId: null,
+  });
 }
 
 async function lookupBanned(canonical: string): Promise<boolean> {

@@ -22,6 +22,7 @@
 // Signed-out viewers make zero definer calls. No payload selects
 // timezone, threads.keep_count, rank_score, or rank_band (R9/P2).
 import { feedCardForThread, normalizeReadLanguages } from "@/domain/rules";
+import { setWriterGuc } from "@/lib/auth/require-writer";
 import { truncateToMinute } from "@/lib/time";
 import { getDbClientFromEnv } from "@/db/client";
 import type { FeedCard, Form, HandMark, Signature, Thread } from "@/domain/types";
@@ -44,9 +45,9 @@ export type ReadDeps = {
 
 /**
  * The reader every loader assembles for. Signed-in identity comes from
- * the verified session (plan 03's sessionTokenHash); read-actions.ts
- * resolves it from the session cookie. readLanguages are primary
- * subtags; [] means all languages.
+ * the verified session (plan 03's getFreshSession/sessionTokenHash);
+ * read-actions.ts resolves it from the request headers. readLanguages
+ * are primary subtags; [] means all languages.
  */
 export type Viewer =
   | { kind: "signed-out"; readLanguages: string[] }
@@ -108,21 +109,6 @@ export function dateKeyOf(value: Date | string): string {
   const month = String(value.getUTCMonth() + 1).padStart(2, "0");
   const day = String(value.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
-}
-
-/**
- * Set the definer caller identity transaction-locally (D-04): the
- * first statement of every sql.begin that calls a definer. This is
- * plan 03's setWriterGuc SQL verbatim (`set_config(..., true)`); plan
- * 03 lands in the same wave, so this plan carries the one-liner rather
- * than importing a file that does not exist yet (see build-notes).
- * Never a session-level SET, never a writer-id GUC.
- */
-export async function setWriterGuc(
-  tx: SqlExec,
-  sessionTokenHash: string,
-): Promise<void> {
-  await tx`select set_config('app.session_token_hash', ${sessionTokenHash}, true)`;
 }
 
 /** Run `run` inside a transaction with the writer GUC set first (E21/S1). */

@@ -1,6 +1,7 @@
 "use server";
 
 import { StitchedError } from "@/data/errors";
+import { audit } from "@/lib/audit";
 import { rateLimitAllow, rateLimitRecord } from "@/lib/rate-limit";
 import { truncateToMinute } from "@/lib/time";
 import { authSql } from "./core";
@@ -13,9 +14,9 @@ import {
 // Timezone change (D-16; this file owns the setTimezone Server
 // Action): claimed writers only, at most monthly, audited without
 // the timezone value. Claim leaves tz_changed_at NULL so the first
-// change is always allowed. The audit write is a direct insert
-// into audit_log (plan 13's audit() helper lands in the same wave;
-// the swap is noted in build-notes).
+// change is always allowed. The audit write goes through plan 13's
+// audit() helper inside the same transaction (wave-2a integration
+// swap from the direct insert).
 
 export type SetTimezoneInput = { timezone: string };
 
@@ -59,9 +60,12 @@ export async function setTimezone(
       set timezone = ${input.timezone}, tz_changed_at = ${stamp.toISOString()}::timestamptz
       where user_id = ${writer.userId}
     `;
-    await tx`
-      insert into audit_log (actor_type, actor_user_id, action, entity_type, entity_id, data)
-      values ('writer', ${writer.userId}, 'set_timezone', 'writer_profile', ${writer.userId}, ${"{}"}::jsonb)
-    `;
+    await audit(tx, {
+      actorUserId: writer.userId,
+      action: "set_timezone",
+      entityType: "writer_profile",
+      entityId: writer.userId,
+      data: {},
+    });
   });
 }

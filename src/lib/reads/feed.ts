@@ -9,6 +9,7 @@ import type { PendingQuery, Row } from "postgres";
 
 type Fragment = PendingQuery<Row[]>;
 import {
+  hashSeed,
   LIMITS,
   OPEN_AGEING_IDLE_DAYS,
   OPEN_AGEING_MIN_STITCHES,
@@ -81,18 +82,6 @@ export type OpenCandidate = {
   /** Thread created_at, ISO (hash tie-break parity with the sim). */
   createdAt: string;
 };
-
-// FNV-1a over the seed string: mirrors hashSeed in src/domain/rules.ts
-// (unexported there; golden parity is pinned by feed.test.ts and the
-// integration suite — see build-notes for the 04 follow-up request).
-function hashSeed(text: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
 
 function dateKeyNumber(dateKey: string): number | null {
   const year = Number(dateKey.slice(0, 4));

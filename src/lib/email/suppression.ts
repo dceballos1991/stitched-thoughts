@@ -1,40 +1,18 @@
 import { createHmac } from "node:crypto";
 import type { Sql } from "postgres";
+import { canonicalEmail } from "@/lib/auth/canonical-email";
 import { getDbClientFromEnv } from "@/db/client";
 import { getEnv } from "@/lib/env";
 import { truncateToMinute } from "@/lib/time";
 import { DISPOSABLE_DOMAINS } from "./disposable-domains";
 
-// Suppression + canonical-email + HMAC derivation (plan 12, D-23, S25/E4).
-// Only the hex HMAC-SHA256 of the canonical email under EMAIL_HMAC_KEY is
-// ever stored or compared; the raw address never reaches the database.
-//
-// Deviation note: plan 03 owns canonical-email.ts and has not merged yet
-// (wave 2a runs in parallel). The D-23 rules are implemented here verbatim
-// so this plan typechecks standalone; post-merge, 03's canonicalEmail is
-// the single source and this copy should be deleted in favour of that
-// import (one-line swap, recorded in docs/backend/build-notes.md).
-
-/** D-23 canonical form: NFC, trim, lowercase, googlemail→gmail, and
- * dot/`+tag` stripping for gmail domains only. Total: malformed input is
- * returned normalised but otherwise untouched, so HMACs stay deterministic
- * and provider validation owns rejection. */
-export function canonicalEmail(email: string): string {
-  const trimmed = email.trim().normalize("NFC").toLowerCase();
-  const at = trimmed.lastIndexOf("@");
-  if (at <= 0 || at === trimmed.length - 1) {
-    return trimmed;
-  }
-  let local = trimmed.slice(0, at);
-  let domain = trimmed.slice(at + 1);
-  if (domain === "googlemail.com") {
-    domain = "gmail.com";
-  }
-  if (domain === "gmail.com") {
-    local = local.split("+")[0].replaceAll(".", "");
-  }
-  return `${local}@${domain}`;
-}
+// Suppression + HMAC derivation (plan 12, D-23, S25/E4). Only the hex
+// HMAC-SHA256 of the canonical email under EMAIL_HMAC_KEY is ever stored
+// or compared; the raw address never reaches the database. The D-23
+// canonical form itself is owned by plan 03's canonical-email.ts (single
+// source since the wave-2a integration); it is re-exported here so
+// existing plan-12 import sites keep one obvious path.
+export { canonicalEmail } from "@/lib/auth/canonical-email";
 
 /** Hex HMAC-SHA256 of an already-canonical address under the server-only
  * EMAIL_HMAC_KEY. The key is never logged and never appears in any row. */

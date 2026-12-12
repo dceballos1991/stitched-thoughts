@@ -10,9 +10,8 @@
 //
 // Plan 07 owns the search/suggestTags exports in this same file
 // (pf-read2) — they are added below this section when 07 lands.
-import { createHash } from "node:crypto";
-import { cookies } from "next/headers";
 import { getDbClientFromEnv } from "@/db/client";
+import { getFreshSession } from "@/lib/auth/require-writer";
 import type { FeedKind, FeedPage, ProfilePage } from "@/data/feed-card";
 import type { InviteCandidate, Me, MyStats, Thread } from "@/domain/types";
 import { getFollowingPage, getKnottedPage, getOpenFeedPage } from "@/lib/reads/feed";
@@ -26,49 +25,26 @@ import { getSentInvites, getMeData, type SentInvite } from "@/lib/reads/me";
 import { getPublicThreadBody } from "@/lib/reads/thread-body";
 import { signedOutViewer, type Viewer } from "@/lib/reads/serialize";
 
-const SESSION_COOKIE_NAMES = [
-  "better-auth.session_token",
-  "__Secure-better-auth.session_token",
-] as const;
-
 /**
- * Resolve the viewer from the verified session cookie: the raw token
- * is SHA-256 hashed here (the stored session.token form, plan 03's
- * convention) and only the hash reaches SQL. Any failure — no cookie,
- * no live session, no database in this context — reads signed out;
- * the loaders then serve the signed-out projection (or fail on the
- * missing database themselves). Claimed/pen name/read languages are
- * re-read from writer_profiles, never trusted from the cookie.
+ * Resolve the viewer through plan 03's verified-session helpers: the
+ * fresh (cookie-cache-bypassing) session read supplies the user id
+ * and stored token hash, and only that hash reaches definer SQL.
+ * Any failure — no session, no database in this context — reads
+ * signed out; the loaders then serve the signed-out projection (or
+ * fail on the missing database themselves). Claimed/pen name/read
+ * languages are re-read from writer_profiles, never trusted from the
+ * session payload.
  */
 async function resolveViewer(): Promise<Viewer> {
   try {
-    const cookieStore = await cookies();
-    let rawValue: string | undefined;
-    for (const name of SESSION_COOKIE_NAMES) {
-      rawValue = cookieStore.get(name)?.value;
-      if (rawValue !== undefined) {
-        break;
-      }
-    }
-    if (rawValue === undefined || rawValue === "") {
+    const fresh = await getFreshSession();
+    if (fresh === null) {
       return signedOutViewer();
     }
-    // Better Auth signed cookies carry "<token>.<signature>".
-    const token = rawValue.split(".")[0] ?? rawValue;
-    const sessionTokenHash = createHash("sha256").update(token).digest("hex");
     const { sql } = getDbClientFromEnv();
-    const sessionRows = (await sql`
-      select user_id from "session"
-      where token = ${sessionTokenHash} and expires_at > now() limit 1`) as unknown as {
-      user_id: string;
-    }[];
-    const session = sessionRows[0];
-    if (session === undefined) {
-      return signedOutViewer();
-    }
     const profileRows = (await sql`
       select pen_name, read_languages, status from writer_profiles
-      where user_id = ${session.user_id} limit 1`) as unknown as {
+      where user_id = ${fresh.userId} limit 1`) as unknown as {
       pen_name: string | null;
       read_languages: string[] | null;
       status: string;
@@ -76,8 +52,8 @@ async function resolveViewer(): Promise<Viewer> {
     const profile = profileRows[0];
     return {
       kind: "signed-in",
-      userId: session.user_id,
-      sessionTokenHash,
+      userId: fresh.userId,
+      sessionTokenHash: fresh.sessionTokenHash,
       penName: profile?.pen_name ?? null,
       claimed:
         profile !== undefined &&

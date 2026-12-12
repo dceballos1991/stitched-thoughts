@@ -722,3 +722,89 @@ transaction and never `trackAggregate`; 16's promotion gates read
 (`SENTRY_DSN`, `POSTHOG_API_KEY`, `POSTHOG_HOST` default from
 `src/lib/env.ts`, `CRON_SECRET`) so helpers stay safe outside request
 scope; absent DSN/key means silent no-init/no-send.
+
+## wave 2a integration
+
+Post-merge swaps for plans 03/06/12/13 (plus 01/04 leftovers), applied on
+`be/wave2a` after the four-way merge. One owner per helper now:
+
+- **12 step 5 (`core.ts` mailer):** the lazy `turbopackIgnore` dynamic
+  import and `lazyResendMailer` wrapper are deleted; `createAuthMailer`
+  production branch is a static `createResendMailer()` from
+  `@/lib/email/mailer`. Fake selection + the eager fake-with-production-key
+  guard are unchanged.
+- **03 suppressed path via 12:** `writeSuppressedMagicLog` no longer
+  hand-builds the INSERT; it calls plan 12's `insertEmailLog` with the
+  same dedupe shape (`magic:<hmac>:<sha256(token)>`, status `suppressed`,
+  attempts 1, provider null, sent_at null) and `MAGIC_LINK_TEMPLATE_KEY`.
+  `emailHmac()` now delegates to plan 12's `computeEmailHmac` +
+  `resolveEmailHmacKey` (single derivation; the export stays for the
+  auth integration suite). Deviation: the dev-only plain-sha256 fallback
+  when `EMAIL_HMAC_KEY` is unset is gone — a missing key now throws on
+  the suppressed path too, exactly as every Resend send already required
+  it (plan 01 env validation makes the key mandatory in real deploys).
+- **12 duplicates deleted:** `canonicalEmail` in `suppression.ts` is
+  removed; the D-23 owner is plan 03's `src/lib/auth/canonical-email.ts`
+  (suppression.ts re-exports it so plan-12 import sites and
+  `suppression.test.ts` keep working). The local `Mailer` interface in
+  `mailer.ts` is removed; the contract is imported from plan 03's
+  `mailer-contract.ts` and re-exported.
+- **13 audit swap:** `set-timezone.ts` direct `audit_log` INSERT replaced
+  by `audit(tx, {actorUserId, action: "set_timezone", entityType:
+  "writer_profile", entityId: userId, data: {}})` inside the same
+  transaction (row shape unchanged; no timezone value recorded).
+- **06 helpers swapped to 03:** the local `setWriterGuc` copy in
+  `serialize.ts` is deleted and imported from
+  `@/lib/auth/require-writer` (`withViewerTx` unchanged). The hand-rolled
+  cookie parsing / token hashing / session lookup in
+  `read-actions.ts` `resolveViewer` is deleted; it now uses plan 03's
+  `getFreshSession()` (verified session, cookie cache bypassed) plus the
+  existing `writer_profiles` re-read for pen name / claimed / read
+  languages (claimed semantics unchanged: profile row present,
+  status not `deleted`, pen name non-null).
+- **04 follow-up (06 note):** `hashSeed` is exported from
+  `src/domain/rules.ts` (sim `openFeed` and server feed rotation share
+  it bit-for-bit); the mirrored copy in `feed.ts` is deleted. The sim's
+  own `fake-marks.ts` copy stays (sim-owned, deleted with `src/sim`).
+- **01 follow-up:** `src/db/client.ts` now wires the schema
+  (`drizzle(sql, { schema })`, `StitchedSchema = typeof schema`).
+
+Not done, deliberately: 06's EXPLAIN finding (knotted/following pages
+not index-only) needs a schema decision + baseline regeneration in the
+02 pattern, not an integrator swap — flagged for a 02-pattern re-run.
+The two Playwright fixmes (`claim completes in the browser dialog`,
+`/sign-in/continue` Referrer-Policy header) stay 14b's, as plan 03
+recorded.
+
+One integrator fix outside the swap list: `e2e/smoke.spec.ts` expected
+title `/Stitched Thoughts/` but the home page ships lowercase
+`stitched thoughts` (`src/app/(app)/page.tsx`) — never green as written.
+Regex is now case-insensitive.
+
+Verification (this tree, Postgres port 54020): `npm ci` clean;
+`npm run check` exit 0 — typecheck + lint (zero eslint warnings) +
+tokens + 1072 unit tests passed (the baseline run before the swaps had
+one timing flake in `src/sim/client.test.ts` invites auto-activity,
+passing isolated and in the final run; the Vite-config and jsdom-canvas
+notices in vitest output are the pre-existing plan-01 tooling notices,
+present identically on base HEAD);
+`TEST_DB_PORT=54020 npm run test:db` green (8 files, 91 tests, run
+twice: before and after the swaps). Playwright against a manual dev
+server + throwaway Postgres on 54020: 4 passed, 2 skipped (the 14b
+fixmes). Two environment facts the run surfaced: a hand-started
+Postgres needs `CREATE ROLE app_runtime LOGIN` before migrate
+(`scripts/test-db.sh` does this; migration SQL alone leaves the role
+NOLOGIN — first-run symptom was every auth POST 500ing with
+`role "app_runtime" is not permitted to log in` while the page still
+rendered), and the passkey spec needs the `localhost` origin
+(`BETTER_AUTH_URL=http://localhost:3100`), not 127.0.0.1 (WebAuthn
+RP ID). No dev server or cluster left running; simulator untouched
+and still the default provider.
+
+Later plans must know: 05 imports `setWriterGuc`/`requireWriter` from
+`@/lib/auth/require-writer` (06's serialize copy no longer exists);
+14a registers the HTTP client against `resolveViewer`'s
+`getFreshSession` path unchanged; 14b still owns the continue-page
+headers entry + unfixme of the two e2e specs; anyone starting a
+manual Postgres for e2e copies test-db.sh's `app_runtime LOGIN` step
+and uses the localhost origin for passkey specs.
