@@ -249,3 +249,26 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - No new tokens and no new `src/ui` primitives: the head, the sheet and the entry button
   ("continue the line", primary small) are composed from the existing kit in the compose
   feature; the artifact text itself is pure (`src/features/share/daily-share.ts`).
+## Daily-line wall (daily line round, WP3)
+
+- **Door**: one quiet `ResponsiveDialogTrigger` ("see other lines from today.") in the full
+  thread's action row, beside share, keep and invite — never on feed cards, never auto-opened.
+  It renders only on today's line thread after a publish today, so the row is unchanged for
+  every other thread.
+- **Sheet** (`src/features/reading/wall-sheet.tsx`): the shared `ResponsiveDialog` (centred
+  sheet wide, bottom drawer on phones). Title "other lines from today.", description
+  "tap a line to open its thread.", then today's line as context — a `today's line.` micro
+  label over the words in serif italic `text-piece text-ink-soft` — then the cards as a
+  hairline-divided list (`divide-rule`, scrolls within `max-h-96`): each card is the
+  continuation's words as a serif `text-piece` link to the thread composer (`#add`), with one
+  quiet "report" button (`aria-label` "report this line"). No colour dots, seam, times or
+  counts anywhere in the sheet. Loading reads "loading."; empty reads "few lines so far.";
+  dismissal is "close". Sounds are the dialog's own `sheet.open`/`sheet.close` only — the wall
+  itself stays silent, like search (ruling T6); no new sound tokens.
+- **Head and meta on the thread**: "began with today's line." is one mono `text-meta`
+  `text-ink-faint` row under the meta line, in card and full views alike (line threads only).
+  Today's head stands above stitch one in both views: the same micro label over serif italic
+  `text-ink-soft` words, with no knot and no `data-thread` colour — a given, typeset quieter
+  than any hand's ink. Past days show the meta row without the block (the seam carries no
+  past head words). No new tokens and no new `src/ui` primitives; every part is token classes
+  in the feature over the existing kit. Captures: `docs/shots/wall-*.png`.

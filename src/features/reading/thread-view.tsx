@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, Bookmark } from "lucide-react";
-import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, visibleStitches } from "@/domain/rules";
+import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches } from "@/domain/rules";
 import type { HandMark, Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import {
@@ -32,6 +32,7 @@ import { PenNameLink } from "@/features/people";
 import { ShareButton } from "@/features/share";
 import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
+import { WallSheet } from "./wall-sheet";
 import { ThreadBody } from "./thread-body";
 import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel } from "./format";
 
@@ -101,6 +102,46 @@ function MetaLine({
       ))}
     </p>
   );
+}
+
+/**
+ * The one meta line a daily-line thread carries (daily line round, WP0/WP3):
+ * the head is named once, quietly, and never thanked or ranked — and it
+ * never enters the colophon, which lists named hands only. Past days'
+ * threads keep the line; only the wall is today's.
+ */
+function DailyLineMeta({ thread }: { thread: Thread }) {
+  if (thread.dailyLineId === null) {
+    return null;
+  }
+  return (
+    <p className="mt-1.5 font-mono text-meta text-ink-faint">began with today&apos;s line.</p>
+  );
+}
+
+/**
+ * The given head above stitch one, typeset as a given: the day's words in
+ * serif italic under a quiet label, with no knot, number, colour or byline
+ * — the head is never a hand. The words are today's line from the snapshot
+ * when this thread was opened on it; a past day's head has no words on the
+ * seam (threads store the id only), so yesterday's threads show the meta
+ * line above without the block.
+ */
+function DailyLineHead({ headText }: { headText: string | null }) {
+  if (headText === null || headText === "") {
+    return null;
+  }
+  return (
+    <div data-daily-line-head="" className="mb-4 flex flex-col gap-1">
+      <p className="font-mono text-meta text-ink-faint">today&apos;s line.</p>
+      <p className="font-serif text-piece italic wrap-anywhere text-ink-soft">{headText}</p>
+    </div>
+  );
+}
+
+/** Today's line words for this thread, or null when it was not opened on today's line. */
+function todayHeadText(thread: Thread, dailyLineId: string | null, dailyLineText: string): string | null {
+  return thread.dailyLineId !== null && thread.dailyLineId === dailyLineId ? dailyLineText : null;
 }
 
 const quietLink =
@@ -300,6 +341,7 @@ function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full
 
 function CardThread({ thread }: { thread: Thread }) {
   const client = useClient();
+  const dailyLine = useStitched((state) => state.dailyLine ?? null);
   const { me, now, readLanguages } = useStitched((state) => ({ me: state.me, now: state.now, readLanguages: state.readLanguages }));
   const visible = visibleStitches(thread, me);
   const { stitches, hasMore, moreCount } = cardStitches(thread, visible);
@@ -325,6 +367,8 @@ function CardThread({ thread }: { thread: Thread }) {
         </div>
       </div>
 
+      <DailyLineMeta thread={thread} />
+
       {titled ? (
         <h2 className="mt-2 font-serif text-title text-ink">
           <Link
@@ -337,6 +381,7 @@ function CardThread({ thread }: { thread: Thread }) {
       ) : null}
 
       <div className="mt-3">
+        <DailyLineHead headText={todayHeadText(thread, dailyLine?.id ?? null, dailyLine?.text ?? "")} />
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
 
@@ -446,6 +491,7 @@ function KnotButton({
 function FullThread({ thread }: { thread: Thread }) {
   const client = useClient();
   const sound = useSoundOptional();
+  const dailyLine = useStitched((state) => state.dailyLine ?? null);
   const { me, now, readLanguages } = useStitched((state) => ({ me: state.me, now: state.now, readLanguages: state.readLanguages }));
   /* The knot sheet stays mounted while open even after knotting makes
      canKnot false, so its delayed close (and sheet.close) can land. */
@@ -520,6 +566,18 @@ function FullThread({ thread }: { thread: Thread }) {
   const visible = visibleStitches(thread, me);
   const stitches = visible.map((stitch, index) => ({ stitch, index }));
   const titled = hasTitle(thread);
+  /* The wall door (WP3): only on a thread opened on today's line, and only
+     once I have published today — any publish unlocks it, and it is offered
+     here on the thread, never imposed over the thread or its share slip.
+     Yesterday's line has no wall. A client without getDailyWall hides it
+     inside WallSheet. */
+  const wallLineId =
+    thread.dailyLineId !== null &&
+    dailyLine !== null &&
+    thread.dailyLineId === dailyLine.id &&
+    keptToday(me, now)
+      ? thread.dailyLineId
+      : null;
 
   /* Entering the thread: remember that I have seen it up to now (the
      frozen capture above still rules this visit), and land a "#new"
@@ -604,6 +662,7 @@ function FullThread({ thread }: { thread: Thread }) {
 
       <div className="mt-8">
         <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} />
+        <DailyLineMeta thread={thread} />
       </div>
 
       {titled ? (
@@ -613,6 +672,7 @@ function FullThread({ thread }: { thread: Thread }) {
       )}
 
       <div className="mt-4">
+        <DailyLineHead headText={todayHeadText(thread, dailyLine?.id ?? null, dailyLine?.text ?? "")} />
         <ThreadBody
           thread={thread}
           stitches={stitches}
@@ -630,6 +690,7 @@ function FullThread({ thread }: { thread: Thread }) {
         <ShareButton thread={thread} me={me} />
         <KeepToggle thread={thread} />
         <InviteControl thread={thread} />
+        {wallLineId !== null ? <WallSheet lineId={wallLineId} headText={dailyLine?.text ?? null} /> : null}
       </div>
       <ShareButton
         thread={thread}
