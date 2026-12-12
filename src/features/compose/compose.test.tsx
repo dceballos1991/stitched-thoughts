@@ -581,7 +581,7 @@ describe("NewThreadButton", () => {
 
     await user.click(trigger);
 
-    expect(await screen.findByPlaceholderText("title (optional, up to 6 words)")).toBeTruthy();
+    expect(await screen.findByPlaceholderText("optional, up to 6 words")).toBeTruthy();
     expect(document.querySelector('[data-slot="dialog-content"]')).not.toBeNull();
     expect(screen.getByRole("radio", { name: "fragment" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("radio", { name: "anonymous" }).getAttribute("aria-checked")).toBe("true");
@@ -620,7 +620,7 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("button", { name: "write" }));
 
     expect(await screen.findByText("Sign in dialog")).toBeTruthy();
-    expect(screen.queryByPlaceholderText("title (optional, up to 6 words)")).toBeNull();
+    expect(screen.queryByPlaceholderText("optional, up to 6 words")).toBeNull();
   });
 
   it("opens a thread with form, title, text, and signature, then navigates and toasts", async () => {
@@ -630,7 +630,7 @@ describe("NewThreadButton", () => {
 
     await user.click(screen.getByRole("button", { name: "write" }));
     await user.click(await screen.findByRole("radio", { name: "poem" }));
-    await user.type(screen.getByPlaceholderText("title (optional, up to 6 words)"), "last train north");
+    await user.type(screen.getByPlaceholderText("optional, up to 6 words"), "last train north");
     await user.type(screen.getByPlaceholderText("begin the thread…"), "the signal failed north of the river");
     await user.click(screen.getByRole("radio", { name: "moth light" }));
     await user.click(screen.getByRole("button", { name: "open thread" }));
@@ -680,7 +680,7 @@ describe("NewThreadButton", () => {
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "write" }));
-    const titleInput = screen.getByPlaceholderText("title (optional, up to 6 words)") as HTMLInputElement;
+    const titleInput = screen.getByPlaceholderText("optional, up to 6 words") as HTMLInputElement;
     await user.type(titleInput, "one two three four five six seven");
     await user.type(screen.getByPlaceholderText("begin the thread…"), "some opening words");
 
@@ -696,7 +696,7 @@ describe("NewThreadButton", () => {
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "write" }));
-    await user.type(screen.getByPlaceholderText("title (optional, up to 6 words)"), "!!! ???");
+    await user.type(screen.getByPlaceholderText("optional, up to 6 words"), "!!! ???");
     await user.type(screen.getByPlaceholderText("begin the thread…"), "some opening words");
 
     expect(screen.getByText("0 / 6 words")).toBeTruthy();
@@ -725,13 +725,13 @@ describe("NewThreadButton", () => {
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "write" }));
-    await user.type(await screen.findByPlaceholderText("title (optional, up to 6 words)"), "kept title");
+    await user.type(await screen.findByPlaceholderText("optional, up to 6 words"), "kept title");
     await user.type(screen.getByPlaceholderText("begin the thread…"), "words I am not done with");
     await user.click(screen.getByRole("button", { name: "close" }));
 
     await user.click(screen.getByRole("button", { name: "write" }));
 
-    const titleInput = (await screen.findByPlaceholderText("title (optional, up to 6 words)")) as HTMLInputElement;
+    const titleInput = (await screen.findByPlaceholderText("optional, up to 6 words")) as HTMLInputElement;
     const box = screen.getByPlaceholderText("begin the thread…") as HTMLTextAreaElement;
     expect(titleInput.value).toBe("kept title");
     expect(box.value).toBe("words I am not done with");
@@ -776,7 +776,7 @@ describe("NewThreadButton", () => {
 
     await user.click(screen.getByRole("button", { name: "write" }));
 
-    expect(await screen.findByPlaceholderText("title (optional, up to 6 words)")).toBeTruthy();
+    expect(await screen.findByPlaceholderText("optional, up to 6 words")).toBeTruthy();
     expect(document.querySelector('[data-slot="drawer-content"]')).not.toBeNull();
     expect(mediaQueries).toContain("(max-width: 639px), (pointer: coarse)");
   });

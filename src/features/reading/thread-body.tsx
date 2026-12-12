@@ -1,9 +1,10 @@
 "use client";
 
 // The reveal (DESIGN.md "The reveal — v2 decisions"): one flowing text column
-// with a hanging seam in the left margin and a knot at the start of each
-// stitch. Two tiers: hovering the thread lights the whole seam; hovering,
-// focusing or tapping a stitch washes it, dims the others (opacity-60), and
+// whose stitches share the column's left edge, with the seam, knots and
+// stitch numbers hanging outside that edge to the left. Two tiers: hovering
+// the thread lights the whole seam; hovering, focusing or tapping a stitch
+// washes it, dims the others (opacity-60), and
 // opens its note — wide screens in the left margin beside the knot, narrower
 // screens directly below the active stitch at full column width, so the note
 // never covers the stitch it reveals. Blocked hands' stitches never render.
@@ -49,7 +50,8 @@ export function ThreadBody({
   const rearmRef = useRef(false);
   const toast = useToast();
   // The margin note needs ~300px of page margin: only wide enough viewports
-  // get it; everywhere else the note sits below the stitch instead.
+  // get it; everywhere else the note sits below the stitch instead. Beside
+  // the knot it stops clear of the knot and its number (mr-14 below).
   const sideNote = useMediaQuery("(min-width: 1280px)");
 
   const colors = useMemo(() => threadColors(thread), [thread]);
@@ -183,7 +185,7 @@ export function ThreadBody({
               initialFocus="none"
               className={
                 sideNote
-                  ? "absolute top-0 right-full z-30 mr-3 w-72"
+                  ? "absolute top-0 right-full z-30 mr-14 w-72"
                   : "mt-3 w-full"
               }
               aria-label={`stitch ${index + 1} of ${total} by ${name}`}
@@ -284,18 +286,21 @@ export function ThreadBody({
             }}
             onFocus={() => reveal(index)}
           >
-            {/* Gutter: seam segments and the knot for this stitch, hanging
-                in the left margin (text/title/meta share the edge after it). */}
-            <div className="relative w-14 shrink-0">
+            {/* Gutter anchor at the text edge (zero width, so nothing is
+                indented): seam segments, the knot and the number for this
+                stitch hang outside the edge to the left — in the column's
+                side padding on phone (0.75rem), 1.5rem left from sm up.
+                The number sits left of the knot. */}
+            <div className="relative w-0 shrink-0">
               <span
                 aria-hidden="true"
                 data-seam=""
-                className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-rule-strong"
+                className="absolute inset-y-0 -left-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6"
               />
               <span
                 aria-hidden="true"
                 data-seam-segment=""
-                className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-thread transition-opacity duration-slow ease-ink ${
+                className={`absolute inset-y-0 -left-3 w-px -translate-x-1/2 bg-thread transition-opacity duration-slow ease-ink sm:-left-6 ${
                   seamLit ? "opacity-100" : "opacity-0"
                 }`}
               />
@@ -305,7 +310,7 @@ export function ThreadBody({
                 aria-expanded={isActive}
                 data-knot={index}
                 {...(isActive ? { "data-active": "true" } : {})}
-                className="group absolute -top-2 left-1/2 z-20 flex size-11 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none"
+                className="group absolute -top-2 -left-3 z-20 flex size-11 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none sm:-left-6"
                 onClick={() => togglePin(index)}
               >
                 <span
@@ -318,7 +323,7 @@ export function ThreadBody({
               <span
                 aria-hidden="true"
                 data-stitch-number=""
-                className={`absolute top-3.5 left-1/2 ml-3 -translate-y-1/2 font-mono text-micro text-ink-faint transition-opacity duration-slow ease-ink ${
+                className={`absolute top-3.5 -left-3 -ml-1 -translate-x-full -translate-y-1/2 font-mono text-micro text-ink-faint transition-opacity duration-slow ease-ink sm:-left-6 sm:-ml-3 ${
                   isActive ? "opacity-100" : "opacity-0"
                 }`}
               >
@@ -355,24 +360,24 @@ export function ThreadBody({
       })}
 
       {showsSeamEnding ? (
-        <div aria-hidden="true" data-seam-ending={thread.knottedAt !== null ? "knotted" : "open"} className="relative h-8 w-14">
+        <div aria-hidden="true" data-seam-ending={thread.knottedAt !== null ? "knotted" : "open"} className="relative h-8">
           {thread.knottedAt !== null ? (
             <>
-              <span className="absolute top-0 left-1/2 h-3 w-px -translate-x-1/2 bg-rule-strong" />
-              <span className="absolute top-3 left-1/2 size-2.5 -translate-x-1/2 rounded-full bg-ink" />
+              <span className="absolute top-0 -left-3 h-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6" />
+              <span className="absolute top-3 -left-3 size-2.5 -translate-x-1/2 rounded-full bg-ink sm:-left-6" />
             </>
           ) : (
             <>
-              <span className="absolute top-0 left-1/2 h-2 w-px -translate-x-1/2 border-l border-dashed border-rule-strong opacity-70" />
-              <span className="absolute top-2.5 left-1/2 h-2 w-px -translate-x-1/2 border-l border-dashed border-rule-strong opacity-40" />
-              <span className="absolute top-5 left-1/2 h-2 w-px -translate-x-1/2 border-l border-dashed border-rule-strong opacity-20" />
+              <span className="absolute top-0 -left-3 h-2 w-px -translate-x-1/2 border-l border-dashed border-rule-strong opacity-70 sm:-left-6" />
+              <span className="absolute top-2.5 -left-3 h-2 w-px -translate-x-1/2 border-l border-dashed border-rule-strong opacity-40 sm:-left-6" />
+              <span className="absolute top-5 -left-3 h-2 w-px -translate-x-1/2 border-l border-dashed border-rule-strong opacity-20 sm:-left-6" />
             </>
           )}
         </div>
       ) : null}
 
       {hiddenCount > 0 ? (
-        <p className="mt-4 pl-14 font-mono text-meta text-ink-faint">
+        <p className="mt-4 font-mono text-meta text-ink-faint">
           {hiddenCount === 1 ? "1 stitch hidden" : `${hiddenCount} stitches hidden`}
         </p>
       ) : null}

@@ -105,7 +105,7 @@ export function SignatureControl({
       <SegmentedControlItem value="named" casing="none">
         {penName}
       </SegmentedControlItem>
-      <SegmentedControlItem value="anonymous">anonymous</SegmentedControlItem>
+      <SegmentedControlItem value="anonymous" casing="none">anonymous</SegmentedControlItem>
     </SegmentedControl>
   );
 }
