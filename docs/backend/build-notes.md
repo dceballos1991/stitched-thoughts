@@ -1602,3 +1602,127 @@ counter; per-account keys are `st-sound:<sha256>` (assert no raw
 account id / pen name in storage keys). Docs follow-up for the
 founder (out of scope here): `docs/SOUND.md` still describes the
 sounds-on default D-18 reversed.
+## 16 deployment-previews
+
+Shipped: `vercel.json` (09 schedules verbatim, `iad1`, cron
+`maxDuration` 60); `.github/workflows/deploy-preview.yml`
+(script-tests + preview lifecycle with CI-only migrate/assert/
+seed and runtime-only deploy env, PR-close delete, weekly sweep)
+and `promote.yml` (build → owner migrate → atomic promote →
+`/api/health` gate with 36 h job freshness; dispatch rollback);
+`scripts/neon-branch-create.sh`, `neon-branch-delete.sh`,
+`preview-migrate.sh`, `weekly-branch-sweep.sh`,
+`assert-no-prod-rows.ts`, `seed-fixtures.ts`, `restore-drill.ts`;
+`docs/DEPLOY.md` (preview lifecycle, migrate-then-promote,
+rollback-with-reset, PITR replay, rotation, legal + retention,
+settings log); 0006 folded into 0004 (DELETE on `email_log`/
+`job_runs` for `app_runtime`) and deleted. Chosen path (plan
+Step 3): GitHub workflows + Vercel CLI, no Vercel Git integration.
+Verification on throwaway Postgres port 54216: fresh migrate
+applies 0001–0005 with both DELETE grants true
+(`has_table_privilege`); assert empty → exit 0, seeded fake prod
+row → exit 1 naming tables; seed-fixtures opt-in refusal,
+confirm-host flow, production-host refusal, idempotent re-run;
+restore-drill local preflight green (export excludes a held
+tombstone, assert-before-replay fails, replay + assert pass all
+20 checks); sweep dry-run/apply against a mock `curl` (only
+stale preview + expired drill branches deleted); workflow env
+audit passes and catches an injected forbidden name (probe on a
+copy); health-gate inline script probed fresh/stale/empty (0/1/0);
+`vercel.json` schedules diff MATCH09 against 09's table;
+`npm run check` exit 0 (1175 tests, lint zero warnings);
+`npm run check:migrations` ok; script tests 12 green
+(`npx vitest run --config scripts/vitest.config.ts`);
+`TEST_DB_PORT=54216 npm run test:db` green twice consecutively
+(13 files, 172 tests) after one first-run single failure whose
+log was overwritten on the capturing rerun (no test pins the old
+grant shape — grep-verified; treated as the known load flake);
+no-env production build exit 0. No Postgres or dev server left
+running (port 54216 free).
+
+Deviations and interpretations (smallest sound choices):
+
+- **REST API via `curl`, not the `neon` CLI.** Scripts call
+  `api.neon.tech/api/v2` (branches CRUD + `connection_uri`) with
+  `NEON_API_TOKEN`/`NEON_PROJECT_ID` from env, so no `neonctl`
+  install is needed in CI. The sweep test mocks `curl` on PATH
+  where the plan text anticipated a mock `neon` CLI.
+- **Lifecycle labels are branch-name prefixes** (`preview-pr-<n>`,
+  `restore-drill-*`): Neon branches expose no label field via
+  API. Delete/sweep refuse protected names and the
+  template/production branch ids (exit 2).
+- **Extra files beyond the strict Owns list:**
+  `scripts/vitest.config.ts` plus three colocated script tests.
+  The unit vitest include is `src/**` only, so script tests need
+  their own config; the preview workflow's `script-tests` job
+  runs them on every PR. `scripts/*.ts` use relative imports
+  (`../src/...`) so both tsx and that vitest config resolve them.
+- **Sweep schedule lives in `deploy-preview.yml`** (only two
+  workflow files are owned), gated to `schedule` events, Mondays
+  03:17 UTC. Dry-run is the default until the founder sets repo
+  variable `SWEEP_APPLY=1` after reading dry-run logs. Fork PRs
+  get no preview branch (job condition on head repo): their code
+  must never reach the Neon token or a branch owner URL.
+- **Assert+seed run only when the branch was just created.**
+  A synchronize re-run reuses the seeded branch, where the
+  zero-rows assert would fail by construction; migrate still
+  runs every time (idempotent). Preview runtime env is injected
+  by CI (the branch URL is dynamic) while production env stays
+  in the Vercel dashboard — stated in DEPLOY.md.
+- **`seed-fixtures` stitch inserts use `NOT EXISTS` guards.**
+  Probed failure: the stitch insert guard fires BEFORE INSERT,
+  ahead of `ON CONFLICT`, so a re-run died on "twice in a row".
+  Production refusal is layered: exact production host/URL env
+  match, a production-looking host pattern backstop,
+  `SEED_FIXTURES=1` opt-in, and `SEED_FIXTURES_CONFIRM_HOST`
+  equal to the target hostname. Fixture rows are inserted as
+  owner including `restricted.hand_links`/`author_links` so
+  previews are internally consistent; fixture accounts carry no
+  login rows.
+- **Replay details:** suppression rows insert with reason
+  `bounce` (the 02a CHECK allows only `bounce`/`complaint` for a
+  non-deliverable scrubbed address); hand-link deletion and
+  `actor_pen_name` nulling mirror plan 05 (the plan list says
+  "mirrors `tombstone_self()`"); marks are erased in place
+  (`strokes` NULL + `deleted_at`) per plan 16's text, where live
+  deletion (05) hard-deletes the rows. Step zero deletes
+  `session` + `verification` globally before the per-writer
+  loop; the whole replay is one transaction and a missing
+  tombstone aborts it.
+- **Health gate first-deploy grace:** empty job detail warns
+  instead of failing (a strict 36 h rule would fail the first
+  ever promotion); recorded stale jobs and a down database fail.
+  Stale-cutoff arithmetic was probed live (fresh 0, stale 1,
+  empty 0) before shipping.
+- **`vercel build` locally unavailable:** `project_settings_required`
+  (no founder link — account work is out of scope for workers).
+  The CLI parsed `vercel.json` without a schema complaint before
+  the settings check. Build evidence is the green no-env
+  `next build` plus the MATCH09 schedule diff.
+
+Explicitly blocked on founder accounts (acceptance, partial):
+no real preview cycle (create → CI migrate → assert → seed →
+`/api/health` smoke → delete) and no real Neon PITR drill were
+run — this worker env holds no Neon/Vercel tokens, and account
+work is founder-only. Every local equivalent above was exercised
+against throwaway Postgres 54216. Manual steps left for the
+founder are enumerated in DEPLOY.md (prerequisites, CI secret
+inventory, preview lifecycle, PITR section); the real PITR drill
+is scheduled into plan 17's window and recorded there, not
+passed here (S15).
+
+Later plans must know: 17 — run the real Neon PITR drill per
+DEPLOY.md (export encrypted with age, `restore-drill-*` branch,
+replay, assert, traffic only after assert passes) and record it
+in your report; script tests run via
+`npx vitest run --config scripts/vitest.config.ts`. 14b —
+preview smoke is your suite by URL:
+`PLAYWRIGHT_BASE_URL=<preview-url> npx playwright test`.
+10 — retention table and legal runbook live in DEPLOY.md;
+`audit_log`/report-row counsel values are fill-in rows in the
+settings log. Founder — set the CI secrets in DEPLOY.md's
+inventory, recreate `schema-template` at every baseline
+regeneration, review sweep dry-runs before `SWEEP_APPLY=1`, and
+confirm `NEON_OWNER_ROLE_NAME` matches the Neon owner role
+(default `neondb_owner`). Simulator untouched and still the
+default provider; a no-env production build still succeeds.
