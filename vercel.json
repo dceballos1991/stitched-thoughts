@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["iad1"],
+  "crons": [
+    { "path": "/api/cron/stats", "schedule": "0 0 * * *" },
+    { "path": "/api/cron/seed", "schedule": "5 0 * * *" },
+    { "path": "/api/cron/rank", "schedule": "20 0 * * *" },
+    { "path": "/api/cron/cleanup-auth", "schedule": "30 0 * * *" },
+    { "path": "/api/cron/prune", "schedule": "40 0 * * 1" },
+    { "path": "/api/cron/idle-expiry", "schedule": "50 0 * * 1" }
+  ],
+  "functions": {
+    "src/app/api/cron/*/route.ts": {
+      "maxDuration": 60
+    }
+  }
+}

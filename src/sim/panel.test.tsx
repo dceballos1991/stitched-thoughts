@@ -87,12 +87,17 @@ describe("SimPanel", () => {
       .getSnapshot()
       .notifications.filter((entry) => entry.kind === "invited");
     expect(invited).toHaveLength(1);
-    expect(invited[0]?.penName).not.toBeNull();
+    // Privacy F12: the inviter is named only when they stitched the thread
+    // named; an anonymous inviter (random in the sim) arrives as null.
     const thread = client
       .getSnapshot()
       .threads.find((entry) => entry.id === invited[0]?.threadId);
     expect(thread?.knottedAt).toBeNull();
     expect(thread?.stitches.some((stitch) => stitch.isMine)).toBe(false);
+    const penName = invited[0]?.penName ?? null;
+    if (penName !== null) {
+      expect(thread?.stitches.some((stitch) => stitch.penName === penName)).toBe(true);
+    }
   });
 
   it("shows group headings and sign-in hints on disabled rows only", async () => {

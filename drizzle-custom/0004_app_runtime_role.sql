@@ -129,10 +129,13 @@ GRANT SELECT ON public.public_stats_snapshots TO app_moderator;
 GRANT SELECT, INSERT ON public.tags_daily_counts TO app_runtime;
 GRANT SELECT ON public.tags_daily_counts TO app_moderator;
 
-GRANT SELECT, INSERT, UPDATE ON public.job_runs TO app_runtime;
+-- DELETE on job_runs/email_log serves plan 09's 90/30-day retention
+-- purges under the runtime login (folded from 0006_plan09_job_grants
+-- by plan 16 at baseline regeneration, D-27; was a standalone file).
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.job_runs TO app_runtime;
 GRANT SELECT ON public.job_runs TO app_moderator;
 
-GRANT SELECT, INSERT, UPDATE ON public.email_log TO app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.email_log TO app_runtime;
 GRANT SELECT, INSERT ON public.email_suppressions TO app_runtime;
 
 -- audit_log: INSERT only for the runtime (no SELECT, S2); sequence usage

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { ClientState, HandMark, Me, SearchQuery, SearchResults, SearchThreadResult } from "@/domain/types";
 import { SoundProvider, Toaster } from "@/ui";
 import { AppHeader } from "@/features/me/app-header";
@@ -128,6 +129,8 @@ type FakeOptions = {
 };
 
 function makeClient(options: FakeOptions = {}) {
+  // Plan 14b step 2: the shared fake harness (was hand-rolled
+  // no-notify stubs). search/suggestTags stay test overrides.
   const searchImpl =
     options.search ?? (async (): Promise<SearchResults> => ({ writers: [], tags: [], threads: [] }));
   const state: ClientState = {
@@ -139,47 +142,15 @@ function makeClient(options: FakeOptions = {}) {
     now: "2026-12-11T12:00:00",
     readLanguages: options.readLanguages ?? [],
   };
-  const client: StitchedClient = {
-    subscribe: () => () => {},
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    search: vi.fn(searchImpl),
-    suggestTags: vi.fn(async () => ["harbour", "night train"]),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({
-      threadsStitched: 0,
-      keptCount: 0,
-      anonymousStitches: 0,
-      namedStitches: 0,
-    })),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow: vi.fn(async () => {}),
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-  };
+  const client = makeFakeStitchedClient(state);
+  client.search = vi.fn(searchImpl);
+  client.suggestTags = vi.fn(async () => ["harbour", "night train"]);
+  client.getMyStats = vi.fn(async () => ({
+    threadsStitched: 0,
+    keptCount: 0,
+    anonymousStitches: 0,
+    namedStitches: 0,
+  }));
   return client;
 }
 
@@ -327,7 +298,7 @@ describe("SearchEntry", () => {
 });
 
 describe("search sheet", () => {
-  it("debounces typing, then searches once with the words and one extra row", async () => {
+  it("debounces typing, then searches once with the words and no client limit", async () => {
     const client = makeClient({ search: async () => harbourResults });
     renderEntry(client);
     const user = userEvent.setup();
@@ -338,9 +309,7 @@ describe("search sheet", () => {
     fireEvent.change(input, { target: { value: "harbour" } });
     expect(client.search).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(client.search).toHaveBeenCalledWith(
-        expect.objectContaining({ q: "harbour", limit: 6 }),
-      ),
+      expect(client.search).toHaveBeenCalledWith({ q: "harbour", allLanguages: false }),
     );
     expect(await screen.findByText("moth light")).toBeTruthy();
     expect(screen.getByText("#harbour")).toBeTruthy();

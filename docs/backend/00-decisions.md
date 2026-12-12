@@ -799,6 +799,29 @@ must run the same rows. Reason: the freeze rule exists so contract growth
 is deliberate and reviewed; the daily line is a shipped prototype surface,
 so its growth is recorded here rather than smuggled past the freeze.
 
+**D-51 Hand-mark lookup read (additive; `FeedCard` unchanged).**
+The frozen `FeedCard` (D-34) carries hand-mark ids only, so HTTP-mode
+feed/profile cards cannot draw marks from the card alone. A cached
+public read — `fetchHandMarksByIds(markIds)` (`src/lib/reads/hand-marks.ts`
+behind `src/data/read-actions.ts`) — resolves stroke bodies for a set
+of ids, and card surfaces attach them to the synthesized thread
+exactly as the whole-thread read does. Public only: a mark resolves
+while `deleted_at IS NULL`, its strokes survive, and a named,
+non-hidden stitch in a non-hidden thread pins it; deleted, hidden,
+unpinned, and unknown ids resolve to nothing. The payload is the
+domain `HandMark` (`id`, `width`, `height`, `strokes`, `createdAt`)
+only — no writer id ever leaves the server. It caches like other
+public reads (`'use cache'`, one `mark:<markId>` tag per id, 60 s
+revalidate / 300 s expire, D-35) and the writer clear (plan 11) and
+steward hide (plan 10) invalidate those tags post-commit alongside
+`invalidateThreads`. The HTTP client primes the lookup for each
+visible card slice in one batched call; the sim and fake arms
+resolve the same pinned marks from their snapshots. This is an
+addition beside the contract, not a change to `FeedCard`: the type
+gains no field and no card payload changes shape. Reason: colophon
+marks are product-visible on knotted cards (sim parity), and only
+the lookup keeps the frozen projection frozen while serving them.
+
 ## Decision index
 
 | ADR | Subject | Plans |
@@ -815,6 +838,7 @@ so its growth is recorded here rather than smuggled past the freeze.
 | D-48 | Legal pages, legal-request runbook, retention | 09, 10, 16 |
 | D-49 | Red-team launch gate | 01, 17 |
 | D-50 | Daily line contract additions | 05, 06, 18 |
+| D-51 | Hand-mark lookup read (additive) | 06, 10, 11, 14a, 14b, 14c |
 
 
 

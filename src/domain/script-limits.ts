@@ -50,6 +50,7 @@ export function hasForbiddenControls(text: string): boolean {
     if (
       (cp >= 0x202a && cp <= 0x202e) ||
       (cp >= 0x2066 && cp <= 0x2069) ||
+      cp === 0x061c ||
       cp === 0x200e ||
       cp === 0x200f
     ) {

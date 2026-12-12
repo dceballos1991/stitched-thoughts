@@ -554,5 +554,19 @@ meta line — the head words still never count toward caps or spool and carry no
 line threads stay open and stitchable exactly as ordinary threads. Captures:
 `docs/shots/dl-*.png`.
 
+## Daily line on the full backend (merge with plans 01–17, 14a/14b/14c)
+
+The daily line now ships on the completed backend branch. Screens read through the paged
+HTTP read actions and the server decides sim vs HTTP mode; the write-first gate (plan 15)
+carries the composer in both modes. The line survives the gate untouched: a signed-out line
+opening is held as a draft carrying its line id, and publishing after the claim revalidates
+that id against today's line exactly like a live pin — the share-first sheet, the head and
+the wall behave as above in sim mode. Signed out, every composer opens freely and asks for
+a pen name only at publish. Until plan 18 (`docs/backend/18-daily-line.md`) gives the
+backend daily-line support, HTTP mode degrades quietly by design: snapshots carry no line
+(the today block shows the seed only), threads and feed cards serve null line fields, any
+line id opens headless, and no wall crosses the seam. The conformance suite's HTTP-arm daily
+rows assert exactly that degradation; the sim arm keeps the full D-50 rows.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).

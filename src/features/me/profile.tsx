@@ -1,16 +1,53 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { useClient, useStitched } from "@/data/provider";
+// The /me page (plan 14b): pen name, kept days, your threads (paged
+// profile cards), kept threads and anonymous threads (whole threads
+// fetched per-surface), hand mark, languages, following — plus the
+// http-only timezone, sessions and passkey controls, the sound
+// offer, and links to the safety/legal pages. Nothing reads the
+// whole-corpus snapshot: named threads come from useProfilePage,
+// keeps/anonymous from fetchThread / fetchMyAnonymousThreads, and
+// the counts from getMyStats (anonymous count null without recent
+// auth — the section then hides behind a re-auth prompt, never a
+// fabricated 0). Own-endpoint data only (P4).
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Check } from "lucide-react";
+import {
+  useClient,
+  useClientMode,
+  useProfilePage,
+  useSignInGate,
+  useStitched,
+} from "@/data/provider";
+import { errorCode } from "@/data/errors";
 import { keptDays, localDate } from "@/domain/rules";
 import type { MyStats, Thread } from "@/domain/types";
-import { Button, Text, useToast } from "@/ui";
+import {
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectItemIndicator,
+  SelectTrigger,
+  SelectValue,
+  Text,
+  useToast,
+} from "@/ui";
+// Server Actions wired directly from this surface (plan 14b step 7
+// names them): the timezone guard and the session list have no
+// StitchedClient method. Sign-out-everywhere rides the client so
+// its store wipe runs (plan 14a).
+import { setTimezone } from "@/lib/auth/set-timezone";
+import { listMySessions, type MySessionInfo } from "@/lib/auth/sessions";
 import { HandMarkDialog, HandMarkView } from "@/features/hand";
 import { ThreadView } from "@/features/reading";
+import { FeedCardView } from "@/features/reading/feed-card-view";
+import { SoundOffer } from "@/features/gates/sound-offer";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { KeptDays } from "./kept-days";
 import { ReadLanguagesControl } from "./languages";
-import { SignInDialog } from "./sign-in-dialog";
 
 function Section({
   title,
@@ -58,57 +95,10 @@ function stitchWord(count: number, one: string, many: string): string {
 
 /**
  * "your writing — only you see this.": my live counts, anonymous work
- * included (round 3, decision 7), as quiet mono lines. No big numbers.
- * The counts refetch whenever the writing behind them changes (code#19):
- * keyed on my stitches per thread plus my keeps, so a clock tick that
- * only advances `now` never refetches pointlessly. A failed fetch leaves
- * a quiet line in place of the numbers (and keeps any numbers already
- * showing) instead of a heading over nothing.
+ * included when recent auth allows it, as quiet mono lines. No big
+ * numbers. A failed fetch leaves a quiet line instead of numbers.
  */
-function YourWriting(): ReactNode {
-  const client = useClient();
-  const toast = useToast();
-  const threads = useStitched((state) => state.threads);
-  const me = useStitched((state) => state.me);
-  const [stats, setStats] = useState<MyStats | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  const statsKey = ((): string => {
-    const parts: string[] = [me?.penName ?? "", [...(me?.keeps ?? [])].sort().join(",")];
-    for (const thread of threads) {
-      let named = 0;
-      let anonymous = 0;
-      for (const stitch of thread.stitches) {
-        if (!stitch.isMine) continue;
-        if (stitch.signature === "named") named += 1;
-        else anonymous += 1;
-      }
-      if (named + anonymous > 0) parts.push(`${thread.id}:${named}/${anonymous}`);
-    }
-    return parts.join("|");
-  })();
-
-  useEffect(() => {
-    let live = true;
-    client
-      .getMyStats()
-      .then((mine) => {
-        if (live) {
-          setStats(mine);
-          setFailed(false);
-        }
-      })
-      .catch(() => {
-        if (live) {
-          setFailed(true);
-          toast("something went wrong. try again.");
-        }
-      });
-    return () => {
-      live = false;
-    };
-  }, [client, statsKey, toast]);
-
+function YourWriting({ stats, failed }: { stats: MyStats | null; failed: boolean }): ReactNode {
   const lines: string[] =
     stats === null
       ? []
@@ -145,18 +135,448 @@ function YourWriting(): ReactNode {
   );
 }
 
+function SafetyLinks(): ReactNode {
+  const links: { href: string; label: string }[] = [
+    { href: "/safety", label: "safety" },
+    { href: "/privacy", label: "privacy" },
+    { href: "/terms", label: "terms" },
+  ];
+  return (
+    <Section title="safety and terms" emptyText="" isEmpty={false}>
+      <ul className="flex flex-col">
+        {links.map((link) => (
+          <li key={link.href}>
+            <Link
+              href={link.href}
+              className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+            >
+              {link.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function browserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+function timezoneOptions(): string[] {
+  try {
+    const supported = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] })
+      .supportedValuesOf;
+    if (typeof supported === "function") {
+      const values = supported("timeZone");
+      if (values.length > 0) {
+        return values;
+      }
+    }
+  } catch {
+    /* fall through to the browser zone alone */
+  }
+  return [browserTimezone()];
+}
+
+/** Timezone control (http only): monthly-guarded, audited server-side. */
+function TimezoneControl(): ReactNode {
+  const toast = useToast();
+  const [timezone, setTimezoneValue] = useState(browserTimezone);
+  const [busy, setBusy] = useState(false);
+  const timezones = useMemo(() => timezoneOptions(), []);
+
+  const save = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await setTimezone({ timezone });
+      toast("your timezone is saved.");
+    } catch (error) {
+      const code = errorCode(error);
+      toast(
+        code === "not-allowed"
+          ? "timezone can change once a month. try again later."
+          : code === "rate-limited"
+            ? "too many tries. wait a moment and try again."
+            : "something went wrong. try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="timezone" emptyText="" isEmpty={false}>
+      <div className="flex flex-col gap-3">
+        <Text variant="meta" className="text-ink-soft">
+          your spool day follows this timezone. it can change once a month.
+        </Text>
+        <div className="flex flex-wrap items-center gap-3">
+          <Select value={timezone} onValueChange={(next) => setTimezoneValue(next ?? timezone)}>
+            <SelectTrigger aria-label="timezone">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {timezones.map((zone) => (
+                <SelectItem key={zone} value={zone}>
+                  {zone}
+                  <SelectItemIndicator>
+                    <Check className="size-4" strokeWidth={1.25} aria-hidden="true" />
+                  </SelectItemIndicator>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => void save()}
+          >
+            save
+          </Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+type PasskeyRow = { id: string; name?: string | null };
+
+function base64UrlBytes(value: string): Uint8Array {
+  return Uint8Array.from(
+    atob(value.replace(/-/g, "+").replace(/_/g, "/")),
+    (char) => char.charCodeAt(0),
+  );
+}
+
+/**
+ * Sessions + passkeys (http only). Enrol/delete ride the plugin
+ * routes under /api/auth/passkey/* (recent-auth enforced server
+ * side); sign-out-everywhere rides the client so the 14a store wipe
+ * runs on its response, then the route refreshes (plan 14b).
+ */
+function SessionsControl(): ReactNode {
+  const client = useClient();
+  const toast = useToast();
+  const router = useRouter();
+  const [sessions, setSessions] = useState<MySessionInfo[] | null>(null);
+  const [passkeys, setPasskeys] = useState<PasskeyRow[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const fetchPasskeys = useCallback(async (): Promise<PasskeyRow[]> => {
+    try {
+      const response = await fetch("/api/auth/passkey/list-user-passkeys", {
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        return [];
+      }
+      return (await response.json()) as PasskeyRow[];
+    } catch {
+      return [];
+    }
+  }, []);
+  const refreshPasskeys = useCallback(async (): Promise<void> => {
+    setPasskeys(await fetchPasskeys());
+  }, [fetchPasskeys]);
+
+  useEffect(() => {
+    let live = true;
+    void listMySessions()
+      .then((mine) => {
+        if (live) {
+          setSessions(mine);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setSessions([]);
+        }
+      });
+    void fetchPasskeys().then((rows) => {
+      if (live) {
+        setPasskeys(rows);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [fetchPasskeys]);
+
+  const signOutEverywhere = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await client.signOutEverywhere();
+      router.refresh();
+    } catch {
+      toast("something went wrong. try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addPasskey = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      const generate = await fetch("/api/auth/passkey/generate-register-options", {
+        credentials: "same-origin",
+      });
+      if (!generate.ok) {
+        throw new Error("generate failed");
+      }
+      const raw = (await generate.json()) as {
+        challenge: string;
+        user: { id: string; name: string; displayName?: string };
+        excludeCredentials?: { id: string; type?: string; transports?: string[] }[];
+        [key: string]: unknown;
+      };
+      const options = {
+        ...raw,
+        challenge: base64UrlBytes(raw.challenge),
+        user: { ...raw.user, id: base64UrlBytes(raw.user.id) },
+        excludeCredentials: (raw.excludeCredentials ?? []).map((cred) => ({
+          ...cred,
+          id: base64UrlBytes(cred.id),
+        })),
+      } as unknown as PublicKeyCredentialCreationOptions;
+      const credential = (await navigator.credentials.create({
+        publicKey: options,
+      })) as PublicKeyCredential | null;
+      if (credential === null) {
+        throw new Error("no credential");
+      }
+      const verify = await fetch("/api/auth/passkey/verify-registration", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ response: credential.toJSON(), name: "my passkey" }),
+      });
+      if (!verify.ok) {
+        throw new Error("verify failed");
+      }
+      toast("passkey added.");
+      await refreshPasskeys();
+    } catch {
+      toast("something went wrong. try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removePasskey = async (id: string): Promise<void> => {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/auth/passkey/delete-passkey", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      if (!response.ok) {
+        throw new Error("delete failed");
+      }
+      toast("passkey removed.");
+      await refreshPasskeys();
+    } catch {
+      toast("something went wrong. try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="sessions and passkeys" emptyText="" isEmpty={false}>
+      <div className="flex flex-col gap-4">
+        {sessions === null || sessions.length === 0 ? (
+          <Text variant="meta" className="text-ink-soft">
+            your sessions could not load right now.
+          </Text>
+        ) : (
+          <ul className="flex flex-col divide-y divide-rule">
+            {sessions.map((session) => (
+              <li key={session.id} className="flex flex-col gap-1 py-3">
+                <Text variant="meta">
+                  signed in {session.createdAt.slice(0, 10)}
+                  {session.current ? " · this device" : ""}
+                </Text>
+                <Text variant="meta" className="text-ink-faint">
+                  expires {session.expiresAt.slice(0, 10)}
+                </Text>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => void signOutEverywhere()}
+          >
+            sign out everywhere
+          </Button>
+        </div>
+        <div className="flex flex-col gap-3">
+          <Text variant="meta" className="text-ink-soft">
+            a passkey signs you in without a link. the link always works too.
+          </Text>
+          {passkeys.length > 0 ? (
+            <ul className="flex flex-col divide-y divide-rule">
+              {passkeys.map((passkey) => (
+                <li key={passkey.id} className="flex items-center justify-between gap-4 py-3">
+                  <Text variant="meta">{passkey.name ?? "passkey"}</Text>
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void removePasskey(passkey.id)}
+                  >
+                    remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => void addPasskey()}
+            >
+              add a passkey
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 /** The /me page: pen name, kept days, your threads, kept threads, and who you follow. */
 export function MePage(): ReactNode {
   const client = useClient();
+  const mode = useClientMode();
+  const gate = useSignInGate();
   const toast = useToast();
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
-  const threads = useStitched((state) => state.threads);
   const now = useStitched((state) => state.now);
   const readLanguages = useStitched((state) => state.readLanguages);
-  const [signInOpen, setSignInOpen] = useState(false);
   const [handOpen, setHandOpen] = useState(false);
   const [removingHand, setRemovingHand] = useState(false);
+
+  const myProfile = useProfilePage(me?.penName ?? "");
+
+  // Live own counts (code#19 shape): refetch when the writing behind
+  // them changes — keyed on spool, keeps and kept days, never on the
+  // ticking clock.
+  const statsKey =
+    me === null
+      ? ""
+      : [
+          me.id,
+          me.penName,
+          me.spoolByUnit.word,
+          me.spoolByUnit.char,
+          me.keeps.join(","),
+          me.keptDates.join(","),
+        ].join("|");
+  const [statsState, setStatsState] = useState<{ key: string; stats: MyStats } | null>(null);
+  const [statsFailedKey, setStatsFailedKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (me === null || statsKey === "") {
+      return;
+    }
+    let live = true;
+    const key = statsKey;
+    client
+      .getMyStats()
+      .then((mine) => {
+        if (live) {
+          setStatsState({ key, stats: mine });
+          setStatsFailedKey((prev) => (prev === key ? null : prev));
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setStatsFailedKey(key);
+          toast("something went wrong. try again.");
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, me, statsKey, toast]);
+  const stats =
+    statsState !== null && statsState.key === statsKey ? statsState.stats : null;
+  const statsFailed = statsFailedKey !== null && statsFailedKey === statsKey;
+
+  // Kept threads: whole threads fetched per kept id, in keep order
+  // (the corpus order the page always showed is creation order).
+  const keepsKey = me?.keeps.join(",") ?? "";
+  const [keptState, setKeptState] = useState<{ key: string; threads: Thread[] } | null>(null);
+  useEffect(() => {
+    if (me === null) {
+      return;
+    }
+    let live = true;
+    const key = keepsKey;
+    const ids = keepsKey === "" ? [] : keepsKey.split(",");
+    void Promise.all(ids.map((threadId) => client.fetchThread(threadId).catch(() => null)))
+      .then((fetched) => {
+        if (!live) {
+          return;
+        }
+        const threads = fetched
+          .filter((thread): thread is Thread => thread !== null)
+          .sort((a, b) =>
+            a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt),
+          );
+        setKeptState({ key, threads });
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, me, keepsKey]);
+  const keptThreads =
+    keptState !== null && keptState.key === keepsKey ? keptState.threads : [];
+
+  // Anonymous threads: only fetched once the count says recent auth
+  // allows it (non-null); without it the section is the re-auth
+  // prompt below, never a fabricated list.
+  const anonAllowed = stats !== null && stats.anonymousStitches !== null;
+  const anonKey = anonAllowed ? `${me?.id ?? ""}|${statsKey}` : "";
+  const [anonState, setAnonState] = useState<{ key: string; threads: Thread[] } | null>(null);
+  useEffect(() => {
+    if (me === null || !anonAllowed || client.fetchMyAnonymousThreads === undefined) {
+      return;
+    }
+    let live = true;
+    const key = anonKey;
+    void client
+      .fetchMyAnonymousThreads()
+      .then((threads) => {
+        if (live) {
+          setAnonState({ key, threads });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [client, me, anonAllowed, anonKey]);
+  const anonymousThreads =
+    anonState !== null && anonState.key === anonKey ? anonState.threads : [];
 
   if (!ready) {
     return null;
@@ -188,47 +608,24 @@ export function MePage(): ReactNode {
           </Text>
           <Text variant="meta">sign in to see your kept days, your threads, and the threads you keep.</Text>
           <div>
-            <Button variant="primary" className="min-h-11" onClick={() => setSignInOpen(true)}>
+            <Button
+              variant="primary"
+              className="min-h-11"
+              onClick={() => void gate.requestSignIn()}
+            >
               sign in
             </Button>
           </div>
-          <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
         </div>
         {languagesSection}
+        <SafetyLinks />
       </div>
     );
   }
 
   const kept = keptDays(me.keptDates, now);
   const today = localDate(now);
-  const myThreads = threads.filter((thread) => thread.stitches.some((stitch) => stitch.isMine));
-  const keepIds = new Set(me.keeps);
-  const keptThreads = threads.filter((thread) => keepIds.has(thread.id));
-  /* Threads holding one of my anonymous stitches, newest anonymous stitch
-     first. Only I ever see this list (round 3, decision 7). */
-  const anonymousThreads = threads
-    .filter((thread) =>
-      thread.stitches.some((stitch) => stitch.isMine && stitch.signature === "anonymous"),
-    )
-    .sort((a, b) => {
-      const latestAnonymous = (thread: Thread): number => {
-        let latest = 0;
-        for (const stitch of thread.stitches) {
-          if (stitch.isMine && stitch.signature === "anonymous") {
-            const at = Date.parse(stitch.createdAt);
-            if (!Number.isNaN(at) && at > latest) {
-              latest = at;
-            }
-          }
-        }
-        return latest;
-      };
-      const byTime = latestAnonymous(b) - latestAnonymous(a);
-      if (byTime !== 0) {
-        return byTime;
-      }
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-    });
+  const myCards = myProfile.profile?.threads ?? [];
 
   const runText = `${kept.currentRun} ${kept.currentRun === 1 ? "day" : "days"} in a row`;
   const totalText = `${kept.total} kept ${kept.total === 1 ? "day" : "days"}`;
@@ -267,7 +664,9 @@ export function MePage(): ReactNode {
         </div>
       </div>
 
-      <YourWriting />
+      <SoundOffer />
+
+      <YourWriting stats={stats} failed={statsFailed} />
 
       <section className="flex flex-col gap-6 border-t border-rule pt-8">
         <Text as="h2" variant="micro">
@@ -305,23 +704,65 @@ export function MePage(): ReactNode {
         <HandMarkDialog open={handOpen} onOpenChange={setHandOpen} />
       </section>
 
-      <Section title="your threads" emptyText="you have not stitched a thread yet." isEmpty={myThreads.length === 0}>
-        <ThreadList threads={myThreads} />
+      <Section
+        title="your threads"
+        emptyText="you have not stitched a thread yet."
+        isEmpty={myProfile.status === "ready" && myCards.length === 0}
+      >
+        <div className="flex flex-col divide-y divide-rule">
+          {myCards.map((card) => (
+            <div key={card.id} className="py-10 first:pt-4 last:pb-2">
+              <FeedCardView card={card} />
+            </div>
+          ))}
+        </div>
       </Section>
+
+      {stats !== null && stats.anonymousStitches === null ? (
+        <Section
+          title="your anonymous stitches — only you see these."
+          emptyText=""
+          isEmpty={false}
+        >
+          <Text variant="meta" className="text-ink-soft">
+            sign in again to see your anonymous stitches. it takes a fresh link.
+          </Text>
+          <div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void gate.requestSignIn()}
+            >
+              sign in again
+            </Button>
+          </div>
+        </Section>
+      ) : (
+        <Section
+          title="your anonymous stitches — only you see these."
+          emptyText="you have no anonymous stitches yet."
+          isEmpty={anonAllowed && anonymousThreads.length === 0 && anonState !== null}
+        >
+          <ThreadList threads={anonymousThreads} />
+        </Section>
+      )}
 
       <Section
-        title="your anonymous stitches — only you see these."
-        emptyText="you have no anonymous stitches yet."
-        isEmpty={anonymousThreads.length === 0}
+        title="kept threads"
+        emptyText="threads you keep rest here."
+        isEmpty={keptState !== null && keptState.key === keepsKey && keptThreads.length === 0}
       >
-        <ThreadList threads={anonymousThreads} />
-      </Section>
-
-      <Section title="kept threads" emptyText="threads you keep rest here." isEmpty={keptThreads.length === 0}>
         <ThreadList threads={keptThreads} />
       </Section>
 
       {languagesSection}
+
+      {mode === "http" ? (
+        <>
+          <TimezoneControl />
+          <SessionsControl />
+        </>
+      ) : null}
 
       <Section
         title="following"
@@ -339,6 +780,8 @@ export function MePage(): ReactNode {
           </ul>
         )}
       </Section>
+
+      <SafetyLinks />
     </div>
   );
 }

@@ -285,3 +285,15 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   `data-thread` colour — a given, typeset quieter than any hand's ink. No new tokens and
   no new `src/ui` primitives; every part is token classes in the feature over the existing
   kit. Captures: `docs/shots/wall-*.png`, `docs/shots/dl-*.png`.
+
+## Daily line on the full backend (merge with plans 01–17, 14a/14b/14c)
+
+- **Feed**: the Open tab keeps the ruling T1 order on the paged reads — the one today
+  block (`DailyStrip`, the seed inside it), then the doors strip, then the start prompt,
+  then the paged cards. No second seed strip stands beside the block. With no line served
+  (HTTP mode until plan 18) the block is the seed strip alone and the doors hide under
+  three. `FeedCardView` typesets the head and its meta line from the card's D-50 fields
+  exactly as the snapshot card did, and the wall door stays off feed cards.
+- **Composer**: the write-first gate wraps the existing publish without changing the
+  sheet; the held draft carries the pinned line id, and a landed line opening still
+  offers the share slip before navigation. No new tokens or `src/ui` primitives.

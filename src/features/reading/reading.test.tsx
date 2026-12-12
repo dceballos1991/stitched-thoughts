@@ -2,9 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { ClientState, HandMark, Me, Stitch, Thread } from "@/domain/types";
 import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { Toaster } from "@/ui";
@@ -281,117 +281,35 @@ function makeState(partial: Partial<ClientState> = {}): ClientState {
   };
 }
 
-/** A tiny fake client for these tests only. State changes emit to subscribers. */
+/**
+ * Plan 14b step 2: the shared fake harness over caller-held state
+ * (was a hand-rolled client literal). Methods these tests assert on
+ * wrap the harness behaviour in vi.fn spies; mutations still land
+ * in the harness state and emit to subscribers.
+ */
 function makeFakeClient(initial: ClientState) {
-  let state = initial;
-  const listeners = new Set<() => void>();
-  const emit = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  const client: StitchedClient & {
-    report: ReturnType<typeof vi.fn>;
-    block: ReturnType<typeof vi.fn>;
-    knot: ReturnType<typeof vi.fn>;
-    toggleFollow: ReturnType<typeof vi.fn>;
-    toggleKeep: ReturnType<typeof vi.fn>;
-    invite: ReturnType<typeof vi.fn>;
-    discardDraft: ReturnType<typeof vi.fn>;
-  } = {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+  const client = makeFakeStitchedClient(initial);
+  const wrap = <Args extends unknown[], R>(
+    fn: (...args: Args) => Promise<R>,
+  ) => vi.fn(async (...args: Args): Promise<R> => fn(...args));
+  client.markThreadRead = wrap(client.markThreadRead!);
+  const baseOpenThread = client.openThread;
+  client.openThread = vi.fn(async (input: Parameters<typeof baseOpenThread>[0]) => {
+    await baseOpenThread(input).catch(() => undefined);
+    return openThread;
+  });
+  client.knot = wrap(client.knot);
+  client.toggleKeep = wrap(client.toggleKeep);
+  client.toggleFollow = wrap(client.toggleFollow);
+  client.block = wrap(client.block);
+  client.report = wrap(client.report);
+  client.invite = wrap(client.invite);
+  const discardDraft = client.discardDraft;
+  client.discardDraft = wrap(
+    async (key: { kind: "stitch"; threadId: string } | { kind: "new-thread" }) => {
+      await discardDraft?.(key);
     },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => openThread),
-    addStitch: vi.fn(async () => openThread.stitches[0] as Stitch),
-    knot: vi.fn(async (threadId: string) => {
-      state = {
-        ...state,
-        threads: state.threads.map((thread) =>
-          thread.id === threadId ? { ...thread, knottedAt: NOW } : thread,
-        ),
-      };
-      emit();
-    }),
-    toggleKeep: vi.fn(async (threadId: string) => {
-      const me = state.me;
-      if (me === null) return;
-      const keeps = me.keeps.includes(threadId)
-        ? me.keeps.filter((id) => id !== threadId)
-        : [...me.keeps, threadId];
-      state = { ...state, me: { ...me, keeps } };
-      emit();
-    }),
-    toggleFollow: vi.fn(async (penName: string) => {
-      const me = state.me;
-      if (me === null) return;
-      const following = me.following.includes(penName)
-        ? me.following.filter((name) => name !== penName)
-        : [...me.following, penName];
-      state = { ...state, me: { ...me, following } };
-      emit();
-    }),
-    block: vi.fn(async ({ threadId, hand }: { threadId: string; hand: string }) => {
-      const me = state.me;
-      if (me === null) return;
-      if (me.blockedHands.some((entry) => entry.threadId === threadId && entry.hand === hand)) return;
-      state = { ...state, me: { ...me, blockedHands: [...me.blockedHands, { threadId, hand }] } };
-      emit();
-    }),
-    report: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    discardDraft: vi.fn(
-      async (key: { kind: "stitch"; threadId: string } | { kind: "new-thread" }) => {
-        state = {
-          ...state,
-          drafts: (state.drafts ?? []).filter((draft) =>
-            key.kind === "new-thread"
-              ? draft.kind !== "new-thread"
-              : !(draft.kind === "stitch" && draft.threadId === key.threadId),
-          ),
-        };
-        emit();
-      },
-    ),
-    markNotificationsRead: vi.fn(async () => {}),
-    markThreadRead: vi.fn(async (threadId: string) => {
-      const me = state.me;
-      const thread = state.threads.find((entry) => entry.id === threadId);
-      const last = thread?.stitches[thread.stitches.length - 1];
-      if (me === null || last === undefined) return;
-      state = {
-        ...state,
-        me: {
-          ...me,
-          lastReadStitchIds: { ...(me.lastReadStitchIds ?? {}), [threadId]: last.id },
-        },
-      };
-      emit();
-    }),
-    setHandMark: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-  };
+  );
   return client;
 }
 
@@ -486,7 +404,7 @@ describe("Feed tabs", () => {
     const user = userEvent.setup();
     renderWith(makeState(), <Feed />);
 
-    expect(screen.getByText("The tide was turning")).toBeTruthy();
+    expect(await screen.findByText("The tide was turning")).toBeTruthy();
     expect(screen.queryByText("A finished thing")).toBeNull();
 
     await user.click(screen.getByRole("tab", { name: "knotted" }));
@@ -527,12 +445,12 @@ describe("Feed tabs", () => {
     expect(screen.queryByText("A few words a day.")).toBeNull();
   });
 
-  it("at zero words left, the open empty state names the spool instead of offering a thread", () => {
+  it("at zero words left, the open empty state names the spool instead of offering a thread", async () => {
     renderWith(
       makeState({ me: makeMe({ wordsUsedToday: 100 }), threads: [] }),
       <Feed />,
     );
-    expect(screen.getByText("nothing open right now. no words left today.")).toBeTruthy();
+    expect(await screen.findByText("nothing open right now. no words left today.")).toBeTruthy();
     expect(screen.queryByText(/Start a thread/)).toBeNull();
   });
 
@@ -540,11 +458,11 @@ describe("Feed tabs", () => {
     const user = userEvent.setup();
     renderWith(makeState({ me: makeMe({ following: [] }), threads: [] }), <Feed />);
 
-    expect(screen.getByText("nothing open right now. start a thread.")).toBeTruthy();
+    expect(await screen.findByText("nothing open right now. start a thread.")).toBeTruthy();
 
     await user.click(screen.getByRole("tab", { name: "following" }));
     expect(
-      screen.getByText("follow a pen name from any stitch to see their threads here."),
+      await screen.findByText("follow a pen name from any stitch to see their threads here."),
     ).toBeTruthy();
   });
 });
@@ -610,7 +528,7 @@ describe("the seed strip", () => {
     const state = makeState({ threads: [seedThread, openThread] });
     renderWith(state, <Feed />);
 
-    expect(seedRows()).toHaveLength(1);
+    await waitFor(() => expect(seedRows()).toHaveLength(1));
     const hide = screen.getByRole("button", { name: "hide today's seed" });
     expect(hide.getAttribute("aria-expanded")).toBe("true");
     await user.click(hide);
@@ -653,7 +571,7 @@ describe("the seed strip", () => {
 });
 
 describe("a draft resting line on the feed", () => {
-  it("shows one quiet line while a stitch draft rests in a thread", () => {
+  it("shows one quiet line while a stitch draft rests in a thread", async () => {
     renderWith(
       makeState({
         drafts: [
@@ -663,7 +581,7 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    const line = screen.getByText("a draft is resting in The tide was turning.");
+    const line = await screen.findByText("a draft is resting in The tide was turning.");
     expect(line.getAttribute("href")).toBe("/t/open-1");
   });
 
@@ -693,7 +611,7 @@ describe("a draft resting line on the feed", () => {
     expect(screen.queryByText(/a draft is resting/)).toBeNull();
   });
 
-  it("ends the line cleanly when the opening words trail off mid-sentence", () => {
+  it("ends the line cleanly when the opening words trail off mid-sentence", async () => {
     const trailingThread = makeThread({
       id: "trailing-1",
       stitches: [
@@ -714,7 +632,7 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(screen.getByText("a draft is resting in one two three four five six.")).toBeTruthy();
+    expect(await screen.findByText("a draft is resting in one two three four five six.")).toBeTruthy();
   });
 
   it("code#3: a draft on a knotted thread says it can no longer be added and offers discard", async () => {
@@ -728,7 +646,7 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(screen.getByText("a draft is resting in A finished thing. it can no longer be added.")).toBeTruthy();
+    expect(await screen.findByText("a draft is resting in A finished thing. it can no longer be added.")).toBeTruthy();
     expect(screen.queryByText("a draft is resting in A finished thing.")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "discard" }));
@@ -736,7 +654,7 @@ describe("a draft resting line on the feed", () => {
     await waitFor(() => expect(screen.queryByText(/can no longer be added/)).toBeNull());
   });
 
-  it("code#3: a draft on a full thread says it can no longer be added and offers discard", () => {
+  it("code#3: a draft on a full thread says it can no longer be added and offers discard", async () => {
     const fullThread = makeThread({
       id: "full-1",
       title: "No room left",
@@ -754,11 +672,11 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(screen.getByText("a draft is resting in No room left. it can no longer be added.")).toBeTruthy();
+    expect(await screen.findByText("a draft is resting in No room left. it can no longer be added.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "discard" })).toBeTruthy();
   });
 
-  it("code#3: a stitch draft whose thread is gone is stranded, never the not-yet-opened line", () => {
+  it("code#3: a stitch draft whose thread is gone is stranded, never the not-yet-opened line", async () => {
     renderWith(
       makeState({
         drafts: [
@@ -768,7 +686,7 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(screen.getByText("a draft is resting. it can no longer be added.")).toBeTruthy();
+    expect(await screen.findByText("a draft is resting. it can no longer be added.")).toBeTruthy();
     expect(screen.queryByText("a draft is resting, not yet opened.")).toBeNull();
     expect(screen.getByRole("button", { name: "discard" })).toBeTruthy();
   });
@@ -871,7 +789,7 @@ describe("ThreadView card", () => {
   it("toasts mapped copy (never the error message) when keep fails", async () => {
     const user = userEvent.setup();
     const client = renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
-    client.toggleKeep.mockRejectedValueOnce(new Error("raw client prose"));
+    (client.toggleKeep as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("raw client prose"));
     await user.click(screen.getByRole("button", { name: "keep The tide was turning" }));
     expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
     expect(screen.queryByText("raw client prose")).toBeNull();
@@ -1299,7 +1217,7 @@ describe("inviting a writer", () => {
   it("maps invite errors to quiet copy, never the client message, and stays open", async () => {
     const user = userEvent.setup();
     const client = renderInviteThread(makeMe({ following: ["moth light", "heron"] }));
-    client.invite.mockRejectedValueOnce(
+    (client.invite as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       new StitchedError("not-allowed", "raw invite prose"),
     );
 
@@ -1430,7 +1348,7 @@ describe("ThreadView full", () => {
       ],
     });
     const client = renderWith(makeState(), <ThreadView thread={mine} variant="full" />);
-    client.knot.mockRejectedValueOnce(new Error("raw knot prose"));
+    (client.knot as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("raw knot prose"));
 
     await user.click(screen.getByRole("button", { name: "knot it" }));
     const confirm = (await screen.findAllByRole("button", { name: "knot it", hidden: true })).find(
@@ -1680,7 +1598,7 @@ describe("the note, the dim and the headings", () => {
     expect(heading.className).toContain("sr-only");
   });
 
-  it("windows the feed: 30 cards first, then grows as the sentinel intersects", () => {
+  it("pages the feed: first page of cards, then appends as the sentinel intersects, without duplicates", async () => {
     const instances: { callback: IntersectionObserverCallback; targets: Set<Element> }[] = [];
     class MockObserver {
       callback: IntersectionObserverCallback;
@@ -1710,7 +1628,10 @@ describe("the note, the dim and the headings", () => {
       );
       renderWith(makeState({ threads: many, seed: "" }), <Feed />);
       // One heading per card; stitch rows are articles too, so count cards by heading.
-      expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(30);
+      // The fake harness pages 20 at a time (plan 04 page size).
+      await waitFor(() => {
+        expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(20);
+      });
 
       act(() => {
         for (const instance of instances) {
@@ -1719,7 +1640,11 @@ describe("the note, the dim and the headings", () => {
           }
         }
       });
-      expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(35);
+      await waitFor(() => {
+        expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(35);
+      });
+      const headings = screen.getAllByRole("heading", { level: 2 }).map((el) => el.textContent);
+      expect(new Set(headings).size).toBe(35);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1865,10 +1790,10 @@ describe("your move; land on the new stitch", () => {
     });
   }
 
-  it("shows uncounted your-move lines above the open tab for threads I stitched or opened", () => {
+  it("shows uncounted your-move lines above the open tab for threads I stitched or opened", async () => {
     renderWith(movedState(), <Feed />);
 
-    const marrow = screen.getByRole("link", { name: "marrow added to warm milk at midnight." });
+    const marrow = await screen.findByRole("link", { name: "marrow added to warm milk at midnight." });
     expect(marrow.getAttribute("href")).toBe("/t/moved-mine#new");
     expect(marrow.textContent).not.toMatch(/\d/);
     const someone = screen.getByRole("link", { name: "someone added to quiet harbour." });
@@ -1886,7 +1811,7 @@ describe("your move; land on the new stitch", () => {
     ).toBeTruthy();
   });
 
-  it("shows at most three lines and nothing when nothing moved since I looked", () => {
+  it("shows at most three lines and nothing when nothing moved since I looked", async () => {
     const threads = ["alpha", "bravo", "charlie", "delta"].map((name, index) =>
       makeThread({
         id: `cap-${name}`,
@@ -1906,7 +1831,9 @@ describe("your move; land on the new stitch", () => {
       }),
     );
     renderWith(makeState({ threads }), <Feed />);
-    expect(document.querySelectorAll("[data-your-move] a")).toHaveLength(3);
+    await waitFor(() => {
+      expect(document.querySelectorAll("[data-your-move] a")).toHaveLength(3);
+    });
 
     cleanup();
     renderWith(
@@ -1917,6 +1844,7 @@ describe("your move; land on the new stitch", () => {
       }),
       <Feed />,
     );
+    await screen.findByRole("heading", { name: "Warm Milk at Midnight" });
     expect(document.querySelector("[data-your-move]")).toBeNull();
   });
 

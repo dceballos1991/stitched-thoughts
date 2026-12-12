@@ -2,15 +2,29 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notFound } from "next/navigation";
-import { useStitched } from "@/data/provider";
+import { useStitched, useThread } from "@/data/provider";
 import { ThreadView } from "@/features/reading";
 import { threadLabel } from "@/features/reading/format";
 
 const ADD_HASH = "#" + "add";
 
 export function ThreadPage({ id }: { id: string }) {
-  const ready = useStitched((state) => state.ready);
-  const thread = useStitched((state) => state.threads.find((t) => t.id === id) ?? null);
+  // Plan 14b: the whole thread comes from the paged thread hook
+  // (fetchThread), never the snapshot corpus. The hook re-keys on
+  // account identity, so a sign-in switch refetches and the page
+  // remounts below — no private overlay repaints after a switch.
+  const { status, thread: hookThread } = useThread(id);
+  // The facade cache carries the same thread after own mutations
+  // (addStitch/knot replace the cached entry and notify); the hook
+  // fetches once, so prefer the live cache entry when it exists.
+  // In http mode the cache holds only visited threads by design —
+  // this one was just fetched. Not-found still keys off the hook.
+  const snapshotThread = useStitched(
+    (state) => state.threads.find((t) => t.id === id) ?? null,
+  );
+  const thread = snapshotThread ?? hookThread;
+  const meId = useStitched((state) => state.me?.id ?? null);
+  const ready = status === "ready";
   const pageRef = useRef<HTMLDivElement>(null);
   const threadId = thread?.id ?? null;
 
@@ -37,7 +51,7 @@ export function ThreadPage({ id }: { id: string }) {
   // A missing thread: title the thread not-found page, then throw into
   // its boundary. The boundary's own metadata does not apply to a
   // client-side throw, so the title is set here first.
-  const missing = ready && thread === null;
+  const missing = status === "not-found";
   useEffect(() => {
     if (!missing) {
       return;
@@ -128,17 +142,21 @@ export function ThreadPage({ id }: { id: string }) {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [attemptFocus]);
 
-  // Before the client is ready the snapshot may be only the server snapshot:
-  // render nothing rather than 404ing a thread created this session (flows#1).
-  if (!ready) {
+  // Before the thread loads render nothing rather than 404ing a
+  // thread created this session (flows#1); a failed load is a quiet
+  // error line, never the not-found boundary (D-14).
+  if (status === "loading") {
     return null;
+  }
+  if (status === "error") {
+    return <p className="py-6 font-mono text-ui text-ink-soft">something went wrong. try again in a moment.</p>;
   }
   if (thread === null) {
     return null;
   }
   return (
     <div ref={pageRef}>
-      <ThreadView thread={thread} variant="full" />
+      <ThreadView key={meId ?? "signed-out"} thread={thread} variant="full" />
     </div>
   );
 }

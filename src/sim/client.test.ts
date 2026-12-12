@@ -1312,6 +1312,7 @@ describe("invites", () => {
     expect(client.inviteMeNow()).toBe(true);
     const invited = client.getSnapshot().notifications.filter((entry) => entry.kind === "invited");
     expect(invited).toHaveLength(1);
+    // Privacy F12: an anonymous inviter (random in the sim) arrives as null.
     const inviter = invited[0]?.penName ?? null;
     const thread = threadById(client, invited[0]?.threadId ?? "");
     // Privacy F12: an inviter whose stitches in the thread are all
@@ -1338,10 +1339,8 @@ describe("invites", () => {
       .notifications.filter((entry) => entry.kind === "invited");
     expect(invited.length).toBeGreaterThanOrEqual(1);
     // Privacy F12: the inviter may stay anonymous (null pen name).
-    expect(
-      invited[0]?.penName === null ||
-        WRITERS.some((writer) => writer.penName === invited[0]?.penName),
-    ).toBe(true);
+    const inviter = invited[0]?.penName ?? null;
+    if (inviter !== null) expect(WRITERS.map((writer) => writer.penName)).toContain(inviter);
   });
 });
 
@@ -1554,6 +1553,34 @@ describe("hand marks", () => {
       tags: [],
     });
     expect(threadById(second, thread.id).stitches[0]?.handMark?.id).toBe(markId);
+  });
+
+  it("fetchHandMarksByIds resolves pinned marks only (D-51 sim arm)", async () => {
+    const client = await signedInClient();
+    await client.setHandMark(handMarkInput());
+    const markId = client.getSnapshot().me?.handMark?.id;
+    expect(markId).toBeTruthy();
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "named",
+      useSeed: false,
+      tags: [],
+    });
+    const pinnedId = threadById(client, thread.id).stitches[0]?.handMark?.id;
+    expect(pinnedId).toBe(markId);
+    const resolved = await client.fetchHandMarksByIds?.([pinnedId!, "no-such-mark"]);
+    expect(resolved).toHaveLength(1);
+    expect(resolved?.[0]?.id).toBe(markId);
+    expect(resolved?.[0]?.strokes).toEqual(
+      client.getSnapshot().me?.handMark?.strokes,
+    );
+    // A cleared mark no longer resolves: its pins are nulled in snap.
+    await client.setHandMark(null);
+    await expect(
+      client.fetchHandMarksByIds?.([pinnedId!]),
+    ).resolves.toEqual([]);
   });
 
   it("strips hand marks from anonymous stitches in snapshots, even from crafted storage", async () => {

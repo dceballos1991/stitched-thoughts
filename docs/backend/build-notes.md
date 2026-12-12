@@ -351,3 +351,1873 @@ fire the bigserial default. Trigger names: `stitches_insert_guard`,
 `stitches_immutability`, `threads_immutability`, `thread_tags_guard`,
 `writer_profiles_timezone_guard`, `public_stats_snapshots_immutable`,
 `reveal_audit_immutable`, `audit_log_append_only`.
+
+## 03 auth-penname-passkey
+
+Shipped: Better Auth core (`src/lib/auth/core.ts`) with magic-link
+(300s hashed tokens, sign-up rides the link) + the
+`@better-auth/passkey` plugin, the adapter wrapper (canonical
+email, minute-truncated stamps, hashed session tokens, definer
+email lookups, passkey `last_used_at` stamping), canonical-email /
+mailer-contract / fake-mailer / turnstile (plain fetch) /
+magic-link-continue, `rate-limit.ts` + `rate-limit-postgres.ts`
+(all 17 buckets), `require-writer.ts` (`getSessionWriter`,
+`requireWriter`, `sessionTokenHash`, `setWriterGuc(tx: ISql,
+hash)`), `recent-auth.ts`, `claim-action.ts` (`claimPenName`,
+`checkPenNameAvailability`), `sessions.ts` (`listMySessions`,
+`signOutEverywhere`), `set-timezone.ts`, `cleanup.ts`,
+`src/app/api/auth/[...all]/route.ts` (passkey recent-auth gate +
+post-commit notices), sign-in + continue server pages, unit tests
+(canonical/continue/turnstile/fake-mailer/rate-limit/helpers),
+`auth.integration.test.ts` (18 cases), `e2e/03-auth/` (claim-flow,
+passkey enrol + stale refusal via CDP virtual authenticator,
+continue-headers fixme). Verification: `npm run check` exit 0
+(1012 unit tests), `TEST_DB_PORT=54003 npm run test:db` green
+(4 files, 53 tests), Playwright 03 specs green against a manual
+dev server + local Postgres, no server/cluster left running.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Continue verifies by user-gesture GET, not POST.** The plugin
+  verify endpoint is GET-only; the continue page renders a GET
+  form to it, so loading the page (prefetch) still consumes
+  nothing and submit consumes once. No server-side callback
+  storage: the callback is revalidated per request
+  (`validateCallbackURL`) plus the plugin's origin check, instead
+  of studio's token-hash storage. `Referrer-Policy` header spec is
+  fixme until 14b's next.config entry (this plan must not edit
+  it); claim-dialog Playwright steps are likewise fixme for 14b.
+- **Adapter wrapping is load-bearing.** The drizzle adapter would
+  `RETURNING *`/select `user.email`, which `app_runtime` cannot
+  read, and its factory fallback join bypasses outer wrappers.
+  The wrapper therefore strips joins (attaching users itself),
+  reads users by email through `restricted.user_by_email` and by
+  id through granted columns only (`email:""` unless the caller's
+  fresh session resolves it via `my_email()`), and writes users
+  with raw INSERT/UPDATE. `session.token` stores the sha256 hex;
+  the issued cookie carries that stored form, so
+  `toStoredSessionToken` passes 64-hex values through and hashes
+  raw bearers. Passkey enrolment needed a field-name map
+  (`credentialID` -> `credentialId` prop) in the plugin options.
+- **Magic-link Turnstile** arrives as `body.metadata.turnstileToken`
+  and is enforced only when `TURNSTILE_SECRET_KEY` is configured
+  (failures take the suppressed path). The placeholder sign-in
+  page sends no token until 14b's widget supplies one.
+- **Suppressed-path `email_log` rows are written by core** for the
+  cohort/banned/turnstile gates (dedupe
+  `magic:<hmac>:<sha256(token)>`, hmac via exported `emailHmac`;
+  sha256 fallback when `EMAIL_HMAC_KEY` is unset). Plan 12's
+  mailer owns the suppression-list path when called; core never
+  calls it when its own gates fire.
+- **Production mailer is a lazy dynamic import** (`turbopackIgnore`)
+  until 12's post-merge patch swaps `createAuthMailer` to
+  `createResendMailer`; missing module throws loudly at send time.
+  Fake guard: `MAIL_TRANSPORT=fake` + a non-`re_test_` Resend key
+  throws at auth init (eager); previews with no key select fake.
+- **`setTimezone` audit is a direct `audit_log` insert** (13's
+  `audit()` is interface-only this wave; one-line swap later),
+  inside the update transaction, `data = {}`. `updated_at` is not
+  updated (no grant) and stays stale.
+- **Error mapping:** invalid timezone/readLanguages ->
+  `unknown`; pen-name failures -> `invalid-pen-name`. Actions
+  take an optional trailing `headers` parameter (harness/tests;
+  clients call with one argument). All claim/availability
+  failures pad to 300ms.
+- **postgres.js raw Date params** need ISO strings with
+  `::timestamptz` casts under `prepare:false` (observed failure);
+  later plans with raw date parameters should copy that shape.
+
+Later plans must know: 05 calls `requireWriter(headers?, sql?)`
+and `setWriterGuc(tx, hash)` with an `ISql` transaction client;
+`getSessionWriter` returns exactly `{userId, claimed, status,
+role}`. 12: patch points are `createAuthMailer`'s production
+branch and the suppressed-row dedupe shape above. 13: swap the
+direct audit insert in `set-timezone.ts` for `audit(db, entry)`.
+14a: the actions throw `StitchedError` codes (wrap in routes if
+HTTP mapping is needed); do not rely on session-payload email
+(stale sessions carry `""` — read email only via `my_email()`).
+14b: add the `/sign-in/continue` headers entry and unfixme the
+two Playwright specs; passkey rpID derives from `BETTER_AUTH_URL`
+host (localhost/127.0.0.1 e2e needs the localhost origin). The
+simulator remains the default provider; nothing in providers.tsx
+changed.
+## 06 read-paths-cache
+
+Shipped: `src/lib/reads/{serialize,feed,thread-body,overlay,profile,me,
+invalidate}.ts` plus `src/data/read-actions.ts` ("use server" wrappers:
+fetchFeedPage/fetchThread/fetchProfilePage/getInviteCandidates/
+fetchSeed/fetchSentInvites/getMyStats/getMeState — signatures match
+plan 04's client methods; search/suggestTags left for 07 in the same
+file). One visibility predicate in serialize.ts applies everywhere
+(hidden opening/thread excluded, non-opening hidden excluded,
+current-minute withholding for feed cards with whole-thread feed
+exclusion while the newest stitch is in the bucket, opening-block
+exclusion with display-only block filtering otherwise). FeedCards
+assemble through domain `feedCardForThread` (counts/slice/colorSeq
+parity by construction); open feed = ≤150 partial-index candidates +
+visible-count bucket/ageing read computation + FNV rotation keyed by
+HMAC-SHA256(FEED_ORDER_SECRET, `${localDate}:${accountId}`) with
+base64url offset cursors; knotted/following keysets; cached public
+body (`'use cache'`, thread:<id> tag, open 60/300 s, knotted
+3600/604800 s) split from the uncached per-viewer overlay;
+profile/`/me`/invite/seed loaders; newest-pin resolution owned here
+and re-exported from profile.ts. Verification on throwaway Postgres
+port 54006: `TEST_DB_PORT=54006 npm run test:db` green twice
+consecutively (4 files, 53 tests, incl. golden parity vs sim and the
+02b/02a suites); reads unit tests 13 green; typecheck + lint +
+tokens green. `npm run check` reached the test stage with 992
+passing; its only failure is the pre-existing sim timeout flake
+`caps notifications at MAX_NOTIFICATIONS` under parallel-wave machine
+load — reproduced identically on the clean tree with this plan's
+files stashed (not a regression; no shared file was touched).
+No Postgres or dev server left running. No new tokens, no env edits
+(FEED_ORDER_SECRET was already declared by 01).
+
+Deviations and interpretations (smallest sound choices):
+
+- **`setWriterGuc` is carried locally in serialize.ts.** Plan 03
+  lands in this wave and its `require-writer.ts` does not exist yet,
+  so the identical one-liner (`set_config('app.session_token_hash',
+  ..., true)` first in every definer transaction) lives here and is
+  exported. Integrator: swap to 03's helper at merge if preferred;
+  the SQL and signature are already identical.
+- **Viewer resolution lives in read-actions.ts.** With 03's
+  `sessionTokenHash()`/`getSessionWriter()` absent, resolveViewer
+  reads the better-auth session cookie, SHA-256-hashes the token
+  here (only the hash reaches SQL), looks the session up, and
+  re-reads claimed/pen/readLanguages from writer_profiles. Any
+  failure reads signed-out ([] = all languages server-side). Swap
+  for 03's helpers at merge.
+- **FNV-1a replicated in feed.ts.** `hashSeed` is unexported in
+  domain/rules.ts, and plan 06's golden parity must be green now, so
+  the six-line hash is mirrored (input `${dateKey}:${viewerKey}:
+  ${threadId}`, viewerKey = the HMAC hex). Follow-up request for a
+  04 re-run: export hashSeed (or an orderOpenCandidates core) from
+  rules.ts and dedupe.
+- **EXPLAIN acceptance not met as written (schema-owned finding).**
+  On an empty migrated DB as app_runtime: knotted candidates use
+  `threads_knotted_feed_idx` but then Sort on knotted_at (the 02a
+  index keys last_stitch_at; there is no knotted_at index) and heap
+  fetch knotted_at; following candidates Seq Scan threads + Sort
+  (lang ANY + 'und' OR cannot use the lang-leading partial indexes,
+  and ORDER BY last_stitch_at has no seekable shape across langs).
+  Neither is index-only. 02a owns the schema; a baseline
+  regeneration adding `(knotted_at desc, id)` partial and a
+  following-friendly index is an integrator/02 decision, flagged
+  here rather than silently absorbed.
+- **getMeState returns null for signed-out/unclaimed** (outer-null
+  reading of the plan's type); claimed viewers get {me, sentInvites}.
+- **getSeed lives in profile.ts; resolveNewestPinMarkIds is
+  implemented in serialize.ts** (06's stated newest-pin owner) and
+  re-exported from profile.ts for 07.
+- **postgres.js Date parameters fail binding** (`Received an
+  instance of Date` in extended protocol): every timestamp parameter
+  in reads is sent as an ISO string. Later write-path plans: pass
+  `date.toISOString()`, never a Date, into sql templates.
+
+Later plans must know:
+- 05: call `invalidateThreads(ids)` / `invalidateWriter(penName)`
+  (src/lib/reads/invalidate.ts, synchronous void, safe outside a
+  Next scope) post-commit inside publish/knot/delete actions before
+  responding — read-your-own-writes is tested against exactly that
+  sequence. `fetchThread` then applies the overlay to the fresh body.
+- 07: `assembleFeedCards(threadIds, viewer, deps?)` from
+  serialize.ts is your card assembler (predicate + marks + isMine
+  included; input order preserved, ineligible threads dropped);
+  `resolveNewestPinMarkIds(penNames, deps?)` from profile.ts for the
+  writers group; add search/suggestTags to read-actions.ts.
+- 11: after clearMarkPins/setHandMark commits, call
+  invalidateThreads(affectedThreadIds).
+- 14a: loaders take an explicit Viewer (serialize.ts) + optional
+  ReadDeps {sql, now, feedOrderSecret, viewerKey} — injection points
+  used by every 06 test. `loadPublicThreadBodyUncached` is the
+  test/script entry; only read-actions' fetchThread touches the
+  'use cache' wrapper. No getPublicStats action ships in 06 (the
+  profile page carries publicStats per writer); the client method
+  is optional in the frozen contract.
+- All: page size is 20 (FEED_PAGE_SIZE/PROFILE_PAGE_SIZE); tampered
+  cursors restart at page one; open-feed page-boundary duplicates
+  under concurrent stitches are accepted per E36 (page-1 golden
+  parity is the pinned guarantee).
+## 12 email-resend
+
+Shipped: `src/lib/email/mailer.ts` (Resend impl + `verifyResendWebhook`,
+the only SDK import in the tree), `templates.ts` (magic-link,
+owner-reveal-alert, passkey-added/removed; quiet voice, no stitch text /
+writer ids / reasons / credential data), `log.ts` (queued→sent/failed and
+same-shape suppressed writes, minute-truncated via `src/lib/time`),
+`suppression.ts` (canonicalisation, HMAC, `isSuppressed`,
+`suppressEmailHmac`, disposable matching), `disposable-domains.ts`
+(11,098-domain vendored snapshot from disposable-email-domains, fetched
+2026-12-12; founder refresh = replace the array), and
+`src/app/api/webhooks/resend/route.ts` (401 on bad signature;
+bounce/complaint → one `email_suppressions` row). Verification on
+throwaway Postgres port 54012: `TEST_DB_PORT=54012 npm run test:db` green
+(5 files, 48 tests, incl. 13 new plan-12 integration tests); email unit
+suites green (16 tests); typecheck/lint/`check:tokens` exit 0 with no
+warnings from plan-12 files. Acceptance greps: Resend SDK import only in
+`mailer.ts`; no `after(` text anywhere in `src/lib/email/**`; no digest
+template/job/setting (the only "digest" strings are crypto `.digest()`
+calls). Simulator untouched and still the default provider; no dev
+server started; no Postgres left running (harness-managed).
+
+Deviations and interpretations (smallest sound choices):
+
+- **Plan 03 has not merged (wave 2a parallel), so the `core.ts` swap
+  (step 5) is deferred, not done.** `src/lib/auth/core.ts`,
+  `mailer-contract.ts`, and `canonical-email.ts` do not exist on this
+  branch. `mailer.ts` therefore declares a local `Mailer` interface
+  structurally identical to 03's stated contract, and `suppression.ts`
+  ships `canonicalEmail` implementing D-23 verbatim (NFC/trim/lowercase,
+  googlemail→gmail, gmail-only dot/`+tag` stripping). Post-merge patch
+  (integrator, same class as step 5): swap the dev-transport import in
+  `core.ts` to `createResendMailer`, replace the local `Mailer` type and
+  `canonicalEmail` copy with imports from `@/lib/auth/*`, and delete the
+  duplicate. `computeEmailHmac`/`emailHmacFor` in `suppression.ts` are
+  exported for 03's `isSuppressed(emailHmac)` call site (03 computes the
+  HMAC, then asks). `isSuppressed(emailHmac, sql?)` keeps the plan's
+  one-argument shape; the optional second argument is the test seam.
+- **Log insert precedes send (queued row, then sent/failed update).**
+  The plan text gives both orders (Steps 1→2 vs the Consumes sequence);
+  insert-first makes the `dedupe_key` UNIQUE constraint the real
+  one-send guard under concurrency, and the observable end state is
+  identical (one `sent` row with provider id, `sent_at` truncated,
+  attempts 1). Suppressed/disposable sends write their single
+  `suppressed` row directly (attempts 1, provider null, no provider
+  call) and return `{sent: false}`; duplicates also return
+  `{sent: false}` so 03 never double-counts a success bucket.
+  `tokenHash` for the magic dedupe key is SHA-256 of the URL's `token`
+  query param, else of the whole URL (covers path-carried tokens; the
+  raw token never reaches the database — asserted in tests).
+- **Timestamps travel as ISO strings, not `Date` params.** postgres.js
+  with `prepare: false` (D-28) rejects `Date` parameters on these
+  inserts (probed: TypeError from bytes.js); `.toISOString()` of the
+  minute-truncated instant parses into the timestamptz columns and
+  satisfies the 02a CHECKs exactly. Same stack returns timestamptz
+  columns as strings on read, so tests coerce before asserting seconds.
+- **`verifyResendWebhook` lives in `mailer.ts`** so the route stays
+  SDK-free and the acceptance grep (SDK only under `src/lib/email/**`)
+  holds. It wraps `resend.webhooks.verify` (Svix headers
+  `svix-id`/`svix-timestamp`/`svix-signature`, throws → route 401).
+  Verification needs only the signing secret; when `RESEND_API_KEY` is
+  unset the client is constructed with an obvious placeholder string so
+  the SDK stays quiet — send paths never use that instance.
+- **Webhook "mark log row by provider_id" = resolve the HMAC through
+  `email_log.provider_id`, then insert the suppression.** No status
+  value for bounced exists in the 02a CHECK and mutating a `sent` row
+  would misstate history; the insert is `ON CONFLICT DO NOTHING` with
+  minute-truncated `created_at`. If no log row matches, the payload's
+  first `to` address is canonicalised+HMACed as fallback. Other event
+  types (delivered/opened/…) return 200 `{received: true}` untouched.
+- **From address is a code constant** (`DEFAULT_MAIL_FROM`,
+  `Stitched Thoughts <sign-in@stitchedthoughts.com>`, overridable via
+  deps): plan 01 froze env names and no `MAIL_FROM` var exists. Founder
+  must verify this exact address/domain in Resend (README step 5,
+  SPF/DKIM/DMARC) or change the constant; previews must never use it
+  with the production key (R14 — fake mailer or test-mode key, plan 16).
+- **`createResendMailer(deps?)` is zero-arg callable in production**
+  (env-resolved sql/transport/key lazily); tests inject
+  `{sql, transport, hmacKey, from?, now?}`. Notice failures are logged
+  as `failed` rows and swallowed (void returns); DB errors propagate to
+  the caller (03 catches per its "never fails the action" rule).
+  Passkey dedupe hashes kind + truncated minute; reveal dedupe hashes
+  stitch+moderator+supplied `at`, so a retry of the same reveal event
+  dedupes while a genuinely new reveal sends.
+
+Later plans must know: 03 — import `createResendMailer` (post-merge
+swap above), `computeEmailHmac`/`emailHmacFor` for the suppression key,
+`isSuppressed(hmac)` one-arg form; record success buckets only on
+`sent: true`. 10 — call `sendOwnerRevealAlert({to, stitchId,
+moderatorId, at})` post-commit inside your `after()`; the alert carries
+no writer id, stitch text, or reason by construction. 14a — Playwright
+flows keep using 03's fake mailer; Resend test-mode domains need the
+founder's sending-domain verification (step 5 list) before any real-key
+preview. 09 — `email_log` 30-day purge stands; `email_suppressions` is
+never purged (F-2). `npm run check` full-suite runs during this build
+showed rotating timeout flakes in unrelated timing-sensitive suites
+(compose/music/sim) under four-way parallel-worker load (load avg ~8);
+each flaky file passes isolated, typecheck/lint/tokens are clean, and
+no plan-12 test flaked. Final quiet-machine run after siblings drained:
+`npm run check` exit 0 (46 files, 996 tests; the Vite-config and jsdom
+notices in output are the pre-existing plan-01 ones 02a/02b recorded,
+none from plan-12 files) and `TEST_DB_PORT=54012 npm run test:db` exit 0
+(5 files, 48 tests).
+## 13 observability-analytics
+
+Shipped: `src/lib/sentry-scrub.ts` (wholesale drop on compose/search/
+sign-in prefixes, sensitive-key recursion, exception values reduced to
+type only, frame locals dropped), `src/lib/observability.ts`
+(`captureServerError` sends name/code/tags only and never reads the
+thrown text), `src/lib/analytics.ts` (`trackAggregate` allowlist throw,
+`countBucket` edges, hour-bucket timestamp override, cookieless PostHog
+singleton with captureImmediate + flush, Sec-GPC no-op, missing-key
+no-op), `src/lib/audit.ts` (`audit` append-only insert through the
+caller's postgres.js client/tx or drizzle executor; pairing guard throws
+in dev/test and drops silently with `observabilityCounters.auditDropped`
+in production), root `sentry.server/edge/client.config.ts` +
+`instrumentation.ts` (register + `captureRequestError` re-exported as
+`onRequestError`), and `src/app/api/health/route.ts` (public `{ok, db}`;
+detail adds `jobs.lastOkByJob` only for `?detail=jobs` plus a valid
+`CRON_SECRET` bearer, timing-safe compared). Verification: 27 new unit
+tests green; `TEST_DB_PORT=54013 npm run test:db` green (4 files, 42
+tests, incl. health up/down/detail shapes and audit INSERT-only grants
+as `app_runtime`); dev-server smoke on port 31013 against Postgres
+54013: public/detail/no-secret/wrong-secret shapes exact, home 200.
+Acceptance greps clean (no capture call outside analytics, no thrown-text
+read in observability). Simulator untouched and still the default
+provider; no tokens added.
+
+Deviations and interpretations (smallest sound choices):
+
+- **`instrumentation-client.ts` added at root (outside Owns).** Next 16
+  loads the client config only through that file; the plan's
+  `sentry.client.config.ts` alone would never execute. It is a one-line
+  import of the owned config (verified in
+  `node_modules/next/dist/build/create-compiler-aliases.js`: src/ then
+  root resolution, so root instrumentation files work despite `src/`).
+- **`sendDefaultPii` dropped from all three Sentry configs.** Pinned
+  `@sentry/nextjs@11.8.0` removed the option (typecheck TS2353); PII
+  sending defaults off there, and the scrubber deletes user/request
+  data regardless.
+- **Health route carries no segment config exports.** Cache Components
+  (`cacheComponents: true`) rejects both `dynamic` and `runtime` exports
+  (dev-server compile error, caught in smoke). Node is the default
+  runtime and reading the request makes the handler per-request dynamic.
+- **DB-down health returns 503** with the same `{ok: false, db: false}`
+  body; the plan pins the shape but not the status.
+- **`trackAggregate` details for plan 05:** async (awaits
+  captureImmediate + flush, transport errors swallowed so a committed
+  publish never fails on analytics); third options argument carries
+  `{secGpc, now, client}` — producers pass `secGpcFromHeaders(headers)`
+  from the request; `digest_sent` is rejected at runtime in v1;
+  `countBucket` throws RangeError outside positive integers.
+- **`audit` entry defaults:** `actorType` defaults to `writer` when
+  `actorUserId` is present else `system`; `entityType` defaults likewise.
+  Plan 03's `{actorUserId, action}` shorthand and plan 10's explicit
+  entity fields both fit. Pairing scan is recursive and case-insensitive
+  over `data` keys only (columns are plan 10's to fill, per the plan).
+- **No `withSentryConfig` wrap of `next.config.ts`** (plan 16's file):
+  manual instrumentation init works without it; source-map/debug-id
+  upload arrives with 16 if it wraps the config.
+
+`npm run check` state: typecheck, lint, and tokens green; the unit
+suite is green except load-sensitive timeouts in untouched files
+(`src/sim/client.test.ts` perf#14, plus compose tests at peak load)
+while the parallel wave-2a workers saturate this machine (load average
+5-8). Proof it is not this plan: the same sim test fails identically on
+a clean worktree of base HEAD 87bc6e3 with no plan-13 files, passes
+there and here with a 120 s timeout, and no failing file imports any
+plan-13 module. Re-run `npm run check` on a quiet machine before merge.
+
+Later plans must know: 05 imports `trackAggregate` and `countBucket`
+from `@/lib/analytics` (no local bucket mapping) and calls
+`captureServerError` from `@/lib/observability` with
+`{route|job, code}` context only; 03 calls `audit(sqlOrTx, {actorUserId,
+action: "set_timezone"})` inside its transaction (pass the postgres.js
+client/tx, not the drizzle object, unless executor duck-typing is
+wanted); 10 calls `audit` inside every hide/unhide/ban/unban/role
+transaction and never `trackAggregate`; 16's promotion gates read
+`/api/health` (503 + `{ok:false, db:false}` when down, detail only with
+`?detail=jobs` + bearer). Env vars are read directly
+(`SENTRY_DSN`, `POSTHOG_API_KEY`, `POSTHOG_HOST` default from
+`src/lib/env.ts`, `CRON_SECRET`) so helpers stay safe outside request
+scope; absent DSN/key means silent no-init/no-send.
+
+## wave 2a integration
+
+Post-merge swaps for plans 03/06/12/13 (plus 01/04 leftovers), applied on
+`be/wave2a` after the four-way merge. One owner per helper now:
+
+- **12 step 5 (`core.ts` mailer):** the lazy `turbopackIgnore` dynamic
+  import and `lazyResendMailer` wrapper are deleted; `createAuthMailer`
+  production branch is a static `createResendMailer()` from
+  `@/lib/email/mailer`. Fake selection + the eager fake-with-production-key
+  guard are unchanged.
+- **03 suppressed path via 12:** `writeSuppressedMagicLog` no longer
+  hand-builds the INSERT; it calls plan 12's `insertEmailLog` with the
+  same dedupe shape (`magic:<hmac>:<sha256(token)>`, status `suppressed`,
+  attempts 1, provider null, sent_at null) and `MAGIC_LINK_TEMPLATE_KEY`.
+  `emailHmac()` now delegates to plan 12's `computeEmailHmac` +
+  `resolveEmailHmacKey` (single derivation; the export stays for the
+  auth integration suite). Deviation: the dev-only plain-sha256 fallback
+  when `EMAIL_HMAC_KEY` is unset is gone — a missing key now throws on
+  the suppressed path too, exactly as every Resend send already required
+  it (plan 01 env validation makes the key mandatory in real deploys).
+- **12 duplicates deleted:** `canonicalEmail` in `suppression.ts` is
+  removed; the D-23 owner is plan 03's `src/lib/auth/canonical-email.ts`
+  (suppression.ts re-exports it so plan-12 import sites and
+  `suppression.test.ts` keep working). The local `Mailer` interface in
+  `mailer.ts` is removed; the contract is imported from plan 03's
+  `mailer-contract.ts` and re-exported.
+- **13 audit swap:** `set-timezone.ts` direct `audit_log` INSERT replaced
+  by `audit(tx, {actorUserId, action: "set_timezone", entityType:
+  "writer_profile", entityId: userId, data: {}})` inside the same
+  transaction (row shape unchanged; no timezone value recorded).
+- **06 helpers swapped to 03:** the local `setWriterGuc` copy in
+  `serialize.ts` is deleted and imported from
+  `@/lib/auth/require-writer` (`withViewerTx` unchanged). The hand-rolled
+  cookie parsing / token hashing / session lookup in
+  `read-actions.ts` `resolveViewer` is deleted; it now uses plan 03's
+  `getFreshSession()` (verified session, cookie cache bypassed) plus the
+  existing `writer_profiles` re-read for pen name / claimed / read
+  languages (claimed semantics unchanged: profile row present,
+  status not `deleted`, pen name non-null).
+- **04 follow-up (06 note):** `hashSeed` is exported from
+  `src/domain/rules.ts` (sim `openFeed` and server feed rotation share
+  it bit-for-bit); the mirrored copy in `feed.ts` is deleted. The sim's
+  own `fake-marks.ts` copy stays (sim-owned, deleted with `src/sim`).
+- **01 follow-up:** `src/db/client.ts` now wires the schema
+  (`drizzle(sql, { schema })`, `StitchedSchema = typeof schema`).
+
+Not done, deliberately: 06's EXPLAIN finding (knotted/following pages
+not index-only) needs a schema decision + baseline regeneration in the
+02 pattern, not an integrator swap — flagged for a 02-pattern re-run.
+The two Playwright fixmes (`claim completes in the browser dialog`,
+`/sign-in/continue` Referrer-Policy header) stay 14b's, as plan 03
+recorded.
+
+One integrator fix outside the swap list: `e2e/smoke.spec.ts` expected
+title `/Stitched Thoughts/` but the home page ships lowercase
+`stitched thoughts` (`src/app/(app)/page.tsx`) — never green as written.
+Regex is now case-insensitive.
+
+Verification (this tree, Postgres port 54020): `npm ci` clean;
+`npm run check` exit 0 — typecheck + lint (zero eslint warnings) +
+tokens + 1072 unit tests passed (the baseline run before the swaps had
+one timing flake in `src/sim/client.test.ts` invites auto-activity,
+passing isolated and in the final run; the Vite-config and jsdom-canvas
+notices in vitest output are the pre-existing plan-01 tooling notices,
+present identically on base HEAD);
+`TEST_DB_PORT=54020 npm run test:db` green (8 files, 91 tests, run
+twice: before and after the swaps). Playwright against a manual dev
+server + throwaway Postgres on 54020: 4 passed, 2 skipped (the 14b
+fixmes). Two environment facts the run surfaced: a hand-started
+Postgres needs `CREATE ROLE app_runtime LOGIN` before migrate
+(`scripts/test-db.sh` does this; migration SQL alone leaves the role
+NOLOGIN — first-run symptom was every auth POST 500ing with
+`role "app_runtime" is not permitted to log in` while the page still
+rendered), and the passkey spec needs the `localhost` origin
+(`BETTER_AUTH_URL=http://localhost:3100`), not 127.0.0.1 (WebAuthn
+RP ID). No dev server or cluster left running; simulator untouched
+and still the default provider.
+
+Later plans must know: 05 imports `setWriterGuc`/`requireWriter` from
+`@/lib/auth/require-writer` (06's serialize copy no longer exists);
+14a registers the HTTP client against `resolveViewer`'s
+`getFreshSession` path unchanged; 14b still owns the continue-page
+headers entry + unfixme of the two e2e specs; anyone starting a
+manual Postgres for e2e copies test-db.sh's `app_runtime LOGIN` step
+and uses the localhost origin for passkey specs.
+
+## 05 write-paths
+
+Shipped: `src/lib/writes/{errors-map,stitch,open-thread,knot,
+keep-follow,invite,block-report,read-markers,account}.ts`,
+`src/data/actions.ts` (all mutation Server Actions; claim/read stay
+with 03/06), and `src/app/api/me/export/route.ts`. Publish runs the
+plan's exact 11-step transaction (lock -> replay -> re-checks ->
+hand -> spool via `my_timezone()` -> stitch -> author link ->
+counters/bucket/auto-knot -> author rows -> in-SQL fan-out + same-tx
+stamp); open/knot/delete invalidate and emit aggregates post-commit
+inside the action, failures reported via `captureServerError` and
+never failing the committed write. Verification on throwaway
+Postgres port 54105: `TEST_DB_PORT=54105 npm run test:db` green
+twice (9 files, 125 tests, incl. 34 new integration cases in
+`src/lib/writes/writes.integration.test.ts`, plus 16 unit cases in
+`errors-map.test.ts` under `npm test`); final `npm run check`
+exit 0 (typecheck + lint zero warnings + tokens + 1088 unit tests
+passed) once parallel-wave load eased — the sim
+`caps notifications at MAX_NOTIFICATIONS` 5s-timeout flake seen
+under load reproduces identically on the clean tree and passes
+isolated and in the quiet-machine full run. No dev
+server started; no Postgres left running (harness-managed, port
+free after). Simulator untouched and still the default provider.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Cores take injected deps; actions are thin.** Each
+  `lib/writes` core takes `WriteDeps {sql, writer{userId,
+  sessionTokenHash}, now?, secGpc?, trackAggregate?,
+  invalidateThreads?, invalidateWriter?}`; `data/actions.ts`
+  resolves the writer via 03's `requireWriter` (recent-auth for
+  delete) with the trailing-`headers?` harness convention from
+  plan 03. Integration tests drive cores with seeded sessions
+  (plan 06's pattern) plus one action-seam test (signed-out
+  `setReadLanguages`); no signed-cookie action integration —
+  cookie/session machinery is 03's tested surface.
+- **U+061C checked locally.** Plan 04's `hasForbiddenControls`
+  omits U+061C though the plan-05 set and DB CHECKs include it;
+  `validatePublishText`/`validateOpenTitle` test for it explicitly
+  (same `not-allowed` the CHECK mapping would give anyway).
+- **Codes follow plan 05 over sim parity:** forbidden controls ->
+  `not-allowed`, title over-cap -> `too-long` (sim: `too-long` /
+  `title-too-long`). Word stitches also enforce the 400-grapheme
+  backstop -> `too-long` (sim parity; DB CHECK).
+- **Step-7 race via the boolean:** `insert_author_link` is
+  `ON CONFLICT DO NOTHING`, so a lost concurrent-duplicate race
+  returns false; the publish core throws an internal
+  `ReplayConflictError`, rolls back, and re-runs the replay lookup
+  in a fresh transaction (`runPublish`, max 3 attempts).
+- **openThread inserts its thread row first** (placeholder
+  `opener_hand_id`, set for real in the step-8 counter update)
+  because `get_or_create_hand` requires the row. Seed word copies
+  only when `useSeed` (Thread.seed semantics/sim parity), read
+  pre-tx for (today UTC, lang). Lang overrides accept only
+  `^[a-z]{2,3}$` primaries (threads CHECK), else `detectLanguage`.
+- **Stamps:** `stitch_lead` = `quoteLead(text,6).text` (no
+  ellipsis, plan literal); `thread_label` = title ?? opening
+  words *with* cut ellipsis (features `threadLabel` semantics the
+  bell expects). `quoteLead` is mirrored locally in `stitch.ts`
+  (lib must not import features). `color_seq` is the
+  `threadColors` rank 1..6 by first appearance over public
+  stitches including the new one (= `hand_links.color_idx + 1`).
+- **toggleFollow predicate** = plan 06 visibility (named stitch,
+  stitch/thread not hidden, opening not hidden) + `status='active'`
+  per the plan bullet; literal reading also refuses unfollowing a
+  now-invisible writer. Invite on a missing thread silently voids
+  (uniform response; sim throws not-found — plan wins). Report
+  requires a visible (`hidden_at IS NULL`) stitch row.
+- **Buckets:** only buckets in `RATE_LIMITS` are recorded —
+  publish-burst attempts (publish + knot), publish-writer /
+  thread-open-writer successes in-tx, invite/report attempt pairs
+  pre-tx. Keep/follow/block/read-marker actions have no bucket
+  row, so none is recorded.
+- **Export route test** stubs plan 03's `requireRecentAuth` at the
+  module seam (signed cookies are 03's surface); the route's
+  200/401/403 + `no-store` mapping and the builder shape (anon via
+  `my_anonymous_stitches()`, email via `my_email()`, spool via
+  `my_spool()`) are exercised for real. Deletion reads `my_email()`
+  before `tombstone_self()` to purge verification rows.
+- **errors-map:** lock-timeout (55P03) maps to `unknown` (no plan
+  code fits) and is reported; expected trigger/constraint failures
+  are not reported. Acceptance greps are clean on implementation
+  files; the integration test's owner-side `restricted.*` queries
+  are harness asserts, same pattern as plan 06's suite.
+
+Later plans must know: 08 — stamped rows are quote-ready exactly as
+above (`knotted`/`invited` rows carry null lead/colour; `invited`
+actor null unless the inviter has a named stitch in-thread).
+11 — named publishes pin `current_hand_mark_id`; returned Stitch
+objects carry the live mark object or null. 14a — actions match the
+frozen client signatures (plus optional trailing headers for
+tests); `setReadLanguages(langs[])` is positional; publish-burst
+counts retries (recorded pre-tx per plan order). 17 — banned
+mid-session rejection is in-tx (integration-tested); replays emit
+no events and debit no spool.
+## 07 search
+
+Shipped: `src/lib/search/{search,suggest-tags,snippet,escape}.ts`
+plus unit suites (25 tests) and `search.integration.test.ts` (15
+cases), and the `search`/`suggestTags` "use server" wrappers in
+`src/data/read-actions.ts` (07-owned exports, signatures identical
+to plan 04's client methods). All groups run in one `sql.begin`
+with a single transaction-local 300 ms statement budget (57014 →
+empty groups); candidates from `<%` trigram word-similarity plus
+escaped LIKE paths, filtered per-reader before scoring, tier-ordered
+in memory via domain `tokenMatchScore`, cards via 06
+`assembleFeedCards`, snippets windowed (±4 words / ±30 graphemes,
+ranges recomputed on the window), `matchedStitchId` present only
+for named visible matches (key absent otherwise), `rank_band`
+ordering internally only. Verification on throwaway Postgres port
+54107: `TEST_DB_PORT=54107 npm run test:db` green twice consecutively
+(9 files, 106 tests, incl. 15 new); search unit suites green (25);
+typecheck + lint + tokens clean (zero warnings from plan-07 files).
+Perf on the 2k-thread fixture (15 samples after warmup, DB carrying
+~4k common-word threads by then): median 13.0 ms, p95 15.9 ms,
+max 16.1 ms — inside the 300 ms acceptance bound; the pathological
+`x%_\` query returned empty groups well inside the budget.
+Acceptance greps: exactly one `statement_timeout` set in
+`src/lib/search/` (the tx helper), no `tsvector`/`searchVector`,
+no GET search route (Server Actions only). Full `npm run check`
+reached the test stage with typecheck/lint/tokens green; its only
+failures are the pre-existing load flakes under parallel wave-2b
+load (load avg ~8.75): sim perf#14, compose userEvent tests,
+compose-sound stagger — none imports any plan-07 file (grep-verified),
+each passes isolated with timeout headroom (210/210 across the three
+files at `--testTimeout=60000`), matching the flakes plans 06/12/13
+recorded on clean trees. Simulator untouched and still the default
+provider; no dev server run; no Postgres left running; no new
+tokens or env vars.
+
+Deviations and interpretations (smallest sound choices):
+
+- **One-budget scope:** postgres.js `TransactionSql` has no `begin`
+  (types + runtime verified), so 06's `fetchMyHands` inside
+  `assembleFeedCards` runs its own short transaction on the outer
+  client (06's design; `setWriterGuc` inside it). Every search-owned
+  query — writers/tags/threads candidates, filters, newest-pin
+  marks, blocked hands, card fetches via `exec: tx` — shares the one
+  budgeted transaction with the single timeout set. Reimplementing
+  card assembly to force one transaction was rejected (plan mandates
+  06's assembler).
+- **Candidate recall beyond `<%`:** escaped exact-substring/prefix
+  LIKE paths run alongside trigram word-similarity. The trigram index
+  alone misses CJK substrings inside unspaced runs and accent-folded
+  prefixes; all patterns are parameterised + escaped, and in-memory
+  tier scoring drops false positives. The 200 cap applies to the
+  stitch-text path as planned.
+- **Tags group visible-corpus scoping:** the plan mandates reader
+  visibility for `suggestTags` only; the search tags group applies
+  the same rule (hidden/opening-hidden/opening-blocked/language
+  filtered threads contribute no tag row), matching sim behaviour.
+- **Writers visibility** is the D-46/F21 profile-existence predicate
+  (≥1 named non-hidden stitch in a non-hidden thread whose opening
+  is not hidden); blocks never filter the writers group. Skeleton
+  equality (`pen_name_skeleton = penNameSkeleton(term)`) scores as
+  the exact tier, proven by a split-pen case whose tokens score zero.
+- **Thread ranking tier** is `max(best visible stitch, title, tag)`
+  (sim parity) before `rank_band` desc → `last_stitch_at` desc →
+  `id` asc; the plan lists the stitch tier first, and title/tag-only
+  survivors need a tier to rank by. Entries also require ≥1 visible
+  stitch, since the returned card is the bucket-closed visible set
+  (a thread opened this minute stays invisible until it closes).
+- **Rate limiting** lives in the service behind `deps.ip` (wrappers
+  resolve it via plan 03's `getClientIp` from request headers;
+  absent headers skip the bucket) using `search-ip` 60/min with
+  `ipSubject` /64 collapsing, recorded before work; failure throws
+  `rate-limited`. The attempt is recorded before the limit-clamp /
+  q-cap early-outs, so empty-group short-circuits still count.
+- **Caps:** q cap measured on the raw query (`q.length > 100` →
+  empty groups); the <2-grapheme minimum counts the folded term and
+  empties only the threads group. Snippet windows follow the plan
+  text (±4 words — the sim's ±6 is not carried over).
+- **Shared-DB isolation:** integration seeds (including the 2k
+  fixture) set `threads.stitch_count = 8`, which excludes them from
+  plan 06's open-feed candidates (`stitch_count < 8`) and so from
+  the golden-parity test over the same database. Search and card
+  assembly count real stitch rows, never that column. Later plans
+  seeding visible threads into the shared test DB should use the
+  same trick or accept golden-order interference.
+
+Later plans must know: 14a imports `search`/`suggestTags` from
+`@/data/read-actions` (landed here; `rate-limited` propagates as
+`StitchedError`); 14b owns the search page `Cache-Control: private,
+no-store` + `Referrer-Policy: no-referrer` headers and deleting
+`?q=` writes (no GET route exists to cache); 09's `rank_band` is
+read for ordering only and never serialised (recursive-scan-tested),
+and `tags_daily_counts` is never read for ordering; 17 can reuse
+the payload key-scan shape in `search.integration.test.ts` —
+note search filters blocked-hand stitches before scoring (P4),
+unlike the thread body's display filtering (D-10).
+## 08 notifications-realtime
+
+Shipped: `GET /api/poll` (the only poll route) with 30s-client-cadence
+bounds only (no rate bucket, S19 limit clamp 1..100, NaN->50);
+`poll-service.ts` (`getPoll` in one GUC-first transaction importing
+`setWriterGuc` from `@/lib/auth/require-writer` per wave-2a
+integration, `parsePollLimit`, `encodePollCursor`/`decodePollCursor`,
+`pollOnce(cursor, limit = 50)` same-origin fetch throwing
+`StitchedError("offline")` on non-2xx/network/malformed so 14a backs
+off); `bell-payload.ts` (ports `quoteLead`/`truncateWords`,
+`openingWords(text)`, `threadLabel(title, openingText)`,
+`colorSeqForHand`/`handColorMap`, `toBellRow`); `your-move.ts`
+(`deriveYourMoveHeads` pure, `loadYourMoveHeads(exec, …)` inside the
+poll tx, `getYourMoveHeads` standalone). Minute-bucket predicate
+`created_at < bucketStart` gates all four kinds, your-move heads, and
+`unreadCount`; cursor is the last delivered row's (created_at, id)
+tuple, tamper -> first page, held rows never skipped past. Headers
+exact: `Cache-Control: private, no-cache, no-store`, `Vary: Cookie`;
+signed-out -> generic 401 `{error:"signed-out"}`. Verification on
+throwaway Postgres port 54108: `TEST_DB_PORT=54108 npm run test:db`
+green (9 files, 101 tests, incl. 10 new poll integration cases);
+`npm run check` exit 0 (1098 unit tests; Vite-config/jsdom notices
+are the pre-existing plan-01 ones). No Postgres or dev server left
+running; simulator untouched and still the default provider.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Response carries both `cursor` and `nextCursor`.** The plan text
+  names the field `cursor` ("last delivered row") and separately says
+  "`nextCursor` present iff a further visible row exists". Both keys
+  ship: `cursor` = last delivered row (null on an empty page),
+  `nextCursor` = same value iff more rows exist beyond the page,
+  else null. History walking uses `nextCursor`; a fresh poll uses a
+  null cursor and held rows arrive at its head.
+- **Colour numbering is threadColors 1..6, not FeedCard 0..5.**
+  Your-move/bell colours feed the current bell's `data-thread`
+  threadColors rendering, so `colorSeqForHand` returns
+  `(first-appearance index % 6) + 1`. Plan 05 stamps `color_seq` from
+  this port; FeedCard remains 0..5 in plan 06's projection.
+- **Hidden/blocked stitched rows lose colour too.** The plan pins
+  actor+lead nulling; colour is also nulled so a blocked/gone stitch
+  renders the plain rule exactly like the current bell (no colour
+  leak for a blocked hand's stitch).
+- **Your-move own-hand resolution uses `restricted.my_hand()`.** The
+  plan names `my_active_threads()`; excluding own stitches (domain
+  `unseenStitches` semantics, incl. the no-marker fallback to my last
+  stitch) also needs my hand per thread. Same tx, GUC first, definer
+  only — no direct restricted join, no app-asserted writer id stands.
+  Opening-hidden threads (seq-1 stitch hidden) drop out of your-move
+  per plan 06's predicate, beyond the definer's thread-level check.
+- **Auth reads a fresh session, not the 5-minute cookie cache**, so
+  the stored token hash handed to the definers is exact (same choice
+  as 06's `resolveViewer` post-integration). Cookie-only as specified;
+  no query-string secret is accepted anywhere.
+- **Unstamped `thread_label` (null) falls back at poll** to
+  title ?? opening words (ports) via one batched fetch; committed
+  05-stamped rows never take this path. `pollOnce` lives in
+  `poll-service.ts` per the plan despite its server imports.
+
+Later plans must know: 05 stamps `stitch_lead`/`thread_label` with
+`quoteLead`/`threadLabel` and `color_seq` with `colorSeqForHand` from
+`@/lib/notifications/bell-payload` (single source; verified end-to-end
+by the 05-style fan-out dedupe case — double `fanout_stitch_notifications`
+inserts one row per kind and poll returns each once). 10: moderation
+rows pass through with actor/lead/colour forced null whatever is
+stored, and are bucket-held like every kind. 14a: `pollOnce` throws
+`StitchedError("offline")` (never retries for you); walk bell history
+with `nextCursor`, poll fresh with a null cursor; map `BellRow` ->
+domain `Notification` (`penName=actorPenName`, threadLabel/lead/
+colour pass through; moderation stitchLead stays null); wipe
+poll/facade caches on sign-out per S17/F22 remains your wiring.
+15/17: quantisation is proven per kind incl. your-move fallback and
+unread exclusion. Test-suite note for anyone adding DB suites: the
+harness DB is shared — poll fixtures clean up after each test (plan
+06's golden feed is polluted by leftover June threads), use distinct
+hands per stitch (insert guard: never twice in a row, max 2 per
+hand), and suffix profile pen names (skeletons collide across
+suites, e.g. invariants' "Marrow").
+## 09 jobs-seed-stats-rank
+
+Shipped: `src/jobs/run-job.ts` (header-only timing-safe `CRON_SECRET`
+check with query-secret rejection, session advisory lock on a dedicated
+max:1 client, counts-only `job_runs` running->ok/failed lifecycle,
+`truncateToMinute` on every stored job timestamp), `seed-words.ts`
+(60 en entries copied from the sim seed values; sim day-index mapping
+mirrored) + `seed.ts` (+/-2 day upsert), `stats-snapshot.ts` (500-writer
+keyset chunks, event-time frozen at the UTC midnight boundary,
+keptCount = keeps by others joined to named-visible-stitch existence,
+`threads_stitched` = distinct visible named threads, plus
+`tags_daily_counts` writes), `rank.ts` (dirty-only, sim `threadRank`
+arithmetic frozen at the same boundary, `RANK_BAND_CONFIG`
+deciles-nearest-rank over the whole dirty set), `cleanup-auth.ts`
+(five chunked retention purges + closed-report reporter nulling +
+11's `pruneHandMarkVersions`), `prune-notifications.ts` (read >12
+months), `idle-expiry.ts` (report-only count, never knots), and the six
+thin cron routes under `src/app/api/cron/`. Verification on throwaway
+Postgres port 54109: `TEST_DB_PORT=54109 npm run test:db` green twice
+(9 files, 102 tests, incl. 11 new plan-09 integration tests); jobs unit
+suites 20 green; eslint on `src/jobs` + `src/app/api/cron` exit 0.
+`npm run check` finally passed exit 0 (typecheck+lint+tokens green,
+61 files / 1092 tests passed; only the pre-existing plan-01 Vite-config
+notice in output, no eslint warnings) after several attempts that hit
+only the load flakes below.
+No dev server started; no Postgres left running (harness-managed).
+No tokens added, no env edits. Jobs make no definer calls and carry no
+caller identity, so `setWriterGuc` is deliberately not used here.
+
+Schedule for plan 16 (`vercel.json`, all UTC; job name = route segment
+= `job_runs.job` = health-detail key):
+
+| Job | Route | Cron |
+|---|---|---|
+| seed | `/api/cron/seed` | `5 0 * * *` |
+| stats | `/api/cron/stats` | `0 0 * * *` |
+| rank | `/api/cron/rank` | `20 0 * * *` |
+| cleanup-auth | `/api/cron/cleanup-auth` | `30 0 * * *` |
+| prune | `/api/cron/prune` | `40 0 * * 1` |
+| idle-expiry | `/api/cron/idle-expiry` | `50 0 * * 1` |
+
+(Order within the day: stats at midnight first, then seed, rank,
+cleanup-auth; the two weekly jobs Monday.)
+
+Retention table for plan 10's privacy copy (verbatim from plan 09):
+
+| Rows | Rule |
+|---|---|
+| `session` / `verification` | deleted once `expires_at` has passed |
+| `email_log` | deleted when older than 30 days |
+| `job_runs` | deleted when older than 90 days |
+| `rate_limit_windows` | deleted once `expires_at` passes (plan 03 sets `expires_at` = window end + 48 h) |
+| `reports` | `reporter_id` set NULL 90 days after a dismissed/actioned report; the row is kept; open reports untouched |
+| `hand_marks` versions | deleted when older than 30 days, not any writer's current mark, and pinned by no stitch |
+| `notifications` | deleted when read more than 12 months ago; unread rows kept |
+| `audit_log` | never purged in v1 |
+| `email_suppressions` | never deleted (must outlive the 30-day `email_log` purge) |
+
+Deviations and interpretations (smallest sound choices):
+
+- **`drizzle-custom/0006_plan09_job_grants.sql` added (outside Owns).**
+  0004 grants `app_runtime` no DELETE on `email_log` or `job_runs`, so
+  the 30/90-day purges cannot run under the runtime login as the plan
+  assumes ("under 02b grants"). Two idempotent GRANT lines; the
+  integrator may fold them into 0004 at the next baseline regeneration
+  (D-27) and delete 0006.
+- **`pruneHandMarkVersions` is loaded dynamically with an inline
+  fallback.** Plan 11 has not merged on this branch, so a static import
+  of `@/lib/handmarks/service` cannot typecheck here. cleanup-auth
+  imports the specifier at runtime, calls the helper with its
+  postgres.js `Sql` client when present (its errors propagate), and
+  otherwise runs the equivalent inline purge (same 30-day /
+  not-current / not-pinned predicate). Verified against be/11's
+  committed `service.ts` after this branch was built: the helper takes
+  `(exec?: Sql | TransactionSql, opts?: { now })`, which matches this
+  call (the job's run instant is passed as `now`). Integrator, once 11
+  merges: swap to a static import and delete the fallback block.
+- **Rank inputs follow the plan text literally**: continuations and
+  recency count all stitches before the boundary (no `hidden_at`
+  filter is stated for rank, unlike stats where the plan names the 06
+  predicate), and no stitch before the boundary gives recency 0 (no
+  thread-creation fallback). The arithmetic itself is the sim's
+  `threadRankFrom` verbatim, unit-tested incl. the exact-168h edge.
+- **Skipped runs write no `job_runs` row.** A lock loser returns
+  `{skipped: true}` and executes nothing; only executed invocations
+  get the running->ok/failed row (acceptance's "one ok row per
+  invocation day" reads naturally this way).
+- **Bands are deciles of the whole dirty set of the run**, collected
+  before any update (per-chunk banding would make a band depend on
+  chunking). A kill mid-update leaves the remainder dirty; the rerun
+  re-bands the remainder as its own set.
+- **Integration isolation follows the reads/auth pattern** (unique
+  ids, scoped deletes, no TRUNCATE): integration files share one DB
+  in parallel workers, and my first TRUNCATE version failed other
+  suites. Snapshot rows cannot be deleted (02b immutability trigger)
+  and `audit_log` is append-only, so those fixture rows stay keyed by
+  unique ids; "user" rows likewise stay (snapshot FK RESTRICT).
+  Stats/rank assertions are scoped to fixture ids because both jobs
+  are global operators over the shared DB.
+- **`npm run check` flakes are pre-existing load timeouts**, proven
+  the 06/13 way: `src/sim/client.test.ts` perf#14 and
+  `src/features/compose/compose.test.tsx` (5s test timeouts at load
+  average 7.5 from five parallel wave-2b workers) fail identically on
+  a clean worktree of base HEAD 24c40bd with no plan-09 files, and no
+  failing file imports any plan-09 module. Closed out by retry: a
+  later `npm run check` at load average ~2.8 exited 0 (61 passed files,
+  1092 passed tests, 101 skipped), so the gate is green for the
+  committed be/09 tree as-is.
+
+Later plans must know:
+- 16: create `vercel.json` from the schedule table above verbatim
+  (this plan does not own it). Routes are GET-only, header-bearer
+  auth, 401 = wrong secret or any `secret`/`token`/`key` query param,
+  200 `{skipped: true}` when the lock is held elsewhere.
+- 11: `cleanup-auth` calls `pruneHandMarkVersions(sql)` with the
+  postgres.js client and counts its return into `job_runs` stats as
+  `handMarkVersionsPruned`; see the swap note above.
+- 06/07: no job selects `rank_score`/`rank_band`/live `keep_count`
+  into any payload (grep: only 06 serialize's own guard comment
+  mentions them). Snapshot rows are written for every non-deleted
+  writer nightly (zero rows included), `as_of` = boundary date;
+  profile reads already pick the latest row at or before the query
+  date, so a later fixture row wins over a job-written earlier row.
+- 10: retention table above is the publishable text; `audit_log` and
+  `email_suppressions` are never purged in v1, open reports keep
+  their reporter indefinitely.
+## 11 handmarks-share
+
+Shipped: `src/lib/handmarks/validate.ts` (sim `validateHandMarkInput`
+ported verbatim — body, constants, messages; every failure throws
+`invalid-hand-mark`), `service.ts` (`HANDMARK_SETS_PER_DAY = 10`,
+`clearMarkPins`, `pruneHandMarkVersions`, `insertHandMarkVersion` and
+`clearHandMarkForWriter` transaction cores, `nullMarkPins`),
+`actions.ts` (`"use server"` `setHandMark`/`clearHandMark` only, with
+plan 03's optional trailing-headers harness seam), and
+`src/lib/share/slip-payload.ts` (pure `threadSlipPayload` /
+`stitchSlipPayload` / `slipByline` over domain `Thread`). Unit: 16
+validator-fuzz + slip consent-scan tests. Integration
+(`handmarks.integration.test.ts`, real magic-link sign-in + claim,
+owner-seeded pin rows): set v1 UUID/random repoint, redo v2 keeps the
+v1 pin, invalid-mark and signed-out actions, 10 sets then
+`rate-limited` on the 11th, service-core clear with exact sorted
+invalidation list, action clear and `setHandMark(null)` both
+retroactive, `clearMarkPins` bare + tx forms, prune (31-day plain
+deleted; pinned/current/exactly-30-day/recent kept), anonymous-with-
+mark CHECK `23514`. Verification on throwaway Postgres port 54111:
+`TEST_DB_PORT=54111 npm run test:db` green twice consecutively
+(9 files, 100 tests); `npm run check` exit 0 (1088 unit tests; the
+Vite-config and jsdom notices are the pre-existing plan-01 ones).
+No `src/app/api/share/**` route (R4); no bucket; simulator untouched
+and still the default provider; no server or cluster left running.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Writer clear nulls pins of every version the writer pinned.**
+  The plan's "this mark's version rows" is read as the writer's mark
+  identity: HAND-MARK.md's deletion "removes it everywhere … past
+  stitches keep nothing" and sim parity require nulling v1 pins too,
+  not only the current row's. The current version row alone is kept
+  as the tombstone (`deleted_at` + `strokes = NULL`); the writer's
+  other version rows are hard-deleted once unpinned (after nulling,
+  all of them are). `clearMarkPins(markId)` stays single-mark for
+  the steward seam.
+- **Publish pinning is seeded, not executed.** Plan 05 is parallel
+  in wave 2b and not in this tree, so integration seeds the exact
+  pin row publish writes and asserts pin rows only (the plan's own
+  wording). 05 must pin `writer_profiles.current_hand_mark_id` at
+  publish; nothing here rewrites pins on redo.
+- **Daily cap counts today's version rows (UTC).** Rows are the only
+  set record; the writer row is `FOR UPDATE`-locked in the set
+  transaction so the count + `max(version)+1` race is closed.
+  Accepted residual: a clear hard-deletes rows and lowers the
+  count, so set/clear cycling can exceed 10 sets/day (each cycle
+  destroys the writer's own marks). Flagged for 17; a watermark
+  needs a new store if that ever matters.
+- **`clearMarkPins(markId, exec?)` / `pruneHandMarkVersions(exec?,
+  {now?})`.** The plan states `clearMarkPins(markId)` and
+  `pruneHandMarkVersions(db)`; both accept an optional executor
+  (bare forms run their own transaction / the env client), so plan
+  10 can hide atomically inside its transaction and plan 09 can
+  call prune globally. Bare `clearMarkPins` sets no GUC: no definer
+  or RLS table is on its path and the stitch guard permits
+  `hand_mark_id` nulling (probe-verified by the suite); actions set
+  the GUC first per D-04. Prune cutoff is strict (`created_at <
+  cutoff`), so an exactly-30-day row survives.
+- **Set also invalidates the writer.** The plan lists invalidation
+  only for clear; set additionally calls `invalidateWriter(penName)`
+  post-commit (the `/me` current specimen changes; harmless no-op
+  in tests). `writer_profiles.updated_at` is never written (no
+  grant — the set-timezone precedent).
+- **Slip payload shapes.** Thread: `{kind, heading, threadRef,
+  entries: [{words, byline|null}]}`; stitch: `{kind, stitchRef,
+  words, byline|null}` — no position/total fields (the plan's
+  no-counts rule; the "stitch N of M" caption stays client-derived),
+  no colour anywhere. Heading mirrors `cardHeading` (trimmed title,
+  else first six opening words + ellipsis). `words` is the stitch
+  text verbatim as authored; anonymous `byline` is null by signature
+  gate, so crafted pen names on anonymous stitches cannot leak.
+
+Later plans must know: 10 — call `clearMarkPins(markId, tx?)`, then
+`invalidateThreads(returnedIds)` post-commit; the nulling works even
+when the mark already carries `deleted_at`, and loaders excluding
+`deleted_at` marks (06) remain belt-and-braces. 09 —
+`pruneHandMarkVersions(sqlOrTx?, {now?})` returns the deleted count
+and is safe as a global sweep inside `cleanup-auth`. 05 — pin
+`current_hand_mark_id` at publish; redo is a new row (version
+max+1 under the profile lock), never a pin rewrite. 14b — import
+`setHandMark`/`clearHandMark` from `@/lib/handmarks/actions` and the
+slip builders from `@/lib/share/slip-payload` (pure, client-safe);
+errors to map are `invalid-hand-mark` and `rate-limited` only. 17 —
+the set/clear cap-cycle residual above.
+
+## wave 2b integration
+
+Post-merge swaps for plans 05/07/08/09/11, applied on `be/wave2b`
+after the five-way merge. One owner per helper now:
+
+- **05 quote stamps -> 08 bell-payload (single source, plan 08
+  §Owns):** the local `truncateWordsLocal`/`quoteLeadText`/
+  `threadLabelText` mirror in `stitch.ts` is deleted; publish, knot
+  and invite stamp with `quoteLead`/`threadLabel`/`colorSeqForHand`
+  from `@/lib/notifications/bell-payload` (invite/knot no longer
+  import the label helper from `./stitch`). Semantic note: a cut
+  opening label is now the raw truncateWords cut + `"..."` exactly
+  as `features/reading/format.ts` and the sim derive it (the mirror
+  folded whitespace and stripped the trailing stop first); leads
+  and colours are unchanged. Colour input list is unchanged (all
+  hands in seq order; `% THREAD_COLORS` semantics preserved).
+- **05 U+061C -> domain:** `cp === 0x061c` added to
+  `hasForbiddenControls` in `src/domain/script-limits.ts` (matching
+  the DB CHECK set); the two local `includes("\u061c")` checks in
+  `validatePublishText`/`validateOpenTitle` are deleted (same
+  `not-allowed` code). The sim, which shares the helper, now also
+  rejects U+061C — sim/server parity with the CHECKs.
+- **09 prune fallback -> static import:** `cleanup-auth.ts` dynamic
+  `turbopackIgnore` loader and inline purge fallback deleted;
+  `pruneHandMarkVersions(sql, { now })` imported statically from
+  `@/lib/handmarks/service` (11's one-statement sweep; errors
+  propagate and fail the job visibly, as before).
+- **08 fan-out integration test (real 05 publish):** new poll
+  integration case drives `openThreadCore`/`addStitchCore` end to
+  end — named reply stamps (actor pen name, lead, label, colour
+  2), a third writer's anonymous reply (actor null, colour 3), and
+  a same-`clientMutationId` replay adding no second notice — then
+  polls the stamped rows back. (Anon reply must be a new hand: one
+  hand keeps one signature per thread.)
+- **11 publish-pins test (real 05 publish):** the first handmark
+  integration case no longer seeds the pin row; it publishes named
+  threads via `openThreadCore` (v1 pins at publish, redo v2 leaves
+  the v1 pin, next publish pins v2) and cleans its threads up.
+  Clear/prune cases still seed pins (other writers' marks).
+- **09 profile-parity test:** new jobs integration case runs the
+  stats job, then reads the writer back through plan 06's
+  `getWriterProfilePage`; `publicStats` equals the frozen snapshot
+  verbatim (`threadsStitched 1, keptCount 2, asOf 2026-01-02`).
+
+Already wired correctly at merge (verified, no change): 05 cores
+default to plan 06's `invalidateThreads`/`invalidateWriter` and
+plan 13's `trackAggregate`/`countBucket` post-commit (publish/knot/
+delete only, per plan 05); 07's `search`/`suggestTags` exports already
+sit in `read-actions.ts` on 06's `resolveViewer`; 11's actions
+invalidate post-commit; 08's poll already imports `setWriterGuc`
+from plan 03.
+
+Shared-DB isolation fixes the merged 13-file suite needed (none of
+these suites coexisted before): poll cleanup keeps `"user"` rows
+(deleting them raced plan 09's global stats INSERT into an FK
+violation); poll/handmark seeded threads carry `stitch_count = 8`
+(plan 07 pattern; poll and jobs count stitch rows, never the
+column); jobs fixtures carry `word_count = 500` (the cap) instead —
+`stitch_count = 8` trips the `thread_tags` freeze guard
+(`OLD.stitch_count > 0`, drizzle-custom/0003) on reset deletes,
+while the golden candidate filter excludes `word_count >= cap`;
+the fan-out test publishes after golden's bucket start
+(2026-06-10T12:00Z) so its thread is never a golden candidate.
+Golden failure was bisected pair-by-pair (reads alone green,
+reads+jobs red) before the jobs fix.
+
+Not done, deliberately: `drizzle-custom/0006_plan09_job_grants.sql`
+stays (fold into 0004 at the next baseline regeneration, D-27 — no
+schema change in this wave; `check:migrations` green with it).
+
+Verification (this tree): `npm ci` clean; `npm run check` exit 0
+(typecheck + lint zero eslint warnings + tokens + 1175 unit tests;
+the Vite-config notice in vitest output is the pre-existing
+plan-01 tooling notice, identical on base);
+`TEST_DB_PORT=54021 npm run test:db` green twice (13 files, 172
+tests); `npm run check:migrations` ok (one baseline);
+no-env production build
+`env -i HOME=$HOME PATH=$PATH NODE_ENV=production npx next build`
+exit 0 — the simulator-default tree builds with no backend env
+(Better Auth logs its default-secret notice during page-data
+collection; non-fatal, pre-existing plan-03 eager init);
+Playwright against a manual dev server + throwaway Postgres on
+54021: 4 passed, 2 skipped (the 14b fixmes). No server, cluster or
+outbox left running; simulator untouched and still the default
+provider.
+
+Later plans must know: 10 — stamps live only in bell-payload
+(`quoteLead`/`threadLabel`/`colorSeqForHand`); `cleanup-auth`
+calls plan 11's prune statically. 14a — real-publish fan-out ->
+poll is proven quote-ready incl. replay dedupe; poll history
+walks `nextCursor` as shipped. 16 — fold 0006's two GRANTs into
+0004 at baseline regeneration and delete 0006. 17 — shared-DB
+isolation patterns above (stitch_count=8 except where the tag
+freeze guard reads the column — there use word_count at cap;
+never delete `"user"` rows other suites' global jobs read).
+
+## 10 moderation-safety-stewards
+
+Shipped: `src/lib/moderation/queue.ts` (grouped open-report queue;
+weights 0/1/2/3 by reporter account-age bucket `0-7d|8-30d|31-365d|
+365d+`, tiers `new` at weight 0, `established` ≤2, `trusted` ≥3 —
+a Sybil burst of new accounts weights 0 and stays `new` below one
+established report; steward DTO is exactly the seven plan fields),
+`actions.ts` cores (`hideStitch`, `hideThread`, `hideHandMark`,
+`dismissReports`, owner-only `unhideStitch`/`unhideThread`/
+`banWriter`/`unbanWriter`/`setWriterRole`, `getReportReporters`),
+`reveal-client.ts` (`revealWriter` on its own moderator pool,
+`validateRevealReason`, SQLSTATE mapping, founder alert via plan
+12 mailer post-commit), `safety-content.ts` (incl. the v1
+`REPORT_REASON_CODES = ["unspecified"]` list) and
+`legal-content.ts` (subprocessors/regions verbatim, plan 09
+retention table, D-47 disclosures), the public
+`/safety` `/privacy` `/terms` pages, and the steward/owner-gated
+`/admin/moderation` queue page + client (tiers/buckets only,
+stewards-cannot-reveal notice, reason required to enable
+hide/dismiss, owner-only reporter view). Verification:
+`npm ci` clean; `npm run check` exit 0 (typecheck + lint zero
+warnings + tokens + 1195 unit tests, incl. 20 new plan-10 unit
+tests); `TEST_DB_PORT=54210 npm run test:db` green twice
+consecutively (14 files, 189 tests, incl. 17 new moderation
+integration cases run as `app_moderator` via SET LOCAL ROLE);
+Playwright `e2e/10-moderation/moderation.spec.ts` 4 passed
+against a manual dev server + throwaway Postgres on 54210 with a
+real `app_moderator` LOGIN (hide exercised end-to-end through
+Server Action → moderator pool → DB asserts); no-env production
+build exit 0 (`/safety` `/privacy` `/terms` static). No server or
+cluster left running; simulator untouched and still the default
+provider; no tokens or env vars added. Acceptance grep: the
+`MODERATOR_DATABASE_URL` literal appears only in
+`reveal-client.ts` (plus plan 01's frozen `env.ts` declaration);
+`actions.ts` imports the pool factory from there and holds its
+own separate `max: 1` pool.
+
+Deviations and interpretations (smallest sound choices):
+
+- **`actions.ts` holds deps-first cores; the admin page binds them
+  as Server Actions** (plan 05's cores/wrappers split) because
+  Owns has no wrapper file and a `"use server"` file cannot export
+  the unit-testable cores. Each inline action re-resolves the
+  writer via `requireWriter` per call; role checks are layered
+  (app pre-check before any DB touch, definer re-check in SQL for
+  `set_writer_status`/`set_writer_role`/`notify_writer_of_hide`).
+- **`hideHandMark` runs two transactions.** The moderator tx sets
+  `hand_marks.deleted_at` + reports + `moderation_actions` + audit
+  (plan order), then plan 11's `clearMarkPins` nulls pins under
+  the runtime login post-commit: 02b's grant matrix gives
+  `app_moderator` no `UPDATE(hand_mark_id)`, so one shared tx
+  cannot execute under the moderator login. Loaders exclude
+  `deleted_at` marks in between (11's belt-and-braces), so no
+  reader sees a pin to a hidden mark.
+- **Hide actions the target's open reports** (`status='actioned'`,
+  minute `decided_at`) in the hide tx, and `dismissReports` sets
+  `dismissed` — the plan names the dismiss half explicitly; the
+  hide half is the reading that keeps decided reports aging under
+  plan 09's 90-day reporter-link purge and the queue honest.
+- **`unhideStitch` on the opening stitch also clears
+  `threads.hidden_at`** (the pair opening-hide set together), and
+  `unhideThread` clears both columns; each writes only its own
+  `moderation_actions` action per the CHECK shape.
+- **Ban/unban/unhide write `moderation_actions` + audit only, no
+  notification** — D-31's "same audit pattern" is the binding half;
+  no definer exists to notify for these, and none was invented.
+- **`src/proxy.ts` added (outside Owns)** for the admin
+  `Cache-Control: private, no-store` stamp: response headers are
+  read-only from Server Components in Next 16. Verified live:
+  the framework then forces `Cache-Control: no-store` on this
+  dynamic page (stricter than the pair), so the Playwright spec
+  asserts that security property. 14b may fold this into
+  `next.config.ts` headers and delete the proxy. No
+  `force-dynamic` either (Cache Components rejects the export,
+  plan 13 finding); the page is dynamic via `headers()` inside a
+  `Suspense` boundary — without the boundary the client tree
+  never hydrates (found by e2e probe; sign-in page pattern).
+- **Reveal has no UI control in v1** (the plan's queue UI spec
+  carries only the stewards-cannot-reveal notice): `revealWriter`
+  takes an explicit caller `{userId, sessionTokenHash, role}`,
+  so a future owner console wires `requireWriter` into it. Same
+  for `banWriter`/`unbanWriter`/`setWriterRole`/`unhide*`/
+  `hideThread`/`hideHandMark` cores: API-complete, no buttons
+  beyond hide/dismiss/reporters in the shipped queue client.
+- **Cap test tops today up to 5 with owner-seeded audit rows.**
+  The audit table is immutable and the cap is global; the
+  invariants suite shares this database and inserts its own
+  reveal row. Seeded cap 5 + today-count manipulation is the
+  only literal way to reach "the 6th reveal is denied" — see the
+  17 note below.
+- **Playwright adaptations:** the thread page is still
+  sim-backed until 14a, so the hidden state is asserted in the DB
+  plus queue-row disappearance (thread-body visibility is 06's
+  tested predicate). The dev server must be reached as
+  `http://localhost:<port>`, not `127.0.0.1`: Turbopack's HMR
+  websocket upgrade is rejected from the 127.0.0.1 origin
+  (`ERR_INVALID_HTTP_RESPONSE`) and hydration silently never
+  happens. Manual-server env must also carry
+  `DATABASE_MIGRATION_URL` (spec seeding) and a real
+  `app_moderator` LOGIN + `MODERATOR_DATABASE_URL`.
+
+Later plans must know:
+- 14a/14b: `/safety` `/privacy` `/terms` are live static pages but
+  **nothing links to them yet** (AppHeader/footer live in
+  `src/features/*`, 14b's surface); the admin queue page is a
+  DB-backed server component outside the facade, with Server
+  Action props passed to `queue-client.tsx`. Legal-request
+  contact line in `legal-content.ts` is a founder-step placeholder
+  for counsel's final text (README step 9).
+- 14b: `src/proxy.ts` (matcher `/admin/:path*`) may be folded into
+  the `next.config.ts` headers edit; the admin page is the
+  `force-dynamic` equivalent you already plan for search — use
+  the Suspense pattern from the sign-in/admin pages, or the
+  client tree silently never hydrates.
+- 16: `src/proxy.ts` exists at the repo root of `src/`; the
+  no-env production build was verified with it in place.
+- 17: shared-DB reveal interference — the daily cap counts every
+  suite's audit rows today, and plan 10's cap fixture tops today
+  to 5 with immutable rows; keep reveal suites' cap assertions
+  count-relative. E2E sign-in cohort cap is 5 signups/day/IP
+  (`cohort-signup-ip`): e2e specs sharing one IP + one DB must
+  budget magic-link sign-ins or clear `rate_limit_windows` rows
+  as the owner. Manual dev-server Playwright must use the
+  `localhost` origin (above) or client JS never hydrates.
+## 15 product-gates
+
+Shipped: `src/features/gates/{write-first,sound-offer,script-meter,
+gates.test}.tsx` (17 gate tests), the sound provider flip in
+`src/ui/sound/provider.tsx` + `provider.test.tsx` (9 tests), and
+`e2e/15-gates/write-first.spec.ts`. `sound-toggle.tsx` needed no
+change (it cycles through the provider, so the off default and
+per-account persistence apply unchanged). Verification:
+`npm run check` exit 0 (typecheck + lint zero warnings + tokens +
+1194 unit tests; the Vite-config/jsdom notices are the pre-existing
+plan-01 ones); no-env production build (`env -i ... npx next build`)
+exit 0; Playwright spec 2 passed + 3 fixme-skipped via
+`PLAYWRIGHT_BASE_URL=http://localhost:3100` against a manual dev
+server (see deviation below). No Postgres needed (plan defines no
+db tests; port 54215 unused), no server left running, simulator
+untouched and still the default provider.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Sign-in gate seam is a local carrier until 14a lands.** 14a's
+  `@/data/provider` value + `useSignInGate` do not exist yet, and
+  that file is not owned here, so `write-first.tsx` carries a local
+  `SignInGateContext`/`useSignInGate` typed by 04's imported
+  `SignInGateContextValue` (never redefined; default resolves
+  `"abandoned"` with no opener). 14a swap: delete the local context,
+  import the hook from `@/data/provider`, point `gates.test.tsx`
+  injection at 14a's provider. Same class as 06/09's local helpers.
+- **`draftStore.transferSignedOutDraft` does not exist yet (14a).**
+  The claimed path calls one local `transferHeldDraft` body — the
+  single swap point: pre-14a it re-saves the held draft under the
+  claimed identity (correct resting state for sim/fake partitions);
+  14a replaces the body with the draft-store transfer. Exact props
+  for 14b are in the `write-first.tsx` header comment:
+  `held={{draft, clientMutationId}}` + `onPublishReady(held)`, the
+  wrapped button carries no publish onClick of its own, and the
+  mutation id is minted once per attempt sequence and reused on
+  resume (never re-minted). The gate reads fresh `me` via
+  `client.getSnapshot()` at tap time.
+- **Sound identity reset is an `accountId` prop, not a subscription.**
+  `SoundProvider` subscribing to `me.id` itself would throw outside
+  `StitchedProvider` and break isolated mounts (kit/tests rely on
+  the bare mount), and `providers.tsx` is 14a's file. The provider
+  takes optional `accountId` (omitted = signed-out partition, so
+  every existing mount compiles unchanged); changing it mutes,
+  re-resolves the key, and resets. 14a must pass the live `me.id`
+  from `providers.tsx` for the real app to partition per account —
+  until then the app uses the signed-out partition (correct for
+  signed-out; a signed-in writer's choice would land there). Keys:
+  `st-sound:signed-out` or `st-sound:<sha256(me.id)>` (FNV fallback
+  only where `crypto.subtle` is absent; partition key, never a
+  credential). The legacy bare `st-sound` value is not migrated —
+  unset per-account means off (D-18). The third setting's stored
+  literal stays `music` (the existing `SoundSetting`/`isSoundSetting`
+  vocabulary), not the plan text's `sounds+music` spelling.
+  `SoundApi` gained optional `accountId`/`storageKey`/
+  `hasExplicitSetting` so `src/test/fake-sound.tsx` stays valid.
+  No `AudioContext` is built while off: the engine still constructs
+  on mount so gesture capture survives, but `unlock()` stays blocked
+  (asserted via `FakeAudioContext.instances === 0` after gesture +
+  play).
+- **`ScriptMeter` remaining is after this draft.** Pool remaining
+  uses the plan formula (`LIMITS[unit].spool - spoolByUnit[unit]`,
+  never `wordsUsedToday` for char); the displayed remainder subtracts
+  the current draft's units, preserving the existing `WordCounts`
+  line it replaces. Danger (`text-danger`) only when over the stitch
+  limit, per plan. Signed-out shows the full pool.
+- **`src/features/me/app-header.test.tsx` edited (outside Owns).**
+  Two assertions encoded the superseded sounds-on default (account
+  menu cycle + toggle name). Minimal adaptation to the off default;
+  14b owns the file at merge. No other outside-Owns edits.
+- **Playwright needs the localhost origin.** Next dev blocks
+  cross-origin dev resources from `127.0.0.1` (the config default),
+  leaving the shell unhydrated — reproduced identically on the
+  clean tree, so not a plan-15 regression. Spec header documents
+  `PLAYWRIGHT_BASE_URL=http://localhost:3100` (plan 03's recorded
+  fact). Acceptance flows are `test.fixme` until 14b mounts the
+  gates (plan 03's fixme precedent); demo-wiring silent/turn-on
+  tests run green now.
+
+Later plans must know: 14a — (1) swap the gate hook import +
+`transferHeldDraft` body + test injection (above); (2) pass live
+`me.id` as `SoundProvider accountId` in `providers.tsx` (a small
+bridge inside `StitchedProvider`, since the provider component
+itself creates the client). 14b — mounting contract is the header
+comment in `src/features/gates/write-first.tsx`; `<SoundOffer>`
+mounts on `/me` + first-publish surface; `<ScriptMeter text>`
+replaces `WordCounts`; unfixme the three acceptance specs and
+verify composer selectors. 17 — fresh-profile silence evidence:
+unit (`FakeAudioContext.instances === 0`) + e2e `__audioContexts`
+counter; per-account keys are `st-sound:<sha256>` (assert no raw
+account id / pen name in storage keys). Docs follow-up for the
+founder (out of scope here): `docs/SOUND.md` still describes the
+sounds-on default D-18 reversed.
+## 16 deployment-previews
+
+Shipped: `vercel.json` (09 schedules verbatim, `iad1`, cron
+`maxDuration` 60); `.github/workflows/deploy-preview.yml`
+(script-tests + preview lifecycle with CI-only migrate/assert/
+seed and runtime-only deploy env, PR-close delete, weekly sweep)
+and `promote.yml` (build → owner migrate → atomic promote →
+`/api/health` gate with 36 h job freshness; dispatch rollback);
+`scripts/neon-branch-create.sh`, `neon-branch-delete.sh`,
+`preview-migrate.sh`, `weekly-branch-sweep.sh`,
+`assert-no-prod-rows.ts`, `seed-fixtures.ts`, `restore-drill.ts`;
+`docs/DEPLOY.md` (preview lifecycle, migrate-then-promote,
+rollback-with-reset, PITR replay, rotation, legal + retention,
+settings log); 0006 folded into 0004 (DELETE on `email_log`/
+`job_runs` for `app_runtime`) and deleted. Chosen path (plan
+Step 3): GitHub workflows + Vercel CLI, no Vercel Git integration.
+Verification on throwaway Postgres port 54216: fresh migrate
+applies 0001–0005 with both DELETE grants true
+(`has_table_privilege`); assert empty → exit 0, seeded fake prod
+row → exit 1 naming tables; seed-fixtures opt-in refusal,
+confirm-host flow, production-host refusal, idempotent re-run;
+restore-drill local preflight green (export excludes a held
+tombstone, assert-before-replay fails, replay + assert pass all
+20 checks); sweep dry-run/apply against a mock `curl` (only
+stale preview + expired drill branches deleted); workflow env
+audit passes and catches an injected forbidden name (probe on a
+copy); health-gate inline script probed fresh/stale/empty (0/1/0);
+`vercel.json` schedules diff MATCH09 against 09's table;
+`npm run check` exit 0 (1175 tests, lint zero warnings);
+`npm run check:migrations` ok; script tests 12 green
+(`npx vitest run --config scripts/vitest.config.ts`);
+`TEST_DB_PORT=54216 npm run test:db` green twice consecutively
+(13 files, 172 tests) after one first-run single failure whose
+log was overwritten on the capturing rerun (no test pins the old
+grant shape — grep-verified; treated as the known load flake);
+no-env production build exit 0. No Postgres or dev server left
+running (port 54216 free).
+
+Deviations and interpretations (smallest sound choices):
+
+- **REST API via `curl`, not the `neon` CLI.** Scripts call
+  `api.neon.tech/api/v2` (branches CRUD + `connection_uri`) with
+  `NEON_API_TOKEN`/`NEON_PROJECT_ID` from env, so no `neonctl`
+  install is needed in CI. The sweep test mocks `curl` on PATH
+  where the plan text anticipated a mock `neon` CLI.
+- **Lifecycle labels are branch-name prefixes** (`preview-pr-<n>`,
+  `restore-drill-*`): Neon branches expose no label field via
+  API. Delete/sweep refuse protected names and the
+  template/production branch ids (exit 2).
+- **Extra files beyond the strict Owns list:**
+  `scripts/vitest.config.ts` plus three colocated script tests.
+  The unit vitest include is `src/**` only, so script tests need
+  their own config; the preview workflow's `script-tests` job
+  runs them on every PR. `scripts/*.ts` use relative imports
+  (`../src/...`) so both tsx and that vitest config resolve them.
+- **Sweep schedule lives in `deploy-preview.yml`** (only two
+  workflow files are owned), gated to `schedule` events, Mondays
+  03:17 UTC. Dry-run is the default until the founder sets repo
+  variable `SWEEP_APPLY=1` after reading dry-run logs. Fork PRs
+  get no preview branch (job condition on head repo): their code
+  must never reach the Neon token or a branch owner URL.
+- **Assert+seed run only when the branch was just created.**
+  A synchronize re-run reuses the seeded branch, where the
+  zero-rows assert would fail by construction; migrate still
+  runs every time (idempotent). Preview runtime env is injected
+  by CI (the branch URL is dynamic) while production env stays
+  in the Vercel dashboard — stated in DEPLOY.md.
+- **`seed-fixtures` stitch inserts use `NOT EXISTS` guards.**
+  Probed failure: the stitch insert guard fires BEFORE INSERT,
+  ahead of `ON CONFLICT`, so a re-run died on "twice in a row".
+  Production refusal is layered: exact production host/URL env
+  match, a production-looking host pattern backstop,
+  `SEED_FIXTURES=1` opt-in, and `SEED_FIXTURES_CONFIRM_HOST`
+  equal to the target hostname. Fixture rows are inserted as
+  owner including `restricted.hand_links`/`author_links` so
+  previews are internally consistent; fixture accounts carry no
+  login rows.
+- **Replay details:** suppression rows insert with reason
+  `bounce` (the 02a CHECK allows only `bounce`/`complaint` for a
+  non-deliverable scrubbed address); hand-link deletion and
+  `actor_pen_name` nulling mirror plan 05 (the plan list says
+  "mirrors `tombstone_self()`"); marks are erased in place
+  (`strokes` NULL + `deleted_at`) per plan 16's text, where live
+  deletion (05) hard-deletes the rows. Step zero deletes
+  `session` + `verification` globally before the per-writer
+  loop; the whole replay is one transaction and a missing
+  tombstone aborts it.
+- **Health gate first-deploy grace:** empty job detail warns
+  instead of failing (a strict 36 h rule would fail the first
+  ever promotion); recorded stale jobs and a down database fail.
+  Stale-cutoff arithmetic was probed live (fresh 0, stale 1,
+  empty 0) before shipping.
+- **`vercel build` locally unavailable:** `project_settings_required`
+  (no founder link — account work is out of scope for workers).
+  The CLI parsed `vercel.json` without a schema complaint before
+  the settings check. Build evidence is the green no-env
+  `next build` plus the MATCH09 schedule diff.
+
+Explicitly blocked on founder accounts (acceptance, partial):
+no real preview cycle (create → CI migrate → assert → seed →
+`/api/health` smoke → delete) and no real Neon PITR drill were
+run — this worker env holds no Neon/Vercel tokens, and account
+work is founder-only. Every local equivalent above was exercised
+against throwaway Postgres 54216. Manual steps left for the
+founder are enumerated in DEPLOY.md (prerequisites, CI secret
+inventory, preview lifecycle, PITR section); the real PITR drill
+is scheduled into plan 17's window and recorded there, not
+passed here (S15).
+
+Later plans must know: 17 — run the real Neon PITR drill per
+DEPLOY.md (export encrypted with age, `restore-drill-*` branch,
+replay, assert, traffic only after assert passes) and record it
+in your report; script tests run via
+`npx vitest run --config scripts/vitest.config.ts`. 14b —
+preview smoke is your suite by URL:
+`PLAYWRIGHT_BASE_URL=<preview-url> npx playwright test`.
+10 — retention table and legal runbook live in DEPLOY.md;
+`audit_log`/report-row counsel values are fill-in rows in the
+settings log. Founder — set the CI secrets in DEPLOY.md's
+inventory, recreate `schema-template` at every baseline
+regeneration, review sweep dry-runs before `SWEEP_APPLY=1`, and
+confirm `NEON_OWNER_ROLE_NAME` matches the Neon owner role
+(default `neondb_owner`). Simulator untouched and still the
+default provider; a no-env production build still succeeds.
+
+## wave 3 integration
+
+Post-merge audit for plans 10/15/16 on `be/wave3` (merges of
+895ccbf, 6141737, 17d1e55). Verdict: no cross-plan stub or local
+copy survived the merges that this wave can swap — every recorded
+swap either landed inside its own plan branch or points at 14a/
+14b/17/founder work that does not exist yet. Detail:
+
+- **10 -> 11 (`clearMarkPins`):** already a static import
+  (`actions.ts`); the two-transaction form stands and is the only
+  form the 02b grant matrix allows (`app_moderator` holds no
+  `UPDATE(hand_mark_id)`, so the moderator tx sets `deleted_at`
+  and plan 11's `clearMarkPins(markId, tx)` nulls pins under the
+  runtime login post-commit; loaders exclude `deleted_at` marks
+  in between). The merged integration case and the Playwright
+  hide flow both pass against it — no change.
+- **10 -> 12/13/06/08:** no local copies to swap. `reveal-client.ts`
+  imports plan 12's `createResendMailer` statically and the
+  `Mailer` type from plan 03's contract; moderation actions call
+  plan 13's `audit(tx, ...)`, plan 06's invalidate defaults, and
+  plan 08's `threadLabel` (wave-2b single source). The
+  `MODERATOR_DATABASE_URL` literal still appears only in
+  `reveal-client.ts` plus plan 01's `env.ts` declaration. Plan
+  10's `RETENTION_ROWS` match plan 09's table verbatim (content
+  tests pin the numbers); plan 16's DEPLOY.md retention table
+  carries the same numbers for the rows it lists.
+- **15 -> 14a swaps: deliberately NOT applied.** The local
+  `SignInGateContext` carrier, the `transferHeldDraft` body, and
+  the `SoundProvider accountId` wiring in `src/app/providers.tsx`
+  all swap against 14a's `@/data/provider` value + draft store,
+  which do not exist yet (14a is wave 4). Applying them now is
+  impossible without building 14a; they remain 14a's, exactly as
+  plan 15 recorded. Gates compile against 04's imported
+  `SignInGateContextValue` and the merged suites pass as-is.
+- **16 baseline fold: already done by plan 16.** 0006's two
+  DELETE grants (`email_log`, `job_runs` for `app_runtime`) are
+  folded into `drizzle-custom/0004_app_runtime_role.sql` and
+  0006 is deleted; no `drizzle/` baseline regeneration was
+  needed (custom-SQL fold only, D-27). Verified below against
+  fresh clusters applying 0001-0005.
+- **`src/proxy.ts` (plan 10, outside Owns) retained** for the
+  admin no-store stamp; folding it into `next.config.ts` headers
+  stays 14b's recorded option. The no-env build registers it as
+  the Proxy middleware with no conflict against plan 16's
+  `vercel.json`.
+- One integrator edit: `e2e/10-moderation/moderation.spec.ts`
+  header corrected to the localhost origin (its own build-notes
+  deviation; the 127.0.0.1 instruction left client JS
+  unhydrated). Comment only.
+
+Verification (this tree): `npm ci` clean; `npm run
+check:migrations` ok (one baseline, `0000_gray_blade.sql`);
+plan-16 script tests 12 green (`npx vitest run --config
+scripts/vitest.config.ts`); `npm run check` exit 0 (typecheck +
+lint zero warnings + tokens + 1214 unit tests passed, 188
+skipped; the Vite-config and jsdom-canvas notices are the
+pre-existing plan-01 tooling notices, identical on base);
+`TEST_DB_PORT=54022 npm run test:db` green twice consecutively
+(14 files, 189 tests, incl. plan 10's 17 moderation cases — the
+shared-DB reveal-cap interference plan 10 flagged for 17 did
+not fire in either run); no-env production build
+`env -i HOME=$HOME PATH=$PATH NODE_ENV=production npx next
+build` exit 0 (`/safety` `/privacy` `/terms` static, admin
+partial-prerender behind the proxy; the Better Auth
+default-secret notice during page-data collection is
+non-fatal and pre-existing since plan 03); Playwright 10
+passed, 5 skipped (the two plan-03 and three plan-15 fixmes
+awaiting 14b) against a manual dev server + throwaway Postgres
+on 54022 with a real `app_moderator` LOGIN. No server or
+cluster left running (ports 3100/54022 free); simulator
+untouched and still the default provider.
+
+Later plans must know: 14a — plan 15's three swaps are still
+yours verbatim (gate hook import, `transferHeldDraft` body ->
+draft-store transfer, `SoundProvider accountId` bridge in
+`providers.tsx`). 14b — nothing links to `/safety` `/privacy`
+`/terms` yet; `src/proxy.ts` fold is optional; unfixme the five
+Playwright specs. 17 — keep reveal cap assertions
+count-relative (plan 10's note stands; merged suite green twice
+here), budget e2e magic-link sign-ins under the 5/day/IP cohort
+cap, use the localhost origin for manual servers (plan 03's
+claim-flow spec header still says 127.0.0.1 — stale), and run
+the real Neon PITR drill + real preview cycle per DEPLOY.md
+(still founder-account-blocked, not passed here). Founder — CI
+secret inventory and sweep dry-run review per DEPLOY.md; no
+baseline regeneration happened this wave, so no
+`schema-template` recreate is owed.
+
+## 14a ui-http-client
+
+Shipped: `src/data/http-client.ts` (`makeHttpClient()` + injectable
+`HttpTransport`, `HttpStitchedClient` with `start`/`dispose`,
+surface subscriptions, `publicStatsByPenName`, your-move/unread
+accessors), `src/data/draft-store.ts` (IndexedDB `st-drafts`
+partitioned by SHA-256 account hash, per-key queues,
+`transferSignedOutDraft`, `wipeExcept`, in-memory seam store),
+`src/data/provider.tsx` (`SignInGateContextValue` context +
+`useSignInGate`, paged hooks `useFeedPage`/`useThread`/
+`useProfilePage`/`useNotificationsPage` keyed by account identity),
+`src/app/providers.tsx` (provider selection, demo banner, sound
+account bridge), the HTTP arm in the conformance suite (both arms,
+43 tests), unit suites for all three files, `e2e/14a` (3 tests),
+the `AGENTS.md` sim-paragraph amendment, and plan 15's three swaps
+(gate hook import + `transferHeldDraft` via the draft store,
+`SoundProvider accountId` bridge; `gates.test.tsx` injection now
+imports `SignInGateProvider` from `@/data/provider`). Verification:
+`npm run check` exit 0 (1254 tests); `TEST_DB_PORT=54014 npm run
+test:db` green (14 files, 189 tests); Playwright `e2e/14a` 3 passed
+against local Postgres 54014 + fake mailer (claimed draft survives
+reload under the sha256 partition, storage-blocked toast, two
+accounts partitioned; fresh cluster per run — the 5/day/IP cohort
+cap bites on re-runs); no-env production build (`env -i ... next
+build` + `next start`) exit 0 with a Playwright pass in simulator
+mode (home cards, thread page, search results, sign-in page);
+real-provider pass on the dev server (home 200 with no simulator
+UI, sign-in email flow exercised by the spec). No server or
+Postgres left running. No new tokens, no env vars.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Provider selection is a runtime probe, not build-time only.**
+  The brief requires the live site (no backend env vars) to keep
+  serving the simulator, but a client bundle cannot read
+  `DATABASE_URL`. `providers.tsx` therefore renders the HTTP
+  client as the not-ready shell, fetches `/api/health` once, and
+  starts it only when `db:true`; on `db:false`, probe failure,
+  `NEXT_PUBLIC_ENABLE_SIM=1`, or a `demo.*` host it dynamically
+  imports the sim instead. Consequence: sim strings
+  (`SimPanel`/`st-sim-v6`) still exist in lazy chunks in every
+  build (grep finds them); the plan's "prod bundle contains no
+  sim strings" holds only as "HTTP mode never loads them" —
+  verified by DOM assertions (no simulator panel or text) in
+  `e2e/14a` and the real-provider pass. A build-time-only
+  exclusion would break the live no-env deployment. The demo
+  banner renders only for the flag/host demo signals, not for
+  the no-database fallback (live site looks exactly as before,
+  simulator panel included).
+- **Poll fetch is client-local.** `pollOnce` in poll-service.ts
+  pulls server modules (require-writer/auth), so the HTTP client
+  carries a same-origin `/api/poll` fetch of the same wire shape
+  (type-only import of `PollResponse`). Backoff 30s -> 60s on
+  failure, hidden-paused, focus/visibility refetch; the first
+  poll runs before `ready` flips so the sound baseline includes
+  it. Your-move heads and unread count ride the poll store.
+- **Identity wipe preserves the signed-out partition on a
+  signed-out -> claimed transition** (`wipeExcept(hash,
+  preserve?)`): wiping it at claim time would destroy the trial
+  draft before plan 15's gate can transfer it. Sign-out and
+  account-to-account transitions wipe every other partition.
+  `signOutEverywhere()` wipes on the action response, before
+  the refresh fetch, per plan.
+- **Draft-failure toast rides the composer's existing path.**
+  The client rejects (and fires its optional callback, unwired
+  in `providers.tsx`); composers already toast
+  "your words could not be kept aside." on rejection. Wiring
+  the callback too would double-toast.
+- **Conformance HTTP arm is sim-backed in the unit suite.**
+  Its transport delegates to a sim instance, so client mapping
+  (codes, retry ids, snapshot synthesis, partitions, poll
+  cursors) runs in `npm run check` with no database; real Server
+  Actions are covered by plans 03/05/06/07/08/11 integration
+  suites and `e2e/14a`. Named divergences inside the arm:
+  `getMyStats` returns the sim live count (real server returns
+  null without recent auth), and the signed-out language row
+  un-filters the backdoor sim (its browser `["en"]` default
+  hides the es card; the real signed-out viewer is
+  all-languages, and the HTTP client filters locally, keeping
+  `und` cards).
+- **SSR snapshot time is fixed until first client notify.**
+  `buildSnapshot` called `new Date()` during prerender, which
+  Cache Components rejects (found in the dev log, fixed):
+  the initial/server snapshot carries the epoch `now`; real
+  time stamps in from the first notify after start.
+- **Signed-out composer in HTTP mode still opens the sim-era
+  pen-name dialog** (feature UI is 14b's): e2e draft flows
+  therefore run claimed, and the signed-out partition is
+  covered by unit tests. HTTP `signIn` throws `not-allowed`
+  (sim-only, F2).
+- Error-code passthrough across Server Actions relies on the
+  thrown `StitchedError` code/message surviving transport;
+  production redaction may degrade unknown failures to
+  `unknown` (unprobed in a browser mutation; `offline` and
+  `rate-limited` mappings are unit-probed).
+
+Later plans must know: 14b — pages still read `snapshot.threads`
+(home/thread render empty/not-found in HTTP mode until surfaces
+migrate to the paged hooks shipped here); the auth dialog
+registers its opener via `useSignInGate().registerSignInOpener`
+and claim must go through `client.claimPenName` so the identity
+transition (and signed-out draft preservation for the gate)
+runs; delete/replace the sim-era pen-name dialog entry in the
+composer. 15 — swaps landed (see above); `SignInGateProvider`
+also accepts an injected `value` as the test seam.
+Founder — once Neon/Vercel env exists, no flag change is owed:
+the health probe flips the app to the HTTP client on the next
+deploy automatically; set `NEXT_PUBLIC_ENABLE_SIM=1` only on
+the demo project. 17 — e2e budget: one fresh DB per 14a spec
+run (4 sign-ins per run against the 5/day/IP cohort cap).
+
+## 14b ui-surfaces
+
+Shipped: server-decides client mode (root layout reads backend
+env per request and passes `mode` to Providers; no more
+`/api/health` probe, and http mode never falls back to the
+simulator); feed/profile/thread/search/bell/`/me` rewired off
+the whole-corpus snapshot onto the plan 04/06/14a paged reads
+(cards synthesize threads in `feed-card-view.tsx`); auth dialog
+rewritten for magic-link + claim via `client.claimPenName`
+(16-or-older + terms checkboxes gate submit, generic error copy,
+no taken/free oracle); plan 15 write-first gates mounted in both
+composers (signed-out/unclaimed compose freely, publish held;
+one `clientMutationId` per attempt held in composer state;
+hand-offer counts via `getMyStats()`); `/me` off the snapshot
+(named via `useProfilePage`, keeps via per-keep `fetchThread`,
+anonymous via the new read, stats/sessions/passkey/timezone
+HTTP-only, `SoundOffer` mounted, safety links section);
+`next.config.ts` headers (`/search` private no-store +
+no-referrer, `/sign-in/continue` no-referrer, `/me` private
+no-store); fake-client test migration to `makeFakeStitchedClient`
+(16 files + thread-page); five e2e specs unfixmed (03
+claim-flow ×3, continue-headers, 15 write-first acceptance ×3)
+and eight new `e2e/14b` specs. Verification: `npm run check`
+exit 0, zero warnings (1262 tests); Playwright `e2e/14b` 17
+passed + 03 claim-flow 3 + continue-headers 1 + 15 write-first
+5, all against local Postgres 54015 + fake mailer; no-env
+production build + `next start` serves the simulator (browser
+verified sim seed content); env production build + start
+serves HTTP fixtures with no sim UI. Visual parity: 390/1280
+screenshots of home/thread/profile/search/`/me` in both modes —
+layouts identical; see deviations for the content-level
+differences. Grep guards clean (`ownerPenName`, `keepsBy`,
+rendered `keepCount`/`rank`: zero hits in features). No new
+tokens, no new env vars, no migrations.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Files beyond the Owns list, for binding A.** `src/app/
+  providers.tsx`, `src/data/provider.tsx`, `src/data/
+  http-client.ts` and `src/data/client.ts` were touched:
+  the server-decides-mode prop and mode context live there,
+  and `/me` needed one contract addition — optional
+  `StitchedClient.fetchMyAnonymousThreads()` (loader
+  `getMyAnonymousThreadIds` over `restricted.
+  my_anonymous_stitches()`), implemented in http-client, the
+  sim client, and the fake. Later plans: the method is
+  optional so older fakes keep compiling; `/me` hides the
+  anonymous section behind the re-auth prompt when it is
+  absent or returns null, never a fabricated 0.
+- **Mode decision inside Suspense.** The root layout awaits
+  `connection()` + `headers()`; under Cache Components that
+  blocks prerendering every route (`/_not-found`, `/kit`
+  failed the build). The decision now lives in an async
+  `ModeProviders` inside `<Suspense>`, so prerenders stream
+  the fallback and the choice stays per-request at runtime.
+  `force-dynamic` on `/me` was tried and removed for the
+  same reason; `/me` relies on dynamic rendering plus the
+  `next.config` headers.
+- **No auto-probe at dialog open.** An earlier draft probed
+  the unclaimed session on open; the probe renders the
+  Turnstile widget and burns the single-use token, so the
+  real claim submission then fails. Claim entry is explicit
+  ("i already have a link" / "i have continued"); a
+  signed-out claim failure routes back to the email step
+  with expired-link copy.
+- **Card colophon marks.** The frozen feed projection
+  carries hand-mark IDs only, so synthesized feed/profile
+  cards cannot draw marks — knotted card colophons lose
+  drawn marks in BOTH modes (the full thread page keeps
+  them). Search bylines resolve slice-locally from the
+  shipped card instead of a batch fetch. The only remaining
+  `q=` URL write is the dialog submit `router.push`; the
+  search page strips `?q=` on mount via history replace.
+- **`/sign-in` page Turnstile.** The page posted its server
+  action with no token, so with Turnstile configured every
+  send was silently suppressed (200, no mail) — the page
+  could never work. It is now a client island (`SignInForm`)
+  mounting the dialog's exported `TurnstileWidget` and
+  sending via `client.requestMagicLink`, markup/copy
+  unchanged. This unblocks claim-flow test 1 as written.
+- **publishHeld hardening.** The pre-transport computations
+  (kept-days, spool, hand-offer) sat outside the try block
+  while the gate discards the publish promise with `void`:
+  any throw there left publishing stuck true (button
+  disabled forever, no transport, no toast). Both composers
+  now make those computations inside the try, so a failure
+  toasts the compose error and re-enables the button. (The
+  long "intermittent publish no-op" hunt traced to spec-side
+  causes — knotted shared fixture thread, read-back preview
+  false positives, textarea-removal oracle — DB checks
+  showed every publish landing; the hardening is retained
+  as a real latent-bug fix.)
+- **Typed-search parity shots.** Functional search is
+  proven by `e2e/14b/search.spec.ts` (http) and sim unit
+  tests; the parity screenshots caught the empty state.
+  Remaining visual differences are seed-data content, not
+  layout: today's-seed strip and search suggestions need
+  `seeds`/tags rows the test DB lacks; HTTP profile shows
+  no counts line (frozen projection, plan 06 decision);
+  signed-out `/me` language defaults differ (http
+  all-languages vs sim english-only). Same components
+  render all of it once data exists.
+- **Local e2e recipe (plan 17 should reuse).** Dev server
+  env: `DATABASE_URL` (app_runtime), `BETTER_AUTH_URL`,
+  `BETTER_AUTH_SECRET`, `EMAIL_HMAC_KEY` (≥32 chars),
+  `FEED_ORDER_SECRET` (required only in production),
+  `MAIL_TRANSPORT=fake`, `FAKE_MAIL_OUTBOX_FILE`, and the
+  Cloudflare TEST keys — site `1x` + 20 zeros + `AA`, secret
+  `1x` + 31 zeros + `AA` (35 chars; the 37-char variant is
+  rejected `invalid-input-secret` and sends die silently).
+  Per-signup: fresh `x-forwarded-for` (198.18.x.y; the IP
+  cohort bucket allows 5/day) and a unique registrable
+  `.com` domain (per-domain bucket). Publish specs seed a
+  fresh thread (`seedPublishThread` in e2e/14b/helpers):
+  the shared fixture knots at 3 stitches and a knotted
+  thread has no composer. SQL-seeded rows need
+  minute-aligned timestamps (`threads_created_at_minute`
+  check). Reseed = drop `public` + `restricted` + `drizzle`
+  schemas, `db:migrate`, `seed-fixtures` with
+  `SEED_FIXTURES=1 SEED_FIXTURES_CONFIRM_HOST=127.0.0.1`;
+  restart the dev server afterward (it caches threads
+  in memory). Signed-out held drafts surface after claim
+  only through the resuming gate (14a partition design);
+  cross-tab claims leave them orphaned in the signed-out
+  partition by design.
+
+## Plan 17 — red-team hardening + launch gate (be/17, port 54017)
+
+Shipped exactly the plan's Owns list plus two recorded deviations:
+`tests/redteam/{anonymity-linkage,cache-cross-viewer,idor-fuzz,
+timing-oracles,observer-timing,abuse-rate-limits,deletion-residue,
+validation-checks}.integration.test.ts` (53 tests, cases 1–7/13-db/15),
+`tests/redteam/analytics-payload.test.ts` (5 tests, case 13),
+`tests/redteam/restore-preflight.ts` (case 12 local arm, deviation
+D17-2), `e2e/17-redteam/{shared-device,search-dom}.spec.ts` (cases
+8/1-dom/9-live), `runbooks/redteam-report.md` (S1–S37/P1–P9/F1–F22
+matrix + residuals), `scripts/run-redteam.sh` (`npm run check:redteam`),
+one CI step in `.github/workflows/check.yml`, a `check:redteam`
+script entry, and the PENDING-FOUNDER checklists in `docs/DEPLOY.md`
+(deviation D17-1, per the brief). One production schema file changed:
+DEFECT-17a below (tags controls CHECK + regenerated baseline).
+
+Commands (all exit 0 unless noted): `npm ci` (540 pkgs); `npm run
+typecheck`; `npm run lint` (zero warnings after cleanup);
+`npx vitest run --config vitest.integration.config.ts tests/redteam/…`
+(53/53 on the shared harness DB); `npm run check:redteam` (integration
+53/53, analytics 5/5, restore preflight 11/11, browser 3/3, port
+54017 + dedicated 54018, localhost origin); `npm run test:db` (242/242,
+twice consecutively); `npm run check:migrations` (baseline ok);
+`npm run check` (typecheck+lint+tokens+unit, see closeout). All
+servers/Postgres the runner started were stopped by its trap (ports
+54017/54018/3100 free after each run).
+
+Deviations and findings later plans/founders must know:
+
+- **D17-1 DEPLOY.md edited** (not in Owns): brief directs the two
+  PENDING-FOUNDER checklists there; plan 16's sections above them
+  are untouched. Real Neon PITR + preview cycle remain founder work.
+- **D17-2 `restore-preflight.ts` is an extra file** (not in Owns):
+  replayRestore's step zero wipes every session, so the case-12
+  local arm cannot run on the shared harness DB. The runner boots a
+  second dedicated cluster (54018) and runs this tsx probe against
+  it. It asserts export hold exclusion, assert-fails-before-replay,
+  replay, assert-passes-after (incl. the already-deleted writer).
+- **D17-3 analytics invocation**: vitest 5 intersects CLI filters
+  with `include`, so the plan's "explicit path" cannot run
+  `analytics-payload.test.ts`. The runner generates a transient
+  config (extends the integration config, includes only that file)
+  and removes it on exit. The file stays out of `test:db` discovery.
+- **DEFECT-17a (RESOLVED)**: `tags_name_controls` CHECK added to
+  `src/db/schema/tags.ts` mirroring `threads_title_controls`; the
+  single baseline was regenerated by wiping `drizzle/` and running
+  `db:generate` (new `0000_bright_lockheed.sql`), then restoring
+  02a's hand-prepended pg_trgm extension line so the delta vs the
+  prior baseline is exactly the CHECK. `check:migrations` passes;
+  case 15 asserts runtime INSERT rejection for bidi/BEL tags. Reran
+  green after the fix: `test:db` 242/242, `check:redteam` all
+  phases, `npm run check` exit 0.
+- **Shared-DB interference patterns (must keep)**: (a) reveal-cap
+  assertions are count-relative and the cap test uses a zero-limit
+  window with immediate restore — never filler audit rows, which
+  starved plan 10's success reveals in the full run; (b) redteam
+  owner-seeded threads are rank-clean (`rank_dirty = false`) so the
+  plan 09 dirty-set assertion is not churned; (c) auth-flow IPs and
+  gmail fixtures are run-unique (per-IP/per-email buckets persist
+  across reruns on a reused DB); (d) env for auth-importing suites
+  is set via `vi.hoisted` — bare top-level assignments run after
+  static imports and the mailer singleton then picks Resend (this
+  bit run 1: every normal send `failed`). Expect the plan 09
+  `updated == evaluated` assertion to remain lightly race-prone
+  under full-suite parallelism (R-17i); two consecutive green
+  `test:db` runs closed this plan.
+- **Case-text corrections encoded** (shipped behaviour wins):
+  daily_spool reads are RLS-scoped not grant-denied (R-17c);
+  tombstone `read_languages` is emptied not nulled (R-17e);
+  deleted-email magic links re-register, not suppressed (R-17f);
+  R10 blocked text in payloads asserted as accepted spec (R-17b);
+  fake mailer writes no email_log row (Resend-path logging asserted
+  via createResendMailer in case 15).
+- **Env for e2e**: manual localhost server (`PLAYWRIGHT_BASE_URL=
+  http://localhost:3100`); 127.0.0.1 never hydrates in dev. The
+  runner installs Chromium idempotently before the browser phase
+  (CI has no cached browser). Turnstile uses Cloudflare's public
+  test key pair (documented test values, not secrets); all other
+  secrets are ephemeral per-run generations, never printed.
+## 14c hand-mark lookup read
+
+Shipped: the D-51 public hand-mark lookup — cached loader
+`src/lib/reads/hand-marks.ts` (`'use cache'`, one `mark:<id>`
+tag per requested id, 60 s / 300 s life mirroring open thread
+bodies) behind the `fetchHandMarksByIds` Server Action in
+`src/data/read-actions.ts`; `invalidateHandMarks` in
+`invalidate.ts`, called post-commit by the writer clear
+(plan 11: `clearHandMarkForWriter` now also returns every
+version id as `markIds`) and by steward `hideHandMark`
+(plan 10, through the deps seam like its sibling
+invalidators); the optional `StitchedClient.fetchHandMarksByIds`
+seam (additive — `FeedCard` gained no field, no card payload
+changed shape) implemented by the HTTP client (one batched
+prime per feed/profile page over the visible slice ids,
+viewer-independent cache kept across identities, prime
+failure degrades to name-only colophons), the sim, and the
+fake, with the conformance transport delegating to the sim
+arm; `FeedCardView` resolves its slice's marks and attaches
+them in `threadFromCard`, so card colophons and stitch notes
+draw through the same `HandMarkView` paths as the full thread
+page. ADR D-51 recorded in `00-decisions.md` (+ index row).
+Verification: `npm ci` clean; `npm run check` exit 0, zero
+lint warnings (1278 tests; the Vite-config and jsdom notices
+are the pre-existing plan-01 tooling notices, identical on
+base); `TEST_DB_PORT=54016 npm run test:db` green (15 files,
+196 tests, incl. the new 7-case hand-marks suite); Playwright
+`e2e/14c` 1 passed + `e2e/14b/feed-profile` 4 passed against a
+manual dev server on port 4462 + throwaway Postgres 54016;
+no-env production build exit 0 and `next start` serves the
+simulator (browser-verified sim UI; `/api/health` db:false).
+No server or cluster left running; no new tokens, env vars,
+or migrations.
+
+Deviations and interpretations (smallest sound choices):
+
+- **No 14c plan file exists in `docs/backend/`** (this
+  follow-up was briefed in the job text only), so file
+  ownership was derived from the brief: the 06 read path,
+  the 11 clear service/action, the 10 hide action, the 14a
+  HTTP client, the 14b card view, and the sim/fake arms.
+- **"Public" means pinned.** A mark resolves only while
+  `deleted_at IS NULL`, strokes survive, and a named,
+  non-hidden stitch in a non-hidden thread (opening not
+  hidden) pins it — the same visibility card assembly
+  applied when it shipped the id. An arbitrary-id probe
+  therefore cannot read a never-pinned or hidden draft
+  version. Input is deduped, UUID-shaped, and capped at
+  200 ids; unknown ids resolve to nothing.
+- **Negative results cache for the same 60 s.** A mark
+  checked before its first pinning publish resolves only
+  after revalidation; card-driven asks always follow a pin
+  the assembly already saw, so feed rendering is unaffected.
+  Account deletion adds no mark-tag invalidation (pins are
+  nulled, so cards stop asking; the 60 s life bounds the
+  rest) — the brief scoped invalidation to clear/hide.
+- **Shared-DB hazards found and fenced.** The integration
+  seeds knot their threads so they stay out of the plan 06
+  golden-parity open-candidate set (first run: golden order
+  shifted; after knotting, green). The e2e seeds a knotted
+  card and deletes it in `finally`, so 14b's knotted
+  empty-state test is unaffected in either run order. One
+  `jobs` rank-board assertion (`updated === evaluated`)
+  flaked off-by-one on two of four full-suite runs with
+  varying evaluated counts (parallel suites insert into the
+  same DB); it passed on the final two runs and is the
+  pre-existing count-relative fragility plans 10/16 noted.
+- **`postgres.js` `::jsonb` string params double-encode
+  under the e2e helpers' raw client** (probed: the string
+  form lands as a JSON string, violating
+  `hand_marks_strokes_shape`; the `createDbClient` form
+  plan 11 uses behaves). The e2e seed therefore inserts
+  strokes via `sql.json(...)`. Later SQL seeders should
+  probe before copying the string form into a raw client.
+- **Localhost origin again:** against the manual dev server
+  the 127.0.0.1 origin leaves client JS unhydrated (14b's
+  note reconfirmed); the spec header records it.
+
+Later plans must know: 17 — search thread cards are not
+primed (search bylines stay slice-local per 14b; priming in
+`search()` is the same one-liner if search colophons are
+ever wanted); the client method and transport entry are
+optional, so older fakes keep compiling — surfaces that
+need marks must still handle clients without them by
+rendering name-only, as `FeedCardView` does. If a future
+plan adds mark-tag invalidation to account deletion or
+publish (first pin), `invalidateHandMarks` in
+`invalidate.ts` is the entry point. Founder — nothing owed:
+no env, migration, or token changes; the lookup ships in
+the same deploy as the HTTP client.

@@ -35,7 +35,7 @@ import {
   writerProfile,
   type CountUnit,
 } from "@/domain/rules";
-import type { ClientState, Draft, DraftKey, Me, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, HandMark, Me, Signature, Stitch, Thread } from "@/domain/types";
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -70,7 +70,12 @@ function freshMe(penName: string, readLanguages: string[]): Me {
   };
 }
 
-export function makeFakeStitchedClient(initial: ClientState): StitchedClient {
+export type FakeStitchedClient = StitchedClient & {
+  /** Test-only: replace the whole snapshot and notify (simulates a poll/push arrival). */
+  setStateForTest(next: ClientState): void;
+};
+
+export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient {
   let state: ClientState = clone(initial);
   const listeners = new Set<() => void>();
   const notify = (): void => {
@@ -465,6 +470,55 @@ export function makeFakeStitchedClient(initial: ClientState): StitchedClient {
       return thread === undefined ? null : clone(thread);
     },
 
+    async fetchHandMarksByIds(markIds) {
+      // D-51 public lookup, fake arm: only marks pinned on named
+      // stitches in the fixture state resolve.
+      const wanted = new Set(markIds);
+      const found = new Map<string, HandMark>();
+      for (const thread of state.threads) {
+        for (const stitch of thread.stitches) {
+          if (stitch.signature !== "named" || !stitch.handMark) continue;
+          if (wanted.has(stitch.handMark.id) && !found.has(stitch.handMark.id)) {
+            found.set(stitch.handMark.id, clone(stitch.handMark));
+          }
+        }
+      }
+      return [...new Set(markIds)].flatMap((id) => {
+        const mark = found.get(id);
+        return mark === undefined ? [] : [mark];
+      });
+    },
+
+    async fetchMyAnonymousThreads() {
+      if (state.me === null) {
+        return [];
+      }
+      const latestAnonymous = (thread: Thread): number => {
+        let latest = 0;
+        for (const stitch of thread.stitches) {
+          if (stitch.isMine && stitch.signature === "anonymous") {
+            const at = Date.parse(stitch.createdAt);
+            if (!Number.isNaN(at) && at > latest) {
+              latest = at;
+            }
+          }
+        }
+        return latest;
+      };
+      return clone(
+        state.threads
+          .filter((thread) =>
+            thread.stitches.some(
+              (stitch) => stitch.isMine && stitch.signature === "anonymous",
+            ),
+          )
+          .sort((a, b) => {
+            const byTime = latestAnonymous(b) - latestAnonymous(a);
+            return byTime !== 0 ? byTime : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+          }),
+      );
+    },
+
     async fetchProfilePage(penName, cursor) {
       const profile = writerProfile(state, penName, null);
       if (profile === null) return { profile: null, nextCursor: null };
@@ -544,7 +598,18 @@ export function makeFakeStitchedClient(initial: ClientState): StitchedClient {
       await enqueue(queueKey, () => {
         const rest: Draft[] = (state.drafts ?? []).filter((entry) => !sameKey(entry, key));
         const stamped: Draft = { ...clone(draft), updatedAt: state.now };
-        const isEmpty = stamped.text.trim() === "" && stamped.signature === null;
+        /* Mirrors the simulator's draftIsEmpty: blank words with nothing
+           else chosen rest nothing (a draft holding only a daily-line
+           id likewise rests nothing). */
+        const isEmpty =
+          stamped.text.trim() === "" &&
+          stamped.signature === null &&
+          (stamped.kind === "stitch" ||
+            (stamped.title.trim() === "" &&
+              stamped.form === "fragment" &&
+              (stamped.tags ?? []).length === 0 &&
+              (stamped.lang ?? null) === null &&
+              (stamped.tagInput ?? "") === ""));
         state = { ...state, drafts: isEmpty ? rest : [...rest, stamped] };
         notify();
       });
@@ -559,7 +624,12 @@ export function makeFakeStitchedClient(initial: ClientState): StitchedClient {
     },
   };
 
-  return client;
+  const fake = client as FakeStitchedClient;
+  fake.setStateForTest = (next: ClientState): void => {
+    state = clone(next);
+    notify();
+  };
+  return fake;
 }
 
 function draftKeyOf(draft: Draft): DraftKey {

@@ -1,15 +1,19 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { StitchedClient } from "@/data/client";
 import { StitchedProvider } from "@/data/provider";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { ClientState, Me, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
 import { ThreadPage } from "./thread-page";
 
+const notFoundCalls = vi.hoisted(() => ({ count: 0 }));
 vi.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,
+  // Records instead of throwing: the thread hook answers async, so
+  // the boundary throw would land as an unhandled error after the
+  // assertion point. Title + this call are the observable contract.
   notFound: () => {
-    throw new Error("NEXT_NOT_FOUND");
+    notFoundCalls.count += 1;
   },
 }));
 
@@ -68,46 +72,20 @@ function makeState(partial: Partial<ClientState> = {}): ClientState {
   };
 }
 
+// Plan 14b step 2: the shared fake harness over a caller-held state;
+// the page reads the thread through useThread/fetchThread.
 function renderPage(state: ClientState, id: string) {
-  const client: StitchedClient = {
-    subscribe: () => () => {},
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(),
-    addStitch: vi.fn(),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow: vi.fn(async () => {}),
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
+  const client = makeFakeStitchedClient(state);
+  return {
+    client,
+    ...render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <ThreadPage id={id} />
+        </Toaster>
+      </StitchedProvider>,
+    ),
   };
-  return render(
-    <StitchedProvider client={client}>
-      <Toaster>
-        <ThreadPage id={id} />
-      </Toaster>
-    </StitchedProvider>,
-  );
 }
 
 afterEach(() => {
@@ -128,134 +106,68 @@ beforeAll(() => {
 });
 
 describe("ThreadPage readiness", () => {
-  it("renders nothing before ready instead of 404ing a missing thread", () => {
+  it("renders nothing before the thread loads instead of 404ing a missing thread", () => {
     const { container } = renderPage(makeState({ ready: false, threads: [] }), "created-this-session");
     expect(container.textContent).toBe("");
     expect(screen.queryByText(/isn't here/)).toBeNull();
   });
 
-  it("404s once ready when the thread is truly absent, titled for the thread not-found", () => {
-    expect(() => renderPage(makeState({ threads: [] }), "nope")).toThrow("NEXT_NOT_FOUND");
-    expect(document.title).toBe("this thread isn't here · stitched thoughts");
+  it("404s once loaded when the thread is truly absent, titled for the thread not-found", async () => {
+    renderPage(makeState({ threads: [] }), "nope");
+    await waitFor(() => {
+      expect(document.title).toBe("this thread isn't here · stitched thoughts");
+    });
+    expect(notFoundCalls.count).toBeGreaterThan(0);
   });
 
-  it("renders the thread once ready", () => {
+  it("renders the thread once loaded", async () => {
     renderPage(makeState(), "t-1");
-    expect(screen.getByRole("heading", { name: "A ready thread" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "A ready thread" })).toBeTruthy();
   });
 
-  it("focuses the composer when landing on the add hash, ready to write", () => {
+  it("focuses the composer when landing on the add hash, ready to write", async () => {
     window.history.pushState(null, "", "/t/t-1#" + "add");
     renderPage(makeState(), "t-1");
-    const composer = screen.getByLabelText("add a stitch");
-    expect(document.activeElement).toBe(composer);
+    const composer = await screen.findByLabelText("add a stitch");
+    await waitFor(() => expect(document.activeElement).toBe(composer));
   });
 
-  it("does not focus the composer without the add hash", () => {
+  it("does not focus the composer without the add hash", async () => {
     renderPage(makeState(), "t-1");
-    const composer = screen.getByLabelText("add a stitch");
+    const composer = await screen.findByLabelText("add a stitch");
     expect(document.activeElement).not.toBe(composer);
   });
 
-  it("code#9: an ambient snapshot commit after landing does not re-scroll or steal focus back", () => {
+  it("code#9: an ambient snapshot commit after landing does not re-scroll or steal focus back", async () => {
     window.history.pushState(null, "", "/t/t-1?next");
-    let state = makeState();
-    const listeners = new Set<() => void>();
-    const emit = () => {
-      for (const listener of listeners) {
-        listener();
-      }
-    };
-    const client: StitchedClient = {
-      subscribe: (listener) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-      getSnapshot: () => state,
-      getServerSnapshot: () => state,
-      signIn: vi.fn(async () => {}),
-      signOut: vi.fn(async () => {}),
-      signOutEverywhere: vi.fn(async () => {}),
-      requestMagicLink: vi.fn(async () => {}),
-      claimPenName: vi.fn(async () => {}),
-      checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-      fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-      fetchThread: vi.fn(async () => null),
-      fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-      fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-      getInviteCandidates: vi.fn(async () => []),
-      fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-      fetchSentInvites: vi.fn(async () => []),
-      openThread: vi.fn(async () => thread),
-      addStitch: vi.fn(async () => thread.stitches[0]),
-      knot: vi.fn(async () => {}),
-      invite: vi.fn(async () => {}),
-      toggleKeep: vi.fn(async () => {}),
-      toggleFollow: vi.fn(async () => {}),
-      block: vi.fn(async () => {}),
-      report: vi.fn(async () => {}),
-      markNotificationsRead: vi.fn(async () => {}),
-      saveDraft: vi.fn(async () => {}),
-      discardDraft: vi.fn(async () => {}),
-      setHandMark: vi.fn(async () => {}),
-      search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-      suggestTags: vi.fn(async () => []),
-      setReadLanguages: vi.fn(async () => {}),
-      getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-    };
-    render(
-      <StitchedProvider client={client}>
-        <Toaster>
-          <ThreadPage id="t-1" />
-        </Toaster>
-      </StitchedProvider>,
-    );
+    const { client } = renderPage(makeState(), "t-1");
 
-    const composer = screen.getByLabelText("add a stitch") as HTMLElement;
+    const composer = (await screen.findByLabelText("add a stitch")) as HTMLElement;
     const scroll = vi.fn();
     composer.scrollIntoView = scroll as typeof composer.scrollIntoView;
-    expect(document.activeElement).toBe(composer);
+    await waitFor(() => expect(document.activeElement).toBe(composer));
 
-    /* The reader clicks back into the thread; an ambient stitch then
-       rebuilds the snapshot (fresh thread object, same id). */
+    /* The reader clicks back into the thread; an ambient commit (a
+       keep toggle rebuilds the client snapshot) lands while reading. */
     (document.activeElement as HTMLElement | null)?.blur();
     expect(document.activeElement).not.toBe(composer);
-    const arrived: Thread = {
-      ...thread,
-      stitches: [
-        ...thread.stitches,
-        {
-          id: "s2",
-          threadId: "t-1",
-          hand: "hand-2",
-          signature: "anonymous",
-          penName: null,
-          isMine: false,
-          text: "A later stitch arrives while reading.",
-          createdAt: NOW,
-        },
-      ],
-    };
-    state = { ...state, threads: [arrived] };
-    act(() => {
-      emit();
-    });
+    await client.toggleKeep("t-1");
 
     expect(scroll).not.toHaveBeenCalled();
     expect(document.activeElement).not.toBe(composer);
     expect(screen.getByLabelText("add a stitch")).toBeTruthy();
   });
 
-  it("sets the document title from the thread title, and restores it on unmount", () => {
+  it("sets the document title from the thread title, and restores it on unmount", async () => {
     const { unmount } = renderPage(makeState(), "t-1");
-    expect(document.title).toBe("A ready thread · stitched thoughts");
+    await waitFor(() => {
+      expect(document.title).toBe("A ready thread · stitched thoughts");
+    });
     unmount();
     expect(document.title).toBe("Stitched Thoughts");
   });
 
-  it("sets the document title from the first words of an untitled thread", () => {
+  it("sets the document title from the first words of an untitled thread", async () => {
     const untitled: Thread = {
       ...thread,
       id: "t-2",
@@ -270,6 +182,8 @@ describe("ThreadPage readiness", () => {
       ],
     };
     renderPage(makeState({ threads: [untitled] }), "t-2");
-    expect(document.title).toBe("the harbour lights were still on · stitched thoughts");
+    await waitFor(() => {
+      expect(document.title).toBe("the harbour lights were still on · stitched thoughts");
+    });
   });
 });

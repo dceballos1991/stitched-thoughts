@@ -1,23 +1,21 @@
 "use client";
 
-// The shareable /search page (round 3, WP2; privacy F10): the same
-// panel as the header sheet, with every group in full and paging by
-// limit. Words arrive in the URL (?q=…) from a tag link, a see-all or a
-// copied address, and land on exactly those results — but typing never
-// writes them back into the address. Only an explicit submit puts
-// words in the URL, so search terms stay out of history, logs and
-// shared links unless someone deliberately shares them.
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+// The /search page (plan 14b transport): the same panel as the header
+// sheet, with every group the server returns (20 per group; no client
+// limit is sent). Typing is a POST Server Action with the words in
+// the body — never the URL. An incoming ?q= entry link (a tag row or
+// a deliberate share) is read once on mount into memory, then stripped
+// from the address bar via history.replaceState, so the words never
+// rest in the URL, history or logs (F10 deliberate-share trade-off).
+import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useStitched } from "@/data/provider";
 import { Text } from "@/ui";
 import { SearchPanel } from "./search-panel";
 
 const PAGE_LIMIT = 20;
-const PAGE_STEP = 20;
 
 export function SearchPage(): ReactNode {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const ready = useStitched((state) => state.ready);
@@ -25,31 +23,26 @@ export function SearchPage(): ReactNode {
 
   const [query, setQuery] = useState(urlQuery);
   const [allLanguages, setAllLanguages] = useState(false);
-  const [limit, setLimit] = useState(PAGE_LIMIT);
+  const [seenUrlQuery, setSeenUrlQuery] = useState(urlQuery);
 
-  const queryRef = useRef(query);
-  const seenUrlQueryRef = useRef(urlQuery);
-
+  // Entry words live only in memory: strip them from the address bar
+  // as soon as they have been read (mount, or a fresh navigation to
+  // /search?q=… while this page is already mounted).
   useEffect(() => {
-    queryRef.current = query;
-  }, [query]);
+    if (urlQuery !== "") {
+      window.history.replaceState(null, "", pathname);
+    }
+  }, [urlQuery, pathname]);
 
   // A navigation (a tag row, see-all, a pasted address) carries new
-  // words in; our own typing writes them out below without looping back.
-  useEffect(() => {
-    if (urlQuery === seenUrlQueryRef.current) {
-      return;
-    }
-    seenUrlQueryRef.current = urlQuery;
-    if (urlQuery !== queryRef.current) {
+  // words in once (adjusted during render, like the composers' entry
+  // captures); typing never writes them back out.
+  if (urlQuery !== seenUrlQuery) {
+    setSeenUrlQuery(urlQuery);
+    if (urlQuery !== "") {
       setQuery(urlQuery);
-      setLimit(PAGE_LIMIT);
     }
-  }, [urlQuery]);
-
-  // Privacy F10: typing never writes the words into the address bar.
-  // The URL changes only on an explicit submit (below) or a deliberate
-  // navigation here (tag link, see-all, pasted address).
+  }
 
   if (!ready) {
     return null;
@@ -63,20 +56,15 @@ export function SearchPage(): ReactNode {
         </Text>
         <SearchPanel
           query={query}
-          onQueryChange={(next) => {
-            setQuery(next);
-            setLimit(PAGE_LIMIT);
-          }}
+          onQueryChange={setQuery}
           allLanguages={allLanguages}
           onAllLanguagesChange={setAllLanguages}
-          limit={limit}
+          limit={PAGE_LIMIT}
           variant="page"
           onSubmitQuery={() => {
-            if (query.trim() !== "" && query !== urlQuery) {
-              router.replace(`${pathname}?q=${encodeURIComponent(query)}`, { scroll: false });
-            }
+            // Results are already live from typing; Enter with no row
+            // active changes nothing and writes no words anywhere.
           }}
-          onLoadMore={() => setLimit((current) => current + PAGE_STEP)}
         />
       </div>
     </div>

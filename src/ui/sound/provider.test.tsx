@@ -1,10 +1,12 @@
 import { useEffect } from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOUND_STORAGE_KEY } from "@/styles/sound-tokens";
-import { SoundProvider, useSound, type SoundApi } from "./provider";
+import { SoundProvider, soundStorageKeyForAccount, useSound, type SoundApi } from "./provider";
 import { SoundToggle } from "./sound-toggle";
-import { installFakeAudioContext } from "./fake-audio.test-util";
+import { FakeAudioContext, installFakeAudioContext } from "./fake-audio.test-util";
+
+const SIGNED_OUT_KEY = `${SOUND_STORAGE_KEY}:signed-out`;
 
 let captured: SoundApi | null = null;
 
@@ -31,42 +33,107 @@ describe("SoundProvider", () => {
     vi.restoreAllMocks();
   });
 
-  it("defaults to sounds and persists every change under st-sound", () => {
+  // D-18 supersedes the old sounds-on default this test used to assert:
+  // fresh storage starts silent and builds no AudioContext.
+  it("defaults to off with no AudioContext, and persists under the per-account key", async () => {
     render(
       <SoundProvider>
         <Probe />
       </SoundProvider>,
     );
-    expect(screen.getByText("sounds")).toBeTruthy();
-    expect(captured?.setting).toBe("sounds");
+    expect(screen.getByText("off")).toBeTruthy();
+    expect(captured?.setting).toBe("off");
+    await waitFor(() => expect(captured?.storageKey).toBe(SIGNED_OUT_KEY));
+    expect(captured?.accountId).toBeNull();
+    expect(captured?.hasExplicitSetting).toBe(false);
+
+    act(() => {
+      document.dispatchEvent(new window.Event("pointerdown"));
+    });
+    let sounded = true;
+    act(() => {
+      sounded = captured?.play("type.letter") ?? false;
+    });
+    expect(sounded).toBe(false);
+    expect(FakeAudioContext.instances).toBe(0);
 
     act(() => captured?.setSetting("music"));
-    expect(localStorage.getItem(SOUND_STORAGE_KEY)).toBe("music");
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBe("music");
+    expect(localStorage.getItem(SOUND_STORAGE_KEY)).toBeNull();
     expect(captured?.setting).toBe("music");
+    expect(captured?.hasExplicitSetting).toBe(true);
 
     act(() => captured?.setSetting("off"));
-    expect(localStorage.getItem(SOUND_STORAGE_KEY)).toBe("off");
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBe("off");
     expect(captured?.setting).toBe("off");
   });
 
-  it("reads the stored setting on mount, falling back to sounds", () => {
-    localStorage.setItem(SOUND_STORAGE_KEY, "music");
+  it("reads the signed-out account stored setting on mount", async () => {
+    localStorage.setItem(SIGNED_OUT_KEY, "music");
     render(
       <SoundProvider>
         <Probe />
       </SoundProvider>,
     );
+    expect(await screen.findByText("music")).toBeTruthy();
     expect(captured?.setting).toBe("music");
+    expect(captured?.hasExplicitSetting).toBe(true);
   });
 
-  it("falls back to sounds for an unknown stored value", () => {
-    localStorage.setItem(SOUND_STORAGE_KEY, "loud");
+  it("falls back to off for an unknown stored value, with nothing explicit", async () => {
+    localStorage.setItem(SIGNED_OUT_KEY, "loud");
     render(
       <SoundProvider>
         <Probe />
       </SoundProvider>,
     );
-    expect(captured?.setting).toBe("sounds");
+    await waitFor(() => expect(captured?.storageKey).toBe(SIGNED_OUT_KEY));
+    expect(captured?.setting).toBe("off");
+    expect(captured?.hasExplicitSetting).toBe(false);
+  });
+
+  it("keys accounts by sha256 hex, never the raw id", async () => {
+    expect(await soundStorageKeyForAccount(null)).toBe(SIGNED_OUT_KEY);
+    const key = await soundStorageKeyForAccount("account-a");
+    expect(key).toMatch(/^st-sound:[0-9a-f]{64}$/);
+    expect(key).not.toContain("account-a");
+    expect(await soundStorageKeyForAccount("account-a")).toBe(key);
+  });
+
+  it("resets on account switch and never leaks one account setting to the next (S17)", async () => {
+    const keyA = await soundStorageKeyForAccount("account-a");
+    const keyB = await soundStorageKeyForAccount("account-b");
+    localStorage.setItem(keyA, "music");
+    const { rerender } = render(
+      <SoundProvider accountId="account-a">
+        <Probe />
+      </SoundProvider>,
+    );
+    expect(await screen.findByText("music")).toBeTruthy();
+    expect(captured?.storageKey).toBe(keyA);
+    expect(captured?.hasExplicitSetting).toBe(true);
+
+    rerender(
+      <SoundProvider accountId="account-b">
+        <Probe />
+      </SoundProvider>,
+    );
+    await waitFor(() => expect(captured?.storageKey).toBe(keyB));
+    expect(captured?.accountId).toBe("account-b");
+    expect(captured?.setting).toBe("off");
+    expect(captured?.hasExplicitSetting).toBe(false);
+
+    act(() => captured?.setSetting("sounds"));
+    expect(localStorage.getItem(keyB)).toBe("sounds");
+    expect(localStorage.getItem(keyA)).toBe("music");
+
+    rerender(
+      <SoundProvider accountId="account-a">
+        <Probe />
+      </SoundProvider>,
+    );
+    expect(await screen.findByText("music")).toBeTruthy();
+    expect(captured?.setting).toBe("music");
   });
 
   it("throws when useSound is used outside the provider", () => {
@@ -74,16 +141,24 @@ describe("SoundProvider", () => {
     expect(() => render(<Probe />)).toThrow(/SoundProvider/);
   });
 
-  it("plays nothing while the setting is off", () => {
+  it("plays nothing while the setting is off", async () => {
     render(
       <SoundProvider>
         <Probe />
       </SoundProvider>,
     );
+    await waitFor(() => expect(captured?.storageKey).toBe(SIGNED_OUT_KEY));
     act(() => {
       document.dispatchEvent(new window.Event("pointerdown"));
     });
     let sounded = true;
+    act(() => {
+      sounded = captured?.play("type.letter") ?? false;
+    });
+    expect(sounded).toBe(false);
+    expect(FakeAudioContext.instances).toBe(0);
+
+    act(() => captured?.setSetting("sounds"));
     act(() => {
       sounded = captured?.play("type.letter") ?? false;
     });
@@ -96,7 +171,7 @@ describe("SoundProvider", () => {
     expect(sounded).toBe(false);
   });
 
-  it("coalesces rapid sound-toggle clicks instead of forcing every burst (sound#13)", () => {
+  it("coalesces rapid sound-toggle clicks instead of forcing every burst (sound#13)", async () => {
     render(
       <SoundProvider>
         <SoundToggle />
@@ -107,7 +182,8 @@ describe("SoundProvider", () => {
     act(() => {
       document.dispatchEvent(new window.Event("pointerdown"));
     });
-    const button = screen.getByRole("button", { name: /^sound: sounds on\./ });
+    /* Fresh mounts start off (D-18): the first click turns sounds on. */
+    const button = screen.getByRole("button", { name: /^sound: sound off\./ });
     act(() => {
       button.click();
     });
@@ -143,6 +219,7 @@ describe("SoundProvider", () => {
       expect(captured?.focusOnlyHover).toBe(true);
       expect(captured?.reducedMotion).toBe(true);
 
+      act(() => captured?.setSetting("sounds"));
       act(() => {
         document.dispatchEvent(new window.Event("pointerdown"));
       });

@@ -1,8 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { StitchedClient } from "@/data/client";
-import type { ClientState, HandMark, Me, SearchResults, SearchThreadResult } from "@/domain/types";
+import type { HandMark, Me, SearchResults, SearchThreadResult } from "@/domain/types";
 import {
   HighlightedText,
   ResultsGroups,
@@ -99,7 +100,9 @@ function searchThread(
 }
 
 function fakeClient(me: Me | null = null): StitchedClient {
-  const state: ClientState = {
+  // Plan 14b step 2: the shared fake harness over an empty snapshot;
+  // these tests render rows from props, the client only backstops.
+  return makeFakeStitchedClient({
     ready: true,
     me,
     threads: [],
@@ -107,48 +110,7 @@ function fakeClient(me: Me | null = null): StitchedClient {
     seed: "ferry",
     now: "2026-12-11T12:00:00",
     readLanguages: [],
-  };
-  return {
-    subscribe: () => () => {},
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    search: vi.fn(async (): Promise<SearchResults> => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({
-      threadsStitched: 0,
-      keptCount: 0,
-      anonymousStitches: 0,
-      namedStitches: 0,
-    })),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow: vi.fn(async () => {}),
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-  };
+  });
 }
 
 const NO_TRUNCATION: TruncatedGroups = { writers: false, tags: false, threads: false };

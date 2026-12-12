@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { StitchedProvider } from "@/data/provider";
+import { StitchedProvider, useSignInGate } from "@/data/provider";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { StitchedClient } from "@/data/client";
 import type { ClientState } from "@/domain/types";
 import { StitchedError } from "@/data/errors";
@@ -53,7 +55,10 @@ beforeAll(() => {
 });
 
 function makeClient(initialThreads: ClientState["threads"] = []) {
-  let state: ClientState = {
+  // Plan 14b step 2: the shared fake harness (was a hand-rolled
+  // client literal). The fake's signIn matches the sim skeleton
+  // login these tests drive.
+  const client = makeFakeStitchedClient({
     ready: true,
     me: null,
     threads: initialThreads,
@@ -61,72 +66,11 @@ function makeClient(initialThreads: ClientState["threads"] = []) {
     seed: "ferry",
     readLanguages: [],
     now: "2026-12-11T12:00:00",
-  };
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  const client: StitchedClient = {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async ({ penName }: { penName: string }) => {
-      state = {
-        ...state,
-        me: {
-          id: "me-1",
-          penName,
-          keptDates: [],
-          wordsUsedToday: 0,
-          claimed: true,
-          spoolByUnit: { word: 0, char: 0 },
-          lastSignature: null,
-          following: [],
-          keeps: [],
-          readLanguages: [],
-          blockedHands: [],
-        },
-      };
-      notify();
-    }),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow: vi.fn(async () => {}),
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-  };
+  });
+  const baseSignIn = client.signIn;
+  client.signIn = vi.fn(async (input: { penName: string }) => {
+    await baseSignIn(input);
+  });
   return client;
 }
 
@@ -333,5 +277,137 @@ describe("SignInDialog", () => {
     renderDialog(makeClient(), () => {});
     expect(await screen.findByText("choose a pen name")).toBeTruthy();
     expect(await screen.findByLabelText("pen name")).toBeTruthy();
+  });
+});
+
+describe("SignInDialog (http mode, plan 14b)", () => {
+  function renderHttpDialog(
+    client: ReturnType<typeof makeClient>,
+    onOpenChange: (open: boolean) => void,
+  ) {
+    return render(
+      <StitchedProvider client={client} mode="http">
+        <Toaster>
+          <SignInDialog open onOpenChange={onOpenChange} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+  }
+
+  it("email step sends a magic link, then shows the sent state", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.requestMagicLink = vi.fn(async () => {});
+    const user = userEvent.setup();
+    renderHttpDialog(client, () => {});
+
+    const email = await screen.findByLabelText("email");
+    fireEvent.change(email, { target: { value: "wren@example.com" } });
+    await user.click(screen.getByRole("button", { name: "send a sign-in link", hidden: true }));
+    await waitFor(() =>
+      expect(client.requestMagicLink).toHaveBeenCalledWith({
+        email: "wren@example.com",
+        turnstileToken: "",
+      }),
+    );
+    expect(await screen.findByText(/check your email/)).toBeTruthy();
+    expect(screen.getByText(/lasts five minutes/)).toBeTruthy();
+  });
+
+  it("claim step gates submit on the 16+ attestation and claims with literal true", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.claimPenName = vi.fn(async () => {});
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    renderHttpDialog(client, onOpenChange);
+
+    fireEvent.click(screen.getByRole("button", { name: "i already have a link", hidden: true }));
+    const name = await screen.findByLabelText("pen name");
+    fireEvent.change(name, { target: { value: "moth light" } });
+    const claim = screen.getByRole("button", { name: "claim your pen name", hidden: true });
+    expect((claim as HTMLButtonElement).disabled).toBe(true);
+
+    await user.click(screen.getByRole("checkbox", { name: "I am 16 or older.", hidden: true }));
+    expect((claim as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("writers here are 16 or older.")).toBeTruthy();
+
+    await user.click(screen.getByRole("checkbox", { name: "accept the terms", hidden: true }));
+    expect((claim as HTMLButtonElement).disabled).toBe(false);
+
+    await user.click(claim);
+    await waitFor(() =>
+      expect(client.claimPenName).toHaveBeenCalledWith(
+        expect.objectContaining({
+          penName: "moth light",
+          acceptTerms: true,
+          ageAttestation: true,
+        }),
+      ),
+    );
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("claim failures render generic copy with no taken/free oracle", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.claimPenName = vi.fn(async () => {
+      throw new StitchedError("invalid-pen-name");
+    });
+    const user = userEvent.setup();
+    renderHttpDialog(client, () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "i already have a link", hidden: true }));
+    const name = await screen.findByLabelText("pen name");
+    fireEvent.change(name, { target: { value: "moth" } });
+    await user.click(screen.getByRole("checkbox", { name: "I am 16 or older.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "accept the terms", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "claim your pen name", hidden: true }));
+
+    expect(await screen.findByText("that pen name does not work. try another.")).toBeTruthy();
+    expect(screen.queryByText(/taken/)).toBeNull();
+  });
+
+  it("the registered opener resolves claimed at claim success", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.claimPenName = vi.fn(async () => {});
+    const user = userEvent.setup();
+
+    function Harness() {
+      const gate = useSignInGate();
+      const [outcome, setOutcome] = useState<string>("pending");
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              void gate.requestSignIn().then(setOutcome);
+            }}
+          >
+            publish
+          </button>
+          <span>{outcome}</span>
+          <SignInDialog open={false} onOpenChange={() => {}} />
+        </div>
+      );
+    }
+    render(
+      <StitchedProvider client={client} mode="http">
+        <Toaster>
+          <Harness />
+        </Toaster>
+      </StitchedProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "publish" }));
+    fireEvent.click(screen.getByRole("button", { name: "i already have a link", hidden: true }));
+    const name = await screen.findByLabelText("pen name");
+    fireEvent.change(name, { target: { value: "wren" } });
+    await user.click(screen.getByRole("checkbox", { name: "I am 16 or older.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "accept the terms", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "claim your pen name", hidden: true }));
+
+    expect(await screen.findByText("claimed")).toBeTruthy();
   });
 });

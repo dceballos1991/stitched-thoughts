@@ -6,6 +6,7 @@ import { useClient, useStitched } from "@/data/provider";
 import {
   countWords,
   detectLanguage,
+  LIMITS,
   keptDays,
   normalizeTag,
   primaryLanguageSubtag,
@@ -16,7 +17,7 @@ import {
 } from "@/domain/rules";
 import type { Draft, Form, NewThreadDraft, Signature, Thread } from "@/domain/types";
 import { HandMarkDialog } from "@/features/hand";
-import { SignInDialog } from "@/features/me";
+import { WriteFirstGate, type HeldPublish } from "@/features/gates/write-first";
 import {
   Button,
   ResponsiveDialog,
@@ -88,7 +89,8 @@ const PROMPT_LINE =
  * Drawer phone). The "seed" variant is the seed strip's quiet start link;
  * with `startWithSeed` opening the sheet inserts the seed word into the
  * draft (the one "use seed" behaviour, at the cursor's rest at the end).
- * Signed out, every entry point opens the sign-in dialog instead.
+ * Signed out, the sheet still opens; the write-first gate asks for a
+ * pen name at publish and resumes the held draft after the claim.
  */
 function NewThreadEntry({
   variant = "header",
@@ -113,11 +115,9 @@ function NewThreadEntry({
   const todayLine = useStitched((state) => state.dailyLine ?? null);
   const now = useStitched((state) => state.now);
   const drafts = useStitched((state) => state.drafts ?? EMPTY_DRAFTS);
-  const allThreads = useStitched((state) => state.threads);
   const sound = useSoundOptional();
   const publishSequel = usePublishSequelSounds();
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [signInOpen, setSignInOpen] = useState(false);
   const [handOfferOpen, setHandOfferOpen] = useState(false);
   /* The one new-thread draft rests here between visits (idea 2): closing
      the sheet says nothing; reopening finds the words kept aside. */
@@ -166,6 +166,13 @@ function NewThreadEntry({
   const adoptedRef = useRef<string | null>(initialDraft?.updatedAt ?? null);
   const discardPendingRef = useRef<Promise<void> | null>(null);
   const saveFailureNoticedRef = useRef(false);
+  /* One clientMutationId per publish attempt sequence (plan 15
+     contract): minted once per sequence, reused on retry/resume,
+     re-minted on success. State, so the gate's held prop never
+     reads a ref during render. */
+  const [mutationId, setMutationId] = useState<string>(() =>
+    globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`,
+  );
   const handOfferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
@@ -188,7 +195,10 @@ function NewThreadEntry({
     (draftLineId !== null && todayLine !== null && todayLine.id === draftLineId ? todayLine : null);
   const pinnedLineId = pinnedLine?.id ?? null;
   const count = countWords(text);
-  const left = wordsLeftToday(me);
+  /* Write-first (D-17): signed out there is no spool yet, so the
+     trial opening is bounded by the stitch cap only; the real spool
+     is checked after claim, server-side. */
+  const left = me === null ? LIMITS.word.spool : wordsLeftToday(me);
   const limit = Math.min(STITCH_MAX_WORDS, left);
   const limitReason = stitchLimitReason(limit, null, left);
   const titleCount = countWords(title);
@@ -341,9 +351,7 @@ function NewThreadEntry({
   };
 
   function openSheet() {
-    if (me === null) {
-      setSignInOpen(true);
-    } else if (spoolEmpty) {
+    if (spoolEmpty) {
       /* At 0 words left the entry point explains instead of opening a dead form (code#21). */
       toast(NO_WORDS_COPY);
     } else {
@@ -430,14 +438,43 @@ function NewThreadEntry({
     }
   }
 
-  async function publish() {
-    if (!canPublish || me === null) {
+  /* The held draft carries every field as composed; publishing reads
+     only from it (plan 15 contract). The pending tag text rides in
+     the draft and commits inside publishHeld, before anything is
+     sent — the capture guard below keeps an invalid pending tag from
+     ever reaching the gate. The pinned line id rides along the same
+     way (daily line round, WP2), so a trial opening held for sign-in
+     still opens on today's line when it resumes after the claim. */
+  function heldDraft(): HeldPublish {
+    return {
+      draft: {
+        kind: "new-thread",
+        form,
+        title,
+        text,
+        signature,
+        tags: [...tags],
+        lang: langOverride,
+        dailyLineId: pinnedLineId,
+        tagInput: tagInput === "" ? undefined : tagInput,
+        updatedAt: new Date().toISOString(),
+      },
+      clientMutationId: mutationId,
+    };
+  }
+
+  async function publishHeld(held: HeldPublish) {
+    if (held.draft.kind !== "new-thread" || !canPublish) {
+      return;
+    }
+    const currentMe = client.getSnapshot().me;
+    if (currentMe === null || !currentMe.claimed) {
       return;
     }
     /* code#2: commit pending tag text before anything is sent. A refusal
        (invalid, duplicate, fourth) keeps the sheet open: the reason shows
        under the field and focus lands in it. */
-    const pending = tryAddTag(tags, tagInput);
+    const pending = tryAddTag(held.draft.tags ?? [], held.draft.tagInput ?? "");
     if (pending.reason !== null) {
       setExpanded(true);
       setTagReason(pending.reason);
@@ -451,35 +488,43 @@ function NewThreadEntry({
     }
     setTagReason(null);
     setPublishing(true);
-    const keptTodayBefore = keptDays(me.keptDates, now).keptToday;
-    const wordsLeftBefore = wordsLeftToday(me);
-    /* The hand-mark offer counts an opening as a stitch (code#2): due
-       when this named opening is the first named stitch anywhere. */
-    const namedMineIds = new Set<string>();
-    for (const candidate of allThreads) {
-      for (const entry of candidate.stitches) {
-        if (entry.isMine && entry.signature === "named") {
-          namedMineIds.add(entry.id);
-        }
-      }
-    }
-    const willOfferHand = handOfferDue({
-      signature,
-      namedMineBefore: namedMineIds.size,
-      hasHandMark: Boolean(me.handMark),
-      dismissed: handOfferDismissed(),
-    });
     try {
-      const trimmedTitle = title.trim();
-      const publishPrimary = primaryLanguageSubtag(lang);
+      const keptTodayBefore = keptDays(currentMe.keptDates, now).keptToday;
+      const wordsLeftBefore = wordsLeftToday(currentMe);
+      /* The hand-mark offer counts an opening as a stitch (code#2): due
+         when this named opening is the first named stitch anywhere. */
+      const namedMineBefore = await client
+        .getMyStats()
+        .then((stats) => stats.namedStitches)
+        .catch(() => 0);
+      const heldSignature: Signature =
+        held.draft.signature ?? currentMe.lastSignature ?? "anonymous";
+      const willOfferHand = handOfferDue({
+        signature: heldSignature,
+        namedMineBefore,
+        hasHandMark: Boolean(currentMe.handMark),
+        dismissed: handOfferDismissed(),
+      });
+      const trimmedTitle = held.draft.title.trim();
+      const publishPrimary = primaryLanguageSubtag(
+        held.draft.lang ?? detectLanguage(held.draft.text),
+      );
+      /* The line this opening continues: the held draft's pinned id,
+         revalidated against today's line, else the live pin. A stale
+         or foreign id opens headless and never blocks publishing. */
+      const heldLineId = held.draft.dailyLineId ?? null;
+      const publishLineId =
+        heldLineId !== null && todayLine !== null && todayLine.id === heldLineId
+          ? heldLineId
+          : pinnedLineId;
       const thread = await client.openThread({
-        form,
+        form: held.draft.form,
         title: trimmedTitle === "" ? null : trimmedTitle,
-        text: text.trim(),
-        signature,
+        text: held.draft.text.trim(),
+        signature: heldSignature,
         /* A thread is tagged with the seed only when the word itself
            stands in the opening — never wordlessly (council-final #8). */
-        useSeed: textUsesSeed(text, seed),
+        useSeed: textUsesSeed(held.draft.text, seed),
         tags: [...publishTags],
         /* The detected language, or the writer's pick; undetected is
            left to the client, which detects from the opening itself. */
@@ -487,9 +532,10 @@ function NewThreadEntry({
         /* Today's line, when this opening continues it (WP2): the client
            revalidates the id against the opener's shard and opens an
            ordinary thread instead when it no longer matches. */
-        ...(pinnedLine !== null ? { dailyLineId: pinnedLine.id } : {}),
-        clientMutationId: globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`,
+        ...(publishLineId !== null ? { dailyLineId: publishLineId } : {}),
+        clientMutationId: held.clientMutationId,
       });
+      setMutationId(globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`);
       sound?.play("thread.open");
       publishSequel({
         seal: !keptTodayBefore,
@@ -631,7 +677,6 @@ function NewThreadEntry({
           start a thread
         </Button>
       )}
-      <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
       <HandMarkDialog
         offer
         open={handOfferOpen}
@@ -656,12 +701,38 @@ function NewThreadEntry({
       >
         <ResponsiveDialogContent initialFocus={`#${textareaId}`}>
           <ResponsiveDialogTitle>start a thread</ResponsiveDialogTitle>
-          {fields}
-          <div className="flex items-center justify-end gap-3">
-            <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
-            <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
-              open thread
-            </Button>
+          <div
+            onClickCapture={(event) => {
+              /* Pending-tag refusal lands before the gate ever sees
+                 the publish tap (code#2) — only that tap is guarded,
+                 so cancel/close always work with a refusal resting. */
+              const target = event.target as HTMLElement | null;
+              const button = target?.closest?.("button");
+              if (button === null || button === undefined || button.textContent?.trim() !== "open thread") {
+                return;
+              }
+              const pending = tryAddTag(tags, tagInput);
+              if (pending.reason !== null) {
+                event.preventDefault();
+                event.stopPropagation();
+                setExpanded(true);
+                setTagReason(pending.reason);
+                requestAnimationFrame(() => tagInputRef.current?.focus());
+              }
+            }}
+          >
+            {fields}
+            <div className="flex items-center justify-end gap-3">
+              <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
+              <WriteFirstGate
+                held={heldDraft()}
+                onPublishReady={(held) => void publishHeld(held)}
+              >
+                <Button type="button" variant="primary" disabled={!canPublish}>
+                  open thread
+                </Button>
+              </WriteFirstGate>
+            </div>
           </div>
         </ResponsiveDialogContent>
       </ResponsiveDialog>

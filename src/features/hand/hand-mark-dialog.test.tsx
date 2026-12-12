@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { ClientState, HandMark } from "@/domain/types";
 import { StitchedError } from "@/data/errors";
 import { Toaster } from "@/ui";
@@ -75,7 +76,10 @@ function existingMark(): HandMark {
 }
 
 function makeClient(withMark: boolean) {
-  let state: ClientState = {
+  // Plan 14b step 2: the shared fake harness (was hand-rolled with a
+  // state-mutating setHandMark — the harness setHandMark does the
+  // same mutation, wrapped here as a spy).
+  const state: ClientState = {
     ready: true,
     me: {
       id: "me-1",
@@ -97,54 +101,19 @@ function makeClient(withMark: boolean) {
     readLanguages: [],
     now: "2026-12-11T12:00:00",
   };
-  const listeners = new Set<() => void>();
-  const client: StitchedClient = {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+  const client = makeFakeStitchedClient(state);
+  const baseSetHandMark = client.setHandMark;
+  client.setHandMark = vi.fn(
+    async (mark: Parameters<typeof baseSetHandMark>[0]) => {
+      await baseSetHandMark(mark);
     },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow: vi.fn(async () => {}),
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async (mark: Omit<HandMark, "id" | "createdAt"> | null) => {
-      state = {
-        ...state,
-        me: state.me ? { ...state.me, handMark: mark ? { id: "mark-new", createdAt: "2026-12-11T12:00:00Z", ...mark } : null } : null,
-      };
-      listeners.forEach((listener) => listener());
-    }),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-  };
+  );
+  client.getMyStats = vi.fn(async () => ({
+    threadsStitched: 0,
+    keptCount: 0,
+    anonymousStitches: 0,
+    namedStitches: 0,
+  }));
   return client;
 }
 

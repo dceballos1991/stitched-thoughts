@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import { StitchedError } from "@/data/errors";
 import type { ClientState, Me } from "@/domain/types";
 import { Toaster } from "@/ui";
@@ -71,65 +72,22 @@ function makeState(overrides: Partial<ClientState> = {}): ClientState {
 }
 
 function makeClient(initial: ClientState, toggleFollowImpl?: StitchedClient["toggleFollow"]) {
-  let state = initial;
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
+  // Plan 14b step 2: the shared fake harness; the follow toggle
+  // stays injectable (and spied) as before.
+  const client = makeFakeStitchedClient(initial);
+  const baseToggleFollow = client.toggleFollow;
   const toggleFollow =
     toggleFollowImpl ??
     vi.fn(async (penName: string) => {
-      if (state.me !== null) {
-        const following = state.me.following.includes(penName)
-          ? state.me.following.filter((name) => name !== penName)
-          : [...state.me.following, penName];
-        state = { ...state, me: { ...state.me, following } };
-        notify();
-      }
+      await baseToggleFollow(penName);
     });
-  const client: StitchedClient = {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow,
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-  };
+  client.toggleFollow = toggleFollow;
+  client.getMyStats = vi.fn(async () => ({
+    threadsStitched: 0,
+    keptCount: 0,
+    anonymousStitches: 0,
+    namedStitches: 0,
+  }));
   return { client, toggleFollow };
 }
 

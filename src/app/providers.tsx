@@ -1,43 +1,116 @@
 "use client";
-// The ONLY file outside src/sim that imports it. Swap createSimClient for the real client later.
+// Client selection + demo flag/banner only (plans 14a/14b, D-43).
+// The SERVER decides the mode (root layout reads DATABASE_URL and
+// passes `mode` down): with backend env set this component runs the
+// real HTTP client and NEVER falls back to the simulator — a failed
+// health check or request shows the normal offline/error states
+// instead. Without backend env (or the demo flag/host) the
+// simulator runs exactly as before. The simulator is wired in HERE
+// and nowhere else outside src/sim.
 import dynamic from "next/dynamic";
 import { useEffect, useState, type ReactNode } from "react";
-import { StitchedProvider } from "@/data/provider";
-import { createSimClient, type SimClient, type SimPersistenceNotice } from "@/sim/client";
+import { StitchedProvider, useStitched } from "@/data/provider";
+import type { ClientMode } from "@/data/client-mode";
+import { makeHttpClient } from "@/data/http-client";
+import type { StitchedClient } from "@/data/client";
 import { SoundProvider, Toaster, createToaster, type ToasterApi } from "@/ui";
+import type { SimClient } from "@/sim/client";
 
 /* The simulator panel is a separate chunk, loaded after first paint (perf#11). */
 const SimPanel = dynamic(() => import("@/sim/panel").then((mod) => mod.SimPanel), { ssr: false });
 
-const PERSISTENCE_COPY: Record<SimPersistenceNotice, string> = {
+const DEMO_FLAG = process.env.NEXT_PUBLIC_ENABLE_SIM === "1";
+
+const PERSISTENCE_COPY: Record<string, string> = {
   "save-failed": "couldn't save on this device.",
   "recovered-backup": "your saved threads couldn't be read. a backup copy was restored.",
   reseeded: "your saved threads couldn't be read. a fresh sheet was started. the old copy is kept on this device.",
 };
 
-export function Providers({ children }: { children: ReactNode }) {
-  const [client] = useState<SimClient>(() => createSimClient());
+function isDemoHost(): boolean {
+  return typeof window !== "undefined" && window.location.hostname.startsWith("demo.");
+}
+
+/** The persistent demo banner (D-43): only on the demo flag/host. */
+function DemoBanner() {
+  return (
+    <p className="border-b border-rule bg-paper-raised px-4 py-2 text-center font-mono text-meta text-ink-soft">
+      demo. the writers here are not real writers.
+    </p>
+  );
+}
+
+/**
+ * Bridges the live account id into the sound provider (plan 15
+ * swap): SoundProvider partitions its setting per account and
+ * resets on identity change; omitted/null is the signed-out
+ * partition.
+ */
+function SoundBridge({ children }: { children: ReactNode }) {
+  const accountId = useStitched((state) => state.me?.id ?? null);
+  return <SoundProvider accountId={accountId}>{children}</SoundProvider>;
+}
+
+async function loadSimClient(): Promise<SimClient> {
+  const mod = await import("@/sim/client");
+  return mod.createSimClient();
+}
+
+export function Providers({ mode, children }: { mode: ClientMode; children: ReactNode }) {
   const [toaster] = useState<ToasterApi>(() => createToaster());
+  // The HTTP client is the instant shell (not ready, nothing fired);
+  // it starts only in http mode. In sim mode it is disposed as soon
+  // as the simulator chunk lands.
+  const [httpClient] = useState(() => makeHttpClient({ autoStart: false }));
+  const [client, setClient] = useState<StitchedClient>(httpClient);
+  const [simMode, setSimMode] = useState(false);
+  const [demoMode, setDemoMode] = useState(DEMO_FLAG);
 
   useEffect(() => {
-    client.setPersistenceHandler((notice) => {
-      toaster(PERSISTENCE_COPY[notice]);
-    });
-    client.hydrate();
+    if (mode === "http") {
+      // Backend env is configured (server-decided): run the real
+      // client and never fall back, whatever any request does.
+      void httpClient.start();
+      return;
+    }
+    let cancelled = false;
+    let simClient: SimClient | null = null;
+    void (async () => {
+      if (DEMO_FLAG || isDemoHost()) {
+        setDemoMode(true);
+      }
+      const loaded = await loadSimClient();
+      if (cancelled) {
+        loaded.dispose();
+        return;
+      }
+      simClient = loaded;
+      loaded.setPersistenceHandler((notice) => {
+        toaster(PERSISTENCE_COPY[notice] ?? PERSISTENCE_COPY["save-failed"]);
+      });
+      loaded.hydrate();
+      httpClient.dispose();
+      setSimMode(true);
+      setClient(loaded);
+    })();
     return () => {
-      client.setPersistenceHandler(null);
-      client.dispose();
+      // Root providers never truly unmount in the app; this cleanup
+      // only severs a load superseded by a remount (dev StrictMode),
+      // so the started HTTP client is left running.
+      cancelled = true;
+      simClient?.dispose();
     };
-  }, [client, toaster]);
+  }, [httpClient, mode, toaster]);
 
   return (
-    <StitchedProvider client={client}>
-      <SoundProvider>
+    <StitchedProvider client={client} mode={mode}>
+      <SoundBridge>
         <Toaster toaster={toaster}>
+          {demoMode ? <DemoBanner /> : null}
           {children}
-          <SimPanel />
+          {simMode ? <SimPanel /> : null}
         </Toaster>
-      </SoundProvider>
+      </SoundBridge>
     </StitchedProvider>
   );
 }

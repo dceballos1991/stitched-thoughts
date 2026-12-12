@@ -9,7 +9,10 @@ Next.js 16 App Router: it differs from your training data; check `node_modules/n
 - `ui/` the design system: themed wrappers around **UI SDK** (`@ui-sdk/react/<component>`). Only `src/ui` may import `@ui-sdk/*`. Stays.
 - `features/<name>/` product screens and pieces, built only from `@/ui`, `@/data`, `@/domain`. Stays.
 - `sim/` **FAKE — will be deleted.** In-memory client, seed content, fake login, fake other users, the simulator panel.
-  Nothing outside `src/sim` imports it except `src/app/providers.tsx`. Deleting `src/sim` + that wiring must leave no dead code elsewhere.
+  Nothing outside `src/sim` imports it except `src/app/providers.tsx`, which selects it only for the demo flag
+  (`NEXT_PUBLIC_ENABLE_SIM=1`), a demo host, or when no `DATABASE_URL` is configured (D-43, plan 14a);
+  otherwise the HTTP client in `src/data/http-client.ts` runs and the simulator chunk is never loaded.
+  Deleting `src/sim` + that wiring must leave no dead code elsewhere.
   Never put "if simulated" branches in features.
 - `app/` thin routes that compose features.
 

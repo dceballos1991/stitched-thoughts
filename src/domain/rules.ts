@@ -71,8 +71,10 @@ function shiftDate(dateStr: string, deltaDays: number): string {
   return formatLocalDate(new Date(year, month - 1, day + deltaDays));
 }
 
-/** FNV-1a hash, for stable pseudo-random ordering within a day. */
-function hashSeed(text: string): number {
+/** FNV-1a hash, for stable pseudo-random ordering within a day.
+ * Shared by the sim's openFeed and the server feed ordering (plan 06)
+ * so both rotations agree bit-for-bit. */
+export function hashSeed(text: string): number {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);

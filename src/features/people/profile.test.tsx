@@ -5,11 +5,17 @@ import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
 import type { ClientState, Me, PublicStats, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import { ProfilePage } from "./profile";
 
+const notFoundCalls = vi.hoisted(() => ({ count: 0 }));
 vi.mock("next/navigation", () => ({
+  // Records instead of throwing: the paged hook answers async, so the
+  // boundary throw lands in a passive effect after the assertion
+  // point and surfaces as an unhandled error. The title + this call
+  // are the observable contract here.
   notFound: () => {
-    throw new Error("NEXT_NOT_FOUND");
+    notFoundCalls.count += 1;
   },
 }));
 
@@ -97,65 +103,18 @@ function makeThread(id: string, partial: Partial<Thread> = {}): Thread {
 }
 
 function makeClient(initial: ClientState, publicStats?: Record<string, PublicStats>) {
-  let state = initial;
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
+  // Plan 14b step 2: the shared fake harness (was a hand-rolled
+  // client literal). Per-profile public stats stay a test override:
+  // the paged profile carries none in the fake, so the page fetches.
+  const client = makeFakeStitchedClient(initial);
+  const baseToggleFollow = client.toggleFollow;
   const toggleFollow = vi.fn(async (penName: string) => {
-    if (state.me !== null) {
-      const following = state.me.following.includes(penName)
-        ? state.me.following.filter((name) => name !== penName)
-        : [...state.me.following, penName];
-      state = { ...state, me: { ...state.me, following } };
-      notify();
-    }
+    await baseToggleFollow(penName);
   });
-  const client: StitchedClient = {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow,
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    // Per-profile fetch (privacy F7): one writer at a time.
-    getPublicStats: vi.fn(async (penName: string) => publicStats?.[penName] ?? null),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-  };
+  client.toggleFollow = toggleFollow;
+  client.getPublicStats = vi.fn(
+    async (penName: string) => publicStats?.[penName] ?? null,
+  );
   return { client, toggleFollow };
 }
 
@@ -209,7 +168,7 @@ describe("ProfilePage", () => {
     const { client, toggleFollow } = makeClient(makeState({ threads: [older, newer] }));
     renderPage(client, "moth");
 
-    const heading = screen.getByRole("heading", { name: "moth" });
+    const heading = await screen.findByRole("heading", { name: "moth" });
     expect(heading.className).toContain("font-serif");
     expect(heading.className).toContain("text-display");
 
@@ -228,7 +187,7 @@ describe("ProfilePage", () => {
     expect(await screen.findByRole("button", { name: "following" })).toBeTruthy();
   });
 
-  it("never shows anonymous-only work, and shows no counts at all", () => {
+  it("never shows anonymous-only work, and shows no counts at all", async () => {
     const named = makeThread("t1", {
       title: "Named thread",
       stitches: [
@@ -262,12 +221,12 @@ describe("ProfilePage", () => {
     renderPage(client, "moth");
 
     expect(screen.queryByText(/named stitch/)).toBeNull();
-    expect(screen.getByRole("heading", { name: "Named thread" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Named thread" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Anonymous only thread" })).toBeNull();
     expect(screen.queryByText(/This anonymous stitch stays off the profile/)).toBeNull();
   });
 
-  it("shows following state for a followed writer", () => {
+  it("shows following state for a followed writer", async () => {
     const { client } = makeClient(
       makeState({
         me: makeMe({ following: ["moth"] }),
@@ -275,10 +234,10 @@ describe("ProfilePage", () => {
       }),
     );
     renderPage(client, "moth");
-    expect(screen.getByRole("button", { name: "following" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "following" })).toBeTruthy();
   });
 
-  it("is how others see your named work when it is you, and links to your page", () => {
+  it("is how others see your named work when it is you, and links to your page", async () => {
     const { client } = makeClient(
       makeState({
         me: makeMe({ penName: "moth" }),
@@ -293,35 +252,40 @@ describe("ProfilePage", () => {
     );
     renderPage(client, "moth");
 
-    expect(screen.getByText(/this is how others see your named work/)).toBeTruthy();
+    expect(await screen.findByText(/this is how others see your named work/)).toBeTruthy();
     const yourPage = screen.getByRole("link", { name: "your page" });
     expect(yourPage.getAttribute("href")).toBe("/me");
     expect(screen.queryByRole("button", { name: /follow/i })).toBeNull();
   });
 
-  it("is quiet when it is me with no named stitches yet", () => {
+  it("is quiet when it is me with no named stitches yet", async () => {
     const { client } = makeClient(makeState({ me: makeMe({ penName: "moth" }), threads: [] }));
     renderPage(client, "moth");
 
-    expect(screen.getByRole("heading", { name: "moth" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "moth" })).toBeTruthy();
     expect(screen.queryByText(/0 named stitches · 0 threads/)).toBeNull();
     expect(screen.getByText(/this is how others see your named work/)).toBeTruthy();
     expect(screen.getByText("no named stitches yet.")).toBeTruthy();
   });
 
-  it("shows the profile signed out, without a follow button", () => {
+  it("shows the profile signed out, without a follow button", async () => {
     const { client } = makeClient(makeState({ me: null, threads: [makeThread("t1")] }));
     renderPage(client, "moth");
 
-    expect(screen.getByRole("heading", { name: "moth" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "moth" })).toBeTruthy();
     expect(screen.queryByText(/1 named stitch · 1 thread/)).toBeNull();
     expect(screen.queryByRole("button", { name: /follow/i })).toBeNull();
   });
 
-  it("404s once ready when the pen name has no named stitches, titled for the writer not-found", () => {
+  it("404s once ready when the pen name has no named stitches, titled for the writer not-found", async () => {
     const { client } = makeClient(makeState({ threads: [makeThread("t1")] }));
-    expect(() => renderPage(client, "ghost")).toThrow("NEXT_NOT_FOUND");
-    expect(document.title).toBe("this pen name isn't here · stitched thoughts");
+    renderPage(client, "ghost");
+    // The paged profile answers null async; ready + null profile is the
+    // definitive not-found (D-14), titled before the boundary throws.
+    await waitFor(() => {
+      expect(document.title).toBe("this pen name isn't here · stitched thoughts");
+    });
+    expect(notFoundCalls.count).toBeGreaterThan(0);
   });
 
   it("renders nothing before ready instead of 404ing", () => {
@@ -330,7 +294,7 @@ describe("ProfilePage", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("appears when the client becomes ready after first rendering nothing", () => {
+  it("appears when the client becomes ready after first rendering nothing", async () => {
     const notReady = makeClient(makeState({ ready: false, threads: [makeThread("t1")] }));
     const { rerender } = renderPage(notReady.client, "moth");
     expect(screen.queryByRole("heading", { name: "moth" })).toBeNull();
@@ -342,10 +306,10 @@ describe("ProfilePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    expect(screen.getByRole("heading", { name: "moth" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "moth" })).toBeTruthy();
   });
 
-  it("shows the large hand mark specimen under the pen name when the writer has one", () => {
+  it("shows the large hand mark specimen under the pen name when the writer has one", async () => {
     const mark = {
       id: "moth-mark",
       width: 200,
@@ -358,11 +322,11 @@ describe("ProfilePage", () => {
     });
     const { client } = makeClient(makeState({ threads: [thread] }));
     renderPage(client, "moth");
-    const img = screen.getByRole("img", { name: "moth's hand mark" });
+    const img = await screen.findByRole("img", { name: "moth's hand mark" });
     expect(img.getAttribute("class")).toContain("w-48");
   });
 
-  it("shows no specimen when the writer has no hand mark", () => {
+  it("shows no specimen when the writer has no hand mark", async () => {
     const { client } = makeClient(makeState({ threads: [makeThread("t1")] }));
     renderPage(client, "moth");
     expect(screen.queryByRole("img", { name: "moth's hand mark" })).toBeNull();
@@ -373,7 +337,7 @@ describe("ProfilePage", () => {
       moth: { threadsStitched: 14, keptCount: 31, asOf: "2026-12-11" },
     });
     renderPage(client, "moth");
-    const heading = screen.getByRole("heading", { name: "moth" });
+    const heading = await screen.findByRole("heading", { name: "moth" });
     // Fetched per profile (privacy F7), so the line arrives async.
     const line = await screen.findByText("14 threads stitched · kept 31 times");
     expect(line.getAttribute("title")).toBe("as of 2026-12-11");

@@ -1,5 +1,6 @@
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres, { type Sql } from "postgres";
+import * as schema from "./schema";
 
 // Pooled runtime bounds (D-28): postgres.js, no prepared statements, small pool
 // per server instance. Exported so unit tests can assert the bounds, and so no
@@ -11,7 +12,7 @@ export const DB_POOL_OPTIONS = {
   idle_timeout: 20,
 } as const;
 
-export type StitchedSchema = Record<string, never>;
+export type StitchedSchema = typeof schema;
 
 export type StitchedDb = PostgresJsDatabase<StitchedSchema>;
 
@@ -26,7 +27,7 @@ export function createDbClient(databaseUrl: string): StitchedDbClient {
   const sql = postgres(databaseUrl, { ...DB_POOL_OPTIONS });
 
   return {
-    db: drizzle(sql),
+    db: drizzle(sql, { schema }),
     sql,
   };
 }

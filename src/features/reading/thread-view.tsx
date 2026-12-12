@@ -36,7 +36,7 @@ import { WallSheet } from "./wall-sheet";
 import { ThreadBody } from "./thread-body";
 import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel } from "./format";
 
-function MetaLine({
+export function MetaLine({
   thread,
   now,
   me,
@@ -110,7 +110,7 @@ function MetaLine({
  * never enters the colophon, which lists named hands only. Past days'
  * threads keep the line; only the wall is today's.
  */
-function DailyLineMeta({ thread }: { thread: Thread }) {
+export function DailyLineMeta({ thread }: { thread: Thread }) {
   if (thread.dailyLineId === null) {
     return null;
   }
@@ -128,7 +128,7 @@ function DailyLineMeta({ thread }: { thread: Thread }) {
  * line id when the thread is served (integration round), so every
  * day's head stands here, not only today's.
  */
-function DailyLineHead({ headText }: { headText: string | null }) {
+export function DailyLineHead({ headText }: { headText: string | null }) {
   if (headText === null || headText === "") {
     return null;
   }
@@ -139,7 +139,7 @@ function DailyLineHead({ headText }: { headText: string | null }) {
   );
 }
 
-const quietLink =
+export const quietLink =
   "inline-flex min-h-11 items-center gap-2 whitespace-nowrap font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
 
 function hasTitle(thread: Thread): boolean {
@@ -147,7 +147,7 @@ function hasTitle(thread: Thread): boolean {
 }
 
 /** Private bookmark toggle; hidden signed out. Shared by card meta and the full footer. */
-function KeepToggle({ thread }: { thread: Thread }) {
+export function KeepToggle({ thread }: { thread: Thread }) {
   const client = useClient();
   const toast = useToast();
   const sound = useSoundOptional();
@@ -288,7 +288,7 @@ function ColophonPreview({ thread }: { thread: Thread }) {
   );
 }
 
-function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full" }) {
+export function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full" }) {
   const me = useStitched((state) => state.me);
   const ref = useRef<HTMLDivElement>(null);
   const seenId = `${thread.id}:${thread.knottedAt ?? ""}`;

@@ -25,3 +25,8 @@ jobs:
           DATABASE_URL: ""
       - run: npm run check:migrations
       - run: npm run test:db
+      # Plan 17 (S35 launch gate): red-team suite boots its own harness
+      # cluster (port 54017), restore preflight cluster, and localhost
+      # dev server; browsers install inside the runner.
+      - name: Red-team suite (plan 17 launch gate)
+        run: npm run check:redteam

@@ -1,9 +1,13 @@
 process.env.TZ = "America/New_York";
 
 // Contract conformance matrix (plan 04, E29): one suite per client arm.
-// The sim arm ships here; plan 14a registers `makeHttpClient()` in
-// `arms` and must run this whole matrix in both arms. Every row is
-// either must-match or a named divergence asserted as such below.
+// Plan 14a registers the HTTP arm (`makeHttpClient()`) beside the sim
+// arm. The HTTP arm's transport is sim-backed (a fake transport over
+// a sim instance) so the client mapping — error codes, mutation-id
+// retry, snapshot synthesis, draft partitions, poll cursors — runs
+// in this unit suite with no database; the real Server Actions are
+// exercised by the per-plan integration suites and e2e/14a. Every row
+// is either must-match or a named divergence asserted as such below.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
 import { errorCode } from "@/data/errors";
@@ -20,9 +24,23 @@ import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
 import { createSimClient, type SimClient } from "@/sim/client";
 // eslint-disable-next-line no-restricted-imports -- plan 04: perf guard runs the sim search over a crafted corpus.
 import { runSearch } from "@/sim/search";
+import {
+  makeHttpClient,
+  type HttpStitchedClient,
+  type HttpTransport,
+} from "@/data/http-client";
+import { createMemoryDraftStore, type DraftStore } from "@/data/draft-store";
+import type { PollResponse } from "@/lib/notifications/poll-service";
 import goldenJson from "../golden-feeds.json";
 
-type Arm = { name: string; make: () => SimClient };
+type Arm = {
+  name: string;
+  make: () => StitchedClient;
+  /** The sim instance behind a client (backdoor activity helpers). */
+  backdoor: (client: StitchedClient) => SimClient;
+  /** A client whose draft writes fail, plus the notices it fires. */
+  makeFailingDrafts: () => Promise<{ client: StitchedClient; notices: string[] }>;
+};
 
 function makeSimClient(): SimClient {
   const client = createSimClient();
@@ -31,9 +49,151 @@ function makeSimClient(): SimClient {
   return client;
 }
 
-const arms: Arm[] = [{ name: "sim", make: makeSimClient }];
+const backdoorByClient = new WeakMap<StitchedClient, SimClient>();
 
-const clients: SimClient[] = [];
+function simTransport(sim: SimClient): HttpTransport {
+  return {
+    fetchFeedPage: (_kind, cursor) => sim.fetchFeedPage(_kind, cursor),
+    fetchThread: (id) => sim.fetchThread(id),
+    fetchProfilePage: (penName, cursor) => sim.fetchProfilePage(penName, cursor),
+    fetchHandMarksByIds: (ids) => sim.fetchHandMarksByIds?.(ids) ?? Promise.resolve([]),
+    getInviteCandidates: (threadId) => sim.getInviteCandidates(threadId),
+    fetchSeed: (lang) => sim.fetchSeed(lang),
+    fetchSentInvites: () => sim.fetchSentInvites(),
+    getMyStats: () => sim.getMyStats(),
+    getMeState: async () => {
+      const state = sim.getSnapshot();
+      return state.me === null
+        ? null
+        : { me: state.me, sentInvites: state.sentInvites ?? [] };
+    },
+    search: (query) => sim.search(query),
+    suggestTags: (prefix) => sim.suggestTags(prefix),
+    openThread: (input) => sim.openThread(input),
+    addStitch: (input) => sim.addStitch(input),
+    knot: (threadId) => sim.knot(threadId),
+    invite: (input) => sim.invite(input),
+    toggleKeep: (threadId) => sim.toggleKeep(threadId),
+    toggleFollow: (penName) => sim.toggleFollow(penName),
+    block: (input) => sim.block(input),
+    report: (stitchId) => sim.report(stitchId),
+    markNotificationsRead: () => sim.markNotificationsRead(),
+    markThreadRead: (threadId) => sim.markThreadRead?.(threadId) ?? Promise.resolve(),
+    setReadLanguages: (langs) => sim.setReadLanguages(langs),
+    setHandMark: (mark) => sim.setHandMark(mark),
+    claimPenName: (input) => sim.claimPenName(input),
+    checkPenNameAvailability: (penName, token) => sim.checkPenNameAvailability(penName, token),
+    requestMagicLink: (input) => sim.requestMagicLink(input),
+    signOut: () => sim.signOut(),
+    signOutEverywhere: () => sim.signOutEverywhere(),
+    pollOnce: async (cursor) => {
+      const page = await sim.fetchNotificationsPage(cursor ?? undefined);
+      const notifications: PollResponse["notifications"] = page.notifications.map((n) => ({
+        id: n.id,
+        kind: n.kind,
+        threadId: n.threadId,
+        actorPenName: n.penName,
+        stitchId:
+          n.kind === "stitched" ? (n.stitchId ?? null) : null,
+        stitchLead: n.stitchLead ?? null,
+        threadLabel: "",
+        colorSeq: n.colorSeq ?? null,
+        createdAt: n.createdAt,
+        read: n.read,
+      }));
+      return {
+        cursor: page.nextCursor,
+        nextCursor: page.nextCursor,
+        notifications,
+        yourMove: [],
+        unreadCount: notifications.filter((n) => !n.read).length,
+      };
+    },
+  };
+}
+
+function makeHttpArmClient(opts: { failDrafts?: boolean } = {}): Promise<{
+  client: HttpStitchedClient;
+  sim: SimClient;
+  notices: string[];
+}> {
+  const sim = makeSimClient();
+  const notices: string[] = [];
+  let draftStore: DraftStore = createMemoryDraftStore();
+  if (opts.failDrafts) {
+    const inner = createMemoryDraftStore();
+    draftStore = {
+      getDrafts: (hash) => inner.getDrafts(hash),
+      saveDraft: async () => {
+        notices.push("save-failed");
+        throw new Error("QuotaExceededError");
+      },
+      discardDraft: (hash, key) => inner.discardDraft(hash, key),
+      transferSignedOutDraft: (key, hash) => inner.transferSignedOutDraft(key, hash),
+      wipeExcept: (hash, preserve) => inner.wipeExcept(hash, preserve),
+    };
+  }
+  const client = makeHttpClient({
+    transport: simTransport(sim),
+    draftStore,
+    autoStart: false,
+  });
+  backdoorByClient.set(client, sim);
+  return Promise.resolve({ client, sim, notices });
+}
+
+const arms: Arm[] = [
+  {
+    name: "sim",
+    make: makeSimClient,
+    backdoor: (client) => client as SimClient,
+    makeFailingDrafts: async () => {
+      const sim = makeSimClient();
+      const notices: string[] = [];
+      sim.setPersistenceHandler((notice) => notices.push(notice));
+      await sim.signIn({ penName: "conf_tester" });
+      return { client: sim, notices };
+    },
+  },
+  {
+    name: "http",
+    make: () => {
+      // Deferred start: signedIn() signs the backdoor sim in first,
+      // then starts the client (see armSignIn below).
+      const sim = makeSimClient();
+      const client = makeHttpClient({
+        transport: simTransport(sim),
+        draftStore: createMemoryDraftStore(),
+        autoStart: false,
+      });
+      backdoorByClient.set(client, sim);
+      return client;
+    },
+    backdoor: (client) => {
+      const sim = backdoorByClient.get(client);
+      if (!sim) throw new Error("http arm client has no backdoor sim");
+      return sim;
+    },
+    makeFailingDrafts: async () => {
+      const { client, notices } = await makeHttpArmClient({ failDrafts: true });
+      const sim = backdoorByClient.get(client) as SimClient;
+      await sim.signIn({ penName: "conf_tester" });
+      await client.start();
+      return { client, notices };
+    },
+  },
+];
+
+const clients: Array<{ dispose?: () => void } | StitchedClient> = [];
+
+async function armSignIn(arm: Arm, client: StitchedClient, penName: string): Promise<void> {
+  if (arm.name === "sim") {
+    await (client as SimClient).signIn({ penName });
+    return;
+  }
+  await arm.backdoor(client).signIn({ penName });
+  await (client as HttpStitchedClient).start();
+}
 let mutationSeq = 0;
 const nextMutationId = (): string => `mutation-${(mutationSeq += 1)}`;
 
@@ -44,10 +204,10 @@ function words(n: number): string {
 async function signedIn(
   arm: Arm,
   penName = "conf_tester",
-): Promise<{ client: SimClient; me: Me }> {
+): Promise<{ client: StitchedClient; me: Me }> {
   const client = arm.make();
   clients.push(client);
-  await client.signIn({ penName });
+  await armSignIn(arm, client, penName);
   const me = client.getSnapshot().me;
   if (!me) throw new Error("sign-in produced no identity");
   return { client, me };
@@ -100,7 +260,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const client of clients.splice(0)) client.dispose();
+  for (const client of clients.splice(0)) (client as { dispose?: () => void }).dispose?.();
   vi.clearAllTimers();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -142,7 +302,7 @@ for (const arm of arms) {
     it("addStitch retry returns the existing stitch with no double debit; char publishes debit only the char pool", async () => {
       const { client } = await signedIn(arm);
       const thread = await openMine(client, words(3));
-      const reply = (client as SimClient).stitchLatestMineNow();
+      const reply = arm.backdoor(client).stitchLatestMineNow();
       expect(reply).toBe(true);
       const id = nextMutationId();
       const stitch = await client.addStitch({
@@ -165,7 +325,7 @@ for (const arm of arms) {
       // A second thread (the first hand already has two stitches):
       // three word units to open, a fake reply, then the char stitch.
       const second = await openMine(client, words(3));
-      (client as SimClient).stitchLatestMineNow();
+      arm.backdoor(client).stitchLatestMineNow();
       await client.addStitch({
         threadId: second.id,
         text: jaText,
@@ -181,9 +341,8 @@ for (const arm of arms) {
     it("knot stamps a minute-truncated knottedAt", async () => {
       const { client } = await signedIn(arm);
       const thread = await openMine(client, words(3));
-      const sim = client as SimClient;
-      expect(sim.stitchLatestMineNow()).toBe(true);
-      expect(sim.stitchLatestMineNow()).toBe(true);
+      expect(arm.backdoor(client).stitchLatestMineNow()).toBe(true);
+      expect(arm.backdoor(client).stitchLatestMineNow()).toBe(true);
       await client.knot(thread.id);
       const knotted = client.getSnapshot().threads.find((entry) => entry.id === thread.id);
       expect(knotted?.knottedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/);
@@ -208,17 +367,16 @@ for (const arm of arms) {
 
     it("draft writes apply in call order under unawaited calls", async () => {
       const { client } = await signedIn(arm);
-      const sim = client as SimClient;
       const threadId = "draft-thread";
-      const save1 = sim.saveDraft({
+      const save1 = client.saveDraft?.({
         kind: "stitch",
         threadId,
         text: "first words",
         signature: null,
         updatedAt: "",
       });
-      const discard = sim.discardDraft({ kind: "stitch", threadId });
-      const save2 = sim.saveDraft({
+      const discard = client.discardDraft?.({ kind: "stitch", threadId });
+      const save2 = client.saveDraft?.({
         kind: "stitch",
         threadId,
         text: "second words",
@@ -229,31 +387,32 @@ for (const arm of arms) {
       const drafts = client.getSnapshot().drafts ?? [];
       expect(drafts).toHaveLength(1);
       expect(drafts[0]).toMatchObject({ kind: "stitch", threadId, text: "second words" });
-      await sim.discardDraft({ kind: "stitch", threadId });
+      await client.discardDraft?.({ kind: "stitch", threadId });
       expect(client.getSnapshot().drafts ?? []).toEqual([]);
     });
 
-    it("a failed draft persistence surfaces through the persistence notice, never silently (sim arm)", async () => {
-      const { client } = await signedIn(arm);
-      const sim = client as SimClient;
-      const notices: string[] = [];
-      sim.setPersistenceHandler((notice) => notices.push(notice));
-      const spy = vi
-        .spyOn(Storage.prototype, "setItem")
-        .mockImplementation(() => {
-          throw new Error("quota");
-        });
+    it("a failed draft persistence surfaces through the persistence notice, never silently", async () => {
+      // Sim arm: localStorage quota -> "save-failed" notice. HTTP arm:
+      // the draft store rejects and the save-failure callback fires
+      // (the in-app toast copy rides the composer's rejection path).
+      const { client, notices } = await arm.makeFailingDrafts();
+      clients.push(client);
+      // Sim arm persists via localStorage: force its quota failure.
+      const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("quota");
+      });
       try {
-        await sim.saveDraft({
+        await client.saveDraft?.({
           kind: "stitch",
           threadId: "draft-thread",
           text: "resting words",
           signature: null,
           updatedAt: "",
         });
+      } catch {
+        // HTTP arm rejects; the sim arm resolves after its notice.
       } finally {
         spy.mockRestore();
-        sim.setPersistenceHandler(null);
       }
       expect(notices).toContain("save-failed");
     });
@@ -286,7 +445,7 @@ for (const arm of arms) {
     it("toggleKeep overlays keptByMe; block keeps the whole thread client-filterable; report is stitch-only", async () => {
       const { client } = await signedIn(arm);
       const thread = await openMine(client, words(3));
-      (client as SimClient).stitchLatestMineNow();
+      arm.backdoor(client).stitchLatestMineNow();
       const withReply = await client.fetchThread(thread.id);
       const other = withReply?.stitches.find((stitch) => !stitch.isMine);
       expect(other).toBeDefined();
@@ -320,7 +479,10 @@ for (const arm of arms) {
     it("markThreadRead is advance-only and clears the unseen set", async () => {
       const { client } = await signedIn(arm);
       const thread = await openMine(client, words(3));
-      (client as SimClient).stitchLatestMineNow();
+      arm.backdoor(client).stitchLatestMineNow();
+      // HTTP arm: the backdoor stitch bypasses the client cache, so
+      // refetch before reading the facade thread.
+      await client.fetchThread(thread.id);
       let snap = client.getSnapshot();
       let current = snap.threads.find((entry) => entry.id === thread.id) as Thread;
       expect(unseenStitches(current, snap.me)).toHaveLength(1);
@@ -335,8 +497,7 @@ for (const arm of arms) {
 
     it("notifications page walks the poll history without repeats; markNotificationsRead marks all", async () => {
       const { client } = await signedIn(arm);
-      const sim = client as SimClient;
-      for (let i = 0; i < 25; i += 1) expect(sim.inviteMeNow()).toBe(true);
+      for (let i = 0; i < 25; i += 1) expect(arm.backdoor(client).inviteMeNow()).toBe(true);
       const seen: string[] = [];
       let cursor: string | undefined;
       for (;;) {
@@ -359,7 +520,22 @@ for (const arm of arms) {
       clients.push(client);
       await client.setReadLanguages(["es"]);
       expect(client.getSnapshot().readLanguages).toEqual(["es"]);
-      const page = await client.fetchFeedPage("open");
+      // HTTP arm filters signed-out languages client-side over
+      // unfiltered server pages, so walk until a matching card lands
+      // (the sim filters before paging).
+      let page = await client.fetchFeedPage("open");
+      if (arm.name === "http") {
+        // The sim transport defaults to the browser ["en"] filter,
+        // which hides the es card; the real signed-out server viewer
+        // is all-languages, so unfilter the backdoor first.
+        await arm.backdoor(client).setReadLanguages([]);
+        page = await client.fetchFeedPage("open");
+        let cursor = page.nextCursor;
+        for (let i = 0; i < 20 && page.cards.length === 0 && cursor !== null; i += 1) {
+          page = await client.fetchFeedPage("open", cursor);
+          cursor = page.nextCursor;
+        }
+      }
       expect(page.cards.length).toBeGreaterThan(0);
       for (const card of page.cards) {
         expect(["es", "und"]).toContain(card.lang);
@@ -375,7 +551,7 @@ for (const arm of arms) {
         anonymousStitches: null,
         namedStitches: 0,
       });
-      await client.signIn({ penName: "conf_tester" });
+      await armSignIn(arm, client, "conf_tester");
       await openMine(client, words(3), "anonymous");
       const stats = await client.getMyStats();
       // Divergence: the sim has no recent-auth concept and returns the
@@ -403,7 +579,12 @@ for (const arm of arms) {
     it("fetchFeedPage walks the open feed by cursor with cards over the visible set", async () => {
       const { client } = await signedIn(arm);
       await openMine(client, words(3));
-      const expected = openFeed(client.getSnapshot()).map((thread) => thread.id);
+      // HTTP arm: snapshot.threads holds only fetchThread-cached
+      // threads (D-09), so the expected order comes from the
+      // transport's corpus (the backdoor sim snapshot).
+      const expectedSource =
+        arm.name === "http" ? arm.backdoor(client).getSnapshot() : client.getSnapshot();
+      const expected = openFeed(expectedSource).map((thread) => thread.id);
       const seen: string[] = [];
       let cursor: string | undefined;
       for (;;) {
@@ -519,13 +700,33 @@ for (const arm of arms) {
        today's line for the reader's shard, openThread accepts only
        today's id for that shard, and the seam serves the head on every
        projection (thread, feed card, search card) without ever
-       counting it. The HTTP arm (14a) must match these rows. */
+       counting it. The HTTP arm (14a) matches these rows once the
+       backend serves the line (plan 18); until then its rows assert
+       the D-50 degradation instead: no line, headless opens, no wall. */
 
     it("daily line: snapshot carries today; only today's id opens on the head, and head words spend no spool", async () => {
       const { client } = await signedIn(arm);
       const snapshot = client.getSnapshot();
       const line = snapshot.dailyLine;
-      if (!line) throw new Error("snapshot carries no daily line (D-50)");
+      if (!line) {
+        /* HTTP arm until plan 18 (D-50 degradation): no line is served
+           and any id opens headless, spending nothing on a head. The
+           full rows below run again once the backend serves the line. */
+        expect(arm.name).toBe("http");
+        const headless = await client.openThread({
+          form: "fragment",
+          title: null,
+          text: words(5),
+          signature: "named",
+          useSeed: false,
+          tags: [],
+          dailyLineId: "en-000",
+          clientMutationId: nextMutationId(),
+        });
+        expect(headless.dailyLineId).toBeNull();
+        expect(headless.dailyLineHead).toBeNull();
+        return;
+      }
       expect(line.date).toBe(localDate(snapshot.now));
       expect(line.text.trim().length).toBeGreaterThan(0);
       const mutationId = nextMutationId();
@@ -589,7 +790,16 @@ for (const arm of arms) {
     it("daily wall: words-only cards, stable within the day, mine excluded, unknown line empty", async () => {
       const { client } = await signedIn(arm);
       const line = client.getSnapshot().dailyLine;
-      if (!line) throw new Error("snapshot carries no daily line (D-50)");
+      if (!line) {
+        /* HTTP arm until plan 18: no wall crosses this seam — the
+           method is absent (or serves nothing), so the wall hides. */
+        expect(arm.name).toBe("http");
+        const wall = client.getDailyWall;
+        if (wall !== undefined) {
+          await expect(wall.call(client, "en-000")).resolves.toEqual([]);
+        }
+        return;
+      }
       const mine = await client.openThread({
         form: "fragment",
         title: null,
@@ -600,8 +810,10 @@ for (const arm of arms) {
         dailyLineId: line.id,
         clientMutationId: nextMutationId(),
       });
-      expect(typeof client.getDailyWall).toBe("function");
-      const wall = await client.getDailyWall(line.id);
+      const getDailyWall = client.getDailyWall;
+      expect(typeof getDailyWall).toBe("function");
+      if (getDailyWall === undefined) throw new Error("client carries no daily wall (D-50)");
+      const wall = await getDailyWall(line.id);
       expect(wall.length).toBeLessThanOrEqual(6);
       const others = client
         .getSnapshot()
@@ -620,15 +832,38 @@ for (const arm of arms) {
       }
       expect(JSON.stringify(wall)).not.toContain("conf_tester");
       /* Stable per-viewer-per-day order (ruling T3). */
-      expect(await client.getDailyWall(line.id)).toEqual(wall);
-      expect(await client.getDailyWall("en-999")).toEqual([]);
-      expect(await client.getDailyWall("bogus")).toEqual([]);
+      expect(await getDailyWall(line.id)).toEqual(wall);
+      expect(await getDailyWall("en-999")).toEqual([]);
+      expect(await getDailyWall("bogus")).toEqual([]);
     });
 
     it("daily projections: fetchThread and feed/search cards carry the head; a head-only search match stays anonymous", async () => {
       const { client } = await signedIn(arm);
       const line = client.getSnapshot().dailyLine;
-      if (!line) throw new Error("snapshot carries no daily line (D-50)");
+      if (!line) {
+        /* HTTP arm until plan 18: threads serve headless (null fields,
+           keys present) and a head never stands without its id. */
+        expect(arm.name).toBe("http");
+        const plain = await client.openThread({
+          form: "fragment",
+          title: null,
+          text: "zzzqqq plugh xyzzy frobnicate wobble",
+          signature: "anonymous",
+          useSeed: false,
+          tags: [],
+          clientMutationId: nextMutationId(),
+        });
+        const served = await client.fetchThread(plain.id);
+        expect(served?.dailyLineId).toBeNull();
+        expect(served?.dailyLineHead).toBeNull();
+        const page = await client.fetchFeedPage("open");
+        for (const card of page.cards) {
+          expect("dailyLineId" in card).toBe(true);
+          expect("dailyLineHead" in card).toBe(true);
+          if (card.dailyLineId === null) expect(card.dailyLineHead).toBeNull();
+        }
+        return;
+      }
       const mine = await client.openThread({
         form: "fragment",
         title: null,

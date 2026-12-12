@@ -1,0 +1,152 @@
+name: Promote production
+
+# Plan 16 migrate-then-promote (E34): build the deployment, migrate
+# production as a precondition step (owner URL in CI only), promote
+# the already-built deployment atomically, then gate on /api/health.
+# Rollback (workflow_dispatch) promotes a previous deployment and
+# warns loudly: pre-launch rollback also needs a DB reset to the
+# previous baseline (docs/DEPLOY.md) — promoting previous code alone
+# against a reset schema is never sufficient.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "promote or rollback"
+        required: true
+        default: "promote"
+        type: choice
+        options:
+          - promote
+          - rollback
+      deployment_url:
+        description: "Rollback only: full URL of the previous deployment to promote"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.event_name == 'push' || inputs.action == 'promote'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      PRODUCTION_URL: ${{ vars.PRODUCTION_URL || 'https://stitchedthoughts.com' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Build production deployment
+        run: |
+          npm install --global vercel@latest
+          vercel pull --yes --environment=production
+          vercel build --prod
+      - name: Migrate production (precondition, owner URL in CI only)
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.PROD_DATABASE_MIGRATION_URL }}
+        run: npm run db:migrate
+      - name: First-migrate reminder
+        run: |
+          echo "::notice::First production migrate only: insert the restricted.reveal_hmac_key row by founder SQL (a database row, never an env var) before owner reveal is used. See docs/DEPLOY.md."
+      - name: Promote built deployment atomically
+        id: promote
+        run: |
+          deployment_url="$(vercel deploy --prebuilt --prod | tail -n 1)"
+          echo "DEPLOYMENT_URL=$deployment_url" >> "$GITHUB_ENV"
+          {
+            echo "### Production promotion"
+            echo "Deployment: $deployment_url"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Health gate after promotion
+        env:
+          CRON_SECRET: ${{ secrets.PROD_CRON_SECRET }}
+        run: |
+          node -e '
+          const base = process.env.PRODUCTION_URL.replace(/\/$/, "");
+          const staleCutoff = Date.now() - 36 * 3600 * 1000;
+          async function main() {
+            let healthy = null;
+            for (let attempt = 0; attempt < 30 && healthy === null; attempt++) {
+              try {
+                const res = await fetch(`${base}/api/health`);
+                const body = await res.json();
+                if (res.ok && body.ok === true && body.db === true) healthy = body;
+              } catch { /* retry until the window closes */ }
+              if (healthy === null) await new Promise((r) => setTimeout(r, 10000));
+            }
+            if (healthy === null) {
+              console.error("Health gate FAILED: /api/health is not ok+db after promotion.");
+              process.exit(1);
+            }
+            console.log("Health gate ok: db up.");
+            const detailRes = await fetch(`${base}/api/health?detail=jobs`, {
+              headers: { authorization: `Bearer ${process.env.CRON_SECRET || ""}` },
+            });
+            const detail = await detailRes.json();
+            const lastOk = detail.jobs?.lastOkByJob || {};
+            const jobs = Object.entries(lastOk);
+            if (jobs.length === 0) {
+              console.log("Health gate: no job runs yet (first deploy grace); nightly jobs will populate job_runs.");
+              return;
+            }
+            const stale = jobs.filter(([, at]) => Date.parse(at) < staleCutoff);
+            if (stale.length > 0) {
+              console.error(`Health gate FAILED: stale jobs ${stale.map(([job]) => job).join(", ")} (last ok over 36h ago).`);
+              process.exit(1);
+            }
+            console.log(`Health gate ok: ${jobs.length} job(s) ran within 36h.`);
+          }
+          main().catch((error) => { console.error(error.message); process.exit(1); });
+          '
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      PRODUCTION_URL: ${{ vars.PRODUCTION_URL || 'https://stitchedthoughts.com' }}
+      DEPLOYMENT_URL: ${{ inputs.deployment_url }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Promote previous deployment
+        run: |
+          if [[ -z "$DEPLOYMENT_URL" ]]; then
+            echo "::error::rollback needs the deployment_url input (full URL of the previous deployment)."
+            exit 1
+          fi
+          npm install --global vercel@latest
+          vercel promote "$DEPLOYMENT_URL"
+      - name: DB reset warning
+        run: |
+          echo "::warning::Promoting previous code alone is not a rollback. Pre-launch you must also reset the database to the previous baseline (docs/DEPLOY.md, Rollback with reset) — prod data loss is accepted until go-live."
+      - name: Health gate after rollback promotion
+        env:
+          CRON_SECRET: ${{ secrets.PROD_CRON_SECRET }}
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$PRODUCTION_URL/api/health" >/dev/null; then
+              echo "Health ok after rollback promotion (remember the DB reset)."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::/api/health not ok after rollback promotion."
+          exit 1
