@@ -37,10 +37,10 @@ import {
   handOfferDismissed,
   handOfferDue,
   insertSeedAt,
+  limitReasonFor,
   markHandOfferPending,
   NO_WORDS_COPY,
   rememberHandOfferDismissed,
-  stitchLimitReason,
   textUsesSeed,
   wordsLabel,
 } from "./controls";
@@ -174,14 +174,14 @@ function NewThreadEntry({
   const [mutationId, setMutationId] = useState<string>(() =>
     globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`,
   );
-  const handOfferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handOfferDisarmRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    return () => {
-      if (handOfferTimerRef.current !== null) {
-        clearTimeout(handOfferTimerRef.current);
-      }
-    };
+    return () => handOfferDisarmRef.current?.();
   }, []);
+  /* Seed-door space guard (ux-explore F-17): the seed pre-fills as the
+     opening's first word; the first typed character must not fuse into
+     it ("glovethe") — a space is inserted before that character. */
+  const seedGuardRef = useRef<{ prefix: string; seedEnd: number } | null>(null);
   const titleInputId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-title`;
   const textareaId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-opening`;
 
@@ -201,7 +201,7 @@ function NewThreadEntry({
      is checked after claim, server-side. */
   const left = me === null ? LIMITS.word.spool : wordsLeftToday(me);
   const limit = Math.min(STITCH_MAX_WORDS, left);
-  const limitReason = stitchLimitReason(limit, null, left);
+  const limitReason = limitReasonFor(count, limit, null, left);
   const titleCount = countWords(title);
   const titleOver = titleCount > TITLE_MAX_WORDS;
   const titlePunctuationOnly = title.trim() !== "" && titleCount === 0;
@@ -221,7 +221,17 @@ function NewThreadEntry({
   const changeText = (next: string) => {
     typedRef.current = true;
     suppressSaveRef.current = false;
-    setText(next);
+    let value = next;
+    const guard = seedGuardRef.current;
+    if (guard !== null) {
+      if (value.startsWith(guard.prefix) && value.length > guard.seedEnd && !/\s/u.test(value[guard.seedEnd] ?? "")) {
+        value = `${value.slice(0, guard.seedEnd)} ${value.slice(guard.seedEnd)}`;
+        seedGuardRef.current = null;
+      } else if (!value.startsWith(guard.prefix) || value.length < guard.seedEnd) {
+        seedGuardRef.current = null;
+      }
+    }
+    setText(value);
   };
   const changeSignatureChoice = (next: Signature) => {
     typedRef.current = true;
@@ -287,20 +297,27 @@ function NewThreadEntry({
         if (suppressSaveRef.current) {
           return;
         }
-        /* code#2: pending tag text commits when the draft saves, with the
-           field's own validation. A refusal keeps the text as typed in
-           `tagInput` on the draft — never silently dropped. */
+        /* code#2 + ux-explore F-03: pending tag text rests as typed while
+           the tags field is open — a 400ms pause mid-word must never
+           commit a partial chip or clear the field. The commit (with the
+           field's own validation) happens on Enter/comma/suggestion, or
+           once the field closes and the save runs again. A refusal also
+           keeps the text as typed in `tagInput` on the draft. */
         let saveTags = tags;
         let saveTagInput = "";
         if (tagInput.trim() !== "") {
-          const pending = tryAddTag(tags, tagInput);
-          if (pending.reason === null && pending.tags.length !== tags.length) {
-            saveTags = pending.tags;
-            setTags(pending.tags);
-            setTagInput("");
-            setTagReason(null);
-          } else if (pending.reason !== null) {
+          if (openField === "tags") {
             saveTagInput = tagInput;
+          } else {
+            const pending = tryAddTag(tags, tagInput);
+            if (pending.reason === null && pending.tags.length !== tags.length) {
+              saveTags = pending.tags;
+              setTags(pending.tags);
+              setTagInput("");
+              setTagReason(null);
+            } else if (pending.reason !== null) {
+              saveTagInput = tagInput;
+            }
           }
         }
         try {
@@ -326,7 +343,7 @@ function NewThreadEntry({
       })();
     }, DRAFT_SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [client, form, langOverride, pinnedLineId, signatureChoice, tags, tagInput, text, title, toast]);
+  }, [client, form, langOverride, openField, pinnedLineId, signatureChoice, tags, tagInput, text, title, toast]);
 
   const discardRestored = () => {
     suppressSaveRef.current = true;
@@ -341,6 +358,7 @@ function NewThreadEntry({
     setLangOverride(null);
     setTagInput("");
     setDraftLineId(null);
+    seedGuardRef.current = null;
     setTagReason(null);
     discardPendingRef.current = (async () => {
       try {
@@ -378,7 +396,14 @@ function NewThreadEntry({
       }
       if (startWithSeed && seed !== "") {
         const baseText = resting?.text ?? text;
-        changeText(insertSeedAt(baseText, seed, baseText.length).text);
+        const inserted = insertSeedAt(baseText, seed, baseText.length);
+        seedGuardRef.current = {
+          prefix: inserted.text.slice(0, inserted.cursor),
+          seedEnd: inserted.cursor,
+        };
+        setText(inserted.text);
+        typedRef.current = true;
+        suppressSaveRef.current = false;
       }
       setSheetOpen(true);
     }
@@ -401,12 +426,35 @@ function NewThreadEntry({
     publishedCount: number;
   }) {
     if (willOfferHand) {
+      /* The offer waits for the writer's next interaction on the new
+         thread (ux-thread F16), not a timer over the landing: mark it
+         pending for that thread's composer, with this entry point's own
+         interaction arm as the no-composer fallback — whoever fires
+         first consumes the pending mark, so it opens exactly once. */
       markHandOfferPending(thread.id);
-      handOfferTimerRef.current = setTimeout(() => {
+      handOfferDisarmRef.current?.();
+      const fire = () => {
+        disarm();
         if (consumeHandOfferPending(thread.id)) {
           setHandOfferOpen(true);
         }
-      }, 1500);
+      };
+      const disarm = () => {
+        window.removeEventListener("pointerdown", fire, true);
+        window.removeEventListener("keydown", onKey, true);
+        if (handOfferDisarmRef.current === disarm) {
+          handOfferDisarmRef.current = null;
+        }
+      };
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === "Shift" || event.key === "Control" || event.key === "Alt" || event.key === "Meta") {
+          return;
+        }
+        fire();
+      };
+      handOfferDisarmRef.current = disarm;
+      window.addEventListener("pointerdown", fire, true);
+      window.addEventListener("keydown", onKey, true);
     }
     toast(
       `thread opened. others can stitch to it now. ${wordsLabel(wordsLeftBefore - publishedCount)} left today.`,
@@ -666,9 +714,13 @@ function NewThreadEntry({
           continue it.
         </Button>
       ) : variant === "seed" ? (
-        <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
-          {seed !== "" ? `start a thread on ${seed}` : "start a thread on today's seed"}
-        </Button>
+        spoolEmpty ? (
+          <p className="font-mono text-meta text-ink-soft">no words left today.</p>
+        ) : (
+          <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
+            {seed !== "" ? `start a thread on ${seed}` : "start a thread on today's seed"}
+          </Button>
+        )
       ) : variant === "inline" ? (
         <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
           start a thread

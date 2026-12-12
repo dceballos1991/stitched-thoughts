@@ -3,7 +3,15 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
 import { useStitched } from "@/data/provider";
-import { collapseBlankLines, countWords, STITCH_MAX_WORDS, threadColors, type StitchBlock } from "@/domain/rules";
+import {
+  collapseBlankLines,
+  countForText,
+  countWords,
+  LIMITS,
+  STITCH_MAX_WORDS,
+  threadColors,
+  type StitchBlock,
+} from "@/domain/rules";
 import type { Form, Signature, Stitch, Thread } from "@/domain/types";
 import { KnotMark } from "@/features/reading/knot-mark";
 import { dailyShareText } from "@/features/share/daily-share";
@@ -287,11 +295,59 @@ export function stitchLimitReason(
   return null;
 }
 
+/** The limit sentence when the 50-word stitch cap itself binds (ux-explore F-16):
+ *  over-limit state must say why in words, never colour alone. */
+export const STITCH_LIMIT_COPY = "a stitch is at most 50 words and 400 characters.";
+
+export function limitReasonFor(
+  count: number,
+  limit: number,
+  threadRoom: number | null,
+  spoolLeft: number,
+  roomLabel: "thread" | "strand" = "thread",
+): string | null {
+  return stitchLimitReason(limit, threadRoom, spoolLeft, roomLabel) ?? (count > limit ? STITCH_LIMIT_COPY : null);
+}
+
+/**
+ * The composer's live meter (ux-thread F7/F12): signed in it mirrors the
+ * gates ScriptMeter — count against the stitch cap plus what the spool
+ * holds after — on one nowrap line. Signed out there is no spool to
+ * promise, so only the count against the stitch cap shows.
+ */
+export function ComposerMeter({ text }: { text: string }) {
+  const me = useStitched((state) => state.me);
+  const counted = countForText(text);
+  const unitWord = counted.unit === "word" ? "words" : "characters";
+  const overStitchLimit = counted.units > LIMITS[counted.unit].stitch;
+  if (me === null) {
+    return (
+      <span className={cx("whitespace-nowrap", overStitchLimit ? "text-danger" : undefined)}>
+        {counted.units} / {LIMITS[counted.unit].stitch} {unitWord}
+      </span>
+    );
+  }
+  const poolLeft = Math.max(0, LIMITS[counted.unit].spool - me.spoolByUnit[counted.unit]);
+  const remaining = poolLeft - counted.units;
+  const remainingLabel =
+    remaining >= 0
+      ? `${remaining === 1 ? "1 word" : `${remaining} ${unitWord}`} left today`
+      : `over by ${-remaining === 1 ? "1 word" : `${-remaining} ${unitWord}`}`;
+  return (
+    <span className="flex items-center gap-x-4 font-mono text-meta whitespace-nowrap text-ink-soft">
+      <span className={cx("whitespace-nowrap", overStitchLimit ? "text-danger" : undefined)}>
+        {counted.units} / {LIMITS[counted.unit].stitch} {unitWord}
+      </span>
+      <span className={cx("whitespace-nowrap", remaining < 0 ? "text-danger" : undefined)}>{remainingLabel}</span>
+    </span>
+  );
+}
+
 /** The collision moment (strands round, plan item 5): someone stitched
  *  onto the very stitch the writer was continuing while they wrote. */
 export const COLLISION_HEADING_COPY = "someone stitched while you wrote.";
-/** The writer's own words under the panel are untouched and still editable. */
-export const COLLISION_KEPT_COPY = "your words are kept below.";
+/** The writer's own words beside the panel are untouched and still editable. */
+export const COLLISION_KEPT_COPY = "your words are kept.";
 /** Choice one: publish after the last unseen stitch (the writer may edit
  *  their words first; nothing publishes until a choice is made). */
 export const COLLISION_ADD_AFTER_COPY = "add mine after theirs.";
@@ -423,9 +479,9 @@ export function textUsesSeed(text: string, seed: string): boolean {
 export function SeedInsert({ seed, onUseSeed }: { seed: string; onUseSeed: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <span className="font-mono text-meta text-ink-faint">{"today's seed: "}</span>
-      <SeedWord seed={seed} className="font-mono text-meta text-ink-soft" />
-      <Button type="button" variant="quiet" size="sm" onClick={onUseSeed}>
+      <span className="hidden shrink-0 font-mono text-meta text-ink-faint sm:inline">{"today's seed: "}</span>
+      <SeedWord seed={seed} className="shrink-0 font-mono text-meta text-ink-soft" />
+      <Button type="button" variant="quiet" size="sm" className="shrink-0 whitespace-nowrap" onClick={onUseSeed}>
         use seed
       </Button>
     </div>
@@ -691,7 +747,7 @@ export function SignatureControl({
     <SegmentedControl aria-label="sign as" value={value} onValueChange={(next) => onChange(next as Signature)}>
       <SegmentedControlIndicator />
       <SegmentedControlItem value="named" casing="none">
-        {penName}
+        {penName.trim() === "" ? "signed" : penName}
       </SegmentedControlItem>
       <SegmentedControlItem value="anonymous" casing="none">anonymous</SegmentedControlItem>
     </SegmentedControl>
