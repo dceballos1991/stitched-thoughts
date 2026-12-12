@@ -449,3 +449,39 @@ server started by hand before finishing.
 - Health gate red after promotion: roll back per above; do not
   re-promote over a red gate. Check `/api/health?detail=jobs`
   with the cron bearer for which job is stale.
+
+## Plan 17 founder checklists (PENDING-FOUNDER)
+
+Added by plan 17 per the S35 launch gate. Both drills need founder
+accounts (Neon/Vercel) and were NOT run by the build: no local result
+below may be read as a pass. Check items off only with real output
+pasted into runbooks/redteam-report.md §Run record.
+
+### PENDING-FOUNDER: real Neon PITR drill (case 12 real arm)
+
+Prereqs: prod branch with at least one real deletion tombstone +
+one live writer with sessions; `age` installed; EMAIL_HMAC_KEY from
+prod env (never committed).
+
+- [ ] On prod owner: `npx tsx scripts/restore-drill.ts export --out /tmp/tombstones.json`
+- [ ] Encrypt the export (`age -r <founder-key> -o /tmp/tombstones.json.age /tmp/tombstones.json`), delete the plaintext.
+- [ ] In Neon console: restore the prod branch to a point BEFORE the known deletion; note the restore point timestamp here: ______
+- [ ] Decrypt on the restored branch only; point DATABASE_MIGRATION_URL at the restored branch.
+- [ ] `npx tsx scripts/restore-drill.ts assert --in /tmp/tombstones.json` — expect FAIL listing the resurrected writer's tables (this failure is the drill working).
+- [ ] `npx tsx scripts/restore-drill.ts replay --in /tmp/tombstones.json` — expect per-writer summaries; sessions_invalidated > 0.
+- [ ] `npx tsx scripts/restore-drill.ts assert --in /tmp/tombstones.json` — expect every check at 0 failures.
+- [ ] Spot-check with a pre-restore session cookie for the deleted writer: request must answer signed-out (401), never the old account.
+- [ ] Spot-check deletion replay: stitches anonymous, profile tombstone, keep_count recounts, no spool/follows/invites residue for the writer.
+- [ ] Delete the restored branch and the encrypted export; record branch name, restore point, and assert output in the red-team report.
+
+### PENDING-FOUNDER: real preview cycle (R14 live proof)
+
+Prereqs: GitHub PR against main; Vercel Git-connected preview
+project with branch-scoped Neon database (plan 16 wiring).
+
+- [ ] Open a throwaway PR; wait for the preview deployment to go ready.
+- [ ] Confirm the branch database was created by CI and migrated (preview logs show `db:migrate` + `seed-fixtures` green; health `/api/health` reports `db:true`).
+- [ ] In Vercel project settings for the PREVIEW environment only: confirm runtime env has NO `DATABASE_MIGRATION_URL` and NO `MODERATOR_DATABASE_URL` (names absent, not just empty).
+- [ ] Run the browser smoke against the preview URL: `PLAYWRIGHT_BASE_URL=https://<preview-host> npx playwright test e2e/14b/search.spec.ts` (or the repo's preview smoke equivalent) — expect pass with no DATABASE_URL override tricks.
+- [ ] Close the PR; confirm the branch database is deleted by the lifecycle workflow and the preview environment variables are unchanged.
+- [ ] Record preview host, smoke output, and lifecycle deletion confirmation in the red-team report.

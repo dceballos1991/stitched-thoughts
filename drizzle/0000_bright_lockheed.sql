@@ -290,7 +290,8 @@ CREATE TABLE "seeds" (
 );
 --> statement-breakpoint
 CREATE TABLE "tags" (
-	"name" text PRIMARY KEY NOT NULL
+	"name" text PRIMARY KEY NOT NULL,
+	CONSTRAINT "tags_name_controls" CHECK ("tags"."name" !~ '[\x00-\x08\x0B\x0C\x0D-\x1F\x7F-\x9F]' AND translate("tags"."name", chr(1564)||chr(8206)||chr(8207)||chr(8234)||chr(8235)||chr(8236)||chr(8237)||chr(8238)||chr(8294)||chr(8295)||chr(8296)||chr(8297), '') = "tags"."name")
 );
 --> statement-breakpoint
 CREATE TABLE "thread_tags" (
