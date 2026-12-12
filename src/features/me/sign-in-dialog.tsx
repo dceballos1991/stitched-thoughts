@@ -72,6 +72,10 @@ function serverCopy(code: StitchedErrorCode, raw: string, takenNames?: Iterable<
   if (code === "invalid-pen-name") {
     return validationCopy(raw, takenNames) ?? "that pen name does not work. try another.";
   }
+  // AI moderation codes (plan 20) never arise from sign-in; generic copy.
+  if (code === "not-a-stitch" || code === "second-read") {
+    return "something went wrong. try again.";
+  }
   if (code === "not-allowed") {
     return "you are already signed in.";
   }
@@ -364,6 +368,9 @@ function timezoneOptions(): string[] {
 }
 
 function httpClaimCopy(code: StitchedErrorCode): string {
+  if (code === "not-a-stitch" || code === "second-read") {
+    return "something went wrong. try again.";
+  }
   if (code === "invalid-pen-name") {
     return "that pen name does not work. try another.";
   }

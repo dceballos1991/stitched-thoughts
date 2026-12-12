@@ -48,7 +48,9 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   "signed-out", "knotted", "twice-in-row", "max-per-hand", "no-words",
   "empty", "too-long", "thread-full", "title-too-long",
   "invalid-pen-name", "invalid-tags", "not-found", "not-allowed",
-  "rate-limited", "offline", "invalid-hand-mark", "unknown",
+  "rate-limited", "offline", "invalid-hand-mark",
+  // AI moderation (plan 20, D-53): codes pass through by code, never message.
+  "not-a-stitch", "second-read", "unknown",
 ]);
 
 /**

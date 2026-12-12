@@ -2435,3 +2435,120 @@ returns null only when BOTH models are unset — a T2-only config builds
 a moderator whose tier-1 is unavailable). Tier-1 timeout is enforced
 twice (wrapper race + SDK abort signal). No tokens added; no env
 changes (WP-A declared every name); no founder secrets needed for WP-B.
+## mod WP-C
+
+Publish wiring, error sweep, writer copy (plan 20 WP-C).
+
+Shipped: `prepareModeration` in `src/lib/writes/stitch.ts` runs plan
+20 §publish flow steps 1-4 before `runPublish` and never under the
+thread lock: replay probe (quarantined hit re-throws `second-read`
+with no second row/debit/call), context+screens fetch in one short
+read-only tx (previous visible stitch, same-hand boolean via
+`my_hand`, thread texts, `writer_repeat_bucket`, exact-text cache),
+`ai-write` 40/day cap (over-cap publishes, flagged attempt, no call;
+legal-screen quarantine still applies over cap), then the tier-1
+call bounded by `TIER1_TIMEOUT_MS` with throwing/hanging fakes
+mapped to `unavailable` (legal suspicion quarantines instead).
+Enforce reject (model or cached) writes the attempt row + global
+mash/spam cache entry in its own tx, then throws `not-a-stitch`
+before any stitch/spool/`publish-writer` debit. `publishTx` writes
+verdict (except cached/over-cap), attempt, and tier-2 job rows
+atomically with the stitch; pass sampling is the SHA-256(stitch_id)
+1/100 bucket inside the tx (both modes); enforce hold/fail-open/
+sampled passes stamp bell quotes quoteless; quarantine inserts
+`hidden_at`+`quarantined_at` at INSERT and skips fan-out, then the
+core throws `second-read` post-commit. Observe computes and records
+everything (reject/quarantine-labelled attempts publish normally;
+observe reject queues a `hold` job) and stamps quotes normally.
+Publish-tx refusals after judging (knotted/twice-in-row/etc.) write
+the attempt in its own tx with no verdict row (step 5).
+`openThreadCore` mirrors this with opening title/tags in the tier-1
+input and screens (`Tier1Input.form` = "fragment" for openings per
+the frozen type; screens use the real form). `postPublish` kicks
+`WriteDeps.kickAiReview` when a job queued; `actions.ts`
+`writeDeps()` defaults it to a best-effort `after()` dynamic import
+of WP-D's drain (computed specifier; WP-D verifies `after()`).
+`deleteAccountCore` gained the plan-20 purge step (jobs/verdicts/
+attempts by stitch id via named + `my_anonymous_stitches()`, cache
+and review-texts by writer id; stitch-less reject attempts remain
+clock-only). Error sweep: `http-client` KNOWN_CODES, hand-mark and
+sign-in dialog copy functions, `errors-map` + `reveal-client`
+mapping comments (new codes pass through only as deliberate
+StitchedErrors, never mapped from DB failures), observability
+(noted: code-agnostic pattern already admits both codes), composer
+second-read offer (`SecondReadOffer` in controls.tsx, wired in
+stitch-composer after a `not-a-stitch` reject; words stay editable).
+
+Tests: `moderation.integration.test.ts` (14 tests, injected fakes),
+`stitch-moderation.test.ts` (screens/hash/copy), additions to
+`errors-map.test.ts` + `http-client.test.ts`, and
+`second-read-offer.test.tsx` (reject keeps words + offer renders).
+
+Deviations / smallest sound choices:
+
+- **Rich seam vs WP-A stub signature (integrator, read first).**
+  WP-C's `WriteDeps.moderate` returns `WriteModerationResult`
+  (disposition + verdict/reason/confidence/model/promptVersion/
+  usage) — the fields `publishTx` must record. WP-A's frozen
+  `moderateAtWrite(moderator, input) -> Disposition` cannot supply
+  them. The interim default adapter (`defaultModerateAtWrite` in
+  stitch.ts) calls the stub and maps best-effort (pass→sincere,
+  hold/reject→borderline, confidence null; no moderator → 
+  unavailable). INTEGRATOR: repoint the default at WP-B's rich
+  return (extend `moderateAtWrite` or add a detailed sibling WP-C
+  consumers can call) and delete the interim mapping. Tests inject
+  fakes at the rich seam, so no test changes should be needed.
+- **Interim screens in stitch.ts, not WP-B's deterministic.ts**
+  (does not exist on this branch; WP-B's file). `computeWriteScreens`
+  + mash/spam/legal/trigram helpers are conservative interim pure
+  functions (legal silent on the policy-prompt testimony text;
+  spam silent on sincere L2 shopping prose). INTEGRATOR: replace
+  the interim bodies with WP-B `deterministic.ts` imports and
+  delete the duplicates; keep the `ScreenFlags` wiring.
+- **Prompt version placeholder.** `WRITE_MODERATION_PROMPT_VERSION`
+  ("wp-c-interim-2026-12-12") stamps rows/cache until WP-B's
+  `prompts.ts` `PROMPT_VERSION` lands; repoint with the adapter.
+- **Quarantined opening thread stays visible-empty.** Hiding the
+  thread row at open is impossible inside publishTx: app_runtime
+  has no UPDATE(hidden_at) on threads and `guard_stitch_insert`
+  refuses a stitch into a hidden thread. WP-C hides only the
+  stitch; WP-D's moderator-login hide sets `threads.hidden_at`.
+  Residual: an empty thread is briefly visible until tier 2 acts.
+  Proper fix (guard exemption + insert-time hidden) is WP-A/D SQL.
+- **Grant fix in WP-A's 0006 file (one block, flagged).** The
+  deleteAccount purge's `DELETE ... WHERE stitch_id/writer_id`
+  needs column SELECT to evaluate WHERE; app_runtime had DELETE
+  only, so every deletion failed 42501. Added
+  `GRANT SELECT (stitch_id)` on attempts/verdicts/jobs and
+  `GRANT SELECT (writer_id)` on review_texts to app_runtime in
+  `drizzle-custom/0006_ai_moderation.sql`. This widens WP-A's
+  "SELECT for app_moderator only" by exactly the filter columns;
+  no row content reaches app code. INTEGRATOR: ratify or replace
+  with a definer-based purge.
+- **Second-read offer wiring.** The button dynamically imports
+  WP-D's intake (`@/lib/moderation/actions` `requestSecondRead`)
+  by computed specifier; until WP-D lands a click shows the quiet
+  failure copy. INTEGRATOR: align the call shape with WP-D's
+  action (WP-C sends `{text, threadId, signature}`) or wire it
+  through `StitchedClient`. Opening-form (new-thread-button)
+  wiring is likewise left to the integrator — WP-C stayed in its
+  named files; openings still show the gentle line via toast and
+  keep the draft. Observe-mode cached-reject queues no job
+  (judgement call, recorded here).
+- `PublishParams.moderation` widens the plan's prose union with
+  `over-cap`/`cached-*` dispositions, `form`, and `mode` so the tx
+  writes complete rows; sampling stays tx-internal per plan.
+
+Verified: `npm run check` exit 0; `TEST_DB_PORT=54503 npm run
+test:db` exit 0 (263 passed); `npm run check:migrations` exit 0.
+No server left running (harness clusters stopped; port 54503 free).
+No live model call anywhere; no tokens added.
+
+Later packages must know: moderation OFF still means unset
+`MODERATION_MODEL_T1` + no injected `moderate` → flow byte-identical
+to pre-20 (no probe tx, no rows). WP-D worker: quarantine jobs are
+`source='hold'` (model-judged) or `'fail-open'` (legal screen over
+cap / failure under suspicion — verdict NULL); tier-2 keep must
+stamp quarantined fan-out and clear both columns; observe-mode
+jobs carry verdicts for suggestion only. WP-E sim fake should
+mirror `WriteModerationResult` dispositions as wired here.

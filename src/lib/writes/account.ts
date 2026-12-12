@@ -49,11 +49,18 @@ export async function deleteAccountCore(deps: WriteDeps): Promise<void> {
 
       // (b) Collect thread ids of the writer's named stitches.
       let threadIds: string[] = [];
+      const ownStitchIds: string[] = [];
       if (penName !== null) {
         const rows = (await tx`
           select distinct thread_id from stitches
           where display_pen_name = ${penName}`) as unknown as { thread_id: string }[];
         threadIds = rows.map((row) => row.thread_id);
+        const namedRows = (await tx`
+          select id from stitches
+          where display_pen_name = ${penName} and signature = 'named'`) as unknown as {
+          id: string;
+        }[];
+        ownStitchIds.push(...namedRows.map((row) => row.id));
         // (c) Anonymise named stitches (text is kept; D-05 shape).
         await tx`
           update stitches
@@ -67,6 +74,25 @@ export async function deleteAccountCore(deps: WriteDeps): Promise<void> {
       // (e) Reports the writer filed lose their reporter link.
       await tx`
         update reports set reporter_id = null where reporter_id = ${userId}`;
+
+      // (e2) AI-moderation purge (plan 20 WP-C): verdicts/attempts/jobs
+      // for the writer's stitches (named above + anonymous via definer),
+      // second-read texts and writer cache rows by writer id. The user
+      // row is scrubbed-not-deleted by tombstone_self, so no FK cascade
+      // fires; reject attempts carry no writer link (90-day clock only).
+      const anonRows = (await tx`
+        select restricted.my_anonymous_stitches() as stitch_id`) as unknown as {
+        stitch_id: string;
+      }[];
+      ownStitchIds.push(...anonRows.map((row) => row.stitch_id));
+      const uniqueStitchIds = [...new Set(ownStitchIds)];
+      if (uniqueStitchIds.length > 0) {
+        await tx`delete from moderation_review_jobs where stitch_id = any(${uniqueStitchIds})`;
+        await tx`delete from moderation_verdicts where stitch_id = any(${uniqueStitchIds})`;
+        await tx`delete from moderation_attempts where stitch_id = any(${uniqueStitchIds})`;
+      }
+      await tx`delete from moderation_review_texts where writer_id = ${userId}`;
+      await tx`delete from moderation_text_cache where writer_id = ${userId}`;
 
       // (f) Restricted purge + profile tombstone + user-row scrub.
       await tx`select restricted.tombstone_self() as done`;

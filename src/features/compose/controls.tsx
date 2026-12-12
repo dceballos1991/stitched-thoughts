@@ -214,6 +214,41 @@ export function composeErrorCopy(error: unknown): string {
   return COMPOSE_ERROR_COPY[errorCode(error)];
 }
 
+/**
+ * The second-read offer (plan 20, WP-C): beside a kept draft after a
+ * `not-a-stitch` reject, the writer may consent to a tier-2 read of
+ * the same words. Submitting is the writer's own act (drafts otherwise
+ * never leave the device, D-19); the intake action is WP-D's.
+ */
+export const SECOND_READ_OFFER_COPY = "ask for a second read";
+export const SECOND_READ_ASKED_COPY = "a second read was asked for.";
+export const SECOND_READ_FAILED_COPY = "that second read could not be sent. try again.";
+
+export function SecondReadOffer({
+  asked,
+  busy = false,
+  onAsk,
+}: {
+  asked: boolean;
+  busy?: boolean;
+  onAsk: () => void;
+}) {
+  if (asked) {
+    return (
+      <p className="font-mono text-meta text-ink-soft">
+        {SECOND_READ_ASKED_COPY}
+      </p>
+    );
+  }
+  return (
+    <p className="font-mono text-meta text-ink-soft">
+      <Button type="button" variant="quiet" size="sm" disabled={busy} onClick={onAsk}>
+        {SECOND_READ_OFFER_COPY}
+      </Button>
+    </p>
+  );
+}
+
 export function wordsLabel(n: number): string {
   return n === 1 ? "1 word" : `${n} words`;
 }

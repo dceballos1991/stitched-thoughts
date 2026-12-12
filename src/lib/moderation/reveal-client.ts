@@ -49,6 +49,8 @@ export function validateRevealReason(
  * is unexpected (caller reports it and throws `unknown`). 42501
  * covers role, recent-auth, daily-cap, missing HMAC key, and the
  * forged-GUC/no-live-session denial alike — one quiet code for all.
+ * The plan-20 codes (`not-a-stitch`, `second-read`) are never mapped
+ * here: unknown DB failures must never surface as either (D-53).
  */
 export function moderatorErrorCode(err: unknown): StitchedErrorCode | null {
   const code =
