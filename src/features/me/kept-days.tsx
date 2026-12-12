@@ -1,5 +1,19 @@
-import type { ReactNode } from "react";
-import { Text } from "@/ui";
+"use client";
+
+// One month of kept days (wave 2, W11): ink dots, hollow rings for
+// freezes, faint dashes for days not kept — and, since W11, each
+// day in the account's span is a quiet button: hover, focus or tap
+// settles that day's line underneath (words written, stitches,
+// threads opened, from the owner-only private record). Cells are
+// full-height touch targets in a fluid seven-column grid; only the
+// weeks of the month render. `fromDate` (the account's first kept
+// day, or today before the first kept day) bounds interactivity and
+// the spoken list, so days before the account existed are never
+// called not kept. `showLegend` keeps one quiet line under the grid
+// until the writer has kept a day.
+import { useState, type ReactNode } from "react";
+import type { PrivateDayStats } from "@/data/client";
+import { Text, cx } from "@/ui";
 
 type MonthDay = { date: string; state: "kept" | "frozen" | "missed" | "future" };
 
@@ -47,35 +61,58 @@ function DayMark({ day, today }: { day: MonthDay; today: string }): ReactNode {
   );
 }
 
-function dayLabel(day: MonthDay): string {
-  const year = Number(day.date.slice(0, 4));
-  const monthNumber = Number(day.date.slice(5, 7));
-  const dayNumber = Number(day.date.slice(8, 10));
-  const spoken = new Date(year, monthNumber - 1, dayNumber).toLocaleDateString("en-US", {
+function spokenDate(date: string): string {
+  const year = Number(date.slice(0, 4));
+  const monthNumber = Number(date.slice(5, 7));
+  const dayNumber = Number(date.slice(8, 10));
+  return new Date(year, monthNumber - 1, dayNumber).toLocaleDateString("en-US", {
     month: "long",
     day: "numeric",
   });
-  return `${spoken}, ${day.state === "missed" ? "not kept" : day.state}`;
 }
 
-/**
- * One month of kept days: ink dots, hollow rings for freezes, faint
- * dashes for days not kept. Cells are 2rem; only the weeks of the month
- * render. `fromDate` (the account's first kept day, or today before the
- * first kept day) bounds the spoken list, so days before the account
- * existed are never called not kept. `showLegend` keeps one quiet line
- * under the grid until the writer has kept a day.
- */
+function dayLabel(day: MonthDay): string {
+  return `${spokenDate(day.date)}, ${day.state === "missed" ? "not kept" : day.state}`;
+}
+
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** The one line a settled day speaks: its state, then its private record when one exists. */
+function dayDetail(day: MonthDay, stats: PrivateDayStats | undefined): string {
+  const spoken = spokenDate(day.date);
+  if (stats !== undefined) {
+    return (
+      `${spoken}, kept: ${counted(stats.words, "word", "words")} written · ` +
+      `${counted(stats.stitches, "stitch", "stitches")} · ` +
+      `${counted(stats.threadsOpened, "thread opened", "threads opened")}.`
+    );
+  }
+  if (day.state === "kept") {
+    return `${spoken}, kept.`;
+  }
+  if (day.state === "frozen") {
+    return `${spoken}: frozen. nothing written.`;
+  }
+  if (day.state === "missed") {
+    return `${spoken}: not kept. nothing written.`;
+  }
+  return `${spoken}, still to come.`;
+}
+
 export function KeptDays({
   month,
   today,
   fromDate,
   showLegend = false,
+  statsByDate,
 }: {
   month: MonthDay[];
   today: string;
   fromDate?: string;
   showLegend?: boolean;
+  statsByDate?: ReadonlyMap<string, PrivateDayStats>;
 }): ReactNode {
   const first = month[0];
   const year = first === undefined ? 0 : Number(first.date.slice(0, 4));
@@ -106,27 +143,57 @@ export function KeptDays({
       ? `${monthLabel}: no kept days yet.`
       : `${monthLabel}: ${keptCount} kept, ${frozenCount} frozen, ${notKeptCount} not kept.`;
 
+  // The settled day: today when the month has it, else the last day
+  // that has happened, else the month's first day.
+  const defaultDay =
+    month.find((day) => day.date === today) ??
+    [...spoken].reverse()[0] ??
+    first;
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const selected =
+    month.find((day) => day.date === selectedDate) ?? defaultDay;
+
+  const interactive = (day: MonthDay): boolean =>
+    day.state !== "future" && (fromDate === undefined || day.date >= fromDate);
+
   return (
-    <div className="flex w-fit flex-col gap-3">
+    <div className="flex w-full max-w-sm flex-col gap-3">
       <Text variant="micro">{monthLabel}</Text>
-      <div aria-hidden="true" className="flex flex-col gap-1">
-        <div className="flex gap-1">
+      <div className="flex flex-col">
+        <div aria-hidden="true" className="grid grid-cols-7">
           {WEEKDAYS.map((day, index) => (
             <span
               key={`${day}-${index}`}
-              className="flex size-8 items-center justify-center font-mono text-micro text-ink-faint"
+              className="flex items-center justify-center py-2 font-mono text-micro text-ink-faint"
             >
               {day}
             </span>
           ))}
         </div>
         {weeks.map((week, weekIndex) => (
-          <div key={weekIndex} className="flex gap-1">
+          <div key={weekIndex} className="grid grid-cols-7">
             {week.map((day, dayIndex) =>
               day === null ? (
-                <span key={`blank-${dayIndex}`} className="size-8" />
+                <span key={`blank-${dayIndex}`} className="flex h-11 items-center justify-center" />
+              ) : interactive(day) ? (
+                <button
+                  key={day.date}
+                  type="button"
+                  data-date={day.date}
+                  aria-pressed={selected?.date === day.date}
+                  aria-label={`${dayLabel(day)}${statsByDate?.get(day.date) !== undefined ? `. ${dayDetail(day, statsByDate.get(day.date))}` : ""}`}
+                  onMouseEnter={() => setSelectedDate(day.date)}
+                  onFocus={() => setSelectedDate(day.date)}
+                  onClick={() => setSelectedDate(day.date)}
+                  className={cx(
+                    "flex h-11 w-full items-center justify-center rounded-xs transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash",
+                    selected?.date === day.date ? "bg-ink-wash" : "",
+                  )}
+                >
+                  <DayMark day={day} today={today} />
+                </button>
               ) : (
-                <span key={day.date} className="flex size-8 items-center justify-center">
+                <span key={day.date} aria-hidden="true" className="flex h-11 items-center justify-center">
                   <DayMark day={day} today={today} />
                 </span>
               ),
@@ -134,6 +201,11 @@ export function KeptDays({
           </div>
         ))}
       </div>
+      {selected !== undefined ? (
+        <Text variant="meta" className="text-ink-soft">
+          {dayDetail(selected, statsByDate?.get(selected.date))}
+        </Text>
+      ) : null}
       {showLegend ? (
         <Text variant="meta" className="max-w-72 text-ink-faint">
           a dot is a kept day. a hollow ring is a freeze, a day quietly bridged. a dash is a day not

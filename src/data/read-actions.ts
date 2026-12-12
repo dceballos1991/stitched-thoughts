@@ -40,6 +40,7 @@ import {
   getMyAnonymousThreadIds,
   type SentInvite,
 } from "@/lib/reads/me";
+import { getPrivateStats as loadPrivateStats } from "@/lib/reads/private-stats";
 import { getPublicHandMarks } from "@/lib/reads/hand-marks";
 import { getPublicThreadBody } from "@/lib/reads/thread-body";
 import { signedOutViewer, type Viewer } from "@/lib/reads/serialize";
@@ -154,6 +155,12 @@ export async function getMyStats(): Promise<MyStats> {
     return { threadsStitched: 0, keptCount: 0, anonymousStitches: null, namedStitches: 0 };
   }
   return data.myStats;
+}
+
+/** My per-day writing record (wave 2, W11): owner-only, viewer-resolved. */
+export async function getPrivateStats() {
+  const viewer = await resolveViewer();
+  return loadPrivateStats(viewer);
 }
 
 /**

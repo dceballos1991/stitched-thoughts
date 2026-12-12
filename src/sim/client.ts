@@ -63,6 +63,7 @@ import {
   type SimWriteOutcome,
 } from "./moderator";
 import { runSearch, suggestTagsFromThreads } from "./search";
+import { computePrivateStats } from "./private-stats";
 import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS, type SeedThread } from "./seed/threads";
 import { WRITERS } from "./seed/writers";
@@ -3497,6 +3498,10 @@ export function createSimClient(): SimClient {
 
     async getMyStats() {
       return computeMyStats(snap(state), state.keepsBy ?? {});
+    },
+
+    async getPrivateStats() {
+      return computePrivateStats(snap(state));
     },
 
     async toggleFollow(penName) {

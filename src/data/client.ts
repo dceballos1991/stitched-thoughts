@@ -18,6 +18,31 @@ export type SignInGateContextValue = {
   registerSignInOpener(opener: (() => Promise<"claimed" | "abandoned">) | null): void;
 };
 
+/**
+ * One local day of my own writing (wave 2, W11): words written,
+ * stitches published and threads opened that day. `date` is the
+ * writer-local spool day (YYYY-MM-DD). Only ever the caller's own
+ * numbers — no method anywhere asks for another writer's days.
+ */
+export type PrivateDayStats = {
+  date: string;
+  words: number;
+  stitches: number;
+  threadsOpened: number;
+};
+
+/**
+ * My per-day writing record (wave 2, W11), owner-only by
+ * construction: the seam takes no pen name, so there is no way to
+ * ask for anyone else's days, and the payload carries no identity.
+ * `includesAnonymous` is false when recent auth is absent — the
+ * days then count named work only, mirroring `getMyStats`.
+ */
+export type PrivateStats = {
+  days: PrivateDayStats[];
+  includesAnonymous: boolean;
+};
+
 export type StitchedClient = {
   subscribe(listener: () => void): () => void;
   getSnapshot(): ClientState;
@@ -227,6 +252,16 @@ export type StitchedClient = {
    * named counts are zero and the anonymous count is null.
    */
   getMyStats(): Promise<MyStats>;
+  /**
+   * My per-day writing record for /me (wave 2, W11): days ascending,
+   * each with words written, stitches and threads opened on that
+   * local day. Owner-only — the caller is always the subject, so no
+   * pen name is accepted or needed, and no other writer's numbers
+   * can cross this seam. Anonymous work counts only under recent
+   * auth (`includesAnonymous`); signed out, days are empty. Optional
+   * while clients grow into it; the real arms implement it.
+   */
+  getPrivateStats?(): Promise<PrivateStats>;
   /**
    * Publish a stitch (pessimistic, D-11). `clientMutationId` is
    * required and retry-safety only: the composer mints it once per

@@ -10,7 +10,7 @@
 // (me, notifications, drafts, thread cache); feeds, profiles and
 // search stay paged projections and never enter `snapshot.threads`.
 // No store ever carries owner/rank/live-count keys (R9/P2/P4/P9).
-import type { StitchedClient, SignInGateContextValue } from "./client";
+import type { PrivateStats, StitchedClient, SignInGateContextValue } from "./client";
 import { StitchedError, errorCode, type StitchedErrorCode } from "./errors";
 import type {
   ClientState,
@@ -200,6 +200,8 @@ export type HttpTransport = {
   /** Optional: transports predating the 14b /me surface may omit it. */
   fetchMyAnonymousThreads?(): Promise<Thread[]>;
   getMyStats(): Promise<MyStats>;
+  /** Optional: transports predating the wave-2 /me record may omit it. */
+  getPrivateStats?(): Promise<PrivateStats>;
   getMeState(): Promise<{ me: Me; sentInvites: { threadId: string; penName: string }[] } | null>;
   search(query: SearchQuery): Promise<SearchResults>;
   suggestTags(prefix: string): Promise<string[]>;
@@ -243,6 +245,7 @@ export function defaultHttpTransport(): HttpTransport {
     fetchSentInvites: () => readActions.fetchSentInvites(),
     fetchMyAnonymousThreads: () => readActions.fetchMyAnonymousThreads(),
     getMyStats: () => readActions.getMyStats(),
+    getPrivateStats: () => readActions.getPrivateStats(),
     getMeState: () => readActions.getMeState(),
     search: (query) => readActions.search(query),
     suggestTags: (prefix) => readActions.suggestTags(prefix),
@@ -1069,6 +1072,14 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
         return { threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 };
       }
       return guard(() => transport.getMyStats());
+    },
+
+    getPrivateStats: async () => {
+      const transportFetch = transport.getPrivateStats;
+      if (transportFetch === undefined || !(await transportReady())) {
+        return { days: [], includesAnonymous: false };
+      }
+      return guard(() => transportFetch());
     },
 
     async saveDraft(draft) {

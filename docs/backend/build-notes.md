@@ -3846,3 +3846,83 @@ no live model API calls):
 - `TEST_DB_PORT=54520 npm run test:db` exit 0 (348 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
 - `next build` exit 0.
+
+## wave 2 — cross-package requests
+
+### w2-me (W11 profile redesign + W9 on /me and writer pages)
+
+Private stats seam: `PrivateStats`/`PrivateDayStats` types and the
+optional `StitchedClient.getPrivateStats()` live in
+`src/data/client.ts` (types were kept out of `src/domain/types.ts`,
+outside this package's owns — move them if the domain owner prefers).
+Sim arm: `src/sim/private-stats.ts` (`computePrivateStats` over the
+snapshot, wired in `src/sim/client.ts`). Server arm:
+`src/lib/reads/private-stats.ts` (`getPrivateStats(viewer, deps)` —
+owner-only by construction: no pen-name argument exists, named work
+by display pen name, anonymous work only through the
+`my_anonymous_stitches()` definer under recent auth, days bucketed
+by `my_timezone()` in SQL; integration tests in
+`private-stats.integration.test.ts`). HTTP arm: transport method in
+`src/data/http-client.ts` plus a thin Server Action in
+`src/data/read-actions.ts` (6 lines: resolve the viewer, call the
+read — flagged here for the read-actions owner). The shared fake in
+`src/test/make-fake-client.ts` does not implement the method; the
+seam method is optional and /me treats its absence as an empty
+named-only record, so conformance is unaffected — implement it
+there if the harness owner wants old tests to see real day records.
+
+"letters" in the W11 settings list: no such setting exists on /me
+today (searched features/me, people, hand and the backend notes).
+Settings therefore groups the existing controls — languages, the
+sound offer, timezone, sessions and passkeys. If "letters" meant an
+email-letters preference, that needs a backend read/write and a
+control outside w2-me's owns; file it here rather than inventing
+one.
+
+W9 audit (every status line on /me and /w/<pen name> judged: kept
+only if obviously whimsical or obviously helpful):
+
+Removed on /me:
+- "N days in a row · N kept days" (the run and lifetime lines):
+  streak naming the ruling forbids, and a repetition of the
+  calendar dots plus the yearly kept-days count.
+- The "your writing — only you see this." lifetime block ("N
+  threads stitched." / "N named stitches." / "N anonymous
+  stitches." / "kept N times."): repetition — the per-day record
+  and yearly totals carry the same ground truth (the
+  kept-by-others count drops per the W11 yearly spec). Its failure
+  line moved under the calendar.
+- "no hand mark yet. draw one if you like — it shows beside your
+  named stitches." — replaced by the W11 line "your hand mark
+  signs your stitches. draw one." with a draw call to action.
+- "threads you keep rest here." → "nothing kept yet." (plain).
+- "pen names you follow rest here." → "no pen names followed yet."
+  (plain).
+- The separate "your hand" section — merged into the header under
+  the pen name (W11 hierarchy, no repetition).
+
+Kept on /me (obviously helpful or whimsical):
+- Signed-out intro ("sign in to see your kept days, your threads,
+  and the threads you keep."), the freezes-left line, the
+  kept-days legend (until the first kept day), the counts failure
+  line, the anonymous re-auth prompt ("sign in again to see your
+  anonymous stitches. it takes a fresh link."), the two plain
+  empty lines for your threads / your anonymous stitches, both
+  languages footer lines, the timezone and passkey help lines, and
+  the sessions fallback line — all say what is true and what to do.
+- Sound offer copy ("the desk has sounds. turn them on?") — gates
+  package, not edited; kept as obviously whimsical, now under
+  settings. Header bell empty state "nothing yet." — plain, kept.
+  Hand-mark dialog descriptions — long, but obviously helpful
+  drawing instructions (a11y), kept unchanged.
+
+Kept on writer pages (no removals): the frozen public stats line
+(the one public count), "this is how others see your named work.
+your page", "no named stitches yet.", and the load-error line —
+each is plain and specific.
+
+Verification (w2-me): `npm run check` exit 0, zero warnings;
+`TEST_DB_PORT=54613 npm run test:db` exit 0 (351 passed); before/
+after Playwright captures at 390 and 1280, light and dark, under
+`wave2/w2-me/` (signed-in sim account with one published opening).
+No new tokens.
