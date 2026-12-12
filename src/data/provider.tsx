@@ -82,13 +82,13 @@ export function SignInGateProvider({
   /** Test seam: an injected gate value overrides the mounted one. */
   value?: SignInGateContextValue;
 }) {
-  const openerRef = useRef<(() => Promise<"claimed" | "abandoned">) | null>(null);
+  const openerRef = useRef<((note?: string) => Promise<"claimed" | "abandoned">) | null>(null);
   const created = useMemo<SignInGateContextValue>(
     () => ({
-      requestSignIn: async () => {
+      requestSignIn: async (note?: string) => {
         const opener = openerRef.current;
         if (opener === null) return "abandoned";
-        return opener();
+        return opener(note);
       },
       registerSignInOpener: (opener) => {
         openerRef.current = opener;
@@ -115,6 +115,7 @@ export type FeedPageHook = {
   cards: FeedCard[];
   nextCursor: string | null;
   loadMore: () => Promise<void>;
+  retry: () => Promise<void>;
 };
 
 export type ThreadHook = {
@@ -141,9 +142,16 @@ function useAccountKey(): string {
   return meId ?? "signed-out";
 }
 
-export function useFeedPage(kind: FeedKind): FeedPageHook {
+export function useFeedPage(kind: FeedKind, excludeThreadIds?: readonly string[]): FeedPageHook {
   const client = useClient();
   const accountKey = useAccountKey();
+  // First-page exclusion (U6): the picks above the feed are known after
+  // the first render in paged mode, so the latest set rides in a ref
+  // and only first-page loads (initial + retry) carry it.
+  const excludeRef = useRef<readonly string[] | undefined>(excludeThreadIds);
+  useEffect(() => {
+    excludeRef.current = excludeThreadIds;
+  }, [excludeThreadIds]);
   const [state, setState] = useState<{
     status: PagedStatus;
     cards: FeedCard[];
@@ -155,7 +163,11 @@ export function useFeedPage(kind: FeedKind): FeedPageHook {
   const load = useCallback(
     async (cursor: string | undefined, append: boolean, seq: number) => {
       try {
-        const page = await client.fetchFeedPage(kind, cursor);
+        const exclude =
+          cursor === undefined && excludeRef.current !== undefined && excludeRef.current.length > 0
+            ? [...excludeRef.current]
+            : undefined;
+        const page = await client.fetchFeedPage(kind, cursor, { excludeThreadIds: exclude });
         if (loadSeqRef.current !== seq) return;
         setState((prev) => ({
           status: "ready",
@@ -188,12 +200,19 @@ export function useFeedPage(kind: FeedKind): FeedPageHook {
     await load(state.nextCursor, true, seq);
   }, [load, state.nextCursor, state.status]);
 
+  const retry = useCallback(async () => {
+    if (state.status === "loading") return;
+    const seq = (loadSeqRef.current += 1);
+    await load(undefined, false, seq);
+  }, [load, state.status]);
+
   const stale = state.key !== `${accountKey}:${kind}`;
   return {
     status: stale ? "loading" : state.status,
     cards: stale ? [] : state.cards,
     nextCursor: stale ? null : state.nextCursor,
     loadMore,
+    retry,
   };
 }
 

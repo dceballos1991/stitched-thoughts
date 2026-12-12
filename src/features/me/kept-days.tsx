@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Text } from "@/ui";
+import { useState, type ReactNode } from "react";
+import { Button, Text } from "@/ui";
 
 type MonthDay = { date: string; state: "kept" | "frozen" | "missed" | "future" };
 
@@ -23,7 +23,7 @@ function DayMark({ day, today }: { day: MonthDay; today: string }): ReactNode {
         data-date={day.date}
         data-state={day.state}
         title={day.date}
-        className="size-2 rounded-full border border-ink-soft bg-transparent"
+        className="size-2 rounded-full border border-ink bg-transparent"
       />
     );
   }
@@ -33,7 +33,7 @@ function DayMark({ day, today }: { day: MonthDay; today: string }): ReactNode {
         data-date={day.date}
         data-state={day.state}
         title={day.date}
-        className="h-px w-2 bg-ink-soft"
+        className="h-px w-2 bg-rule-strong"
       />
     );
   }
@@ -62,21 +62,21 @@ function dayLabel(day: MonthDay): string {
  * One month of kept days: ink dots, hollow rings for freezes, faint
  * dashes for days not kept. Cells are 2rem; only the weeks of the month
  * render. `fromDate` (the account's first kept day, or today before the
- * first kept day) bounds the spoken list, so days before the account
- * existed are never called not kept. `showLegend` keeps one quiet line
- * under the grid until the writer has kept a day.
+ * first kept day) bounds both the grid and the spoken list: days before
+ * the account existed render blank and are never called not kept
+ * (ruling R3). The legend stays available under the grid as a quiet
+ * "what the marks mean." disclosure, open on first view.
  */
 export function KeptDays({
   month,
   today,
   fromDate,
-  showLegend = false,
 }: {
   month: MonthDay[];
   today: string;
   fromDate?: string;
-  showLegend?: boolean;
 }): ReactNode {
+  const [legendOpen, setLegendOpen] = useState(true);
   const first = month[0];
   const year = first === undefined ? 0 : Number(first.date.slice(0, 4));
   const monthNumber = first === undefined ? 1 : Number(first.date.slice(5, 7));
@@ -123,8 +123,8 @@ export function KeptDays({
         {weeks.map((week, weekIndex) => (
           <div key={weekIndex} className="flex gap-1">
             {week.map((day, dayIndex) =>
-              day === null ? (
-                <span key={`blank-${dayIndex}`} className="size-8" />
+              day === null || (fromDate !== undefined && day.date < fromDate) ? (
+                <span key={day === null ? `blank-${dayIndex}` : day.date} className="size-8" />
               ) : (
                 <span key={day.date} className="flex size-8 items-center justify-center">
                   <DayMark day={day} today={today} />
@@ -134,12 +134,25 @@ export function KeptDays({
           </div>
         ))}
       </div>
-      {showLegend ? (
-        <Text variant="meta" className="max-w-72 text-ink-faint">
-          a dot is a kept day. a hollow ring is a freeze, a day quietly bridged. a dash is a day not
-          kept.
-        </Text>
-      ) : null}
+      <div className="flex flex-col gap-1">
+        <div>
+          <Button
+            type="button"
+            variant="quiet"
+            size="sm"
+            aria-expanded={legendOpen}
+            onClick={() => setLegendOpen((open) => !open)}
+          >
+            what the marks mean.
+          </Button>
+        </div>
+        {legendOpen ? (
+          <Text variant="meta" className="max-w-72 text-ink-faint">
+            a dot is a kept day. a hollow ring is a freeze, a day quietly bridged. a dash is a day
+            not kept.
+          </Text>
+        ) : null}
+      </div>
       <p className="sr-only">{summary}</p>
       <ul aria-label={`${monthLabel}, kept days`} className="sr-only">
         {spoken.map((day) => (

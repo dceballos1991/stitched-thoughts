@@ -303,7 +303,7 @@ describe("ThreadDiagram reduced motion", () => {
 });
 
 describe("ThreadDiagram strip", () => {
-  it("renders the upright miniature beside the read strand's words as one see-all-strands button, with no endings or header", () => {
+  it("renders the upright miniature beside the read strand's count as one see-all-strands button, with no endings or header", () => {
     const onUnfold = vi.fn();
     const { container } = render(
       <ThreadDiagram
@@ -319,9 +319,12 @@ describe("ThreadDiagram strip", () => {
     expect(screen.queryByText("this thread splits here.")).toBeNull();
     expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(container.querySelector("[data-thread-diagram-svg]")).not.toBeNull();
-    // The text line beside the miniature: the read strand's first words and its count.
-    expect(screen.getByText("In spring i wove the...")).toBeTruthy();
-    expect(screen.getByText("· 8 stitches. knotted.")).toBeTruthy();
+    // Beside the miniature: the read strand's count only (F21) — the
+    // fork chooser names the strand; the strip no longer repeats it.
+    expect(screen.queryByText("In spring i wove the...")).toBeNull();
+    expect(screen.getByText("8 stitches. knotted.")).toBeTruthy();
+    // At 64px only the opening and ending dots survive (no smudge).
+    expect(container.querySelectorAll("[data-stitch-dot]")).toHaveLength(4);
     expect(screen.getByText("see all strands.")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("see all strands."));
     expect(onUnfold).toHaveBeenCalledOnce();

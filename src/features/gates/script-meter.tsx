@@ -20,7 +20,7 @@ function unitLabel(unit: CountUnit, n: number): string {
   return n === 1 ? "1 character" : `${n} characters`;
 }
 
-export function ScriptMeter({ text }: { text: string }) {
+export function ScriptMeter({ text, hideSpool = false }: { text: string; hideSpool?: boolean }) {
   const me = useStitched((state) => state.me);
   const counted = countForText(text);
   const unit = counted.unit;
@@ -35,11 +35,13 @@ export function ScriptMeter({ text }: { text: string }) {
       <span className={cx(overStitchLimit ? "text-danger" : undefined)}>
         {counted.units} / {LIMITS[unit].stitch} {unitWord}
       </span>
-      <span>
-        {remaining >= 0
-          ? `${unitLabel(unit, remaining)} left today`
-          : `over by ${unitLabel(unit, -remaining)}`}
-      </span>
+      {hideSpool ? null : (
+        <span>
+          {remaining >= 0
+            ? `${unitLabel(unit, remaining)} left today`
+            : `over by ${unitLabel(unit, -remaining)}`}
+        </span>
+      )}
     </div>
   );
 }

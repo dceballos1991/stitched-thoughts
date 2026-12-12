@@ -11,7 +11,7 @@
 // blocked hands never reach these rows (filtered client/server-side).
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { parseSearch } from "@/domain/rules";
+import { foldForSearch, parseSearch } from "@/domain/rules";
 import type { SearchResults } from "@/domain/types";
 import { Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
@@ -154,7 +154,8 @@ export function ThreadRow({
   active,
   onActivate,
   onNavigate,
-}: RowProps & { result: SearchResults["threads"][number] }): ReactNode {
+  query = "",
+}: RowProps & { result: SearchResults["threads"][number]; query?: string }): ReactNode {
   // The v2 projection is already reader-filtered (D-36): the card
   // carries the thread, the snippet carries the match, and a byline
   // exists only when a matched stitch id named a visible named
@@ -169,6 +170,15 @@ export function ThreadRow({
       ? (card.visibleStitches.find((stitch) => stitch.id === matchedStitchId)?.penName ??
         null)
       : null;
+  // F-26: a tag-only match has no snippet to explain itself, so the
+  // row names the tag that matched (from the card's own tags) as a
+  // quiet chip; a snippet match explains itself and needs no chip.
+  const parsed = parseSearch(query);
+  const matchedTag =
+    snippet === null && parsed.scope === "tags" && parsed.term.trim() !== ""
+      ? (card.tags.find((tag) => foldForSearch(tag).includes(foldForSearch(parsed.term.trim()))) ??
+        null)
+      : null;
   return (
     <Link
       id={id}
@@ -180,7 +190,12 @@ export function ThreadRow({
       onMouseEnter={onActivate}
       className={active ? `${rowLink} ${rowActive}` : rowLink}
     >
-      <span className="block font-serif text-piece text-ink">{heading}</span>
+      <span className="block font-serif text-title text-ink">{heading}</span>
+      {matchedTag !== null ? (
+        <span className="mt-1 block w-fit rounded-xs border border-rule-strong px-1.5 py-0.5 font-mono text-micro text-ink-soft">
+          {`#${matchedTag}`}
+        </span>
+      ) : null}
       {snippet !== null ? (
         <span className="mt-1 block font-serif text-piece whitespace-pre-line text-ink-soft">
           <HighlightedText text={snippet.text} ranges={snippet.ranges} />
@@ -336,6 +351,7 @@ export function ResultsGroups({
               <ThreadRow
                 key={result.card.id}
                 result={result}
+                query={query}
                 id={searchRowId(idPrefix, "thread", index)}
                 active={rowIndex === activeIndex}
                 onActivate={() => onActivate(rowIndex)}
@@ -404,7 +420,7 @@ export function SearchStartPoints({
           <button
             type="button"
             onClick={() => onPick(seed)}
-            className="cursor-pointer font-serif text-piece text-ink italic underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+            className="inline-flex min-h-11 cursor-pointer items-center font-serif text-piece text-ink italic underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
           >
             {seed}
           </button>
@@ -418,7 +434,7 @@ export function SearchStartPoints({
               <button
                 type="button"
                 onClick={() => onPick(`#${tag}`)}
-                className="cursor-pointer font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                className="inline-flex min-h-11 cursor-pointer items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
               >
                 {`#${tag}`}
               </button>

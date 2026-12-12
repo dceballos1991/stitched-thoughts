@@ -127,7 +127,7 @@ describe("HandMarkView", () => {
     const byLabel = (name: string) => screen.getByRole("img", { name: `${name}'s hand mark` }).getAttribute("class") ?? "";
     expect(byLabel("n")).toContain("w-22");
     expect(byLabel("c")).toContain("w-18");
-    expect(byLabel("p")).toContain("w-48");
+    expect(byLabel("p")).toContain("w-32");
   });
 
   it("replays stroke by stroke behind animated clips", () => {

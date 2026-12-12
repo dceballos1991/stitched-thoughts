@@ -34,7 +34,7 @@ async function SignInContent({ searchParams }: SignInPageProps) {
 
   return (
     <section className="mx-auto max-w-md">
-      <h1 className="font-serif text-piece">sign in.</h1>
+      <h1 className="font-serif text-title">sign in.</h1>
       {sent ? (
         <p className="mt-4 text-ui">
           check your email for a link. it lasts five minutes.
@@ -46,6 +46,9 @@ async function SignInContent({ searchParams }: SignInPageProps) {
             ever.
           </p>
           <SignInForm />
+          <p className="mt-4 font-mono text-meta text-ink-faint">
+            the header sign-in does the same thing, in place.
+          </p>
         </>
       )}
     </section>

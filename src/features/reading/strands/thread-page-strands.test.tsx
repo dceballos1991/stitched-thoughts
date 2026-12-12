@@ -258,7 +258,9 @@ describe("split thread page", () => {
   it("bare URL: full diagram over the default strand, meta names the split", () => {
     renderFull(maximalThread());
     expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
-    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("true");
+    // Arrives unpicked (ruling R4): no ending elevated or pressed.
+    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "skip to the writing." })).toBeTruthy();
     expect(screen.getByText("this thread splits here.")).toBeTruthy();
     expect(screen.getByText("pick an ending.")).toBeTruthy();
     expect(screen.getByText(/3 strands/)).toBeTruthy();
@@ -288,7 +290,19 @@ describe("split thread page", () => {
     setParam("nope");
     renderFull(maximalThread());
     expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
-    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("true");
+    // No valid pick was named, so the diagram still arrives unpicked.
+    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("skip to the writing folds the diagram without choosing a strand", async () => {
+    const user = userEvent.setup();
+    renderFull(maximalThread());
+    await user.click(screen.getByRole("button", { name: "skip to the writing." }));
+    expect(nav.replaced).toEqual([]);
+    expect(document.querySelector("[data-thread-diagram]")).toBeNull();
+    expect(document.querySelector("[data-thread-diagram-strip]")).toBeTruthy();
+    // The default strand still reads in the column.
+    expect(screen.getByText("By thaw the splices had taken strain.")).toBeTruthy();
   });
 
   it("picking an ending in the diagram writes ?s= and folds to the strip; the strip unfolds", async () => {

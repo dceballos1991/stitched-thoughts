@@ -190,9 +190,10 @@ describe("fork chooser geometry", () => {
     expect(tabs[0]?.lead).toBe("In spring i wove the...");
     expect(tabs[0]?.length).toBe(8);
     expect(tabs[0]?.knotted).toBe(true);
-    expect(tabs[0]?.colors).toEqual([1, 2, 3, 4, 5, 1, 2, 3]);
-    expect(tabs[1]?.colors).toEqual([1, 2, 3, 4, 5]);
-    expect(tabs[2]?.colors).toEqual([1, 2, 3, 4, 6]);
+    // Dyes past the shared trunk only (F19): the first three are shared.
+    expect(tabs[0]?.colors).toEqual([4, 5, 1, 2, 3]);
+    expect(tabs[1]?.colors).toEqual([4, 5]);
+    expect(tabs[2]?.colors).toEqual([4, 6]);
     expect(tabs[1]?.knotted).toBe(false);
   });
 

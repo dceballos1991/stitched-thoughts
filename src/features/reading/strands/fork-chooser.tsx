@@ -73,9 +73,11 @@ export function ForkChooser({
                   selected ? "text-ink" : "text-ink-soft",
                 )}
               >
-                <span className="line-clamp-2 wrap-anywhere">{tab.lead}</span>
+                {/* One clamped line (F19): leads wrapped to one or two
+                    lines per tab, so underlines sat at ragged heights. */}
+                <span className="line-clamp-1">{tab.lead}</span>
               </span>
-              <span className="flex flex-col font-mono text-micro text-ink-faint">
+              <span className="flex min-h-8 flex-col font-mono text-micro text-ink-faint">
                 <span>{strandLengthLabel(tab.length)}</span>
                 {tab.knotted ? <span>knotted.</span> : null}
               </span>

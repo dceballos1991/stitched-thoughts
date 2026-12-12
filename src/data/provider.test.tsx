@@ -94,12 +94,16 @@ type State = {
   me: Me | null;
   poll: PollResponse;
   feedCalls: string[];
+  failFirstFeed?: boolean;
 };
 
 function makeTransport(state: State): HttpTransport {
   return {
     fetchFeedPage: async (_kind, cursor) => {
       state.feedCalls.push(cursor ?? "first");
+      if (state.failFirstFeed && cursor === undefined) {
+        throw new Error("flaky");
+      }
       return cursor === undefined
         ? { cards: [makeCard("card-1")], nextCursor: "page-2" }
         : { cards: [makeCard("card-2")], nextCursor: null };
@@ -193,13 +197,16 @@ afterEach(() => {
 });
 
 function FeedProbe() {
-  const { status, cards, loadMore } = useFeedPage("open");
+  const { status, cards, loadMore, retry } = useFeedPage("open");
   return (
     <div>
       <span data-testid="feed-status">{status}</span>
       <span data-testid="feed-ids">{cards.map((card) => card.id).join(",")}</span>
       <button type="button" onClick={() => void loadMore()}>
         more feed
+      </button>
+      <button type="button" onClick={() => void retry()}>
+        retry feed
       </button>
     </div>
   );
@@ -301,6 +308,29 @@ describe("paged hooks", () => {
     // resolved identity re-keys the hook (S17 reset).
     expect(state.feedCalls[0]).toBe("first");
     expect(state.feedCalls.at(-1)).toBe("page-2");
+  });
+
+  it("useFeedPage retry reloads the first page after a first-load error", async () => {
+    const state: State = {
+      me: makeMe(),
+      poll: { cursor: null, nextCursor: null, notifications: [], yourMove: [], unreadCount: 0 },
+      feedCalls: [],
+      failFirstFeed: true,
+    };
+    const client = setup(state);
+    render(
+      <StitchedProvider client={client}>
+        <FeedProbe />
+      </StitchedProvider>,
+    );
+    await act(async () => {
+      await client.start();
+    });
+    await waitFor(() => expect(screen.getByTestId("feed-status").textContent).toBe("error"));
+    state.failFirstFeed = false;
+    fireEvent.click(screen.getByRole("button", { name: "retry feed" }));
+    await waitFor(() => expect(screen.getByTestId("feed-ids").textContent).toBe("card-1"));
+    expect(screen.getByTestId("feed-status").textContent).toBe("ready");
   });
 
   it("useThread resolves ready and not-found", async () => {

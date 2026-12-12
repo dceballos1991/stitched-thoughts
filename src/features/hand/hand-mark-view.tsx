@@ -16,7 +16,9 @@ export type HandMarkSize = "note" | "colophon" | "profile";
 const SIZE_CLASS: Record<HandMarkSize, string> = {
   note: "w-22",
   colophon: "w-18",
-  profile: "w-48",
+  // UXME-19: capped below the old w-48 so rough marks read as marks,
+  // not debris, beside the stats and follow row.
+  profile: "w-32",
 };
 
 const REPLAY_MS = 900;

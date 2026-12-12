@@ -60,6 +60,9 @@ import {
   Sheet,
   SoundProvider,
   SoundBellIcon,
+  SoundChimeIcon,
+  SoundFurinIcon,
+  SoundSpeakerIcon,
   SoundToggle,
   Tabs,
   TabsIndicator,
@@ -437,6 +440,30 @@ function SoundSection() {
           <Text variant="meta">sound and music.</Text>
         </span>
         <Text variant="meta">the bell, in its three states. the toggle beside it opens the menu.</Text>
+      </div>
+      {/* R6 candidates, kept as the record of the choice: b speaker won. */}
+      <div className="flex flex-col gap-2">
+        <Text variant="micro">sound icon candidates (r6)</Text>
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="flex items-center gap-2">
+            <SoundChimeIcon muted className="size-4" aria-hidden="true" />
+            <SoundChimeIcon className="size-4" aria-hidden="true" />
+            <SoundChimeIcon music className="size-4" aria-hidden="true" />
+            <Text variant="meta">a chime one tube</Text>
+          </span>
+          <span className="flex items-center gap-2">
+            <SoundSpeakerIcon muted className="size-4" aria-hidden="true" />
+            <SoundSpeakerIcon className="size-4" aria-hidden="true" />
+            <SoundSpeakerIcon music className="size-4" aria-hidden="true" />
+            <Text variant="meta">b speaker (chosen)</Text>
+          </span>
+          <span className="flex items-center gap-2">
+            <SoundFurinIcon muted className="size-4" aria-hidden="true" />
+            <SoundFurinIcon className="size-4" aria-hidden="true" />
+            <SoundFurinIcon music className="size-4" aria-hidden="true" />
+            <Text variant="meta">c furin strip</Text>
+          </span>
+        </div>
       </div>
 
       <div className="flex flex-col gap-2">

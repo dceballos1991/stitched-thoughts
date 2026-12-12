@@ -329,7 +329,7 @@ function makeFakeClient(initial: ClientState) {
 
 function seedRows(): HTMLElement[] {
   return screen
-    .getAllByRole("link", { name: /word1 word2/ })
+    .queryAllByRole("link", { name: /word1 word2/ })
     .filter((link) => link.getAttribute("href") === "/t/seed-1") as HTMLElement[];
 }
 
@@ -432,9 +432,9 @@ describe("Feed tabs", () => {
 
   it("shows a quiet intro above the tabs when signed out", () => {
     renderWith(makeState({ me: null }), <Feed />);
-    expect(screen.getByText("A few words a day.")).toBeTruthy();
-    expect(screen.getByText("Continue someone’s thread.")).toBeTruthy();
-    expect(screen.getByText("...or start a thread for others.")).toBeTruthy();
+    expect(screen.getByText("a few words a day.")).toBeTruthy();
+    expect(screen.getByText("continue a stranger’s thread.")).toBeTruthy();
+    expect(screen.getByText("threads can split into strands.")).toBeTruthy();
   });
 
   it("shows the start-a-thread prompt at the top of the Open tab", () => {
@@ -456,7 +456,7 @@ describe("Feed tabs", () => {
   it("renders nothing before the client is ready", () => {
     renderWith(makeState({ ready: false, me: null }), <Feed />);
     expect(screen.queryByRole("tab", { name: "open" })).toBeNull();
-    expect(screen.queryByText("A few words a day.")).toBeNull();
+    expect(screen.queryByText("a few words a day.")).toBeNull();
   });
 
   it("at zero words left, the open empty state names the spool instead of offering a thread", async () => {
@@ -476,18 +476,23 @@ describe("Feed tabs", () => {
 
     await user.click(screen.getByRole("tab", { name: "following" }));
     expect(
-      await screen.findByText("follow a pen name from any stitch to see their threads here."),
+      await screen.findByText(/follow a pen name from a stitch note to see their threads here\./),
     ).toBeTruthy();
+    expect(screen.getByRole("link", { name: "search writers." }).getAttribute("href")).toBe("/search");
   });
 });
 
 describe("the seed strip", () => {
-  it("shows today's seed, its explanation, and compact seed rows on the Open tab", () => {
+  it("shows today's seed, its explanation, and compact seed rows on the Open tab", async () => {
+    const user = userEvent.setup();
     renderWith(makeState({ threads: [seedThread, openThread] }), <Feed />);
 
     expect(screen.getByText("today's seed")).toBeTruthy();
     expect(screen.getByText("tide")).toBeTruthy();
-    expect(screen.getByText("a word to start from, if you want one")).toBeTruthy();
+    expect(screen.getByText("a word to start from, if you want one.")).toBeTruthy();
+    /* R1: seed rows rest behind "more ways in." until opened. */
+    expect(seedRows()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "more ways in." }));
 
     const row = seedRows()[0];
     expect(row.getAttribute("href")).toBe("/t/seed-1");
@@ -496,11 +501,13 @@ describe("the seed strip", () => {
     expect(row.textContent).not.toContain("word13");
   });
 
-  it("aligns the seed start door to the text edge and keeps the seed word a 44px touch target", () => {
+  it("aligns the seed start door to the text edge and keeps the seed word a 44px touch target", async () => {
+    const user = userEvent.setup();
     renderWith(
       makeState({ threads: [seedThread], seedGloss: "white frost on grass" }),
       <Feed />,
     );
+    await user.click(screen.getByRole("button", { name: "more ways in." }));
     const door = screen.getByRole("button", { name: "start a thread on tide" });
     expect(door.parentElement?.className).toContain("-ml-4");
     const seedWord = screen.getByRole("button", { name: "the seed tide, show its meaning" });
@@ -511,6 +518,7 @@ describe("the seed strip", () => {
     const user = userEvent.setup();
     const client = renderWith(makeState({ threads: [seedThread] }), <Feed />);
 
+    await user.click(screen.getByRole("button", { name: "more ways in." }));
     await user.click(screen.getByRole("button", { name: "start a thread on tide" }));
     const dialog = await screen.findByRole("dialog", { hidden: true });
     expect(within(dialog).getByRole("button", { name: "use seed", hidden: true })).toBeTruthy();
@@ -542,13 +550,14 @@ describe("the seed strip", () => {
     const state = makeState({ threads: [seedThread, openThread] });
     renderWith(state, <Feed />);
 
+    await user.click(screen.getByRole("button", { name: "more ways in." }));
     await waitFor(() => expect(seedRows()).toHaveLength(1));
     const hide = screen.getByRole("button", { name: "hide today's seed" });
     expect(hide.getAttribute("aria-expanded")).toBe("true");
     await user.click(hide);
 
     expect(seedRows()).toHaveLength(0);
-    expect(screen.queryByText("a word to start from, if you want one")).toBeNull();
+    expect(screen.queryByText("a word to start from, if you want one.")).toBeNull();
     expect(screen.queryByRole("button", { name: "start a thread on tide" })).toBeNull();
     expect(screen.getByText("tide")).toBeTruthy();
     expect(screen.getByRole("button", { name: "show today's seed" }).getAttribute("aria-expanded")).toBe("false");
@@ -960,14 +969,23 @@ describe("the reveal", () => {
     expect(knot?.querySelectorAll("circle.stroke-paper")).toHaveLength(1);
   });
 
-  it("ends a knotted seam with the tied closing knot, loops and centre dot", () => {
+  it("ends a knotted seam with a filled closing dot on a short tie", () => {
     renderWith(makeState(), <ThreadView thread={knottedThread} variant="full" />);
 
     const closing = document.querySelector('[data-seam-ending="knotted"] svg[data-knot-mark="closing"]');
     expect(closing).toBeTruthy();
-    expect(closing?.querySelectorAll("ellipse")).toHaveLength(2);
+    expect(closing?.querySelectorAll("ellipse")).toHaveLength(0);
     expect(closing?.querySelector("circle.fill-current")).toBeTruthy();
-    expect(closing?.querySelector("circle.fill-paper")).toBeTruthy();
+    expect(closing?.querySelector("path.stroke-current")).toBeTruthy();
+  });
+
+  it("hugs the knot focus ring to the disc instead of the hit area", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+
+    const knot = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
+    expect(knot.className).toContain("focus-visible:outline-none");
+    const mark = knot.querySelector('svg[data-knot-mark="stitch"]');
+    expect(mark?.getAttribute("class")).toContain("group-focus-visible:-outline-offset-4");
   });
 
   it("ignores a synthetic touch mouseenter, switches on a text tap, re-tapping settles", () => {
@@ -991,6 +1009,20 @@ describe("the reveal", () => {
 
     fireEvent.click(knot2);
     expect(screen.queryByText(/stitch 2 of 3/)).toBeNull();
+  });
+
+  it("centres the stitch on pin so the below-stitch note opens in view", () => {
+    const centred = vi.fn();
+    Element.prototype.scrollIntoView = centred as typeof Element.prototype.scrollIntoView;
+    try {
+      renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+      fireEvent.click(screen.getByRole("button", { name: "stitch 2 of 3 by moth light" }));
+      expect(screen.getByText(/stitch 2 of 3/)).toBeTruthy();
+      expect(centred).toHaveBeenCalledTimes(1);
+      expect(centred).toHaveBeenCalledWith({ block: "center" });
+    } finally {
+      Element.prototype.scrollIntoView = () => {};
+    }
   });
 
   it("re-arms the reveal on the next pointer move after Report", async () => {
@@ -1754,6 +1786,20 @@ describe("knot sound gates", () => {
     fireEvent.focusIn(knot);
     expect(fake.count("knot.hover")).toBe(0);
   });
+
+  it("keeps the note mounted while its share sheet is open (thread F1 settle gate)", async () => {
+    renderWithSound(makeState(), <ThreadView thread={openThread} variant="full" />);
+    const user = userEvent.setup();
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    fireEvent.pointerEnter(knot, { pointerType: "mouse" });
+    const shareBtn = await screen.findByRole("button", { name: "share stitch s2" });
+    await user.click(shareBtn);
+    // The pointer leaving the thread would normally settle the note;
+    // with the sheet open the note (and its sheet) must stand.
+    const body = document.querySelector("[data-thread-body]");
+    fireEvent.pointerLeave(body as HTMLElement);
+    expect(screen.getByRole("button", { name: "share stitch s2" })).toBeTruthy();
+  });
 });
 
 describe("your move; land on the new stitch", () => {
@@ -1810,10 +1856,12 @@ describe("your move; land on the new stitch", () => {
   it("shows uncounted your-move lines above the open tab for threads I stitched or opened", async () => {
     renderWith(movedState(), <Feed />);
 
-    const marrow = await screen.findByRole("link", { name: "marrow added to warm milk at midnight." });
+    const marrow = await screen.findByRole("link", { name: /marrow continued/ });
+    expect(marrow.textContent).toBe('marrow continued "warm milk at midnight".');
     expect(marrow.getAttribute("href")).toBe("/t/moved-mine#new");
     expect(marrow.textContent).not.toMatch(/\d/);
-    const someone = screen.getByRole("link", { name: "someone added to quiet harbour." });
+    const someone = screen.getByRole("link", { name: /someone continued/ });
+    expect(someone.textContent).toBe('someone continued "quiet harbour".');
     expect(someone.getAttribute("href")).toBe("/t/moved-opened#new");
     // Newest move first.
     expect(

@@ -36,7 +36,7 @@ red-and-black "dojo" palettes, gradients, glassmorphism, emoji, confetti, bounci
 - Segmented/toggle (Named/Anonymous, form picker): mono labels, the selected one ink-filled, `rounded-xs`, hairline group border.
 - Popover/HoverCard (stitch note): small sheet, `shadow-float`, a 2px left border in `border-thread`.
 - Dialog/Drawer: sheet over `bg-scrim`. Narrow screens use the bottom Drawer (one shared ResponsiveDialog).
-- Toast: small mono sheet, no icons, auto-dismiss. At the wide breakpoint (`--breakpoint-wide`) toasts sit bottom-right, outside the centred column, so they never cover the composer or dialogs; below wide they sit top-centre just under the header. While any dialog or drawer is open, toasts render above the scrim offset to the bottom (bottom-right at wide, bottom-centre below it) so they never cover its title.
+- Toast: small mono sheet, no icons, auto-dismiss. At the wide breakpoint (`--breakpoint-wide`) toasts sit bottom-right, outside the centred column, so they never cover the composer or dialogs; below wide they sit bottom-centre above the safe-area gutter (bottom-4, column-capped), never as a top banner over the header. While any dialog or drawer is open, toasts render above the scrim offset to the bottom (bottom-right at wide, bottom-centre below it) so they never cover its title.
 - Icons: lucide at `size-4`, `strokeWidth={1.25}`, `text-ink-soft`.
 - Focus: 1.5px ink outline, offset 3px (global). Every target ≥ 44px on touch.
 
@@ -313,7 +313,7 @@ changed there either. What is pinned here for them:
   "that stitch already continues two ways." for the two split-limit gates, the
   `thread-moved` fallback "someone stitched while you wrote. your words are kept.",
   and the collision panel's own lines (ST3): "someone stitched while you wrote." /
-  "your words are kept below." / "add mine after theirs." /
+  "your words are kept." / "add mine after theirs." /
   "start a strand from where i was."
 - **Feed card contract.** A card shows the default strand (most recent stitch's
   strand): slice, stitch/word/char counts and snippets are that path's; `handCount`
@@ -396,7 +396,7 @@ changed there either. What is pinned here for them:
   you wrote."); each unseen stitch stands with its hand-colour knot
   (`KnotMark` revealed inside `data-thread`, from `threadColors`), its words in
   serif `text-piece text-ink-soft`, and a mono `text-meta` byline ("joost v. ·
-  5 words" / "anonymous · 13 words"). "your words are kept below." in mono
+  5 words" / "anonymous · 13 words"). "your words are kept." in mono
   `text-meta`, then the two choices stacked full-width at equal weight (both
   secondary, `gap-2`). Disabled while publishing or the draft is empty. No
   sound/token: the panel explains in words, so no `error` token plays.
@@ -423,6 +423,33 @@ changed there either. What is pinned here for them:
   ST2's reader arrives on the notice's own path. No new tokens, no new
   `src/ui` primitives; every part is existing kit over tokens. Captures:
   `docs/shots/st3-*.png`.
+
+## Strands in the feed — the rail forks (prototype a)
+
+- **The fork** (`ForkRail` in `src/features/reading/fork-rail.tsx`, drawn by
+  `ThreadBody`'s `forkRail`): on a split card the seam does not fade below the
+  last shown stitch — it drops a short trunk, then parts at a small knot into
+  one curve per ending, dyed by the ending hand's thread colour
+  (`data-thread` + `stroke-thread`/`fill-thread`), each ending in a stitch dot
+  and a three-tick tassel, tied with an ink bead when that strand is knotted —
+  the thread page diagram's fringe grown out of the card's own rail. The shown
+  (default) strand rests at full ink; siblings rest at `opacity-70` and warm
+  to full ink on the card's hover (the seam's first tier). Pure SVG over
+  tokens, `aria-hidden`: the footer's "read 3 strands." already says it in
+  words. The fork band (`h-15`/`sm:h-18`) replaces the plain seam ending on
+  split cards only; unsplit and full-page reading are unchanged.
+- **Card data**: `FeedCard.strandEndColors` (optional, aligned with
+  `strands`): each ending hand's first-appearance colour rank (0–5) from
+  `feedCardForThread`, the same ranks the slice stitches carry — endings off
+  the shown slice contribute no words and no hand beyond this rank. Older
+  payloads without the ranks fall back to the slice's rank for an ending they
+  hold. Snapshot cards derive the same fork from the whole thread
+  (`forkRailFromThread`), so one drawing serves both card shapes.
+- **Windowing**: split cards render without `cv-auto` in `feed.tsx` —
+  content-visibility's paint containment clips anything painted outside the
+  wrapper's box, which cut the hanging rail and fork at the text edge
+  (measured headless Chromium); split threads are rare, and every other card
+  keeps the windowing exactly as before. No new tokens.
 
 ## Founder feedback round — chips, cards, the bell (ui1)
 

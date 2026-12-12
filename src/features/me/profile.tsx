@@ -475,6 +475,7 @@ export function MePage(): ReactNode {
   const readLanguages = useStitched((state) => state.readLanguages);
   const [handOpen, setHandOpen] = useState(false);
   const [removingHand, setRemovingHand] = useState(false);
+  const [showLanguages, setShowLanguages] = useState(false);
 
   const myProfile = useProfilePage(me?.penName ?? "");
 
@@ -601,13 +602,18 @@ export function MePage(): ReactNode {
   );
 
   if (me === null) {
+    // UXME-12: signed out, the sign-in act leads and languages rest
+    // behind a closed disclosure below safety, not a 24-row wall.
     return (
       <div className="flex flex-col gap-12">
         <div className="flex flex-col gap-6">
           <Text as="h1" variant="display">
             your page
           </Text>
-          <Text variant="meta">sign in to see your kept days, your threads, and the threads you keep.</Text>
+          <Text variant="meta">
+            sign in to see your kept days, your threads, the threads you keep, your hand mark, and
+            who you follow.
+          </Text>
           <div>
             <Button
               variant="primary"
@@ -618,8 +624,27 @@ export function MePage(): ReactNode {
             </Button>
           </div>
         </div>
-        {languagesSection}
         <SafetyLinks />
+        <section className="flex flex-col gap-6 border-t border-rule pt-8">
+          <div>
+            <Button
+              type="button"
+              variant="quiet"
+              size="sm"
+              className="min-h-11"
+              aria-expanded={showLanguages}
+              onClick={() => setShowLanguages((show) => !show)}
+            >
+              languages i read
+            </Button>
+          </div>
+          {showLanguages ? (
+            <ReadLanguagesControl
+              value={readLanguages}
+              onChange={(langs) => void saveReadLanguages(langs)}
+            />
+          ) : null}
+        </section>
       </div>
     );
   }
@@ -628,12 +653,10 @@ export function MePage(): ReactNode {
   const today = localDate(now);
   const myCards = myProfile.profile?.threads ?? [];
 
-  const runText = `${kept.currentRun} ${kept.currentRun === 1 ? "day" : "days"} in a row`;
-  const totalText = `${kept.total} kept ${kept.total === 1 ? "day" : "days"}`;
-  /* The run is named only once it means something; below two days the
-     lifetime total carries the line on its own. */
-  const keptLine = kept.currentRun >= 2 ? `${runText} · ${totalText}` : totalText;
-  const freezesText = `${kept.freezesLeftThisMonth} ${kept.freezesLeftThisMonth === 1 ? "freeze" : "freezes"} left this month`;
+  // Ruling R3: kept-days count only, never streak language ("in a
+  // row"); every stat line ends with its period like the rest of /me.
+  const keptLine = `${kept.total} kept ${kept.total === 1 ? "day" : "days"}.`;
+  const freezesText = `${kept.freezesLeftThisMonth} ${kept.freezesLeftThisMonth === 1 ? "freeze" : "freezes"} left this month.`;
   const fromDate = me.keptDates.length > 0 ? [...me.keptDates].sort()[0] : today;
 
   const removeHandMark = async (): Promise<void> => {
@@ -654,22 +677,46 @@ export function MePage(): ReactNode {
         <Text as="h1" variant="display">
           {me.penName}
         </Text>
-        <div className="flex flex-col gap-4">
-          <KeptDays month={kept.month} today={today} fromDate={fromDate} showLegend={kept.total === 0} />
+        <nav aria-label="on this page" className="flex flex-wrap gap-x-5">
+          {[
+            { href: "#kept", label: "kept days" },
+            { href: "#hand", label: "your hand" },
+            { href: "#languages", label: "languages i read" },
+            { href: "#following", label: "following" },
+          ].map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="inline-flex min-h-11 items-center font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+        <div id="kept" className="flex flex-col gap-4">
+          <KeptDays month={kept.month} today={today} fromDate={fromDate} />
           <div className="flex flex-col gap-2">
             <Text variant="meta" className="text-ink-faint">
               {freezesText}
             </Text>
             <Text variant="meta">{keptLine}</Text>
+            {kept.total === 0 ? (
+              <div>
+                <Link
+                  href="/"
+                  className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                >
+                  start a thread
+                </Link>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
 
-      <SoundOffer />
-
       <YourWriting stats={stats} failed={statsFailed} />
 
-      <section className="flex flex-col gap-6 border-t border-rule pt-8">
+      <section id="hand" className="flex flex-col gap-6 border-t border-rule pt-8">
         <Text as="h2" variant="micro">
           your hand
         </Text>
@@ -705,9 +752,18 @@ export function MePage(): ReactNode {
         <HandMarkDialog open={handOpen} onOpenChange={setHandOpen} />
       </section>
 
+      {/* UXME-11/F-31: the sound offer sits below your hand, out of
+          the kept-days and private-counts opening. The button's
+          primary→secondary demotion lives in gates (cross-package). */}
+      <SoundOffer />
+
       <Section
         title="your threads"
-        emptyText="you have not stitched a thread yet."
+        emptyText={
+          anonymousThreads.length > 0
+            ? "no named stitches yet. anonymous stitches rest below."
+            : "you have not stitched a thread yet."
+        }
         isEmpty={myProfile.status === "ready" && myCards.length === 0}
       >
         <div className="flex flex-col divide-y divide-rule">
@@ -766,6 +822,7 @@ export function MePage(): ReactNode {
       ) : null}
 
       <Section
+        id="following"
         title="following"
         emptyText="pen names you follow rest here."
         isEmpty={me.following.length === 0}

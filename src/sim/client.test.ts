@@ -48,6 +48,34 @@ function words(n: number): string {
   return Array.from({ length: n }, () => "word").join(" ");
 }
 
+describe("fetchFeedPage first-page exclusion (U6)", () => {
+  async function allIds(client: SimClient, exclude?: string[]): Promise<string[]> {
+    const ids: string[] = [];
+    let page = await client.fetchFeedPage("open", undefined, { excludeThreadIds: exclude });
+    ids.push(...page.cards.map((card) => card.id));
+    for (let guard = 0; page.nextCursor !== null && guard < 10; guard += 1) {
+      page = await client.fetchFeedPage("open", page.nextCursor);
+      ids.push(...page.cards.map((card) => card.id));
+    }
+    return ids;
+  }
+
+  it("defers excluded picks to the end of the ordering without dropping them", async () => {
+    const client = makeClient();
+    client.hydrate();
+    const plain = await allIds(client);
+    expect(plain.length).toBeGreaterThan(3);
+    const firstId = plain[0]!;
+    const deferred = await allIds(client, [firstId]);
+    // Same set, no drops or duplicates...
+    expect(new Set(deferred).size).toBe(deferred.length);
+    expect([...deferred].sort()).toEqual([...plain].sort());
+    // ...with the excluded pick moved to the very end.
+    expect(deferred.indexOf(firstId)).toBeGreaterThan(plain.indexOf(firstId));
+    expect(deferred.at(-1)).toBe(firstId);
+  });
+});
+
 function threadById(client: SimClient, threadId: string): Thread {
   const thread = client.getSnapshot().threads.find((entry) => entry.id === threadId);
   if (!thread) throw new Error(`thread ${threadId} not in snapshot`);
@@ -929,6 +957,11 @@ describe("identity switching", () => {
     expect(kept.length).toBeGreaterThanOrEqual(15);
     expect(kept.length).toBeLessThanOrEqual(21);
     expect(kept).not.toContain(localDate(client.getSnapshot().now));
+    /* UXME-09: the live counts agree with the fabricated dates. */
+    const stats = await client.getMyStats();
+    expect(stats.threadsStitched).toBeGreaterThan(0);
+    expect(stats.namedStitches).toBeGreaterThan(0);
+    expect(stats.anonymousStitches).toBeGreaterThan(0);
   });
 });
 

@@ -20,6 +20,7 @@ import { FollowButton, PenNameLink } from "@/features/people";
 import { ShareStitchButton } from "@/features/share";
 import { InviteAuthorButton } from "./invite-control";
 import { ago, errorToastCopy, threadLangAttrs, wordsLabel, type DisplayStitch } from "./format";
+import { ForkRail, type ForkRailStrand } from "./fork-rail";
 import { KnotMark } from "./knot-mark";
 
 const POEM_FORMS = new Set(["poem", "lyric"]);
@@ -55,6 +56,7 @@ export function ThreadBody({
   forkSlot = null,
   forkAfterIndex = null,
   onStartStrand,
+  forkRail = null,
 }: {
   thread: Thread;
   stitches: DisplayStitch[];
@@ -81,6 +83,13 @@ export function ThreadBody({
    * shown only when `canSplitFrom` allows. Absent on cards.
    */
   onStartStrand?: (stitch: Stitch) => void;
+  /**
+   * A split card's forking rail (feed cards only): below the last
+   * shown stitch the seam parts into one dyed strand per ending
+   * instead of the plain seam ending. Null (the full page, unsplit
+   * cards) keeps the ending exactly as before.
+   */
+  forkRail?: readonly ForkRailStrand[] | null;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
@@ -120,7 +129,19 @@ export function ThreadBody({
   const lastShown = stitches[stitches.length - 1];
   const showsSeamEnding = lastShown !== undefined && lastShown.index === total - 1;
 
+  // The note owns any sheet opened from it (share/invite); settling
+  // unmounts the note and would close that sheet. Mirror the flag into
+  // a ref so every settle path (blur, pointer-leave, Escape, read-back)
+  // can stand down while a sheet is up (thread F1).
+  const sheetOpenRef = useRef(false);
+  useEffect(() => {
+    sheetOpenRef.current = sheetOpen;
+  }, [sheetOpen]);
+
   const settle = useCallback(() => {
+    if (sheetOpenRef.current) {
+      return;
+    }
     setActive(null);
     setPinned(null);
   }, []);
@@ -214,9 +235,17 @@ export function ThreadBody({
   const togglePin = (index: number) => {
     if (active === index && pinned === index) {
       settle();
-    } else {
-      setActive(index);
-      setPinned(index);
+      return;
+    }
+    setActive(index);
+    setPinned(index);
+    /* Narrow screens mount the note in-flow below the stitch: centre the
+       stitch on pin (as keyboard focus already does) so the note opens
+       in view instead of below the fold or under the sticky header. */
+    if (!sideNote) {
+      containerRef.current
+        ?.querySelector(`[data-stitch-index="${index}"]`)
+        ?.scrollIntoView?.({ block: "center" });
     }
   };
 
@@ -235,6 +264,9 @@ export function ThreadBody({
         }
       }}
       onPointerLeave={() => {
+        if (sheetOpenRef.current) {
+          return;
+        }
         setThreadHovered(false);
         rearmRef.current = false;
         if (pinned === null) {
@@ -242,6 +274,9 @@ export function ThreadBody({
         }
       }}
       onBlur={(event) => {
+        if (sheetOpenRef.current) {
+          return;
+        }
         if (pinned === null && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setActive(null);
         }
@@ -503,9 +538,11 @@ export function ThreadBody({
                   });
                 }}
               >
+                {/* Focus ring hugs the disc: -4px pulls the 20px box outline
+                    in to the knot's edge (the button's own outline is off). */}
                 <KnotMark
                   revealed={seamLit}
-                  className="rounded-full group-focus-visible:outline-2 group-focus-visible:outline-ink group-focus-visible:outline-offset-2"
+                  className="rounded-full group-focus-visible:outline-2 group-focus-visible:outline-ink group-focus-visible:-outline-offset-4"
                 />
               </button>
               <span
@@ -528,7 +565,7 @@ export function ThreadBody({
                 data-stitch-text=""
                 {...(isLandingWash ? { "data-landing-wash": "true" } : {})}
                 className={`-mx-1 rounded-xs px-1 transition-colors duration-slow ease-ink ${
-                  isActive || isLandingWash ? "bg-thread/8" : "bg-transparent"
+                  isActive || isLandingWash ? "bg-thread-wash" : "bg-transparent"
                 }`}
                 onPointerUp={(event) => {
                   if (event.pointerType !== "mouse") {
@@ -554,7 +591,15 @@ export function ThreadBody({
         );
       })}
 
-      {showsSeamEnding ? (
+      {forkRail !== null && forkRail.length > 1 ? (
+        <div aria-hidden="true" data-fork-ending="" className="relative h-15 sm:h-18">
+          <ForkRail
+            strands={forkRail}
+            lit={threadHovered && active === null}
+            className="absolute top-0 -left-3 w-12 -translate-x-1/2 sm:-left-6 sm:w-14"
+          />
+        </div>
+      ) : showsSeamEnding ? (
         <div aria-hidden="true" data-seam-ending={seamIsKnotted ? "knotted" : "open"} className="relative h-8">
           {seamIsKnotted ? (
             <>

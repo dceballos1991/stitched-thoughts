@@ -234,7 +234,10 @@ computed into that frozen map from keeps × 3 + continuations × 2 + recency × 
 over 7 days from the last stitch, measured at the boundary), bucketed coarsely before it orders search,
 and passed to `runSearch` as an internal map; no rank field exists on any snapshot thread or search row.
 All sim ids (threads, stitches, hands, accounts, notices, marks, seeds) are random and non-sequential
-(privacy F15). Drafts are keyed per identity (privacy F11): a snapshot carries only the current
+(privacy F15), with one exception (ruling R9): seed thread, stitch and hand ids are deterministic
+(`thread-seed-<seedKey>` and kin) so shared links and reloads to seeded content resolve in any
+browser; runtime-created ids stay random. Stored worlds from before the ruling keep their old
+random seed ids (seed-merge leaves stored threads untouched). Drafts are keyed per identity (privacy F11): a snapshot carries only the current
 owner's bucket. Invitees are named only when the inviter has a named stitch in the thread (privacy
 F12), and the bell quotes only a notice's own recorded stitch (privacy F16).
 Persisted state is v6 (`st-sim-v6` keys): the migrator accepts v4/v5/v6, reading the v6 keys first
@@ -679,7 +682,7 @@ continuation answers `thread-moved`, and the composer opens a quiet panel in
 place — never a modal, never a toast — above the still-editable draft:
 "someone stitched while you wrote.", their stitch in serif with its hand-colour
 knot and a byline (pen name, or "anonymous", with its word count),
-"your words are kept below.", then two stacked choices of equal weight:
+"your words are kept.", then two stacked choices of equal weight:
 "add mine after theirs." and "start a strand from where i was." Nothing is
 auto-picked and nothing publishes until a choice is pressed; the writer may
 edit their words first. Both choices retry with the same `clientMutationId` —

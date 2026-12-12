@@ -36,11 +36,11 @@ function PanelButton({
       onClick={onClick}
       className={
         danger
-          ? "w-full justify-start text-danger hover:text-danger"
-          : "w-full justify-start"
+          ? "w-full justify-start text-danger hover:text-danger max-sm:h-auto max-sm:flex-col max-sm:items-start max-sm:py-2"
+          : "w-full justify-start max-sm:h-auto max-sm:flex-col max-sm:items-start max-sm:py-2"
       }
     >
-      <span className="mr-auto whitespace-nowrap text-left">
+      <span className="mr-auto whitespace-normal text-left sm:whitespace-nowrap">
         {shortLabel ? (
           <>
             <span className="hidden sm:inline">{label}</span>
@@ -51,7 +51,7 @@ function PanelButton({
         )}
       </span>
       {hint ? (
-        <span className="shrink-0 whitespace-nowrap text-micro tracking-normal text-ink-faint no-underline">
+        <span className="shrink-0 whitespace-normal text-micro tracking-normal text-ink-faint no-underline sm:whitespace-nowrap">
           {hint}
         </span>
       ) : null}
@@ -119,7 +119,7 @@ export function SimPanel() {
         {open ? (
           <Sheet
             float
-            className="absolute bottom-full left-0 mb-2 max-h-dvh w-80 overflow-y-auto border-dashed p-4 sm:w-96 max-sm:p-3"
+            className="absolute bottom-full left-0 mb-2 max-h-96 w-72 overflow-y-auto border-dashed p-4 sm:max-h-dvh sm:w-96 max-sm:p-3"
           >
           <div
             ref={panelRef}
@@ -287,9 +287,7 @@ export function SimPanel() {
             setOpen((value) => !value);
             setHint(null);
           }}
-          className={`relative z-10 border-dashed shadow-sheet max-sm:px-2 max-sm:transition-opacity max-sm:duration-calm max-sm:hover:opacity-100 max-sm:focus-visible:opacity-100 ${
-            open ? "max-sm:opacity-100" : "max-sm:opacity-50"
-          }`}
+          className="relative z-10 border-dashed bg-paper-raised shadow-sheet max-sm:px-2"
         >
           <Text variant="micro" as="span" className="hidden sm:inline">
             simulator

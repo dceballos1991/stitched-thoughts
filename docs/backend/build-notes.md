@@ -4565,3 +4565,452 @@ touched, so `test:db` was not run):
   picked daily + morning + digest in the panel; the outbox showed
   the line letter with its head, "queued for today, morning ·
   not sent", and zero anchors in the panel (shot in /tmp).
+
+## ux apply — cross-package requests
+
+From ua-header (files outside its Owns list; exact changes):
+
+1. **F34 language line above the feed tabs** — `src/features/reading/feed.tsx`,
+   directly above `<Tabs defaultValue="open">` (line ~244), render only when
+   `state.readLanguages.length > 0` (`languageName` is exported from
+   `@/domain/rules`):
+   ```tsx
+   {state.readLanguages.length > 0 ? (
+     <p className="mb-2 font-mono text-meta text-ink-faint">
+       {`showing ${state.readLanguages.map((code) => languageName(code).toLowerCase()).join(", ")}. `}
+       <Link href="/me#languages" className="inline-flex min-h-11 items-center underline-offset-4 decoration-rule-strong hover:text-ink hover:underline">
+         change.
+       </Link>
+     </p>
+   ) : null}
+   ```
+   (owner to adapt the state variable name in scope; wording per ruling R10.)
+2. **UXME-17 your-move verb** — `src/features/reading/format.ts`,
+   `yourMoveTextForLabel`: replace `added to` with `continued`, keeping the
+   ellipsis guard:
+   ```ts
+   return label.endsWith("...") ? `${actor} continued ${label}` : `${actor} continued ${label}.`;
+   ```
+3. **UXME-18 your-move label quoting** — `src/features/reading/feed.tsx`
+   your-move links (lines ~210-240): render the label quoted in serif italic
+   instead of bare lowercased prose. Split `yourMoveTextForLabel` in
+   `format.ts` so the feed composes JSX, e.g. a new exported
+   `yourMoveParts(actor, label)` returning `{ actor, label, truncated }`
+   (label lowercased, `truncated` = ends with `...`), then in feed.tsx:
+   ```tsx
+   <span>{`${parts.actor} continued `}</span>
+   <span className="font-serif italic">{`"${parts.label}"`}</span>
+   {!parts.truncated ? <span>.</span> : null}
+   ```
+   Keep the whole-row `min-h-11` link unchanged otherwise.
+4. **UXME-33 tab focus** — `src/ui/tabs.tsx`, `TabsTab` className: append
+   `focus-visible:-outline-offset-2` (the same inset hug ua-header applied
+   to the header icon buttons, F39) so the global offset ring no longer
+   collides with the tab underline. The skip-link half is done in
+   `src/app/(app)/layout.tsx` (`focus:top-16`).
+5. **F40 dark hairlines/texture** — `src/styles/tokens.css`, dark block:
+   `--st-rule: oklch(0.92 0.014 88 / 0.14);` → `/ 0.20`, and add a dark
+   `--st-texture-paper` override (same two layers as `:root`) with the dot
+   layer strengthened (`fill-opacity='0.045'` → `'0.1'`). `--st-rule-strong`
+   is untouched, so the ≥3:1 indicator check is unaffected.
+6. **R6 kit candidates + export** — `src/ui/index.ts` line ~292:
+   `export { SoundBellIcon } from "./icons/sound-bell";` →
+   `export { SoundBellIcon, SoundChimeIcon, SoundFurinIcon, SoundSpeakerIcon, type SoundIconProps } from "./icons/sound-bell";`
+   Then in `src/app/kit/page.tsx` Sound section, after the three-states row,
+   render the three candidates at `size-4` (muted/on/music each) labelled
+   "a chime one tube" / "b speaker (chosen)" / "c furin strip" — ua-header
+   shot exactly this temporarily and reverted it; shots are in
+   `ux/apply/ua-header/sound-candidates-*.png`.
+7. **UXME-29 DESIGN.md toast sentence** — `docs/DESIGN.md` toast bullet:
+   replace "below wide they sit top-centre just under the header" with
+   "below wide they sit bottom-centre above the safe-area gutter
+   (bottom-4, column-capped), never as a top banner over the header".
+   Placement code is done in `src/ui/toast.tsx`.
+8. **UXME-31 /me anchors** — `src/features/me/profile.tsx`: give the
+   kept-days and hand sections `id="kept"` / `id="hand"` on their `Section`
+   (mirroring `id="languages"` at profile.tsx:594). ua-header's account
+   menu already links to `/me#kept` and `/me#hand`.
+
+
+## ux apply — cross-package requests
+
+Package ua-me (branch `ux/ua-me`) verified these assigned findings in
+code but the fix lives in a file outside its Owns list. Exact changes
+for the owning packages:
+
+- **UXME-23 (reading/feed)** — `src/features/reading/feed.tsx:309`:
+  change the following empty line copy from "follow a pen name from any
+  stitch to see their threads here." to "follow a pen name from a
+  stitch note to see their threads here." and append a quiet
+  `search writers` link to `/search` (min-h-11, underline at rest,
+  same classes as the other quiet links). Feed cards show no pen
+  names, so "from any stitch" names a place the reader has not found.
+- **F-30 (compose)** — `src/features/compose/new-thread-form.tsx`:
+  when the language chip is open, drop the duplicate `<FieldLabel>
+  language</FieldLabel>` (line 463; the open chip is the label, keep
+  an sr-only label if the Select needs one), change the Select
+  placeholder at line 466 from "undetermined" to "not detected yet",
+  and change the undetected chip label at line 336 from "language" to
+  "language · not detected" (ariaLabel at line 340 likewise:
+  "language, not detected. ...").
+- **F-01 (thread page / data provider)** — signed-out cold load and
+  reload of `/t/<id>` 404s (verified live): the pre-hydration http
+  shell client answers not-found before the simulator chunk lands,
+  and `src/app/(app)/t/[id]/thread-page.tsx` (~line 71,
+  `const missing = status === "not-found"`) throws irreversibly.
+  Fix either in thread-page.tsx by confirming missing only after a
+  `fetchThread` through the current client returns null with the
+  provider `ready` (the pattern ua-me landed for writer profiles in
+  `src/features/people/profile.tsx`), or in
+  `src/data/provider.tsx` `useThread`/`useProfilePage` by keying
+  hook state to the client instance so a client swap resets to
+  loading. The sim side is verified correct (`fetchThread` resolves
+  signed-out) and seed thread ids are deterministic under R9, so a
+  shared link resolves in any browser once the gate lands.
+- **UXME-11/F-31 remainder (gates)** — ua-me moved `<SoundOffer />`
+  below the hand section on /me (`src/features/me/profile.tsx`).
+  Remaining: `src/features/gates/sound-offer.tsx:57-67` demote the
+  "turn them on" button from `variant="primary"` to
+  `variant="secondary"` (size sm, "not now" stays quiet).
+- **UXME-14 remainder (sign-in page)** — ua-me rebuilt
+  `src/features/me/sign-in-form.tsx` from kit Field/Input/Button.
+  Remaining: `src/app/(app)/sign-in/page.tsx:37` heading
+  `font-serif text-piece` "sign in." → `text-title` to match the
+  dialog and page heads, and decide the canonical entry note (link
+  the page and the dialog modes in each mode).
+- **UXME-13 remainder (ui/button)** — ua-me strengthened the dialog's
+  disabled primary locally (`data-disabled:border-rule-strong`
+  className). For every surface, `src/ui/button.tsx` primary variant:
+  `data-disabled:border-rule` / `disabled:border-rule` →
+  `border-rule-strong`.
+- **R9 docs (concept)** — `docs/CONCEPT.md` simulator paragraph
+  (privacy F15, "all sim ids ... are random") now needs the seed
+  exception: seed thread/stitch/hand ids are deterministic
+  (`thread-seed-<seedKey>` etc., ruling R9); runtime-created ids stay
+  random. Stored worlds from before the ruling keep their old random
+  seed ids (seed-merge leaves stored threads untouched).
+- **UXME-34 (audit note, no code)** — the http-only /me sections
+  (timezone guard, sessions, passkeys) are absent in sim mode by
+  design; the finding asks only that whoever audits http mode shots
+  /me there before sign-off. No fake settings chrome shipped.
+
+
+## ux apply — cross-package requests
+
+### ua-home (home page and today block)
+
+- F04 / R1 "continue it." as a text link (`src/features/compose/new-thread-button.tsx`,
+  `NewThreadEntry` variant `"line"`): change the bordered secondary button to a
+  quiet text link, keeping copy, `aria-haspopup="dialog"` and the open handler:
+  `variant="quiet" size="sm"` with classes along the lines of
+  `text-ui text-ink-soft underline-offset-4 decoration-rule-strong hover:text-ink hover:underline`
+  (match `quietLink` in `thread-view.tsx`). Then drop the `border-rule-strong`
+  assertion for the block's continue button in
+  `src/features/reading/daily-strip.test.tsx` (ua-home updates it on rebase) and
+  any compose-test class expectations for the line variant.
+- F-19 seed variant spool stand-down (`new-thread-button.tsx`, variant `"seed"`):
+  mirror the `"prompt"` variant — when `spoolEmpty`, render a quiet
+  `no words left today.` line instead of the opening button. The only caller today
+  (`seed-strip.tsx`) already hides the door at zero spool, so this is hardening
+  for any future caller.
+- F03 card-head quoting (`src/features/reading/thread-view.tsx`, `DailyLineHead`):
+  wrap `dailyLineHead` in quiet straight quotes (`&quot;…&quot;`) exactly as the
+  today block (`daily-strip.tsx` `LineBody`) and the composer pin
+  (`controls.tsx` `DailyLineHead`) now do, so a line thread's head reads as the
+  day's given on cards too. Coordinate with the F13 demotion if that package
+  already touches the head/meta pair.
+- F36 tabs sentence case (`src/ui/tabs.tsx`, `TabsTab`): remove `uppercase` from
+  the tab class string (labels are already lowercase source). ua-home's
+  `feed.tsx` passes `normal-case` meanwhile; removing the base class makes the
+  override unnecessary. Keep `tracking-wider` as chosen there.
+- F38 feed retry (`src/data/provider.tsx`, `useFeedPage`): expose a `retry()`
+  that reloads the first page (bump the load sequence and call the same load
+  path with `cursor=undefined, append=false`). `feed.tsx` already renders a
+  quiet "try again." button wired to `loadMore()`, which is a no-op after a
+  first-load error because `nextCursor` is null; `retry()` makes it real.
+- R1 server dedupe (`src/data/client.ts` `fetchFeedPage` seam, sim + HTTP):
+  add an optional first-page exclusion (e.g. `fetchFeedPage(kind, cursor?, { excludeThreadIds })`
+  applied only when `cursor` is undefined) so seed/door picks can be kept out of
+  the first feed page server-side in paged HTTP mode. ua-home currently dedupes
+  from the snapshot picks (`seedFeed`/`dailyDoors`) and holds picks below the
+  first three fresh cards client-side; with an empty HTTP snapshot that is a no-op.
+- UXME-02 signed-out consequence (compose sign-in gate): when the line door is
+  used signed out, the sign-in step it opens should say
+  "sign in to continue today's line." before the tap resolves. Needs the gate to
+  know it was opened for the line; ua-home's hero/compact fixes do not cover the
+  dialog copy.
+
+
+## ux apply — cross-package requests
+
+Package ua-card (owns `feed-card-view.tsx`, `thread-body.tsx`, `format.ts`,
+`knot-mark.tsx`). Verified live on port 4562 (sim mode). Exact changes
+needed in files ua-card does not own:
+
+1. **Feed `cv-auto` clips the side note, seam and knots (ux-feed F25, F27).**
+   `src/features/reading/feed.tsx:72`: remove `cv-auto` from the card
+   wrapper className (leave `"py-10 first:pt-4 last:pb-2"`); then delete the
+   now-unused `@utility cv-auto` in `src/app/globals.css:58` if no other
+   usage remains. Evidence: at 1280 the feed side note is in the DOM
+   (x16, display block) but invisible and `elementFromPoint` returns BODY;
+   removing the class live unclips it; a `contain: size layout style`
+   override does NOT fix it (tested). Do not raise the 1280 side-note
+   breakpoint: once unclipped the note fits with its left edge at 16px.
+2. **Sliced-card hands qualifier (ux-feed F18).** In `CardFooter`
+   (`src/features/reading/thread-view.tsx`, hands computed ~line 220):
+   when `handCountOverride` exceeds the slice's hand count
+   (`handsLabel` over the visible stitches), qualify the hands part —
+   split thread: `"N hands · first strand shown"`; unsplit slice:
+   `"N hands · part shown"` (copy to taste). Keep the whole-thread count
+   itself (ST0 contract). Verified live: "12 hands" over a 1-stitch slice.
+3. **Keep pinned on mobile (ux-feed F22; also steadies F24).** In
+   `CardFooter` (`thread-view.tsx` ~line 249): outer actions div
+   `flex flex-wrap` -> `flex flex-nowrap`, inner actions div add `min-w-0`.
+   Verified signed-in at 390: keep drops 48px alone to line two at the
+   left edge (read+add+keep ≈353px > 342px card width). No visible "keep"
+   word requested (would widen the row; icon + aria-label stand).
+4. **Tag target height (ux-feed F21).** Tag `Link` in `CardFooter`
+   (`thread-view.tsx` ~line 287): add `py-1` (fine-pointer height 18px ->
+   ~26px, WCAG 2.5.8 minimum 24px); keep `pointer-coarse:min-h-11`.
+5. **Card colophon (ux-feed F23; ux-thread F27 ragged half).** In
+   `ColophonEntry`/`Colophon` (`thread-view.tsx` ~lines 379-487): (a) give
+   the mark a fixed zone and bottom-align names — wrap the mark in
+   `flex h-10 items-end` (markless spacer becomes the same-height empty
+   zone instead of `h-6`) so all names share one baseline; (b) card
+   variant only: pass `className="w-14"` to `HandMarkView` (tailwind-merge
+   in `cx` overrides `w-18`) and add one faint line under "hands":
+   "named hands. anonymous hands leave no mark." Full and preview
+   variants unchanged.
+6. **Knotted-card share label (ux-feed F24).** `ShareButton` trigger
+   (`src/features/share/index.tsx` ~line 343, an icon-only `IconButton`):
+   add a visible "share" word beside the `Share2` icon — e.g. an optional
+   `label` prop rendering a quiet `Button` with icon + "share" (aria-label
+   stays "share this thread"), used at the knotted-card call sites.
+7. **Dark thread wash (ux-thread F28).** The active wash `bg-thread/8`
+   computes to 8% in both themes (dark measured oklab alpha 0.08), so
+   `--st-thread-wash` (9% light / 12% dark, `src/styles/tokens.css:36,65`)
+   is currently unused. Exact: set dark `--st-thread-wash` to `8%`; add to
+   `src/app/globals.css` `@utility bg-thread-wash { background-color:
+   color-mix(in oklab, var(--color-thread) var(--st-thread-wash),
+   transparent); }`; then `thread-body.tsx` line ~531 swaps `bg-thread/8`
+   -> `bg-thread-wash` (ua-card lands that one-line swap once the utility
+   exists; `/8` kept until then so standalone check passes).
+
+
+## ux apply — cross-package requests
+
+From package ua-thread (port 4563). Each item names the exact change
+in a file ua-thread does not own; ua-thread's owned-side guards are
+already in (share/invite dialog blur stopPropagation), but the root
+cause lives in the named file.
+
+1. ux-thread F1 — gate note settle on an open sheet
+   (`src/features/reading/thread-body.tsx`). `sheetOpen` already
+   exists (set from both note buttons' `onOpenChange`, ~line 91) but
+   nothing reads it, so blur/pointer-leave unmounts the note that
+   owns the open dialog. Exact change: add a ref mirror and gate
+   every settle path on it:
+
+   ```ts
+   const sheetOpenRef = useRef(false);
+   useEffect(() => { sheetOpenRef.current = sheetOpen; }, [sheetOpen]);
+
+   const settle = useCallback(() => {
+     if (sheetOpenRef.current) return;
+     setActive(null);
+     setPinned(null);
+   }, []);
+   ```
+
+   and in the container handlers add the same early return:
+   `onPointerLeave={() => { if (sheetOpenRef.current) return; ... }}`
+   and `onBlur={(event) => { if (sheetOpenRef.current) return; ... }}`.
+   The Escape effect and the read-back-open effect already route
+   through `settle`, so gating `settle` covers them. Regression test:
+   hover a stitch, click "share this stitch" with a real pointer,
+   expect a `role="dialog"` heading "share this stitch".
+
+2. ux-thread F2/R5 — blocked copy in mono, never serif
+   (`src/features/compose/stitch-composer.tsx`, blocked branch
+   ~line 531). Exact change: the blocked `<p>` class
+   `font-serif text-piece text-ink-soft outline-none` becomes
+   `font-mono text-ui text-ink-soft outline-none`. (ua-thread already
+   hides the composer entirely on knotted threads in thread-view,
+   so this covers twice-in-row / max-per-hand / no-words.)
+
+3. ux-thread F3 — scroll `#add` landings on soft navigation
+   (`src/app/(app)/t/[id]/thread-page.tsx`, `attemptFocus` ~line
+   136). Exact change: drop the `invited` guard so both entries
+   scroll before focusing:
+
+   ```ts
+   composer.scrollIntoView?.({ block: "center" });
+   composer.focus({ preventScroll: true });
+   ```
+
+4. ux-thread F17 — toast width (`src/ui/toast.tsx`,
+   `ToastRegion` placement, ~lines 111-118). Exact change: wide
+   placement `"bottom-4 right-4 w-full max-w-72"` becomes
+   `"bottom-4 right-4 w-max max-w-80"`, and the centred placements'
+   `w-full max-w-sm` become `w-max max-w-80`. Alternative accepted
+   by the audit: shorten the publish toast copy in
+   `stitch-composer.tsx` ("stitched. N words left.") — width fix
+   preferred, it covers the knotted variant too.
+
+5. ux-thread F23 — touch pin scrolls the stitch into view
+   (`src/features/reading/thread-body.tsx`, `togglePin` ~line 214).
+   Exact change: in the pin branch, when the note is the narrow
+   below-stitch variant, centre the stitch so stitch + note open
+   together:
+
+   ```ts
+   if (!sideNote) {
+     requestAnimationFrame(() => {
+       containerRef.current
+         ?.querySelector<HTMLElement>(`[data-stitch-index="${index}"]`)
+         ?.scrollIntoView?.({ block: "center" });
+     });
+   }
+   ```
+
+   (The keyboard-focus path already centres, ~line 437.)
+
+6. ux-thread F24 — thread page loading line
+   (`src/app/(app)/t/[id]/thread-page.tsx` ~line 168). Exact change:
+   the unseeded loading branch returns
+   `<p className="py-6 font-mono text-ui text-ink-soft">loading.</p>`
+   instead of `null`, matching the error line's voice below it.
+
+
+## ux apply — cross-package requests
+
+From package ua-compose (owns `src/features/compose/**` only). Exact changes
+needed in other packages' files:
+
+- **Collision column copy (ux-thread F15, second half)** — `src/features/reading/thread-body.tsx`:
+  after a `thread-moved` publish, the unseen stitch stands in the reading
+  column and again inside the composer's panel. Mark the column copy as the
+  new arrival (the existing new-since rule treatment above the first unseen
+  stitch) so the panel copy reads as a quote, not a second stitch. The panel
+  itself now renders below the textarea in `stitch-composer.tsx`.
+
+- **Composer discovery on phone (ux-explore F-23, second half)** — `src/features/reading/thread-view.tsx`:
+  the share/keep/invite action row sits between the thread body and the
+  composer. On coarse pointers, collapse that row into the meta line area so
+  the composer follows the thread directly. (The docked sticky footer half
+  is done in compose for F-04.)
+
+- **Collision copy in docs** — `docs/CONCEPT.md` (ST3 section) and `docs/DESIGN.md`
+  (collision panel section): the line now reads "your words are kept." instead
+  of "your words are kept below." because the panel renders below the draft
+  (ux-thread F15). Update both mentions to match `COLLISION_KEPT_COPY` in
+  `src/features/compose/controls.tsx`.
+
+- **ScriptMeter spool suppression (ux-thread F7, cleaner seam)** — `src/features/gates/script-meter.tsx`:
+  compose now renders its own `ComposerMeter` (`controls.tsx`) so the
+  signed-out meter shows only `n / 50 words`. If the gates package prefers one
+  meter: add an optional `hideSpool?: boolean` prop to `ScriptMeter` that
+  renders only the count/limit span, and compose can delegate again. Wording
+  and danger states must stay identical to `ComposerMeter`.
+
+## ux apply integration
+
+Branch `ux/all` (= main at start). Merged in order, docs conflicts unioned
+(`git merge-file` equivalent by base-prefix union), code conflicts resolved so
+every package's fixes survive: `ux/ua-header`, `ux/ua-me`, `ux/ua-home`,
+`ux/ua-card`, `ux/ua-thread`, `ux/ua-compose`, then `proto/sf-a` (feed
+forking rail in neutral ink, founder-approved). The one code conflict
+(feed.tsx card list) kept ua-home's dedupe ordering + "that's all for now."
+end line and dropped `cv-auto` entirely (see below), which unclips proto's
+rail, fork and stitch notes alike.
+
+Cross-package requests applied (every entry in the six
+"## ux apply — cross-package requests" sections plus the filed items in the
+package final messages):
+
+- ua-header: F34 language line above the feed tabs ("showing english.
+  change." → /me#languages); UXME-17 "continued" verb; UXME-18 quoted
+  your-move label (new `yourMoveParts` in format.ts, serif-italic quoted
+  label in feed); UXME-33 tab focus ring hugs via `focus-visible:-outline-offset-2`;
+  F40 dark `--st-rule` 0.14 → 0.20 + dark texture-paper dot layer 0.1;
+  R6 sound candidate exports + /kit candidates row (speaker chosen stands);
+  UXME-29 DESIGN.md toast sentence; UXME-31 /me anchors (landed by ua-me:
+  `#kept`, `#hand`, `#languages`).
+- ua-card: feed `cv-auto` removed from card wrappers and the now-unused
+  `@utility cv-auto` deleted (seams, knots, side notes and the fork rail no
+  longer paint-clipped); sliced-card hands qualifier ("· first strand
+  shown" / "· part shown"); keep/share pinned (`flex-nowrap` outer row);
+  tag links `py-1` (26px fine-pointer height); colophon fixed mark zone
+  (`h-10` bottom-aligned, markless same-height spacer), card marks `w-14`,
+  card-only "named hands. anonymous hands leave no mark."; knotted-card
+  share word (`withLabel` at both card call sites); dark thread wash
+  (`--st-thread-wash` dark 12% → 8%, new `bg-thread-wash` utility in
+  globals.css, thread-body swap). Token note: no new color token values —
+  the wash utility + two dark token adjustments above are the additions.
+- ua-compose: collision column marking (composer reports open-collision
+  stitch ids up; the reading column takes the new-since rule above the
+  first collision stitch, so the panel copy reads as its quotation);
+  composer action-row collapse on coarse pointers (one share/keep/invite/
+  wall row, placed in the meta area under `(pointer: coarse)`, under the
+  thread otherwise — single DOM node via `useMediaQuery`); collision copy
+  in CONCEPT/DESIGN ("your words are kept."); `ScriptMeter` optional
+  `hideSpool` prop (compose keeps its own `ComposerMeter`).
+- ua-home: "continue it." as quiet text link (line variant; daily-strip
+  test updated); seed-variant spool stand-down (already landed by
+  ua-compose, verified); card-head quoting (`DailyLineHead` wraps the head
+  in straight quotes on cards and the full page); tabs `uppercase` removed
+  in src/ui; feed `retry()` in `useFeedPage` wired to the error line's
+  "try again." (test added); R1 server dedupe seam (`fetchFeedPage` gains
+  optional first-page `excludeThreadIds`: sim defers picks to the end of
+  the ordering with the set riding inside later offset cursors — filtering
+  only page one would skip threads; HTTP transport filters page one
+  client-side until the server action takes the option; provider passes
+  the feed's picks, test added); signed-out line consequence (held
+  new-thread draft's `dailyLineId` becomes the gate note "sign in to
+  continue today's line.", threaded requestSignIn(note) → opener →
+  both sign-in dialogs).
+- ua-me: following empty copy ("from a stitch note") + search writers link
+  (link landed by ua-home, copy finished here); compose language labels
+  (duplicate FieldLabel sr-only, placeholder "not detected yet", chip
+  "language · not detected"); cold-load thread gate (F-01: thread page
+  confirms missing only via a current-client fetch after provider ready,
+  the writer-profile pattern; unconfirmed stands in the loading line);
+  sound-offer demoted primary → secondary; sign-in page heading `text-title`
+  + page/dialog entry notes cross-linked; ui primary disabled border →
+  `border-rule-strong`; CONCEPT R9 seed-id exception documented.
+- ua-thread: note settle gate (`sheetOpenRef` mirrors sheetOpen; settle,
+  pointer-leave and blur stand down while a share/invite sheet is open —
+  regression test added); blocked copy mono (landed by ua-compose,
+  verified); `#add` landings scroll the composer into centre for both
+  invite and plain entries (`attemptFocus` guard dropped); toast width
+  (`w-max max-w-80` placements); pin-scroll centre (landed by ua-card,
+  verified); thread-page loading line ("loading." instead of blank).
+
+Item 3 (StrandsMark): removed from the feed card footer read link ("read 3
+strands." stands alone; the forking rail signals the split); deleted
+`src/ui/icons/strands-mark.tsx` and its export — no other usage remained
+(verified by search). The split-card test now asserts no svg rides the
+read link.
+
+Screenshot-found fixes during verification: composer footer meter+publish
+wrap (`flex-wrap justify-end` — publish was clipped at 390×430 keyboard
+height); sim exclusion deferred ordering (above — "What the Loom Kept"
+was vanishing from the feed entirely).
+
+Verification (one dev server, port 4580, sim mode; stopped after):
+
+- `npm run check` exit 0, zero warnings (1756 tests pass incl. 3 new).
+- `next build` exit 0.
+- Playwright (system Chromium, DSF 1) re-shoots in
+  `/home/foxdi3/projects/stitched-workers/ux/after/` (58 shots): home
+  signed out/in, feed around "What the Loom Kept", full strand thread
+  unpicked, stitch note hover at 1280, composer at 390×430 keyboard
+  height, new-thread sheet with tags, sound/spool/bell/account menus,
+  /me, writer signed out, tag hub, search sheet, 404 — at 390 and 1280,
+  light and dark. Every shot viewed; defects found were fixed above.
+  The sim panel toggle visible in shots is sim chrome (deleted with
+  src/sim), not product UI.
+
+Left: UXME-34 (audit http-mode /me sections before sign-off — no code, by
+design absent in sim); backend support for server-side first-page
+exclusion (seam + client filtering landed; plan-18-style server work).

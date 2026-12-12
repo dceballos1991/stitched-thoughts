@@ -196,6 +196,7 @@ export function SearchPanel({
         <Input
           id={inputId}
           aria-label="search"
+          className="border-rule-strong bg-paper-raised"
           placeholder="search writers, tags and threads"
           autoComplete="off"
           value={query}
@@ -208,14 +209,18 @@ export function SearchPanel({
         />
       </div>
       {scopeLine !== null || showLanguageToggle ? (
-        <div className="flex items-start justify-between gap-3 px-2">
+        <div
+          className={`flex items-center gap-3 px-2 ${scopeLine !== null ? "justify-between" : "justify-start"}`}
+        >
           {scopeLine !== null ? (
             <p className="font-mono text-meta text-ink-faint">{scopeLine}</p>
-          ) : (
-            <span aria-hidden="true" />
-          )}
+          ) : null}
           {showLanguageToggle ? (
-            <Toggle pressed={allLanguages} onPressedChange={onAllLanguagesChange}>
+            <Toggle
+              pressed={allLanguages}
+              onPressedChange={onAllLanguagesChange}
+              className="border-rule-strong"
+            >
               all languages.
             </Toggle>
           ) : null}

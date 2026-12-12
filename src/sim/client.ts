@@ -686,29 +686,44 @@ function searchThreads(internal: InternalState): Thread[] {
 
 // ---------- seed state ----------
 
+/** A pen name as a deterministic id slug (ruling R9). */
+function writerSlug(penName: string): string {
+  const slug = penName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug === "" ? "writer" : slug;
+}
+
 /**
- * One seed thread as a fresh world builds it: random ids (privacy F15),
- * timestamps relative to `now`, cap-knotted strands recorded. Shared by
- * the fresh seed and by seed-merge on hydrate, so a merged seed is
- * indistinguishable in shape from one the visitor started with.
+ * One seed thread as a fresh world builds it: deterministic ids
+ * (ruling R9 — thread, stitch and hand ids derive from the seedKey
+ * and stitch index, so a shared link to seeded content resolves in
+ * any browser; runtime-created content keeps random ids, privacy
+ * F15), timestamps relative to `now`, cap-knotted strands recorded.
+ * Shared by the fresh seed and by seed-merge on hydrate, so a merged
+ * seed is indistinguishable in shape from one the visitor started
+ * with.
  */
 function buildSeedThread(
   seedThread: SeedThread,
   now: Date,
   handMarks: Record<string, HandMark>,
 ): InternalThread {
-    const threadId = randomId("thread");
+    const threadId = `thread-seed-${seedThread.seedKey}`;
     const handByWriter = new Map<string, HandId>();
     let cursor = now.getTime() - seedThread.openedHoursAgo * 3_600_000;
     // Strands (ST0): ids are minted up front so a stitch can name the
     // stitch it continues (`parentIndex`; absent = the previous stitch,
     // the opening continues none).
-    const stitchIds = seedThread.stitches.map(() => randomId("stitch"));
+    const stitchIds = seedThread.stitches.map(
+      (_, stitchIndex) => `stitch-seed-${seedThread.seedKey}-${stitchIndex}`,
+    );
     const stitches: InternalStitch[] = seedThread.stitches.map((seedStitch, stitchIndex) => {
       cursor += seedStitch.minutesAfterPrevious * 60_000;
       let hand = handByWriter.get(seedStitch.by);
       if (hand === undefined) {
-        hand = randomId("hand");
+        hand = `hand-seed-${seedThread.seedKey}-${writerSlug(seedStitch.by)}`;
         handByWriter.set(seedStitch.by, hand);
       }
       const signature: Signature = seedStitch.anonymous ? "anonymous" : "named";
@@ -3406,23 +3421,42 @@ export function createSimClient(): SimClient {
       return cards.slice(0, DAILY_WALL_MAX);
     },
 
-    async fetchFeedPage(kind, cursor) {
+    async fetchFeedPage(kind, cursor, opts) {
       // Paged projection over the same ordering the snapshot feeds use
       // (open/knotted/following), sliced by cursor; cards assemble over
       // the reader-visible set exactly as plan 06's serialize will.
+      // First-page exclusion (U6): picks already shown above the feed
+      // stay out of page one — deferred to the end of the ordering, not
+      // dropped (no pick is ever lost from the feed). The offset cursor
+      // rides over that ordering, so the exclusion set travels inside
+      // later cursors ("<offset>|<id>,<id>"); filtering only page one
+      // would shift every later offset and skip threads outright.
       const snapState = snap(state);
-      const threads =
+      const allThreads =
         kind === "knotted"
           ? knottedFeed(snapState)
           : kind === "following"
             ? followingFeed(snapState)
             : openFeed(snapState);
+      const cursorExclude =
+        cursor !== undefined && cursor.includes("|") ? cursor.slice(cursor.indexOf("|") + 1).split(",").filter(Boolean) : undefined;
+      const exclude = cursor === undefined ? opts?.excludeThreadIds : cursorExclude;
+      const threads =
+        exclude !== undefined && exclude.length > 0
+          ? [
+              ...allThreads.filter((thread) => !exclude.includes(thread.id)),
+              ...allThreads.filter((thread) => exclude.includes(thread.id)),
+            ]
+          : allThreads;
       const { page, nextCursor } = pageOf(threads, cursor);
       return {
         cards: page.map((thread) =>
           feedCardForThread(thread, visibleStitches(thread, snapState.me)),
         ),
-        nextCursor,
+        nextCursor:
+          nextCursor !== null && exclude !== undefined && exclude.length > 0
+            ? `${nextCursor}|${exclude.join(",")}`
+            : nextCursor,
       };
     },
 
@@ -4088,6 +4122,62 @@ export function createSimClient(): SimClient {
       draft.me.keptDates = [
         ...new Set([...draft.me.keptDates, ...fakeHistory(todayString())]),
       ].sort();
+      // UXME-09: plant a matching set of stitches so the live counts
+      // on /me agree with the fabricated kept days (once only, and
+      // never two in a row by this hand in one thread).
+      const myName = draft.me.penName;
+      const alreadyMine = draft.threads.some((thread) =>
+        thread.stitches.some((stitch) => stitch.ownerPenName === myName),
+      );
+      if (!alreadyMine) {
+        const open = draft.threads.filter(
+          (thread) =>
+            thread.knottedAt === null &&
+            !isFull(thread) &&
+            !thread.stitches.some((stitch) => stitch.ownerPenName === myName),
+        );
+        const namedTarget = open[0];
+        const anonTarget = open[1];
+        const plant = (
+          thread: InternalThread,
+          signature: "named" | "anonymous",
+          text: string,
+          daysAgo: number,
+        ): void => {
+          const last = thread.stitches[thread.stitches.length - 1];
+          thread.stitches.push({
+            id: randomId("stitch"),
+            threadId: thread.id,
+            hand: randomId("hand"),
+            signature,
+            penName: signature === "named" ? myName : null,
+            isMine: false,
+            handMarkRef: null,
+            ownerPenName: myName,
+            text,
+            createdAt: truncateToMinute(
+              new Date(Date.parse(draft.now) - daysAgo * 86_400_000),
+            ).toISOString(),
+            parentStitchId: last?.id ?? null,
+          });
+        };
+        if (namedTarget !== undefined) {
+          plant(
+            namedTarget,
+            "named",
+            "the light came back slowly over the roofs and stayed.",
+            3,
+          );
+        }
+        if (anonTarget !== undefined) {
+          plant(
+            anonTarget,
+            "anonymous",
+            "i left the page open until the kettle boiled, then wrote one line.",
+            6,
+          );
+        }
+      }
       commit(draft);
     },
 

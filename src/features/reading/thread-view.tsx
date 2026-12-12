@@ -22,9 +22,9 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
   Text,
-  StrandsMark,
   Toggle,
   cx,
+  useMediaQuery,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -35,9 +35,10 @@ import { PenNameLink } from "@/features/people";
 import { ShareButton } from "@/features/share";
 import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
+import { forkRailFromThread } from "./fork-rail";
 import { WallSheet } from "./wall-sheet";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel, threadLangAttrs } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handCount, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel, threadLangAttrs } from "./format";
 import { ForkChooser } from "./strands/fork-chooser";
 import {
   diagramModel,
@@ -54,6 +55,7 @@ export function MetaLine({
   readLanguages,
   linkTime = false,
   showStrandCount = false,
+  showDailyLineOrigin = true,
 }: {
   thread: Thread;
   now: string;
@@ -64,6 +66,10 @@ export function MetaLine({
   /** The full thread page names the split count ("3 strands."); cards
    * stay as they were until ST3 renders it there (plan §6). */
   showStrandCount?: boolean;
+  /** Fold "began with today's line." into the line itself (F9) instead
+   * of a separate paragraph. The full thread page turns this off and
+   * names the head beside the head instead (F10), so it is said once. */
+  showDailyLineOrigin?: boolean;
 }) {
   const visible = visibleStitches(thread, me);
   const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
@@ -72,51 +78,72 @@ export function MetaLine({
   /* Tags sit quietly in the line, each linking to its search (round 3,
      decision 2). The language name shows only when the thread sits
      outside the reader's languages — reached by a link, since the feeds
-     already filter those out (decision 3). */
-  const parts: { text: string; href?: string; ariaLabel?: string }[] = [
+     already filter those out (decision 3). Two groups (explore F-22):
+     what the thread is first, its tags behind a break that only
+     stands below sm, where the one-line flow became a dense block. */
+  type MetaPart = { text: string; href?: string; ariaLabel?: string };
+  const primary: MetaPart[] = [
     { text: FORM_LABELS[thread.form] },
     ...(thread.seed !== null && thread.seed !== ""
       ? [{ text: `seed · ${thread.seed}` }]
       : []),
     { text: handsLabel({ ...thread, stitches: visible }) },
     ...(strandTotal > 1 ? [{ text: `${strandTotal} strands` }] : []),
+    ...(inReaderLanguages(thread, readLanguages) ? [] : [{ text: languageLabel(thread.lang) }]),
+    linkTime
+      ? { text: when, href: `/t/${thread.id}`, ariaLabel: `open thread from ${when}` }
+      : { text: when },
+    ...(thread.knottedAt !== null ? [{ text: "knotted" }] : []),
+  ];
+  const secondary: MetaPart[] = [
     ...thread.tags.map((tag) => ({
       text: `#${tag}`,
       href: `/tag/${encodeURIComponent(tag)}`,
       ariaLabel: `open #${tag}`,
     })),
-    ...(inReaderLanguages(thread, readLanguages) ? [] : [{ text: languageLabel(thread.lang) }]),
-    linkTime
-      ? { text: when, href: `/t/${thread.id}`, ariaLabel: `open thread from ${when}` }
-      : { text: when },
+    ...(showDailyLineOrigin && thread.dailyLineId !== null
+      ? [{ text: "began with today's line." }]
+      : []),
   ];
-  if (thread.knottedAt !== null) {
-    parts.push({ text: "knotted" });
-  }
-  // Each item never wraps mid-phrase; the line wraps only between items,
-  // with the separator dot trailing the item it follows.
+  /* Each item never wraps mid-phrase; the line wraps only between
+     items, and the separator dot leads its item (F9) so a wrapped
+     line never ends dangling on "·". The first secondary item's dot
+     hides below sm, where the break already starts its row. */
+  const renderPart = (part: MetaPart, dotClassName: string, key: string) => (
+    <span key={key} className="inline-flex items-center whitespace-nowrap">
+      <span aria-hidden="true" className={dotClassName}>
+        ·
+      </span>
+      {part.href !== undefined ? (
+        <Link
+          href={part.href}
+          aria-label={part.ariaLabel}
+          className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
+        >
+          {part.text}
+        </Link>
+      ) : (
+        part.text
+      )}
+    </span>
+  );
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
-      {parts.map((part, index) => (
-        <span key={index} className="inline-flex items-center whitespace-nowrap">
-          {part.href !== undefined ? (
-            <Link
-              href={part.href}
-              aria-label={part.ariaLabel}
-              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
-            >
-              {part.text}
-            </Link>
-          ) : (
-            part.text
+      {primary.map((part, index) =>
+        renderPart(part, index === 0 ? "hidden" : "mx-2", `primary-${index}`),
+      )}
+      {secondary.length > 0 ? (
+        <>
+          <span aria-hidden="true" className="basis-full sm:hidden" />
+          {secondary.map((part, index) =>
+            renderPart(
+              part,
+              index === 0 && primary.length > 0 ? "mx-2 hidden sm:inline" : "mx-2",
+              `secondary-${index}`,
+            ),
           )}
-          {index < parts.length - 1 ? (
-            <span aria-hidden="true" className="mx-2">
-              ·
-            </span>
-          ) : null}
-        </span>
-      ))}
+        </>
+      ) : null}
     </p>
   );
 }
@@ -139,25 +166,45 @@ export function DailyLineMeta({ thread }: { thread: Thread }) {
 /**
  * The given head above stitch one, typeset as a given: the words in
  * serif italic, with no knot, number, colour or byline — the head is
- * never a hand. No label stands over them (Opus taste round): the meta
- * line "began with today's line." already names the head. The words
- * are `dailyLineHead`, resolved from the line table by the thread's
- * line id when the thread is served (integration round), so every
- * day's head stands here, not only today's.
+ * never a hand. The words are `dailyLineHead`, resolved from the line
+ * table by the thread's line id when the thread is served (integration
+ * round), so every day's head stands here, not only today's.
+ *
+ * `named` (full thread page, F10): the naming trails the words on the
+ * same line, faint mono after a middot — "began with today's line." —
+ * so a fragment no longer reads as a truncated stitch or subtitle.
+ * Cards pass no `named`: their footer meta already carries the naming,
+ * and saying it twice on one card would only duplicate it.
  */
-export function DailyLineHead({ headText }: { headText: string | null }) {
+export function DailyLineHead({
+  headText,
+  named = false,
+}: {
+  headText: string | null;
+  named?: boolean;
+}) {
   if (headText === null || headText === "") {
     return null;
   }
   return (
     <div data-daily-line-head="" className="mb-4">
-      <p className="font-serif text-piece italic wrap-anywhere text-ink-soft">{headText}</p>
+      <p className="font-serif text-piece italic wrap-anywhere text-ink-soft">
+        &quot;{headText}&quot;
+        {named ? (
+          <span className="ml-2 font-mono text-meta whitespace-nowrap text-ink-faint">
+            <span aria-hidden="true">· </span>
+            began with today&apos;s line.
+          </span>
+        ) : null}
+      </p>
     </div>
   );
 }
 
-export const quietLink =
-  "inline-flex min-h-11 items-center gap-2 whitespace-nowrap font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+const quietLinkBase =
+  "inline-flex min-h-11 items-center gap-2 whitespace-nowrap font-mono text-ui underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+
+export const quietLink = `${quietLinkBase} text-ink-soft`;
 
 /** A card's title, linked whole (ui1 card hierarchy: title first). */
 export function CardTitle({ threadId, title }: { threadId: string; title: string }) {
@@ -217,11 +264,19 @@ export function CardFooter({
   const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
   const strands = strandsLabel(thread);
+  /* Whole-thread hands over a sliced card name the slice they do not
+     cover (feed F18): a first-strand slice of a split thread, or a part
+     shown of an unsplit one, so the count never reads as the slice's. */
+  const sliceHands = handCount({ ...thread, stitches: visible });
   const hands =
     handCountOverride !== undefined
-      ? handCountOverride === 1
-        ? "1 hand"
-        : `${handCountOverride} hands`
+      ? `${handCountOverride === 1 ? "1 hand" : `${handCountOverride} hands`}${
+          handCountOverride > sliceHands
+            ? thread.strands.length > 1
+              ? " · first strand shown"
+              : " · part shown"
+            : ""
+        }`
       : handsLabel({ ...thread, stitches: visible });
   const parts: string[] = [
     FORM_LABELS[thread.form],
@@ -232,62 +287,74 @@ export function CardFooter({
     ...(inReaderLanguages(thread, readLanguages) ? [] : [languageLabel(thread.lang)]),
     ...(thread.dailyLineId !== null ? ["began with today's line."] : []),
   ];
+  /* Every visible footer label ends with its period (feed F17), and
+     both verbs stand in ink above the faint meta (feed F16): read
+     plain, add underlined at rest. The read link's accessible name
+     keeps its established forms ("read the whole thread" with no
+     stop) so existing name-based navigation is unchanged. */
   const readLabel =
     strands !== null
       ? `read ${strands}`
       : hasMore
         ? `read all ${totalStitches} ${totalStitches === 1 ? "stitch" : "stitches"}.`
-        : "read the whole thread";
-  const strandCount = thread.strands.length;
+        : "read the whole thread.";
+  const readAriaLabel =
+    strands !== null || hasMore ? readLabel : "read the whole thread";
   /* Card footer (Opus card pass): two levels under the body, never three.
-     First what you can do — the read and add links at ui size, with the
-     strands mark when the thread has split — then one faint line that
+     First what you can do — the read and add links at ui size (a split
+     thread's forking rail above signals the split; "read 3 strands."
+     names it) — then one faint line that
      carries everything about the thread: form, hands, time, and its tags
-     as quiet links in the same rhythm. */
+     as quiet links in the same rhythm. The toggles (keep, share) pin to
+     the actions' right edge even when the row wraps on a phone (feed
+     F15); meta separators lead their item, as in MetaLine (F9). */
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <Link href={`/t/${thread.id}`} aria-label={readLabel} className={quietLink}>
-            {strandCount > 1 ? (
-              <StrandsMark count={strandCount >= 3 ? 3 : 2} className="text-ink-faint" />
-            ) : null}
+      <div className="flex flex-nowrap items-center justify-between gap-x-5 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+          <Link href={`/t/${thread.id}`} aria-label={readAriaLabel} className={`${quietLinkBase} text-ink`}>
             {readLabel}
           </Link>
           {door ? (
             <Link
               href={{ pathname: `/t/${thread.id}`, hash: "add" }}
               aria-label={`add a stitch to ${threadLabel(thread)}`}
-              className={`${quietLink} text-ink-faint hover:text-ink`}
+              className={`${quietLinkBase} text-ink underline`}
             >
-              add a stitch
+              add a stitch.
             </Link>
           ) : reason ? (
             <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[reason]}</p>
           ) : null}
         </div>
-        {children ? <div className="flex items-center gap-x-1">{children}</div> : null}
+        {children ? (
+          <div className="ml-auto flex shrink-0 items-center gap-x-1">{children}</div>
+        ) : null}
       </div>
       <p className="mt-1 flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
         {parts.map((part, index) => (
           <span key={`p${index}`} className="inline-flex items-center whitespace-nowrap">
-            {part}
-            {index < parts.length - 1 || thread.tags.length > 0 ? (
+            {index > 0 ? (
               <span aria-hidden="true" className="mx-2">
                 ·
               </span>
             ) : null}
+            {part}
           </span>
         ))}
-        {thread.tags.map((tag, index) => (
-          <Link
-            key={tag}
-            href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
-            aria-label={`search #${tag}`}
-            className={`inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11 ${index < thread.tags.length - 1 ? "mr-3" : ""}`}
-          >
-            {`#${tag}`}
-          </Link>
+        {thread.tags.map((tag) => (
+          <span key={tag} className="inline-flex items-center whitespace-nowrap">
+            <span aria-hidden="true" className="mx-2">
+              ·
+            </span>
+            <Link
+              href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
+              aria-label={`search #${tag}`}
+              className="inline-flex items-center whitespace-nowrap py-1 underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
+            >
+              {`#${tag}`}
+            </Link>
+          </span>
         ))}
       </p>
     </>
@@ -298,8 +365,14 @@ function hasTitle(thread: Thread): boolean {
   return thread.title !== null && thread.title !== "";
 }
 
-/** Private bookmark toggle; hidden signed out. Shared by card meta and the full footer. */
-export function KeepToggle({ thread }: { thread: Thread }) {
+/**
+ * Private bookmark toggle; hidden signed out. Shared by card meta and
+ * the full footer. `withLabel` (full thread action row, F11) sets the
+ * word beside the glyph to match the text links it stands with, and
+ * drops the hover wash so pressed keep is the filled glyph alone,
+ * never a grey slab.
+ */
+export function KeepToggle({ thread, withLabel = false }: { thread: Thread; withLabel?: boolean }) {
   const client = useClient();
   const toast = useToast();
   const sound = useSoundOptional();
@@ -313,7 +386,7 @@ export function KeepToggle({ thread }: { thread: Thread }) {
       aria-label={kept ? "kept" : `keep ${threadLabel(thread)}`}
       variant="icon"
       pressed={kept}
-      className="shrink-0 min-h-11 min-w-11"
+      className={`shrink-0 min-h-11 min-w-11 ${withLabel ? "gap-2 px-3 hover:bg-transparent data-pressed:bg-transparent" : ""}`}
       onPressedChange={async (next) => {
         try {
           await client.toggleKeep(thread.id);
@@ -329,6 +402,11 @@ export function KeepToggle({ thread }: { thread: Thread }) {
         strokeWidth={1.25}
         aria-hidden="true"
       />
+      {withLabel ? (
+        <span aria-hidden="true" className="font-mono text-ui">
+          {kept ? "kept" : "keep"}
+        </span>
+      ) : null}
     </Toggle>
   );
 }
@@ -380,24 +458,32 @@ function ColophonEntry({
   entry,
   replay,
   replayDelayMs = 0,
+  compact = false,
 }: {
   entry: ColophonEntryData;
   replay: boolean;
   replayDelayMs?: number;
+  /** Card variant (feed F23): the mark zone shrinks to w-14. */
+  compact?: boolean;
 }) {
   return (
     <li className="flex flex-col items-start gap-1.5">
-      {entry.handMark !== null ? (
-        <HandMarkView
-          mark={entry.handMark}
-          penName={entry.penName}
-          size="colophon"
-          replay={replay}
-          replayDelayMs={replayDelayMs}
-        />
-      ) : (
-        <span aria-hidden="true" className="block h-6" />
-      )}
+      {/* Fixed mark zone, bottom-aligned (feed F23): every name shares
+          one baseline whether its hand left a mark or not. */}
+      <span className="flex h-10 items-end">
+        {entry.handMark !== null ? (
+          <HandMarkView
+            mark={entry.handMark}
+            penName={entry.penName}
+            size="colophon"
+            replay={replay}
+            replayDelayMs={replayDelayMs}
+            className={compact ? "w-14" : undefined}
+          />
+        ) : (
+          <span aria-hidden="true" className="block h-10" />
+        )}
+      </span>
       {entry.handMark !== null ? (
         <PenNameLink penName={entry.penName} className="font-mono text-meta text-ink-soft" />
       ) : (
@@ -477,9 +563,20 @@ export function Colophon({ thread, variant }: { thread: Thread; variant: "card" 
       <Text variant="micro" className="text-ink-faint">
         hands
       </Text>
+      {variant === "card" ? (
+        <Text variant="meta" className="text-ink-faint">
+          named hands. anonymous hands leave no mark.
+        </Text>
+      ) : null}
       <ul className={variant === "card" ? "flex flex-wrap gap-x-6 gap-y-4" : "flex flex-wrap gap-x-10 gap-y-5"}>
         {entries.map((entry, index) => (
-          <ColophonEntry key={entry.penName} entry={entry} replay={seen} replayDelayMs={index * 150} />
+          <ColophonEntry
+            key={entry.penName}
+            entry={entry}
+            replay={seen}
+            replayDelayMs={index * 150}
+            compact={variant === "card"}
+          />
         ))}
       </ul>
     </div>
@@ -520,7 +617,14 @@ function CardThread({ thread }: { thread: Thread }) {
 
       <div className={titled ? "mt-3" : undefined}>
         <DailyLineHead headText={thread.dailyLineHead} />
-        <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
+        <ThreadBody
+          thread={thread}
+          stitches={stitches}
+          me={me}
+          client={client}
+          now={now}
+          forkRail={forkRailFromThread(thread, me)}
+        />
       </div>
 
       <Colophon thread={thread} variant="card" />
@@ -535,7 +639,7 @@ function CardThread({ thread }: { thread: Thread }) {
         door={door}
         reason={reason}
       >
-        {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
+        {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} withLabel /> : null}
         <KeepToggle thread={thread} />
       </CardFooter>
     </article>
@@ -682,6 +786,25 @@ function FullThread({ thread }: { thread: Thread }) {
     });
   }
   const captured = capture !== null && capture.key === entryKey ? capture : null;
+  /* Collision marking (thread F15): the composer's open collision
+     reports its unseen stitches here, so the reading column marks the
+     first of them with the new-since rule as the new arrival and the
+     panel's copy reads as its quotation. */
+  const [collisionNewIds, setCollisionNewIds] = useState<string[] | null>(null);
+  const handleCollisionChange = (ids: string[] | null) => {
+    setCollisionNewIds((prev) => {
+      if (prev === ids) {
+        return prev;
+      }
+      if (prev !== null && ids !== null && prev.length === ids.length && prev.every((id, i) => id === ids[i])) {
+        return prev;
+      }
+      if (prev === null && ids === null) {
+        return prev;
+      }
+      return ids;
+    });
+  };
   const [landingWash, setLandingWash] = useState(false);
   /* The slip is offered once, right after knotting, in its own sheet. */
   const [shareOpen, setShareOpen] = useState(false);
@@ -770,12 +893,23 @@ function FullThread({ thread }: { thread: Thread }) {
      unseen stitch along this strand (ST2); on another strand it
      simply is not here (rules §7). */
   const newSinceIndex = (() => {
+    const found: number[] = [];
     const id = captured?.firstUnseenId ?? null;
-    if (id === null) {
-      return null;
+    if (id !== null) {
+      const index = activePathStitches.findIndex((stitch) => stitch.id === id);
+      if (index >= 0) {
+        found.push(index);
+      }
     }
-    const index = activePathStitches.findIndex((stitch) => stitch.id === id);
-    return index >= 0 ? index : null;
+    /* A collision landing mid-visit is new on the same terms: the
+       column's first collision stitch takes the rule (F15). */
+    if (collisionNewIds !== null && collisionNewIds.length > 0) {
+      const index = activePathStitches.findIndex((stitch) => collisionNewIds.includes(stitch.id));
+      if (index >= 0) {
+        found.push(index);
+      }
+    }
+    return found.length > 0 ? Math.min(...found) : null;
   })();
   const diagram = useMemo(() => diagramModel(thread, me, views), [thread, me, views]);
   const diagramIsOpen = diagramOpen ?? paramValid === null;
@@ -811,6 +945,14 @@ function FullThread({ thread }: { thread: Thread }) {
     setDiagramOpen(diagramIsOpen);
     replaceStrandParam(endId);
   };
+  /* "skip to the writing." (ruling R4): fold without choosing — no
+     ?s= is written, the default strand keeps reading below. */
+  const skipToWriting = () => {
+    setDiagramOpen(false);
+    requestAnimationFrame(() => {
+      document.getElementById("thread-writing")?.scrollIntoView?.({ block: "start" });
+    });
+  };
   const handleStartStrand = (stitch: Stitch) => {
     setStrandTarget(stitch.id);
     requestAnimationFrame(() => {
@@ -843,6 +985,15 @@ function FullThread({ thread }: { thread: Thread }) {
               : thread.knottedAt,
         }
       : thread;
+  /* Closed threads never show a composer (ruling R5): a knotted
+     thread, signed in or out, and a knotted strand being read. The
+     strand case already says "this strand is knotted." under its
+     column; the whole-thread case says so in mono where the composer
+     would have stood. Write-first stays only where writing is
+     possible (signed-out on an open thread). */
+  const threadClosed = thread.knottedAt !== null;
+  const strandClosed = split && activeView?.ref.knotted === true;
+  const composerClosed = threadClosed || strandClosed;
   const titled = hasTitle(thread);
   /* The wall door (WP3; Opus taste round): once I have published
      today, the door stands only on a thread opened from today's line,
@@ -854,6 +1005,20 @@ function FullThread({ thread }: { thread: Thread }) {
      client without getDailyWall hides it inside WallSheet. */
   const wallLineId =
     dailyLine !== null && keptToday(me, now) && thread.dailyLineId === dailyLine.id ? dailyLine.id : null;
+
+  /* Share/keep/invite/wall row (explore F-23): one row, placed by
+     pointer type — in the meta area on coarse pointers so the composer
+     follows the thread directly on a phone, under the thread on fine
+     pointers as before. */
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
+  const actionRow = (
+    <>
+      <ShareButton thread={thread} me={me} withLabel />
+      <KeepToggle thread={thread} withLabel />
+      <InviteControl thread={thread} />
+      {wallLineId !== null ? <WallSheet lineId={wallLineId} headText={dailyLine?.text ?? null} /> : null}
+    </>
+  );
 
   /* Entering the thread: remember that I have seen it up to now (the
      frozen capture above still rules this visit), and land a "#new"
@@ -937,9 +1102,21 @@ function FullThread({ thread }: { thread: Thread }) {
       </Link>
 
       <div className="mt-8">
-        <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} showStrandCount />
-        <DailyLineMeta thread={thread} />
+        {/* The daily-line naming stands beside the head below (F10),
+            not in this line, so it is said once (F9). */}
+        <MetaLine
+          thread={thread}
+          now={now}
+          me={me}
+          readLanguages={readLanguages}
+          showStrandCount
+          showDailyLineOrigin={false}
+        />
       </div>
+
+      {coarsePointer ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">{actionRow}</div>
+      ) : null}
 
       {titled ? (
         <h1 className="mt-2 font-serif text-title text-ink">{thread.title}</h1>
@@ -954,16 +1131,20 @@ function FullThread({ thread }: { thread: Thread }) {
       {split ? (
         diagramIsOpen ? (
           <div className="mt-6" data-strand-diagram="">
+            {/* Arrives unpicked (ruling R4): until a ?s= names a
+                strand, no ending is elevated or lit as chosen. The
+                default strand still reads below the drawing. */}
             <ThreadDiagram
               strands={diagram.strands}
               hands={diagram.hands}
-              activeEndId={activeEndId}
+              activeEndId={paramValid !== null ? activeEndId : null}
               onPick={pickFromDiagram}
               variant="full"
+              onSkip={skipToWriting}
             />
           </div>
         ) : (
-          <div data-strand-strip="" className="sticky top-14 z-30 mt-2 bg-texture-paper py-1">
+          <div data-strand-strip="" className="sticky top-14 z-30 mt-2 border-b border-rule bg-texture-paper py-1">
             <ThreadDiagram
               strands={diagram.strands}
               hands={diagram.hands}
@@ -976,8 +1157,8 @@ function FullThread({ thread }: { thread: Thread }) {
         )
       ) : null}
 
-      <div className="mt-4">
-        <DailyLineHead headText={thread.dailyLineHead} />
+      <div id="thread-writing" className="mt-4 scroll-mt-36">
+        <DailyLineHead headText={thread.dailyLineHead} named={thread.dailyLineId !== null} />
         <StrandFade strandKey={activeEndId ?? thread.id}>
           {forkIndex !== null && forkIndex < 0 ? <div className="mb-2">{forkSlot}</div> : null}
           <ThreadBody
@@ -1003,12 +1184,13 @@ function FullThread({ thread }: { thread: Thread }) {
 
       <Colophon thread={thread} variant="full" />
 
-      <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <ShareButton thread={thread} me={me} />
-        <KeepToggle thread={thread} />
-        <InviteControl thread={thread} />
-        {wallLineId !== null ? <WallSheet lineId={wallLineId} headText={dailyLine?.text ?? null} /> : null}
-      </div>
+      {/* Fine pointers: the action row stands under the thread. Coarse
+          pointers render the same single row up in the meta area instead
+          (above), so the composer follows the thread directly on a
+          phone (explore F-23). */}
+      {coarsePointer ? null : (
+        <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">{actionRow}</div>
+      )}
       <ShareButton
         thread={thread}
         me={me}
@@ -1019,15 +1201,14 @@ function FullThread({ thread }: { thread: Thread }) {
       />
 
       {canKnot(thread, me, split ? (activeEndId ?? undefined) : undefined) || knotOpen ? (
-        <div
-          className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-rule pt-5"
-        >
-          <p className="font-mono text-ui text-ink-soft">
+        <div className="mt-8 flex items-center gap-x-6 border-t border-rule pt-5">
+          <p className="min-w-0 flex-1 font-mono text-ui text-ink-soft">
             {split
               ? "you opened this thread. knot this strand when it feels complete."
               : "you opened this thread. knot it when it feels complete."}
           </p>
-          <KnotButton
+          <div className="shrink-0">
+            <KnotButton
             thread={thread}
             open={knotOpen}
             onOpenChange={setKnotOpen}
@@ -1040,24 +1221,34 @@ function FullThread({ thread }: { thread: Thread }) {
               }
             }}
             endStitchId={split ? activeEndId : null}
-          />
+            />
+          </div>
         </div>
       ) : null}
 
       <div id="add" className="mt-12 scroll-mt-24">
-        {strandTarget !== null ? (
-          <p className="mb-3 flex flex-wrap items-center gap-x-3 font-mono text-ui text-ink-soft">
-            starting a strand from this stitch.
-            <Button variant="quiet" size="sm" className="px-0" onClick={() => setStrandTarget(null)}>
-              cancel
-            </Button>
-          </p>
-        ) : null}
-        <StitchComposer
-          thread={composerThread}
-          strandTargetId={strandTarget}
-          onStrandPublished={() => setStrandTarget(null)}
-        />
+        {composerClosed ? (
+          threadClosed ? (
+            <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY.knotted}</p>
+          ) : null
+        ) : (
+          <>
+            {strandTarget !== null ? (
+              <p className="mb-3 flex flex-wrap items-center gap-x-3 font-mono text-ui text-ink-soft">
+                starting a strand from this stitch.
+                <Button variant="quiet" size="sm" className="px-0" onClick={() => setStrandTarget(null)}>
+                  cancel
+                </Button>
+              </p>
+            ) : null}
+            <StitchComposer
+              thread={composerThread}
+              strandTargetId={strandTarget}
+              onStrandPublished={() => setStrandTarget(null)}
+              onCollisionChange={handleCollisionChange}
+            />
+          </>
+        )}
       </div>
     </article>
   );

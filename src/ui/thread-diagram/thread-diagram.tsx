@@ -13,11 +13,13 @@
 //
 // Copy: a tiny "this thread splits here." beside the first split
 // node in the drawing; "pick an ending." directly over the ending
-// cards; under the tassels each ending reads its first words in
-// serif italic over "8 stitches." / "knotted.". The folded strip
-// shows the upright miniature beside the read strand's first words
-// and its count. Lowercase, terminal periods, no counts beyond a
-// strand's own length (never a ranking).
+// cards (with a quiet "skip to the writing." when the caller allows
+// reading without picking, ruling R4); under the tassels each ending
+// reads its first words in serif italic over "8 stitches." /
+// "knotted.". The folded strip shows the upright miniature beside
+// the read strand's count (F21: no lead, the chooser names it).
+// Lowercase, terminal periods, no counts beyond a strand's own
+// length (never a ranking).
 
 import { useEffect, useMemo, useState } from "react";
 import type { ThreadIndex } from "@/styles/sound-tokens";
@@ -54,6 +56,10 @@ export type ThreadDiagramProps = {
   variant?: ThreadDiagramVariant;
   /** Strip only: unfold back to the full diagram. Without it the strip rests. */
   onUnfold?: () => void;
+  /** Full only: skip the choice and go straight to the writing (ruling R4).
+   * Rendered as a quiet "skip to the writing." beside "pick an ending.";
+   * without it the reader must pick an ending to reach the column. */
+  onSkip?: () => void;
 };
 
 type DiagramEdge = {
@@ -276,13 +282,18 @@ function DiagramSvg({
         </g>
       ) : null}
 
-      {/* one dot per stitch, in its hand's colour */}
+      {/* one dot per stitch, in its hand's colour; the 64px strip keeps
+          only the opening and ending dots — per-stitch dots merge into
+          a smudge at that scale, while trunk and parting carry it (F21) */}
       <g data-diagram-dots="">
         {layout.stitches.map((stitch) => {
           const point = layout.points.get(stitch.id);
           if (point === undefined) return null;
           const dimmed = activeStrand !== null && !activeIds.has(stitch.id);
           const isOpening = layout.stitches[0]?.id === stitch.id;
+          if (isStrip && !isOpening && !strands.some((strand) => strand.endStitchId === stitch.id)) {
+            return null;
+          }
           return (
             <circle
               key={stitch.id}
@@ -356,6 +367,7 @@ export function ThreadDiagram({
   onPick,
   variant = "full",
   onUnfold,
+  onSkip,
 }: ThreadDiagramProps) {
   const sound = useSoundOptional();
   const drawable = useMemo(
@@ -370,22 +382,18 @@ export function ThreadDiagram({
        the read strand's first words in serif italic with its count,
        and a quiet "see all strands." Tap anywhere unfolds. */
     const active = drawable.find((strand) => strand.endStitchId === activeEndId) ?? drawable[0];
-    const activeEnd = active?.stitches[active.stitches.length - 1];
-    const lead = activeEnd !== undefined ? strandLead(activeEnd.text) : { text: "", hasMore: false };
-    const leadText = lead.hasMore ? `${lead.text}...` : lead.text.replace(/\.$/, "");
     const countText = active !== undefined ? strandCountLabel(active.stitches.length) : "";
+    /* The lead is dropped here (F21): the fork chooser in the column
+       already names the strand by its ending words, and repeating them
+       in the sticky strip only padded the column. The strip carries
+       what survives at 64px — the shape, the count, and the door back. */
     const content = (
       <span className="flex w-full items-center gap-4">
         <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={STRIP_METRICS} lit={false} />
         <span className="flex min-w-0 flex-col items-start gap-1">
-          <span className="flex min-w-0 items-baseline gap-x-2 font-serif text-meta text-ink sm:text-ui">
-            <span className="min-w-0 flex-1 italic">
-              <span className="line-clamp-1">{leadText}</span>
-            </span>
-            <span className="shrink-0 whitespace-nowrap font-mono text-meta text-ink-faint">
-              · {countText}
-              {active?.knotted ? " knotted." : ""}
-            </span>
+          <span className="font-mono text-meta whitespace-nowrap text-ink-faint">
+            {countText}
+            {active?.knotted ? " knotted." : ""}
           </span>
           {onUnfold !== undefined ? (
             <span className="font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong group-hover:underline">
@@ -423,10 +431,25 @@ export function ThreadDiagram({
     <section data-thread-diagram="" aria-label="the strands of this thread" className="flex flex-col gap-3">
       <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={FULL_METRICS} lit />
 
-      <div className="flex flex-col gap-2">
-        <Text variant="meta" className="text-ink-faint">
-          pick an ending.
-        </Text>
+      {/* Centred under the drawing at the drawing's own width (F20):
+          the label and cards share the SVG's centred measure instead
+          of starting at the column edge, so each card's colour sample
+          sits under its tassel. */}
+      <div className="mx-auto flex w-full max-w-sm flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4">
+          <Text variant="meta" className="text-ink-faint">
+            pick an ending.
+          </Text>
+          {onSkip !== undefined ? (
+            <button
+              type="button"
+              onClick={onSkip}
+              className="inline-flex min-h-11 cursor-pointer items-center font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+            >
+              skip to the writing.
+            </button>
+          ) : null}
+        </div>
         <div className="flex gap-2" role="group" aria-label="strand endings">
         {drawable.map((strand) => {
           const end = strand.stitches[strand.stitches.length - 1];
@@ -455,7 +478,12 @@ export function ThreadDiagram({
                   selected ? "opacity-100" : "opacity-70",
                 )}
               />
-              <span className={cx("min-w-0 font-serif text-meta italic", selected ? "text-ink" : "text-ink-soft")}>
+              <span
+                className={cx(
+                  "min-h-10 min-w-0 font-serif text-meta italic",
+                  selected ? "text-ink" : "text-ink-soft",
+                )}
+              >
                 <span className="line-clamp-2">
                   {lead.text}
                   {lead.hasMore ? "..." : ""}
