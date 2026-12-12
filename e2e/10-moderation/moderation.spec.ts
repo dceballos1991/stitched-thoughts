@@ -144,9 +144,12 @@ async function seedReportedStitch(): Promise<{ stitchId: string; text: string }>
     const words = body.split(/\s+/).length;
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit, created_at)
-      values (${stitchId}, ${threadId}, ${handId}, ${seq}, 'anonymous', null,
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at)
+      values (${stitchId}, ${threadId}, ${handId},
+        (select id from stitches where thread_id = ${threadId} and seq = ${seq - 1}),
+        ${seq}, 'anonymous', null,
         null, ${body}, ${words}, ${[...body].length}, 'word',
         date_trunc('minute', now()))`;
     await sql`

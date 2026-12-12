@@ -2,7 +2,10 @@
 // reads go through plan 06/07's Server Actions in
 // `@/data/read-actions`, mutations through plan 05's
 // `@/data/actions`, hand marks through plan 11's actions, and the
-// bell through plan 08's `GET /api/poll` cursor. The facade
+// bell through plan 08's `GET /api/poll` cursor. The strand
+// collision (plan 19) crosses the action wire as a discriminated
+// result; this transport converts its failure arm back into the
+// thrown StitchedError with payload. The facade
 // (`ClientState`) is retained only for the surfaces D-09 keeps
 // (me, notifications, drafts, thread cache); feeds, profiles and
 // search stay paged projections and never enter `snapshot.threads`.
@@ -65,10 +68,12 @@ export function mapTransportError(error: unknown): StitchedError {
   if (status === 429) return new StitchedError("rate-limited");
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "string" && KNOWN_CODES.has(code)) {
-    // Strands (ST0): a `thread-moved` verdict carries its unseen
-    // stitches across the transport when the error object does; the
-    // sim-backed and same-process arms preserve them verbatim. The
-    // real Server Action wire is ST4's to shape (plan 19).
+    // Strands (plan 19): a `thread-moved` verdict carries its unseen
+    // stitches when the error object does. Over the real Server
+    // Action wire the payload arrives as data and the default
+    // transport re-attaches it (see defaultHttpTransport); the
+    // sim-backed arm throws it directly. Either way the client sees
+    // one StitchedError with the payload.
     const newStitches = (error as { newStitches?: unknown } | null)?.newStitches;
     if (code === "thread-moved" && Array.isArray(newStitches)) {
       return new StitchedError("thread-moved", code, {
@@ -236,7 +241,19 @@ export function defaultHttpTransport(): HttpTransport {
     search: (query) => readActions.search(query),
     suggestTags: (prefix) => readActions.suggestTags(prefix),
     openThread: (input) => mutationActions.openThread(input),
-    addStitch: (input) => mutationActions.addStitch(input),
+    // Strands wire (plan 19): the action returns thread-moved as data
+    // (thrown payloads do not cross Server Actions); convert the
+    // failure arm back into the thrown StitchedError the client
+    // contract carries, payload attached.
+    addStitch: async (input) => {
+      const result = await mutationActions.addStitch(input);
+      if (!result.ok) {
+        throw new StitchedError("thread-moved", "thread-moved", {
+          newStitches: result.newStitches,
+        });
+      }
+      return result.stitch;
+    },
     knot: (threadId, endStitchId) => mutationActions.knot(threadId, endStitchId),
     invite: (input) => mutationActions.invite(input),
     toggleKeep: (threadId) => mutationActions.toggleKeep(threadId),

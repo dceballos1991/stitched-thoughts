@@ -17,6 +17,8 @@ import {
   THREAD_MAX_STITCHES,
   type OpenBucket,
 } from "@/domain/rules";
+// THREAD_MAX_STITCHES stays for the per-strand cap test in
+// allStrandsAtCap below (plan 19).
 import type { FeedPage } from "@/data/feed-card";
 import {
   assembleFeedCards,
@@ -71,6 +73,13 @@ export type OpenCandidate = {
   threadId: string;
   /** Visible stitches (hidden/withheld/blocked excluded) — the bucket input. */
   visibleStitchCount: number;
+  /**
+   * Whether every strand path over the visible set is at its cap
+   * (plan 19, rules section 5): a thread with one capped and one open
+   * strand stays an open candidate. Computed from stored per-stitch
+   * counts along parent walks by fetchOpenCandidateCounts.
+   */
+  allStrandsAtCap: boolean;
   /** Word-pool units over the visible set (stored per-stitch counts). */
   wordUnits: number;
   /** Char-pool graphemes over the visible set. */
@@ -112,19 +121,16 @@ const OPEN_BUCKET_ROTATION: readonly OpenBucket[] = [
  * Order open candidates exactly as the sim's openFeed does: bucket by
  * visible count, ageing-promoted first inside a bucket, hash order by
  * FNV-1a(`${dateKey}:${viewerKey}:${threadId}`), then round-robin the
- * buckets. Full threads (8 stitches, or either unit cap reached over
- * the visible set) drop out, as the sim's isFull drops them.
+ * buckets. Full threads drop out per strand (plan 19): a candidate is
+ * full when every strand path over its visible set is at cap, as the
+ * sim's isFull drops them. On a linear thread this is exactly the old
+ * whole-thread test (8 stitches, or either unit cap over the path).
  */
 export function orderOpenCandidates(
   candidates: readonly OpenCandidate[],
   opts: { dateKey: string; viewerKey: string },
 ): OpenCandidate[] {
-  const eligible = candidates.filter(
-    (c) =>
-      c.visibleStitchCount < THREAD_MAX_STITCHES &&
-      c.wordUnits < LIMITS.word.thread &&
-      c.charUnits < LIMITS.char.thread,
-  );
+  const eligible = candidates.filter((c) => !c.allStrandsAtCap);
   const hashes = new Map<string, number>();
   for (const c of eligible) {
     hashes.set(c.threadId, hashSeed(`${opts.dateKey}:${opts.viewerKey}:${c.threadId}`));
@@ -235,14 +241,59 @@ function tzCte(exec: SqlExec, signedIn: boolean): Fragment {
 }
 
 type StitchCountRow = {
+  id: string;
   thread_id: string;
   hand_id: string;
+  parent_stitch_id: string | null;
   count_unit: string;
   word_count: number;
   grapheme_count: number;
   created_at: Date | string;
   local_date: string;
 };
+
+/**
+ * Whether every strand path over these visible rows is at its cap
+ * (plan 19): ends are rows no visible row continues; each end's path
+ * walks parents within the set (a missing ancestor truncates the
+ * walk, as domain strandOf does) and sums the stored counted columns
+ * per unit — word rows' word_count, char rows' grapheme_count.
+ */
+function allStrandsAtCap(rows: readonly StitchCountRow[]): boolean {
+  if (rows.length === 0) return false;
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const continued = new Set<string>();
+  for (const row of rows) {
+    if (row.parent_stitch_id !== null) continued.add(row.parent_stitch_id);
+  }
+  const ends = rows.filter((row) => !continued.has(row.id));
+  if (ends.length === 0) return true;
+  return ends.every((end) => {
+    let length = 0;
+    let wordUnits = 0;
+    let charUnits = 0;
+    const seen = new Set<string>();
+    let cursor: StitchCountRow | undefined = end;
+    while (cursor !== undefined && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      length += 1;
+      if (cursor.count_unit === "word") {
+        wordUnits += cursor.word_count;
+      } else {
+        charUnits += cursor.grapheme_count;
+      }
+      cursor =
+        cursor.parent_stitch_id === null
+          ? undefined
+          : byId.get(cursor.parent_stitch_id);
+    }
+    return (
+      length >= THREAD_MAX_STITCHES ||
+      wordUnits >= LIMITS.word.thread ||
+      charUnits >= LIMITS.char.thread
+    );
+  });
+}
 
 /** Visible-count inputs per candidate thread, from one batched stitch scan. */
 async function fetchOpenCandidateCounts(
@@ -253,8 +304,8 @@ async function fetchOpenCandidateCounts(
 ): Promise<Map<string, OpenCandidate>> {
   const signedIn = viewer.kind === "signed-in";
   const rows = (await exec`${tzCte(exec, signedIn)}
-    select s.thread_id, s.hand_id, s.count_unit, s.word_count,
-           s.grapheme_count, s.created_at,
+    select s.id, s.thread_id, s.hand_id, s.parent_stitch_id, s.count_unit,
+           s.word_count, s.grapheme_count, s.created_at,
            ${localDateExpr(exec, exec`s.created_at`, signedIn)} as local_date
     from stitches s
     where s.thread_id = any(${[...threadIds]})
@@ -290,6 +341,7 @@ async function fetchOpenCandidateCounts(
       out.set(threadId, {
         threadId,
         visibleStitchCount: list.length,
+        allStrandsAtCap: allStrandsAtCap(list),
         wordUnits,
         charUnits,
         lastStitchAt: isoMinute(last.created_at),
@@ -338,9 +390,6 @@ export async function getOpenFeedPage(
       from threads t
       where t.knotted_at is null and t.hidden_at is null
         and t.last_stitch_at < ${bucketStart.toISOString()}
-        and t.stitch_count < ${THREAD_MAX_STITCHES}
-        and t.word_count < ${LIMITS.word.thread}
-        and t.char_count < ${LIMITS.char.thread}
         ${languageClause(exec, langs)}
         ${openingNotHiddenClause(exec)}
         ${openingNotBlockedClause(exec, viewer)}

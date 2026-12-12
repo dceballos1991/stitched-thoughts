@@ -20,6 +20,8 @@ import {
   deriveStrands,
   hasForbiddenControls,
   LIMITS,
+  MAX_CONTINUATIONS_PER_STITCH,
+  MAX_STRANDS_PER_THREAD,
   openBucketForCount,
   STITCH_MAX_GRAPHEMES,
   THREAD_MAX_STITCHES,
@@ -36,6 +38,7 @@ import {
 import { captureServerError } from "@/lib/observability";
 import {
   fetchHandMarksById,
+  fetchKnottedEndsByThreadIds,
   fetchStitchesByThreadIds,
   fetchTagsByThreadIds,
   fetchThreadsByIds,
@@ -200,13 +203,15 @@ async function buildThreadInTx(
   threadId: string,
   callerHandId: string | null,
 ): Promise<Thread> {
-  const [threads, stitchesByThread, tagsByThread, keptRows] = await Promise.all([
-    fetchThreadsByIds(tx, [threadId]),
-    fetchStitchesByThreadIds(tx, [threadId]),
-    fetchTagsByThreadIds(tx, [threadId]),
-    tx`select 1 as kept from keeps
+  const [threads, stitchesByThread, tagsByThread, keptRows, knottedEndsByThread] =
+    await Promise.all([
+      fetchThreadsByIds(tx, [threadId]),
+      fetchStitchesByThreadIds(tx, [threadId]),
+      fetchTagsByThreadIds(tx, [threadId]),
+      tx`select 1 as kept from keeps
         where user_id = ${deps.writer.userId} and thread_id = ${threadId} limit 1`,
-  ]);
+      fetchKnottedEndsByThreadIds(tx, [threadId]),
+    ]);
   const thread = threads.get(threadId);
   if (thread === undefined) throw new StitchedError("not-found");
   const visible = (stitchesByThread.get(threadId) ?? []).filter(
@@ -217,13 +222,12 @@ async function buildThreadInTx(
     .map((stitch) => stitch.hand_mark_id as string);
   const marks = await fetchHandMarksById(tx, pinIds);
   const knottedAt = thread.knotted_at === null ? null : isoMinute(thread.knotted_at);
-  /* Strands (ST0): no parent column until plan 19 lands — parents
-     degrade to the linear chain (previous visible stitch) exactly as
-     the daily-line head degrades to null until plan 18. */
-  const stitches: Stitch[] = visible.map((stitch, index) => ({
+  /* Strands (plan 19): real parent links from the column, with the
+     per-strand knot ends feeding deriveStrands. */
+  const stitches: Stitch[] = visible.map((stitch) => ({
     id: stitch.id,
     threadId: thread.id,
-    parentStitchId: index === 0 ? null : (visible[index - 1]?.id ?? null),
+    parentStitchId: stitch.parent_stitch_id,
     hand: stitch.hand_id,
     signature: stitch.signature as Signature,
     penName: stitch.display_pen_name,
@@ -249,7 +253,10 @@ async function buildThreadInTx(
     knottedAt,
     keptByMe: keptRows.length > 0,
     stitches,
-    strands: deriveStrands({ stitches, knottedAt }),
+    strands: deriveStrands(
+      { stitches, knottedAt },
+      knottedEndsByThread.get(threadId) ?? [],
+    ),
   };
 }
 
@@ -258,9 +265,9 @@ async function buildStitchInTx(
   stitchId: string,
 ): Promise<Stitch> {
   const rows = (await tx`
-    select id, thread_id, hand_id, seq, signature, display_pen_name,
-           hand_mark_id, text, word_count, grapheme_count, count_unit,
-           created_at, hidden_at
+    select id, thread_id, hand_id, parent_stitch_id, seq, signature,
+           display_pen_name, hand_mark_id, text, word_count,
+           grapheme_count, count_unit, created_at, hidden_at
     from stitches where id = ${stitchId} limit 1`) as unknown as StitchRow[];
   const row = rows[0];
   if (row === undefined) throw new StitchedError("not-found");
@@ -269,21 +276,10 @@ async function buildStitchInTx(
     const marks = await fetchHandMarksById(tx, [row.hand_mark_id]);
     handMark = marks.get(row.hand_mark_id) ?? null;
   }
-  // Strands (ST0): linear degradation until plan 19 — the previous
-  // stitch by seq is the parent (the opening, seq 1, has none).
-  let parentStitchId: string | null = null;
-  if (row.seq > 1) {
-    const prevRows = (await tx`
-      select id from stitches
-      where thread_id = ${row.thread_id} and seq = ${row.seq - 1} limit 1`) as unknown as {
-      id: string;
-    }[];
-    parentStitchId = prevRows[0]?.id ?? null;
-  }
   return {
     id: row.id,
     threadId: row.thread_id,
-    parentStitchId,
+    parentStitchId: row.parent_stitch_id,
     hand: row.hand_id,
     signature: row.signature as Signature,
     penName: row.display_pen_name,
@@ -292,6 +288,85 @@ async function buildStitchInTx(
     text: row.text,
     createdAt: isoMinute(row.created_at),
   };
+}
+
+/** Project one public stitch row for a caller (thread-moved payload). */
+function projectContextStitch(
+  row: StitchRow,
+  callerHandId: string | null,
+  marks: Map<string, HandMark>,
+): Stitch {
+  return {
+    id: row.id,
+    threadId: row.thread_id,
+    parentStitchId: row.parent_stitch_id,
+    hand: row.hand_id,
+    signature: row.signature as Signature,
+    penName: row.display_pen_name,
+    isMine: callerHandId !== null && row.hand_id === callerHandId,
+    handMark:
+      row.signature === "named" && row.hand_mark_id !== null
+        ? (marks.get(row.hand_mark_id) ?? null)
+        : null,
+    text: row.text,
+    createdAt: isoMinute(row.created_at),
+  };
+}
+
+/** Every stitch row of a thread in publish order, for strand verdicts. */
+async function fetchThreadStitchRows(
+  tx: TransactionSql,
+  threadId: string,
+): Promise<StitchRow[]> {
+  return (await tx`
+    select id, thread_id, hand_id, parent_stitch_id, seq, signature,
+           display_pen_name, hand_mark_id, text, word_count,
+           grapheme_count, count_unit, created_at, hidden_at
+    from stitches where thread_id = ${threadId} order by seq asc`) as unknown as StitchRow[];
+}
+
+/** parent stitch id -> child stitch ids, in publish order. */
+function childrenByParentOf(rows: readonly StitchRow[]): Map<string, string[]> {
+  const children = new Map<string, string[]>();
+  for (const row of rows) {
+    if (row.parent_stitch_id !== null) {
+      const list = children.get(row.parent_stitch_id) ?? [];
+      list.push(row.id);
+      children.set(row.parent_stitch_id, list);
+    }
+  }
+  return children;
+}
+
+/** The row path from the opening to `endId`, opening first (plan 19 walk). */
+function pathRowsOf(rows: readonly StitchRow[], endId: string): StitchRow[] {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const path: StitchRow[] = [];
+  const seen = new Set<string>();
+  let cursor = byId.get(endId);
+  while (cursor !== undefined && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    path.unshift(cursor);
+    cursor =
+      cursor.parent_stitch_id === null
+        ? undefined
+        : byId.get(cursor.parent_stitch_id);
+  }
+  return path;
+}
+
+/** Stored counted units along a path, per pool (word rows / char rows). */
+function pathUnitsOf(path: readonly StitchRow[]): { word: number; char: number } {
+  let word = 0;
+  let char = 0;
+  for (const row of path) {
+    if (row.count_unit === "word") {
+      word += row.word_count;
+    } else {
+      char += row.grapheme_count;
+    }
+  }
+  return { word, char };
 }
 
 async function lookupMyHand(
@@ -330,6 +405,10 @@ export type PublishParams = {
   text: string;
   signature: Signature;
   clientMutationId: string;
+  /** Strands (plan 19): the stitch being continued; omitted continues the default strand's end. */
+  afterStitchId?: string | null;
+  /** Strands (plan 19): deliberate split — publish as a sibling continuation. */
+  startStrand?: boolean;
   open?: {
     form: Form;
     title: string | null;
@@ -385,6 +464,12 @@ async function publishTx(
     let prevWordCount = 0;
     let prevCharCount = 0;
     let openerHandId: string | null = null;
+    // Strands (plan 19): filled by the step-3 verdicts in stitch mode.
+    let parentStitchIdResolved: string | null = null;
+    let strandRowsAll: StitchRow[] = [];
+    let parentPathLength = 0;
+    let pathWordUnits = 0;
+    let pathCharUnits = 0;
 
     if (params.mode === "stitch") {
       threadId = params.threadId as string;
@@ -425,36 +510,122 @@ async function publishTx(
       } satisfies PublishOutcome;
     }
 
-    // Step 3 (existing threads): rule re-checks against public rows.
+    // Step 3 (existing threads): strand verdicts against public rows
+    // in D-52 publish order (plan 19 steps 3-8, mirroring the sim):
+    // signature lock, parent resolution, collision, targeted gates
+    // along the parent path, split limits, then word room. The
+    // spool is spend-checked here (domain order) and debited in
+    // step 5 below; a refused verdict debits nothing.
     let callerHand: string | null = null;
     if (params.mode === "stitch" && locked !== null) {
-      if (locked.knotted_at !== null || prevStitchCount >= THREAD_MAX_STITCHES) {
-        throw new StitchedError("knotted");
-      }
-      if (
-        (unit === "word" && prevWordCount + addWord > LIMITS.word.thread) ||
-        (unit === "char" && prevCharCount + addChar > LIMITS.char.thread)
-      ) {
-        throw new StitchedError("too-long");
-      }
       callerHand = await lookupMyHand(tx, threadId);
+      let myCount = 0;
       if (callerHand !== null) {
-        const lastRows = (await tx`
-          select hand_id from stitches
-          where thread_id = ${threadId} order by seq desc limit 1`) as unknown as {
-          hand_id: string;
-        }[];
-        if (lastRows[0]?.hand_id === callerHand) {
-          throw new StitchedError("twice-in-row");
-        }
         const mineRows = (await tx`
           select signature from stitches
           where thread_id = ${threadId} and hand_id = ${callerHand}
           order by seq asc`) as unknown as { signature: string }[];
-        if (mineRows.length >= 2) throw new StitchedError("max-per-hand");
-        if (mineRows.length > 0 && mineRows[0]?.signature !== params.signature) {
+        myCount = mineRows.length;
+        if (myCount > 0 && mineRows[0]?.signature !== params.signature) {
           throw new StitchedError("not-allowed");
         }
+      }
+      strandRowsAll = await fetchThreadStitchRows(tx, threadId);
+      const childrenByParent = childrenByParentOf(strandRowsAll);
+      const explicitAfter =
+        params.afterStitchId !== undefined && params.afterStitchId !== null;
+      let parentRow: StitchRow | undefined;
+      if (explicitAfter) {
+        parentRow = strandRowsAll.find((row) => row.id === params.afterStitchId);
+        if (parentRow === undefined) throw new StitchedError("not-found");
+      } else {
+        parentRow = strandRowsAll[strandRowsAll.length - 1];
+        if (parentRow === undefined) throw new StitchedError("not-found");
+      }
+      parentStitchIdResolved = parentRow.id;
+      const parentChildren = childrenByParent.get(parentRow.id) ?? [];
+      // Collision is never silent (rules section 2): the writer
+      // continued a stitch that has since gained a continuation.
+      // Payload: every visible descendant in publish order, no debit.
+      if (explicitAfter && !params.startStrand && parentChildren.length > 0) {
+        const below = new Set<string>();
+        const stack = [...parentChildren];
+        while (stack.length > 0) {
+          const id = stack.pop();
+          if (id === undefined || below.has(id)) continue;
+          below.add(id);
+          stack.push(...(childrenByParent.get(id) ?? []));
+        }
+        const descendantRows = strandRowsAll.filter(
+          (row) => below.has(row.id) && row.hidden_at === null,
+        );
+        const pinIds = descendantRows
+          .filter((row) => row.signature === "named" && row.hand_mark_id !== null)
+          .map((row) => row.hand_mark_id as string);
+        const payloadMarks = await fetchHandMarksById(tx, pinIds);
+        throw new StitchedError("thread-moved", "thread-moved", {
+          newStitches: descendantRows.map((row) =>
+            projectContextStitch(row, callerHand, payloadMarks),
+          ),
+        });
+      }
+      // Targeted gates along the parent path (domain canAddStitch order).
+      if (locked.knotted_at !== null) {
+        throw new StitchedError("knotted");
+      }
+      if (parentChildren.length === 0) {
+        const knottedEnds = await fetchKnottedEndsByThreadIds(tx, [threadId]);
+        if ((knottedEnds.get(threadId) ?? []).includes(parentRow.id)) {
+          throw new StitchedError("knotted");
+        }
+      }
+      const parentPath = pathRowsOf(strandRowsAll, parentRow.id);
+      const units = pathUnitsOf(parentPath);
+      parentPathLength = parentPath.length;
+      pathWordUnits = units.word;
+      pathCharUnits = units.char;
+      if (
+        parentPath.length >= THREAD_MAX_STITCHES ||
+        units.word >= LIMITS.word.thread ||
+        units.char >= LIMITS.char.thread
+      ) {
+        throw new StitchedError("knotted");
+      }
+      if (callerHand !== null && parentRow.hand_id === callerHand) {
+        throw new StitchedError("twice-in-row");
+      }
+      if (myCount >= 2) throw new StitchedError("max-per-hand");
+      const tzPreRows = (await tx`
+        select restricted.my_timezone() as tz`) as unknown as { tz: string | null }[];
+      const tzPre = tzPreRows[0]?.tz ?? null;
+      if (tzPre !== null) {
+        const localDatePre = localDateInTimezone(nowPre, tzPre);
+        const spoolPre = (await tx`
+          select units_used from daily_spool
+          where user_id = ${userId} and local_date = ${localDatePre}::date
+            and unit = ${unit} limit 1`) as unknown as { units_used: number }[];
+        const usedPre = spoolPre[0]?.units_used ?? 0;
+        if (usedPre + counted.units > LIMITS[unit].spool) {
+          throw new StitchedError("no-words");
+        }
+      }
+      // Split limits (rules section 3), in publish order.
+      if (parentChildren.length >= MAX_CONTINUATIONS_PER_STITCH) {
+        throw new StitchedError("continuation-limit");
+      }
+      const endCount = strandRowsAll.filter(
+        (row) => (childrenByParent.get(row.id) ?? []).length === 0,
+      ).length;
+      if (parentChildren.length > 0 && endCount >= MAX_STRANDS_PER_THREAD) {
+        throw new StitchedError("strand-limit");
+      }
+      // Word room along the target path (the existing room term,
+      // swapped from the whole thread to the path).
+      if (
+        (unit === "word" && units.word + addWord > LIMITS.word.thread) ||
+        (unit === "char" && units.char + addChar > LIMITS.char.thread)
+      ) {
+        throw new StitchedError("too-long");
       }
     }
 
@@ -545,9 +716,11 @@ async function publishTx(
       params.signature === "named" ? profile.current_hand_mark_id : null;
     await tx`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit, created_at)
-      values (${stitchId}, ${threadId}, ${callerHand}, ${seq},
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count,
+         grapheme_count, count_unit, created_at)
+      values (${stitchId}, ${threadId}, ${callerHand},
+              ${parentStitchIdResolved}, ${seq},
               ${params.signature}, ${displayPenName}, ${handMarkId},
               ${params.text}, ${storedWordCount}, ${storedGraphemeCount},
               ${unit}, ${truncatedIso}::timestamptz)`;
@@ -561,13 +734,42 @@ async function publishTx(
     }[];
     if (linkRows[0]?.ok !== true) throw new ReplayConflictError();
 
-    // Step 8: thread counters, bucket, opener, auto-knot.
+    // Step 8: thread counters, bucket, opener, per-strand auto-knot.
+    // Counters stay whole-thread totals; the cap reads the new path
+    // (plan 19 step 10). A strand at cap knots alone; the thread
+    // knots when every current end has a strand_knots row (knot rows
+    // only land on ends, and a knotted end never gains a child, so
+    // count equality under the thread lock is exact).
     const newWordCount = prevWordCount + addWord;
     const newCharCount = prevCharCount + addChar;
-    const autoKnotted =
-      seq >= THREAD_MAX_STITCHES ||
-      (unit === "word" && newWordCount >= LIMITS.word.thread) ||
-      (unit === "char" && newCharCount >= LIMITS.char.thread);
+    let autoKnotted = false;
+    if (params.mode === "stitch" && parentStitchIdResolved !== null) {
+      const atCap =
+        parentPathLength + 1 >= THREAD_MAX_STITCHES ||
+        pathWordUnits + addWord >= LIMITS.word.thread ||
+        pathCharUnits + addChar >= LIMITS.char.thread;
+      if (atCap) {
+        await tx`
+          insert into strand_knots (thread_id, end_stitch_id, knotted_at)
+          values (${threadId}, ${stitchId}, ${truncatedIso}::timestamptz)
+          on conflict do nothing`;
+      }
+      const knotRows = (await tx`
+        select end_stitch_id from strand_knots
+        where thread_id = ${threadId}`) as unknown as { end_stitch_id: string }[];
+      const knotSet = new Set(knotRows.map((row) => row.end_stitch_id));
+      const childrenBefore = childrenByParentOf(strandRowsAll);
+      const endsAfter = strandRowsAll
+        .filter(
+          (row) =>
+            row.id !== parentStitchIdResolved &&
+            (childrenBefore.get(row.id) ?? []).length === 0,
+        )
+        .map((row) => row.id);
+      endsAfter.push(stitchId);
+      autoKnotted =
+        endsAfter.length > 0 && endsAfter.every((id) => knotSet.has(id));
+    }
     const resolvedOpener = params.mode === "open" ? callerHand : (openerHandId as string);
     await tx`
       update threads
@@ -637,17 +839,8 @@ async function publishTx(
       const marks = await fetchHandMarksById(tx, [handMarkId]);
       handMark = marks.get(handMarkId) ?? null;
     }
-    // Strands (ST0): linear degradation until plan 19 — a stitch-mode
-    // publish continues the previous stitch by seq; an opening none.
-    let parentStitchId: string | null = null;
-    if (params.mode === "stitch" && seq > 1) {
-      const prevRows = (await tx`
-        select id from stitches
-        where thread_id = ${threadId} and seq = ${seq - 1} limit 1`) as unknown as {
-        id: string;
-      }[];
-      parentStitchId = prevRows[0]?.id ?? null;
-    }
+    // Strands (plan 19): the resolved parent (null on an opening).
+    const parentStitchId = parentStitchIdResolved;
     const stitch: Stitch = {
       id: stitchId,
       threadId,
@@ -763,9 +956,8 @@ export type AddStitchInput = {
   text: string;
   signature: Signature;
   clientMutationId: string;
-  // Strands (ST0): accepted on the seam now; the publish transaction
-  // ignores them (linear seq append) until plan 19 implements
-  // parent links, collision and split gates server-side.
+  // Strands (plan 19): the stitch being continued and the deliberate
+  // split flag; the publish transaction verdicts on them (D-52 order).
   afterStitchId?: string | null;
   startStrand?: boolean;
 };
@@ -791,6 +983,8 @@ export async function addStitchCore(
         text: input.text,
         signature,
         clientMutationId: input.clientMutationId,
+        afterStitchId: input.afterStitchId ?? null,
+        startStrand: input.startStrand === true,
       },
       nowPre,
     );

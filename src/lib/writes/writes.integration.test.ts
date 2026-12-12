@@ -267,8 +267,13 @@ describeDb("05 publish: open/stitch rules and post-commit duties", () => {
     const a = await seedWriter();
     const b = await seedWriter();
     const thread = await openSimple(a, "first words on the page", { signature: "anonymous" });
-    // Twice in a row: the opener's hand wrote the last stitch.
-    await expect(stitchSimple(a, thread.id, "second by same hand")).rejects.toMatchObject({
+    // Twice in a row: the opener's hand wrote the last stitch. The
+    // D-52 order verdicts the signature lock first, so the twice
+    // proof uses the locked (anonymous) signature; a named attempt
+    // here would refuse not-allowed before twice-in-row.
+    await expect(
+      stitchSimple(a, thread.id, "second by same hand", { signature: "anonymous" }),
+    ).rejects.toMatchObject({
       code: "twice-in-row",
     });
     await stitchSimple(b, thread.id, "a reply from elsewhere");
@@ -1141,5 +1146,382 @@ describeDb("05 export (GET /api/me/export builder + route mapping)", () => {
     expect(stale.status).toBe(403);
     expect(await stale.json()).toEqual({ code: "not-allowed" });
     recentAuthStub.current = null;
+  });
+});
+
+// --- plan 19 strands: parent links, collision, split limits, knots ---
+
+async function stitchAt(
+  writer: SeededWriter,
+  threadId: string,
+  text: string,
+  opts: {
+    afterStitchId?: string | null;
+    startStrand?: boolean;
+    signature?: "named" | "anonymous";
+    mutationId?: string;
+  } = {},
+) {
+  return addStitchCore(
+    {
+      threadId,
+      text,
+      signature: opts.signature ?? "named",
+      clientMutationId: opts.mutationId ?? mid(),
+      afterStitchId: opts.afterStitchId,
+      startStrand: opts.startStrand,
+    },
+    writer.deps,
+  );
+}
+
+async function errorOf(run: Promise<unknown>): Promise<StitchedError> {
+  const err = (await run.catch((e: unknown) => e)) as StitchedError;
+  expect(err).toBeInstanceOf(StitchedError);
+  return err;
+}
+
+describeDb("19 strands publish verdicts", () => {
+  it("records parent links and continues the default strand's end when omitted", async () => {
+    const a = await seedWriter();
+    const b = await seedWriter();
+    const c = await seedWriter();
+    const d = await seedWriter();
+    const thread = await openSimple(a, "opening words for strands");
+    const opening = thread.stitches[0];
+    expect(opening?.parentStitchId).toBeNull();
+    expect(thread.strands).toEqual([
+      { endStitchId: opening?.id, length: 1, knotted: false },
+    ]);
+    const s2 = await stitchAt(b, thread.id, "second words follow", {
+      afterStitchId: opening?.id,
+    });
+    expect(s2.parentStitchId).toBe(opening?.id);
+    const split = await stitchAt(c, thread.id, "a divergent continuation", {
+      afterStitchId: opening?.id,
+      startStrand: true,
+    });
+    expect(split.parentStitchId).toBe(opening?.id);
+    // Omitted afterStitchId continues the most recent end (split).
+    const tail = await stitchAt(d, thread.id, "after the newest end");
+    expect(tail.parentStitchId).toBe(split.id);
+  });
+
+  it("thread-moved carries only descendants, spends nothing, and the same-key retry publishes", async () => {
+    const a = await seedWriter();
+    const b = await seedWriter();
+    const c = await seedWriter();
+    const thread = await openSimple(a, "the opening everyone read");
+    const opening = thread.stitches[0];
+    const s2 = await stitchAt(b, thread.id, "landed while c wrote", {
+      afterStitchId: opening?.id,
+    });
+    const mutationId = mid();
+    const err = await errorOf(
+      stitchAt(c, thread.id, "words written against the opening", {
+        afterStitchId: opening?.id,
+        mutationId,
+      }),
+    );
+    expect(err.code).toBe("thread-moved");
+    expect(err.newStitches?.map((s) => s.id)).toEqual([s2.id]);
+    expect(err.newStitches?.[0]?.penName).toBe(b.penName);
+    expect(err.newStitches?.[0]?.parentStitchId).toBe(opening?.id);
+    const spool = await scalar(
+      owner().sql<{ units_used: number }[]>`
+        select units_used from daily_spool where user_id = ${c.userId}`,
+    );
+    expect(spool?.units_used ?? 0).toBe(0);
+    const count = await scalar(
+      owner().sql<{ n: number }[]>`
+        select count(*)::int as n from stitches where thread_id = ${thread.id}`,
+    );
+    expect(count?.n).toBe(2);
+    // The resolved retry with the same key publishes after theirs.
+    const retried = await stitchAt(c, thread.id, "words written against the opening", {
+      afterStitchId: s2.id,
+      mutationId,
+    });
+    expect(retried.parentStitchId).toBe(s2.id);
+  });
+
+  it("enforces continuation-limit then strand-limit in publish order", async () => {
+    const [a, b, c, d, e, f, g, h] = await Promise.all(
+      Array.from({ length: 8 }, () => seedWriter()),
+    );
+    const thread = await openSimple(a, "trunk opening words");
+    const s1 = thread.stitches[0];
+    const s2 = await stitchAt(b, thread.id, "trunk second stitch", { afterStitchId: s1?.id });
+    const s3 = await stitchAt(c, thread.id, "trunk third stitch", { afterStitchId: s2.id });
+    await stitchAt(d, thread.id, "trunk fourth stitch", { afterStitchId: s3.id });
+    // Second strand from s1, third strand from s2.
+    await stitchAt(e, thread.id, "second strand opens", {
+      afterStitchId: s1?.id,
+      startStrand: true,
+    });
+    await stitchAt(f, thread.id, "third strand opens", {
+      afterStitchId: s2.id,
+      startStrand: true,
+    });
+    // s3 has one continuation, but the thread already has 3 strands.
+    const strandErr = await errorOf(
+      stitchAt(g, thread.id, "a fourth strand tries", {
+        afterStitchId: s3.id,
+        startStrand: true,
+      }),
+    );
+    expect(strandErr.code).toBe("strand-limit");
+    // s1 already continues two ways: the continuation cap verdicts first.
+    const contErr = await errorOf(
+      stitchAt(h, thread.id, "a third continuation tries", {
+        afterStitchId: s1?.id,
+        startStrand: true,
+      }),
+    );
+    expect(contErr.code).toBe("continuation-limit");
+  });
+
+  it("knots a capped strand and the thread with it when it is the only strand", async () => {
+    const writers = await Promise.all(Array.from({ length: 4 }, () => seedWriter()));
+    const thread = await openSimple(writers[0] as SeededWriter, "capped opening words");
+    let parent = thread.stitches[0]?.id ?? "";
+    let last = thread.stitches[0];
+    const sequence = [1, 2, 3, 0, 1, 2, 3];
+    let n = 1;
+    for (const wi of sequence) {
+      n += 1;
+      last = await stitchAt(writers[wi] as SeededWriter, thread.id, `cap chain stitch ${n}`, {
+        afterStitchId: parent,
+      });
+      parent = last.id;
+    }
+    const knotRow = await scalar(
+      owner().sql<{ end_stitch_id: string }[]>`
+        select end_stitch_id from strand_knots
+        where thread_id = ${thread.id} and end_stitch_id = ${last?.id}`,
+    );
+    expect(knotRow?.end_stitch_id).toBe(last?.id);
+    const row = await scalar(
+      owner().sql<{ knotted_at: string | null }[]>`
+        select knotted_at from threads where id = ${thread.id}`,
+    );
+    expect(row?.knotted_at).not.toBeNull();
+    const extra = await seedWriter();
+    const err = await errorOf(
+      stitchAt(extra, thread.id, "one stitch too many here", { afterStitchId: parent }),
+    );
+    expect(err.code).toBe("knotted");
+  });
+
+  it("knots strands one at a time; the thread knots and notifies only at the last", async () => {
+    const [a, b, c, d, e] = await Promise.all(
+      Array.from({ length: 5 }, () => seedWriter()),
+    );
+    const thread = await openSimple(a, "two strand opening");
+    const s1 = thread.stitches[0];
+    const s2 = await stitchAt(b, thread.id, "shared trunk second", { afterStitchId: s1?.id });
+    const s3 = await stitchAt(c, thread.id, "first strand third", { afterStitchId: s2.id });
+    const s4 = await stitchAt(d, thread.id, "first strand fourth", { afterStitchId: s3.id });
+    const s5 = await stitchAt(e, thread.id, "second strand diverges", {
+      afterStitchId: s2.id,
+      startStrand: true,
+    });
+    // Non-opener cannot knot; a non-end cannot be named.
+    expect((await errorOf(knotCore(thread.id, b.deps, s4.id))).code).toBe("not-allowed");
+    expect((await errorOf(knotCore(thread.id, a.deps, s2.id))).code).toBe("not-allowed");
+    await knotCore(thread.id, a.deps, s4.id);
+    let row = await scalar(
+      owner().sql<{ knotted_at: string | null }[]>`
+        select knotted_at from threads where id = ${thread.id}`,
+    );
+    expect(row?.knotted_at).toBeNull();
+    const knottedRows = await scalar(
+      owner().sql<{ n: number }[]>`
+        select count(*)::int as n from notifications
+        where thread_id = ${thread.id} and kind = 'knotted'`,
+    );
+    expect(knottedRows?.n).toBe(0);
+    // Already knotted strand refuses again.
+    expect((await errorOf(knotCore(thread.id, a.deps, s4.id))).code).toBe("not-allowed");
+    // A split from the shared trunk still publishes (new strand).
+    const f = await seedWriter();
+    const s6 = await stitchAt(f, thread.id, "third strand off the trunk", {
+      afterStitchId: s1?.id,
+      startStrand: true,
+    });
+    expect(s6.parentStitchId).toBe(s1?.id);
+    // Last open strands knot the thread (default end = newest).
+    await knotCore(thread.id, a.deps, s5.id);
+    row = await scalar(
+      owner().sql<{ knotted_at: string | null }[]>`
+        select knotted_at from threads where id = ${thread.id}`,
+    );
+    expect(row?.knotted_at).toBeNull();
+    const g = await seedWriter();
+    await stitchAt(g, thread.id, "third strand lengthens", { afterStitchId: s6.id });
+    await knotCore(thread.id, a.deps);
+    row = await scalar(
+      owner().sql<{ knotted_at: string | null }[]>`
+        select knotted_at from threads where id = ${thread.id}`,
+    );
+    expect(row?.knotted_at).not.toBeNull();
+    const afterKnot = await scalar(
+      owner().sql<{ n: number }[]>`
+        select count(*)::int as n from notifications
+        where thread_id = ${thread.id} and kind = 'knotted'`,
+    );
+    expect(afterKnot?.n).toBeGreaterThan(0);
+  });
+
+  it("refuses a knot below three stitches on the path", async () => {
+    const a = await seedWriter();
+    const b = await seedWriter();
+    const thread = await openSimple(a, "short thread for knots");
+    const s2 = await stitchAt(b, thread.id, "only the second stitch", {
+      afterStitchId: thread.stitches[0]?.id,
+    });
+    expect((await errorOf(knotCore(thread.id, a.deps, s2.id))).code).toBe("not-allowed");
+    expect((await errorOf(knotCore(thread.id, a.deps))).code).toBe("not-allowed");
+  });
+
+  it("verdicts signature lock before collision, twice-in-row along the path", async () => {
+    const a = await seedWriter();
+    const b = await seedWriter();
+    const thread = await openSimple(a, "anonymous opening words", {
+      signature: "anonymous",
+    });
+    const s1 = thread.stitches[0];
+    await stitchAt(b, thread.id, "named reply lands", { afterStitchId: s1?.id });
+    // Signature lock (D-52 order) precedes the collision verdict.
+    const sigErr = await errorOf(
+      stitchAt(a, thread.id, "signed attempt at the opening", {
+        afterStitchId: s1?.id,
+      }),
+    );
+    expect(sigErr.code).toBe("not-allowed");
+    // Continuing my own stitch refuses twice-in-row even though the
+    // newest stitch by seq is b's, not mine (path rule).
+    const twiceErr = await errorOf(
+      stitchAt(a, thread.id, "anonymous continuation of mine", {
+        afterStitchId: s1?.id,
+        startStrand: true,
+        signature: "anonymous",
+      }),
+    );
+    expect(twiceErr.code).toBe("twice-in-row");
+  });
+
+  it("refuses a forged afterStitchId naming another thread's stitch", async () => {
+    const a = await seedWriter();
+    const x = await seedWriter();
+    const b = await seedWriter();
+    const mine = await openSimple(a, "my own opening words");
+    const other = await openSimple(x, "their opening words");
+    const forged = await errorOf(
+      stitchAt(b, mine.id, "continuing a foreign stitch", {
+        afterStitchId: other.stitches[0]?.id,
+      }),
+    );
+    expect(forged.code).toBe("not-found");
+    const random = await errorOf(
+      stitchAt(b, mine.id, "continuing a missing stitch", {
+        afterStitchId: randomUUID(),
+      }),
+    );
+    expect(random.code).toBe("not-found");
+    const count = await scalar(
+      owner().sql<{ n: number }[]>`
+        select count(*)::int as n from stitches where thread_id = ${mine.id}`,
+    );
+    expect(count?.n).toBe(1);
+  });
+
+  it("fans out only along the new stitch's path (rules section 7)", async () => {
+    const [a, b, c, d] = await Promise.all(
+      Array.from({ length: 4 }, () => seedWriter()),
+    );
+    const thread = await openSimple(a, "fanout opening line here");
+    const s1 = thread.stitches[0];
+    await stitchAt(b, thread.id, "first strand reply here", {
+      afterStitchId: s1?.id,
+    });
+    const s3 = await stitchAt(c, thread.id, "divergent strand opens here", {
+      afterStitchId: s1?.id,
+      startStrand: true,
+    });
+    const s4 = await stitchAt(d, thread.id, "deep in the divergent strand", {
+      afterStitchId: s3.id,
+    });
+    const recipientsOf = async (stitchId: string): Promise<string[]> => {
+      const rows = (await owner().sql<{ recipient_id: string }[]>`
+        select recipient_id from notifications
+        where thread_id = ${thread.id} and kind = 'stitched'
+          and stitch_id = ${stitchId} order by recipient_id`) as unknown as {
+        recipient_id: string;
+      }[];
+      return rows.map((r) => r.recipient_id).sort();
+    };
+    // s3's path is a+c: b (sibling strand) is not notified.
+    expect(await recipientsOf(s3.id)).toEqual([a.userId]);
+    // s4's path is a+c+d: a and c only.
+    expect(await recipientsOf(s4.id)).toEqual([a.userId, c.userId].sort());
+  });
+
+  it("serializes concurrent splits: exactly one wins the last strand slot", async () => {
+    const [a, b, c, d, e, f, g] = await Promise.all(
+      Array.from({ length: 7 }, () => seedWriter()),
+    );
+    const thread = await openSimple(a, "race opening words here");
+    const s1 = thread.stitches[0];
+    const s2 = await stitchAt(b, thread.id, "race second stitch", { afterStitchId: s1?.id });
+    const s3 = await stitchAt(c, thread.id, "race third stitch", { afterStitchId: s2.id });
+    await stitchAt(d, thread.id, "race fourth stitch", { afterStitchId: s3.id });
+    await stitchAt(e, thread.id, "race second strand opens", {
+      afterStitchId: s1?.id,
+      startStrand: true,
+    });
+    const settled = await Promise.allSettled([
+      stitchAt(f, thread.id, "concurrent split one", {
+        afterStitchId: s2.id,
+        startStrand: true,
+      }),
+      stitchAt(g, thread.id, "concurrent split two", {
+        afterStitchId: s3.id,
+        startStrand: true,
+      }),
+    ]);
+    const fulfilled = settled.filter((r) => r.status === "fulfilled");
+    const rejected = settled.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      code: "strand-limit",
+    });
+  });
+
+  it("serializes concurrent continuations: exactly one wins the second slot", async () => {
+    const [a, b, f, g] = await Promise.all(
+      Array.from({ length: 4 }, () => seedWriter()),
+    );
+    const thread = await openSimple(a, "continuation race opening");
+    const s1 = thread.stitches[0];
+    await stitchAt(b, thread.id, "first continuation lands", { afterStitchId: s1?.id });
+    const settled = await Promise.allSettled([
+      stitchAt(f, thread.id, "competing continuation one", {
+        afterStitchId: s1?.id,
+        startStrand: true,
+      }),
+      stitchAt(g, thread.id, "competing continuation two", {
+        afterStitchId: s1?.id,
+        startStrand: true,
+      }),
+    ]);
+    const fulfilled = settled.filter((r) => r.status === "fulfilled");
+    const rejected = settled.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      code: "continuation-limit",
+    });
   });
 });

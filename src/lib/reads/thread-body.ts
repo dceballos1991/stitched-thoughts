@@ -15,6 +15,7 @@ import { truncateToMinute } from "@/lib/time";
 import type { Form, Signature } from "@/domain/types";
 import {
   fetchHandMarksById,
+  fetchKnottedEndsByThreadIds,
   fetchStitchesByThreadIds,
   fetchTagsByThreadIds,
   fetchThreadsByIds,
@@ -26,6 +27,8 @@ import {
 
 export type PublicStitch = {
   id: string;
+  /** The stitch this one continues (plan 19); null on the opening. */
+  parentStitchId: string | null;
   hand: string;
   signature: Signature;
   penName: string | null;
@@ -45,6 +48,8 @@ export type PublicThreadBody = {
   createdAt: string;
   knottedAt: string | null;
   stitches: PublicStitch[];
+  /** Ends with a strand_knots row (plan 19): per-strand knot state. */
+  knottedEndIds: string[];
 };
 
 /** The uncached body read: visible stitches in seq order, minute times. */
@@ -71,6 +76,7 @@ export async function loadPublicThreadBodyUncached(
     .filter((stitch) => stitch.signature === "named" && stitch.hand_mark_id !== null)
     .map((stitch) => stitch.hand_mark_id as string);
   const marks = await fetchHandMarksById(exec, pinIds);
+  const knottedEndsByThread = await fetchKnottedEndsByThreadIds(exec, [threadId]);
   return {
     id: thread.id,
     form: thread.form as Form,
@@ -85,6 +91,7 @@ export async function loadPublicThreadBodyUncached(
         : truncateToMinute(new Date(thread.knotted_at)).toISOString(),
     stitches: visible.map((stitch) => ({
       id: stitch.id,
+      parentStitchId: stitch.parent_stitch_id,
       hand: stitch.hand_id,
       signature: stitch.signature as Signature,
       penName: stitch.display_pen_name,
@@ -95,6 +102,7 @@ export async function loadPublicThreadBodyUncached(
           : null,
       createdAt: isoMinute(stitch.created_at),
     })),
+    knottedEndIds: knottedEndsByThread.get(threadId) ?? [],
   };
 }
 

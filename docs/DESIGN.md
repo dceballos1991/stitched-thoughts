@@ -302,7 +302,8 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 
 ST0 ships no surface: no new tokens, no new `src/ui` primitives, no new sounds. The
 diagram, fork chooser and collision sheet are ST1–ST3, built on the existing kit over
-this contract. What is pinned here for them:
+this contract. Plan 19 (ST4) lands the backend half below; no surface copy or tokens
+changed there either. What is pinned here for them:
 
 - **Vocabulary.** "strand" and "split" only, in code and copy — never branch, fork or
   tree (binding rules; the git-graph look is explicitly refused). UI copy stays
@@ -323,3 +324,8 @@ this contract. What is pinned here for them:
   per-thread first-appearance — no strand gets a hue of its own.
 - **Simulator panel.** The strands group ("someone stitches while i write") is sim
   chrome only, styled by the existing panel kit like every other group.
+- **Backend seam (plan 19).** Served stitches carry their real `parentStitchId`
+  and threads their per-strand knots; the open feed's fullness is per strand, so
+  a split thread with one open strand stays in the rotation under its whole-thread
+  counts. Nothing a surface renders changes shape: cards, bodies and overlays
+  carry the same fields ST0 pinned, now over real rows.

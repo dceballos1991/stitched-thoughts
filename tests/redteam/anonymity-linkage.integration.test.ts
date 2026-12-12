@@ -24,8 +24,9 @@ import type { WriteDeps } from "@/lib/writes/stitch";
 // nightly-frozen snapshot boundary, and bell/invite actor rules.
 // Seeds are written as the owner; loaders run as app_runtime. Every
 // fixture word/pen is run-unique on the shared harness DB; seeded
-// threads carry stitch_count = 8 so plan 06's golden feed (which
-// counts candidates by that column) never sees them.
+// threads sit past plan 06's golden bucket start in last_stitch_at
+// so the golden feed never sees them (plan 19 isolation revision;
+// this suite's own open-feed read uses a real-now bucket).
 const describeDb = process.env.DATABASE_URL?.trim() ? describe : describe.skip;
 
 function runtimeUrl(): string {
@@ -164,10 +165,11 @@ async function seedThread(opts: {
     stitchIds.push(stitchId);
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit,
-         created_at, hidden_at)
-      values (${stitchId}, ${threadId}, ${hands.get(stitch.handKey) ?? openerHand}, ${index + 1},
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
+      values (${stitchId}, ${threadId}, ${hands.get(stitch.handKey) ?? openerHand},
+        ${index === 0 ? null : stitchIds[index - 1]}, ${index + 1},
         ${stitch.signature},
         ${stitch.signature === "named" ? (stitch.penName ?? null) : null}, null,
         ${stitch.text},
@@ -178,7 +180,7 @@ async function seedThread(opts: {
   await sql`
     update threads set stitch_count = 8, rank_dirty = false,
       word_count = ${wordTotal}, char_count = ${charTotal},
-      last_stitch_at = ${lastAt}, rank_band = ${opts.rankBand ?? 0},
+      last_stitch_at = greatest(${lastAt}::timestamptz, '2026-06-21T09:00:00Z'::timestamptz), rank_band = ${opts.rankBand ?? 0},
       created_at = ${opts.stitches[0]?.createdAt ?? lastAt}
     where id = ${threadId}`;
   return { threadId, stitchIds, hands };

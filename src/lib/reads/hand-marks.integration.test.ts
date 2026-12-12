@@ -115,15 +115,17 @@ async function seedThread(opts: {
     values (${threadId}, 'story', ${`mark lookup ${threadId.slice(0, 8)}`},
       'en', null, ${opts.stitches[0]?.handId ?? randomUUID()})`;
   let lastAt = T0;
+  let prevStitchId: string | null = null;
   for (const [index, stitch] of opts.stitches.entries()) {
     const counted = countForText(stitch.text);
     if (stitch.createdAt > lastAt) lastAt = stitch.createdAt;
+    const stitchId = randomUUID();
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit,
-         created_at, hidden_at)
-      values (${randomUUID()}, ${threadId}, ${stitch.handId}, ${index + 1},
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
+      values (${stitchId}, ${threadId}, ${stitch.handId}, ${prevStitchId}, ${index + 1},
         ${stitch.signature ?? "named"},
         ${stitch.signature === "anonymous" ? null : (stitch.penName ?? null)},
         ${stitch.signature === "anonymous" ? null : (stitch.handMarkId ?? null)},
@@ -131,6 +133,7 @@ async function seedThread(opts: {
         ${counted.unit === "word" ? counted.units : 0},
         ${counted.graphemes}, ${counted.unit},
         ${stitch.createdAt}, ${stitch.hiddenAt ?? null})`;
+    prevStitchId = stitchId;
   }
   // Seeded threads are knotted so they stay out of the shared DB's
   // open-feed candidate set (the plan 06 golden-parity suite asserts

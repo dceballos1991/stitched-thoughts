@@ -2221,3 +2221,98 @@ publish (first pin), `invalidateHandMarks` in
 `invalidate.ts` is the entry point. Founder — nothing owed:
 no env, migration, or token changes; the lookup ships in
 the same deploy as the HTTP client.
+
+## 19 strands backend (ST4, branch st/4)
+
+Built exactly plan 19 (`docs/backend/19-strands.md`, D-52): parent
+links, `strand_knots`, collision, per-strand caps/knots, path-only
+fan-out, per-strand feed fullness, and the thread-moved wire shape.
+Baseline regenerated (pre-launch, no compat shim); the simulator is
+untouched and still the default provider.
+
+Deviations and compact choices, recorded per the brief:
+
+- **Custom SQL amended in place** (outside the Owns list, required
+  for the plan to function at all): the plan 08 "fanout.ts" does not
+  exist as a file — fan-out lives in the `fanout_stitch_notifications`
+  definer (0002) and the publish-tx handoff. The stitched branch now
+  walks the new stitch's parent chain in SQL and notifies only those
+  writers (knotted stays whole-thread). The insert guard (0003) now
+  measures the parent path (length + stored unit sums) and checks
+  twice-in-row against the parent hand; `parent_stitch_id` joined the
+  immutability list. Grants for `strand_knots` added in 0004.
+  `errors-map.ts` maps the guard's new message (`strand path is
+  full`) to `knotted`.
+- **Counter CHECKs relaxed** (plan 19 is silent): `threads`
+  stitch_count 0..24, word_count 0..1500, char_count 0..4500;
+  `stitches.seq` and `read_markers.seq` 1..24 (3 strands × 8). The
+  counters stay whole-thread totals; caps are per strand in the tx.
+  The composite FK target `(thread_id, id)` is an inline UNIQUE
+  constraint (a separate index is created after the FKs and the
+  migration fails). Smoke catalog + red-team S34 bounds updated.
+- **`thread-body.ts` touched** (not in Owns, required): the cached
+  body gains `parentStitchId` per stitch and `knottedEndIds` per
+  thread; overlay derives strands from them. `OpenCandidate` gains
+  required `allStrandsAtCap`; the candidate SQL's whole-thread
+  counter prefilter is gone (fullness is per strand over visible
+  rows, stored counts along parent walks). Fixture isolation that
+  relied on fake counters (`stitch_count = 8`, jobs' `word_count =
+  500`) moved to `last_stitch_at` past the golden LATER everywhere
+  (search, moderation, poll, jobs, red-team linkage/cache) —
+  knotting instead would pollute the knotted walk; the seed
+  script's chain now sets A2's parent explicitly.
+- **Publish order**: D-52/sim order (signature lock before parent
+  resolution, collision, targeted gates, split limits, word room).
+  One deliberate precedence change from the old server: a
+  signature-mismatched twice-in-row attempt now answers
+  `not-allowed`, not `twice-in-row` (05 test updated; the twice
+  proof uses the locked signature). Spool is spend-checked inside
+  the tx with the gates (domain order) and debited as before; a
+  refused verdict debits nothing (asserted). Word-room overflow
+  keeps the server's existing `too-long` (the sim's `thread-full`
+  divergence pre-dates this plan). Note the unit caps are
+  unreachable through cores today (8 stitches × 50 words < 500;
+  8 × 120 < 1500) — the stitch-count cap binds first; the code
+  paths are symmetric and trigger-guarded.
+- **Wire shape (option A)**: `actions.addStitch` returns
+  `{ok:true,stitch} | {ok:false,code:"thread-moved",newStitches}`;
+  `defaultHttpTransport` converts the failure arm back to the
+  thrown `StitchedError` (noted in both file headers). Proven by
+  `src/data/default-transport.test.ts` (mocked action) plus core
+  integration; a direct action call in the DB suite was dropped
+  because the harness cannot mint a signed better-auth cookie
+  (`signed-out`). No standalone port-54050 harness exists in the
+  repo — the conformance suite's arms are the sim and
+  http-client-over-sim (full green), the server verdicts are the
+  05/19 integration suites on real Postgres.
+- **Your-move untouched**: poll-service/your-move keep
+  whole-thread published-order semantics per the plan's
+  coordination note; ST2 aligns them.
+- **Poll fan-out cases** live in the 05 suite's strand block and
+  the schema-invariants fan-out test (updated to path semantics:
+  the seq-3 fan-out reaches its two path writers; the anonymous
+  reply reaches one). The invariants twice-in-row/full-thread
+  guard legs pass unchanged over parent-linked fixtures.
+- **Fixture parent backfill**: every direct `insert into stitches`
+  fixture now sets `parent_stitch_id` (previous stitch by seq, or
+  the seq−1 subquery in shared helpers) — reads, hand-marks,
+  handmarks, search, moderation, poll, invariants, red-team
+  (anonymity/cache/observer), e2e moderation, seed script.
+  Opening-only inserts unchanged.
+
+Verification (port 54051): `check:migrations` green; fresh-cluster
+`test:db` green including new suites (`src/db/schema/strands*`,
+05 strand block, 06 strand block, `tests/redteam/strands*` wired
+into `run-redteam.sh`); conformance suite green both arms.
+Pre-existing shared-DB parallel flakes (reveal cap, rank band/job,
+hand-mark prune) reproduce on the untouched ST0 base (verified in
+a separate worktree: hand-mark + rank failures); the golden-order
+and knotted-walk variants were ST4 isolation regressions, fixed
+above by moving every suite to date-based isolation. Two
+consecutive `test:db` greens on 54051 were achieved after the fix
+(the reveal-cap leg flakes intermittently on both bases). Later
+plans must know:
+ST2 — `thread-body` cache shape changed (parent + knot ends);
+ST3 — the collision payload arrives exactly as the sim's
+`thread-moved` (descendants, publish order, mine relative to the
+caller); nothing in `src/sim` changed.
