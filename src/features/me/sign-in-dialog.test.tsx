@@ -52,11 +52,11 @@ beforeAll(() => {
   }
 });
 
-function makeClient() {
+function makeClient(initialThreads: ClientState["threads"] = []) {
   let state: ClientState = {
     ready: true,
     me: null,
-    threads: [],
+    threads: initialThreads,
     notifications: [],
     seed: "ferry",
     now: "2026-12-11T12:00:00",
@@ -228,6 +228,80 @@ describe("SignInDialog", () => {
     await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "late_ferry" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(await screen.findByText("welcome, late_ferry.")).toBeTruthy();
+  });
+
+  it("names a reserved pen name after blur, while typing continues", async () => {
+    stubMatchMedia(false);
+    renderDialog(makeClient(), () => {});
+    await screen.findByLabelText("pen name");
+    typePenName("admin");
+    expect(screen.queryByText("that name is reserved. try another.")).toBeNull();
+    blurPenName();
+    expect(await screen.findByText("that name is reserved. try another.")).toBeTruthy();
+    expect(beginButton().disabled).toBe(true);
+    typePenName("adminx");
+    expect(screen.queryByText("that name is reserved. try another.")).toBeNull();
+    expect(beginButton().disabled).toBe(false);
+  });
+
+  it("names a profane pen name after blur", async () => {
+    stubMatchMedia(false);
+    renderDialog(makeClient(), () => {});
+    await screen.findByLabelText("pen name");
+    typePenName("fuckyou99");
+    blurPenName();
+    expect(await screen.findByText("that name is not allowed. try another.")).toBeTruthy();
+    expect(beginButton().disabled).toBe(true);
+  });
+
+  it("names a taken pen name, case and lookalikes included", async () => {
+    stubMatchMedia(false);
+    const client = makeClient([
+      {
+        id: "t1",
+        form: "fragment",
+        title: null,
+        seed: null,
+        createdAt: "2026-12-11T10:00:00",
+        knottedAt: null,
+        stitches: [
+          {
+            id: "s1",
+            threadId: "t1",
+            hand: "h1",
+            signature: "named",
+            penName: "marrow",
+            isMine: false,
+            text: "a quiet stitch",
+            createdAt: "2026-12-11T10:00:00",
+          },
+        ],
+      },
+    ]);
+    renderDialog(client, () => {});
+    await screen.findByLabelText("pen name");
+    typePenName("MARROW");
+    blurPenName();
+    expect(await screen.findByText("that pen name is taken. try another.")).toBeTruthy();
+    expect(beginButton().disabled).toBe(true);
+    typePenName("m\u0430rrow");
+    expect(await screen.findByText("that pen name is taken. try another.")).toBeTruthy();
+    expect(beginButton().disabled).toBe(true);
+  });
+
+  it("accepts a decomposed-accent name and signs in with its NFC form", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    const onOpenChange = vi.fn();
+    renderDialog(client, onOpenChange);
+    const user = userEvent.setup();
+    await screen.findByLabelText("pen name");
+    typePenName("rene\u0301e");
+    blurPenName();
+    expect(screen.queryByText("letters, numbers, space, dot, underscore, or hyphen only.")).toBeNull();
+    expect(beginButton().disabled).toBe(false);
+    await user.click(beginButton());
+    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "ren\u00E9e" }));
   });
 
   it("uses a drawer on narrow screens", async () => {

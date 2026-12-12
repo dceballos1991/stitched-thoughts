@@ -4,15 +4,19 @@ import { StitchedError } from "@/data/errors";
 import type { ClientState, Form, HandId, HandMark, Me, Notification, Signature, Stitch, Thread } from "@/domain/types";
 import {
   MAX_STITCHES_PER_HAND,
+  STITCH_MAX_GRAPHEMES,
   STITCH_MAX_WORDS,
   THREAD_MAX_WORDS,
   TITLE_MAX_WORDS,
   canAddStitch,
   canInvite,
   canKnot,
+  countGraphemes,
   countWords,
   isFull,
   localDate,
+  normalizePenName,
+  penNameSkeleton,
   threadWords,
   validatePenName,
   wordsLeftToday,
@@ -105,6 +109,8 @@ type InternalState = Omit<ClientState, "threads" | "me"> & {
   threads: InternalThread[];
   me: InternalMe | null;
   handMarks: Record<string, HandMark>;
+  /** stitch ids already reported this browser session; a second report is refused */
+  reportedStitchIds: string[];
 };
 
 type Identity = { me: Me; notifications: Notification[]; day: string };
@@ -293,6 +299,7 @@ function buildSeedState(now: Date): InternalState {
     seed: todaySeed,
     now: now.toISOString(),
     handMarks,
+    reportedStitchIds: [],
   };
 }
 
@@ -450,7 +457,10 @@ function migrateState(raw: unknown): InternalState | null {
       handMarkRef: embedded ?? (typeof rest.handMarkRef === "string" ? rest.handMarkRef : null),
     };
   }
-  return { ...raw, threads, me, handMarks: store } as InternalState;
+  const reportedStitchIds = Array.isArray(raw.reportedStitchIds)
+    ? raw.reportedStitchIds.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  return { ...raw, threads, me, handMarks: store, reportedStitchIds } as InternalState;
 }
 
 /** Drop the oldest notifications first (read ones before unread) down to `keep`. */
@@ -504,6 +514,13 @@ function isValidState(value: unknown): value is InternalState {
     ) {
       return false;
     }
+  }
+  if (
+    value.reportedStitchIds !== undefined &&
+    (!Array.isArray(value.reportedStitchIds) ||
+      value.reportedStitchIds.some((entry) => typeof entry !== "string"))
+  ) {
+    return false;
   }
   if (!isRecord(value.handMarks)) return false;
   for (const mark of Object.values(value.handMarks)) {
@@ -779,6 +796,9 @@ export function createSimClient(): SimClient {
     if (words < 1) throw new StitchedError("empty", "a stitch is at least 1 word");
     if (words > STITCH_MAX_WORDS) {
       throw new StitchedError("too-long", `a stitch is at most ${STITCH_MAX_WORDS} words`);
+    }
+    if (countGraphemes(text) > STITCH_MAX_GRAPHEMES) {
+      throw new StitchedError("too-long", `a stitch is at most ${STITCH_MAX_GRAPHEMES} characters`);
     }
     if (thread !== null && words > THREAD_MAX_WORDS - threadWords(thread)) {
       throw new StitchedError("thread-full", "not enough words left in this thread");
@@ -1188,7 +1208,7 @@ export function createSimClient(): SimClient {
     },
 
     async signIn({ penName }) {
-      const name = penName.trim();
+      const name = normalizePenName(penName);
       if (validatePenName(name) !== null) {
         throw new StitchedError(
           "invalid-pen-name",
@@ -1197,7 +1217,29 @@ export function createSimClient(): SimClient {
       }
       if (state.me !== null) throw new StitchedError("not-allowed", "already signed in");
       const draft = freshDraft();
-      const saved = identities[name];
+      // A returning writer signs back in by skeleton: case, accents and
+      // lookalike swaps still find (and restore) their saved identity. A
+      // skeleton that matches a seed writer, or any hand already in the
+      // threads, but no saved identity is taken — nobody wears marrow's
+      // name but marrow.
+      const skeleton = penNameSkeleton(name);
+      const saved =
+        identities[name] ??
+        Object.values(identities).find(
+          (entry) => penNameSkeleton(entry.me.penName) === skeleton,
+        );
+      if (saved === undefined) {
+        const taken = new Set<string>(WRITERS.map((writer) => writer.penName));
+        for (const thread of draft.threads) {
+          for (const stitch of thread.stitches) {
+            if (stitch.penName !== null) taken.add(stitch.penName);
+            if (stitch.ownerPenName) taken.add(stitch.ownerPenName);
+          }
+        }
+        if (validatePenName(name, taken) === "taken") {
+          throw new StitchedError("invalid-pen-name", "that pen name is taken");
+        }
+      }
       let me: InternalMe;
       let notifications: Notification[];
       if (saved !== undefined) {
@@ -1432,6 +1474,11 @@ export function createSimClient(): SimClient {
         thread.stitches.some((stitch) => stitch.id === stitchId),
       );
       if (!found) throw new StitchedError("not-found", "stitch not found");
+      if (draft.reportedStitchIds.includes(stitchId)) {
+        throw new StitchedError("not-allowed", "already reported");
+      }
+      draft.reportedStitchIds = [...draft.reportedStitchIds, stitchId].slice(-200);
+      commit(draft);
     },
 
     async markNotificationsRead() {

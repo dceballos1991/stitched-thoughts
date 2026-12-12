@@ -804,6 +804,45 @@ describe("the reveal", () => {
     expect(await screen.findByText("reported.")).toBeTruthy();
   });
 
+  it("says already reported when the client refuses a repeat report", async () => {
+    const user = userEvent.setup();
+    const client = renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    client.report = vi.fn(async () => {
+      throw new StitchedError("not-allowed", "already reported");
+    });
+
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    fireEvent.focusIn(knot);
+
+    await user.click(screen.getByRole("button", { name: "report" }));
+    expect(await screen.findByText("already reported.")).toBeTruthy();
+  });
+
+  it("folds long blank-line runs in a poem stitch on render, storing text untouched", () => {
+    const text = `first line${"\n".repeat(29)}second line`;
+    const poem = makeThread({
+      id: "poem-1",
+      form: "poem",
+      stitches: [makeStitch({ id: "p1", threadId: "poem-1", text })],
+    });
+    renderWith(makeState(), <ThreadView thread={poem} variant="full" />);
+    const rendered = document.querySelector("[data-stitch-text] p");
+    expect(rendered?.textContent).toBe("first line\n\nsecond line");
+    expect(poem.stitches[0]?.text).toBe(text);
+  });
+
+  it("wraps a mega-word stitch instead of stretching the page", () => {
+    const text = "a".repeat(1500);
+    const thread = makeThread({
+      id: "mega-1",
+      stitches: [makeStitch({ id: "m1", threadId: "mega-1", text })],
+    });
+    renderWith(makeState(), <ThreadView thread={thread} variant="full" />);
+    const rendered = document.querySelector("[data-stitch-text] p");
+    expect(rendered?.className).toContain("wrap-anywhere");
+    expect(rendered?.textContent).toBe(text);
+  });
+
   it("blocks the hand from the note", async () => {
     const user = userEvent.setup();
     const client = renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);

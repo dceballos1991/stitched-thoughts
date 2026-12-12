@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canAddStitch, localDate, seedFeed, validatePenName, wordsLeftToday } from "@/domain/rules";
+import {
+  canAddStitch,
+  localDate,
+  penNameSkeleton,
+  seedFeed,
+  validatePenName,
+  wordsLeftToday,
+} from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import {
   MAX_NOTIFICATIONS,
@@ -157,6 +164,52 @@ describe("sign in and out", () => {
       localDate(client.getSnapshot().now),
     );
   });
+
+  it("rejects reserved, profane and lookalike pen names", async () => {
+    const client = makeClient();
+    client.hydrate();
+    for (const penName of ["admin", "Anonymous", "you", "stitched thoughts", "fuckyou99"]) {
+      await expect(client.signIn({ penName })).rejects.toMatchObject({
+        code: "invalid-pen-name",
+      });
+    }
+    // Seeded writers keep their names: case variants and a cyrillic
+    // lookalike of "marrow" are taken.
+    for (const penName of ["MARROW", "Otto Brunn", "m\u0430rrow"]) {
+      await expect(client.signIn({ penName })).rejects.toMatchObject({
+        code: "invalid-pen-name",
+      });
+    }
+    expect(client.getSnapshot().me).toBeNull();
+  });
+
+  it("stores a decomposed-accent pen name in NFC form", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "rene\u0301e" });
+    expect(client.getSnapshot().me?.penName).toBe("ren\u00E9e");
+  });
+
+  it("restores a returning writer who signs in with different casing", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "quiet harbor" });
+    await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "named",
+      useSeed: false,
+    });
+    await client.signOut();
+    await client.signIn({ penName: "QUIET HARBOR" });
+    const snapshot = client.getSnapshot();
+    expect(snapshot.me?.penName).toBe("quiet harbor");
+    expect(snapshot.me?.wordsUsedToday).toBe(4);
+    expect(
+      snapshot.threads.some((thread) => thread.stitches.some((stitch) => stitch.isMine)),
+    ).toBe(true);
+  });
 });
 
 describe("random tester pen names", () => {
@@ -167,9 +220,13 @@ describe("random tester pen names", () => {
     const seedAuthors = new Set(
       SEED_THREADS.flatMap((thread) => thread.stitches.map((stitch) => stitch.by)),
     );
+    const writerSkeletons = new Set([...writerNames].map(penNameSkeleton));
+    const authorSkeletons = new Set([...seedAuthors].map(penNameSkeleton));
     for (const name of TESTER_PEN_NAMES) {
       expect(writerNames.has(name)).toBe(false);
       expect(seedAuthors.has(name)).toBe(false);
+      expect(writerSkeletons.has(penNameSkeleton(name))).toBe(false);
+      expect(authorSkeletons.has(penNameSkeleton(name))).toBe(false);
       expect(validatePenName(name)).toBeNull();
     }
   });
@@ -223,6 +280,81 @@ describe("publishing rules", () => {
         signature: "anonymous",
       }),
     ).rejects.toThrow(/signed out/);
+  });
+
+  it("refuses words fused into one token by zero-width or hyphen chains", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    const fused = (sep: string) => Array.from({ length: 60 }, () => "word").join(sep);
+    for (const text of [fused("\u200B"), fused("-"), fused("_")]) {
+      await expect(
+        client.openThread({ form: "fragment", title: null, text, signature: "anonymous", useSeed: false }),
+      ).rejects.toMatchObject({ code: "too-long" });
+    }
+    // One huge token is not one word either, and a zero-width title is not short.
+    await expect(
+      client.openThread({
+        form: "fragment",
+        title: null,
+        text: "x".repeat(5000),
+        signature: "anonymous",
+        useSeed: false,
+      }),
+    ).rejects.toMatchObject({ code: "too-long" });
+    await expect(
+      client.openThread({
+        form: "fragment",
+        title: Array.from({ length: 20 }, () => "word").join("\u200B"),
+        text: words(3),
+        signature: "anonymous",
+        useSeed: false,
+      }),
+    ).rejects.toMatchObject({ code: "title-too-long" });
+  });
+
+  it("caps a stitch at 400 graphemes however the words are counted", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    // 34 counted words (ceil(401 / 12)) but 401 graphemes: over the cap.
+    await expect(
+      client.openThread({
+        form: "fragment",
+        title: null,
+        text: "x".repeat(401),
+        signature: "anonymous",
+        useSeed: false,
+      }),
+    ).rejects.toMatchObject({ code: "too-long" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: "y".repeat(400),
+      signature: "anonymous",
+      useSeed: false,
+    });
+    expect(thread.stitches[0]?.text).toBe("y".repeat(400));
+  });
+
+  it("counts emoji against the word limit", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    const wall = Array.from({ length: 60 }, () => "\u{1F608}").join(" ");
+    await expect(
+      client.openThread({ form: "fragment", title: null, text: wall, signature: "anonymous", useSeed: false }),
+    ).rejects.toMatchObject({ code: "too-long" });
+    // Emoji-only stitches are words now, not the old empty refusal.
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: "\u{1F608} \u{1F608} \u{1F608}",
+      signature: "anonymous",
+      useSeed: false,
+    });
+    expect(client.getSnapshot().me?.wordsUsedToday).toBe(3);
+    expect(thread.stitches[0]?.text).toContain("\u{1F608}");
   });
 
   it("updates spool, kept days and last signature on openThread", async () => {
@@ -682,6 +814,20 @@ describe("persistence and day rollover", () => {
           canAddStitch(entry, client.getSnapshot().me).ok,
       );
     expect(openThread).toBeDefined();
+  });
+
+  it("refuses a second report on the same stitch, and allows the next one", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    const thread = client.getSnapshot().threads[0];
+    if (!thread) throw new Error("no seed thread");
+    const first = thread.stitches[0]?.id ?? "";
+    const second = thread.stitches[1]?.id ?? "";
+    await client.report(first);
+    await expect(client.report(first)).rejects.toMatchObject({ code: "not-allowed" });
+    await expect(client.report(second)).resolves.toBeUndefined();
+    await expect(client.report(second)).rejects.toMatchObject({ code: "not-allowed" });
   });
 });
 

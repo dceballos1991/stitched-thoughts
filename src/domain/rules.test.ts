@@ -3,10 +3,13 @@ process.env.TZ = "America/New_York";
 import { describe, expect, it } from "vitest";
 import type { ClientState, HandMark, Me, Stitch, Thread } from "./types";
 import {
+  STITCH_MAX_GRAPHEMES,
   canAddStitch,
   canInvite,
   canKnot,
+  collapseBlankLines,
   colophon,
+  countGraphemes,
   countWords,
   followingFeed,
   inviteCandidates,
@@ -16,7 +19,9 @@ import {
   knottedFeed,
   localDate,
   myHand,
+  normalizePenName,
   openFeed,
+  penNameSkeleton,
   seedFeed,
   stitchWordLimit,
   threadColors,
@@ -131,8 +136,78 @@ describe("countWords", () => {
   it("counts tokens containing a letter or a digit", () => {
     expect(countWords("123 45")).toBe(2);
     expect(countWords("don't stop")).toBe(2);
-    expect(countWords("well-known fact")).toBe(2);
-    expect(countWords("word—word")).toBe(1);
+    // The segmenter breaks at hyphens and dashes: each run is its own word.
+    expect(countWords("well-known fact")).toBe(3);
+    expect(countWords("word—word")).toBe(2);
+    expect(countWords("3.14")).toBe(1);
+    // A colon breaks even between digits; a time reads as two numbers.
+    expect(countWords("12:30")).toBe(2);
+  });
+
+  it("cannot be fused by zero-width characters, joiners or punctuation chains", () => {
+    const joined = (sep: string, n: number) => Array.from({ length: n }, () => "word").join(sep);
+    expect(countWords(joined("\u200B", 20))).toBe(20);
+    expect(countWords(joined("\u200D", 20))).toBe(20);
+    expect(countWords(joined("\u2060", 20))).toBe(20);
+    expect(countWords(joined("-", 20))).toBe(20);
+    expect(countWords(joined("\u2014", 20))).toBe(20);
+    expect(countWords(joined("_", 20))).toBe(20);
+    expect(countWords("one.two.three")).toBe(3);
+    expect(countWords(joined(":", 10))).toBe(10);
+    expect(countWords(joined("·", 10))).toBe(10);
+  });
+
+  it("counts an over-long segment as ceil(graphemes / 12) words", () => {
+    expect(countWords("a".repeat(30))).toBe(1);
+    expect(countWords("a".repeat(31))).toBe(3);
+    expect(countWords("a".repeat(40))).toBe(4);
+    expect(countWords("a".repeat(5000))).toBe(417);
+    // A long honest word rides along with the short ones.
+    expect(countWords(`${"b".repeat(40)} plain`)).toBe(5);
+  });
+
+  it("counts emoji segments as words", () => {
+    expect(countWords("\u{1F608}")).toBe(1);
+    expect(countWords("\u{1F608} \u{1F608}")).toBe(2);
+    expect(countWords("\u{1F608}\u{1F608}\u{1F608}")).toBe(3);
+    expect(countWords("word \u{1F608} end")).toBe(3);
+    expect(countWords("word\u{1F608}word")).toBe(3);
+    // A ZWJ family is one grapheme cluster and one segment: one word.
+    expect(countWords("\u{1F468}\u200D\u{1F469}\u200D\u{1F467} family")).toBe(2);
+    expect(countWords("\u{1F1FA}\u{1F1F8} flag")).toBe(2);
+  });
+
+  it("keeps ordinary intra-word joiners whole", () => {
+    // ZWNJ sits inside ordinary Persian words; apostrophes inside English ones.
+    expect(countWords("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645")).toBe(1);
+    expect(countWords("l\u2019amour propre")).toBe(2);
+  });
+});
+
+describe("countGraphemes", () => {
+  it("counts grapheme clusters, not code units or code points", () => {
+    expect(countGraphemes("")).toBe(0);
+    expect(countGraphemes("abc")).toBe(3);
+    expect(countGraphemes("e\u0301")).toBe(1);
+    expect(countGraphemes("\u{1F468}\u200D\u{1F469}\u200D\u{1F467}")).toBe(1);
+    expect(countGraphemes("\u{1F608}\u{1F608}")).toBe(2);
+    expect(countGraphemes("\u{1F1FA}\u{1F1F8}")).toBe(1);
+  });
+});
+
+describe("collapseBlankLines", () => {
+  it("folds runs of 3+ empty lines down to one empty line", () => {
+    expect(collapseBlankLines("a\n\n\n\nb")).toBe("a\n\nb");
+    expect(collapseBlankLines(`a${"\n".repeat(29)}b`)).toBe("a\n\nb");
+    expect(collapseBlankLines("\n\n\n\na")).toBe("\n\na");
+  });
+
+  it("leaves one or two empty lines, and ordinary text, untouched", () => {
+    expect(collapseBlankLines("a\n\nb")).toBe("a\n\nb");
+    expect(collapseBlankLines("a\n\n\nb")).toBe("a\n\n\nb");
+    expect(collapseBlankLines("a\nb")).toBe("a\nb");
+    expect(collapseBlankLines("plain words")).toBe("plain words");
+    expect(collapseBlankLines("")).toBe("");
   });
 });
 
@@ -826,6 +901,68 @@ describe("validatePenName", () => {
     expect(validatePenName("...")).toBe("characters");
     expect(validatePenName("___")).toBe("characters");
     expect(validatePenName("bad!!name")).toBe("characters");
+  });
+
+  it("accepts decomposed accents after NFC normalisation", () => {
+    expect(validatePenName("rene\u0301e")).toBeNull();
+    expect(normalizePenName("  rene\u0301e  ")).toBe("ren\u00E9e");
+    // Two graphemes are still a length failure, not a character failure.
+    expect(validatePenName("e\u0301e\u0301")).toBe("length");
+  });
+
+  it("rejects reserved names, however dressed up", () => {
+    expect(validatePenName("anonymous")).toBe("reserved");
+    expect(validatePenName("Anonymous")).toBe("reserved");
+    expect(validatePenName("admin")).toBe("reserved");
+    expect(validatePenName("adm1n")).toBe("reserved");
+    expect(validatePenName("\u0430dmin")).toBe("reserved");
+    expect(validatePenName("moderator")).toBe("reserved");
+    expect(validatePenName("staff")).toBe("reserved");
+    expect(validatePenName("system")).toBe("reserved");
+    expect(validatePenName("stitched")).toBe("reserved");
+    expect(validatePenName("stitched thoughts")).toBe("reserved");
+    expect(validatePenName("you")).toBe("reserved");
+  });
+
+  it("rejects profanity and slurs, fused or padded", () => {
+    expect(validatePenName("fuckyou99")).toBe("profanity");
+    expect(validatePenName("shithead")).toBe("profanity");
+    expect(validatePenName("bitch")).toBe("profanity");
+    expect(validatePenName("motherfucker")).toBe("profanity");
+    expect(validatePenName("sh1thead")).toBe("profanity");
+  });
+
+  it("lets near-miss names pass", () => {
+    expect(validatePenName("scunthorpe")).toBeNull();
+    expect(validatePenName("assassin")).toBeNull();
+    expect(validatePenName("dickens")).toBeNull();
+    expect(validatePenName("sextons")).toBeNull();
+  });
+
+  it("rejects a name whose skeleton matches a taken one", () => {
+    expect(validatePenName("MARROW", ["marrow"])).toBe("taken");
+    expect(validatePenName("m\u0430rrow", ["marrow"])).toBe("taken");
+    expect(validatePenName("moth-light", ["moth light"])).toBe("taken");
+    expect(validatePenName("m0th light", ["moth light"])).toBe("taken");
+    expect(validatePenName("other name", ["marrow"])).toBeNull();
+  });
+});
+
+describe("penNameSkeleton", () => {
+  it("folds case, accents, separators and lookalikes to one key", () => {
+    expect(penNameSkeleton("Marrow")).toBe("marrow");
+    expect(penNameSkeleton("m\u0430rrow")).toBe("marrow");
+    expect(penNameSkeleton("moth-light")).toBe(penNameSkeleton("moth light"));
+    expect(penNameSkeleton("ren\u00E9e")).toBe("renee");
+    expect(penNameSkeleton("rene\u0301e")).toBe("renee");
+  });
+});
+
+describe("STITCH_MAX_GRAPHEMES", () => {
+  it("caps a stitch at 400 graphemes", () => {
+    expect(STITCH_MAX_GRAPHEMES).toBe(400);
+    expect(countGraphemes("x".repeat(400))).toBeLessThanOrEqual(STITCH_MAX_GRAPHEMES);
+    expect(countGraphemes("x".repeat(401))).toBeGreaterThan(STITCH_MAX_GRAPHEMES);
   });
 });
 

@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { useClient } from "@/data/provider";
+import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useClient, useStitched } from "@/data/provider";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
-import { validatePenName } from "@/domain/rules";
+import { countGraphemes, normalizePenName, validatePenName } from "@/domain/rules";
 import {
   Button,
   Field,
@@ -19,24 +19,33 @@ import {
   useToast,
 } from "@/ui";
 
-function validationCopy(raw: string): string | null {
-  const name = raw.trim();
-  if (name.length === 0) {
+function validationCopy(raw: string, takenNames?: Iterable<string>): string | null {
+  const name = normalizePenName(raw);
+  if (name === "") {
     return null;
   }
-  const problem = validatePenName(name);
+  const problem = validatePenName(name, takenNames);
   if (problem === null) {
     return null;
   }
   if (problem === "length") {
-    return name.length < 3 ? "at least 3 characters." : "at most 20 characters.";
+    return countGraphemes(name) < 3 ? "at least 3 characters." : "at most 20 characters.";
+  }
+  if (problem === "reserved") {
+    return "that name is reserved. try another.";
+  }
+  if (problem === "profanity") {
+    return "that name is not allowed. try another.";
+  }
+  if (problem === "taken") {
+    return "that pen name is taken. try another.";
   }
   return "letters, numbers, space, dot, underscore, or hyphen only.";
 }
 
-function serverCopy(code: StitchedErrorCode, raw: string): string {
+function serverCopy(code: StitchedErrorCode, raw: string, takenNames?: Iterable<string>): string {
   if (code === "invalid-pen-name") {
-    return validationCopy(raw) ?? "that pen name does not work. try another.";
+    return validationCopy(raw, takenNames) ?? "that pen name does not work. try another.";
   }
   if (code === "not-allowed") {
     return "you are already signed in.";
@@ -56,15 +65,34 @@ export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolea
   const [touched, setTouched] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [failed, setFailed] = useState<StitchedErrorCode | null>(null);
+  const threads = useStitched((state) => state.threads);
+  const following = useStitched((state) => state.me?.following);
+  // Pen names already in use, by skeleton in the validator: every named hand
+  // in the threads, plus names I follow. The client backstops names this
+  // snapshot cannot see (its saved-identity registry) and says so in words.
+  const takenNames = useMemo(() => {
+    const taken = new Set<string>();
+    for (const thread of threads) {
+      for (const stitch of thread.stitches) {
+        if (stitch.signature === "named" && stitch.penName !== null) {
+          taken.add(stitch.penName);
+        }
+      }
+    }
+    for (const penName of following ?? []) {
+      taken.add(penName);
+    }
+    return taken;
+  }, [threads, following]);
 
-  const trimmed = name.trim();
-  const validation = validationCopy(name);
-  const canSubmit = !busy && validatePenName(trimmed) === null;
+  const trimmed = normalizePenName(name);
+  const validation = validationCopy(name, takenNames);
+  const canSubmit = !busy && validatePenName(trimmed, takenNames) === null;
   const shownError =
     (touched || attempted) && validation !== null
       ? validation
       : failed !== null
-        ? serverCopy(failed, name)
+        ? serverCopy(failed, name, takenNames)
         : null;
 
   const handleOpenChange = (next: boolean) => {

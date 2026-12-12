@@ -3,6 +3,7 @@ import type { ClientState, HandMark, Me, Thread, HandId, WriterProfile } from ".
 
 export const SPOOL_WORDS = 100;
 export const STITCH_MAX_WORDS = 50;
+export const STITCH_MAX_GRAPHEMES = 400;
 export const THREAD_MAX_STITCHES = 10;
 export const THREAD_MAX_WORDS = 500;
 export const KNOT_MIN_STITCHES = 3;
@@ -15,6 +16,40 @@ export type StitchBlock = "signed-out" | "knotted" | "twice-in-row" | "max-per-h
 
 function hasLetterOrDigit(token: string): boolean {
   return /[\p{L}\p{N}]/u.test(token);
+}
+
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Number of grapheme clusters (what a reader sees as one character). */
+export function countGraphemes(text: string): number {
+  return Array.from(graphemeSegmenter.segment(text)).length;
+}
+
+// Separators the word segmenter keeps inside one segment, so many words could
+// hide in a single token: invisible joiners (ZWSP, ZWJ, word joiner, BOM, soft
+// hyphen), underscores, and letter-run punctuation (dot, colon, middle dots).
+// Breaking them between letter runs (or digit runs too, for joiners and
+// underscores) stops the fusion. ZWNJ (U+200C) is deliberately left alone: it
+// sits inside ordinary Persian and Arabic words, and the over-long segment
+// rule in countWords still bounds any chain built from it.
+const FUSION_BETWEEN_LETTERS =
+  /(?<=\p{L})[\u00AD\u00B7\u0387\u200B\u200D\u2060\uFEFF.:_\uFF1A](?=\p{L})/gu;
+const FUSION_BETWEEN_RUNS =
+  /(?<=[\p{L}\p{N}])[\u00AD\u200B\u200D\u2060\uFEFF_](?=[\p{L}\p{N}])/gu;
+
+const EMOJI_SEGMENT = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+
+/** A segment longer than this many graphemes counts as ceil(len / 12) words. */
+const LONG_SEGMENT_GRAPHEMES = 30;
+const LONG_SEGMENT_GRAPHEMES_PER_WORD = 12;
+
+/**
+ * Render-time only: fold runs of 3+ empty lines down to one empty line, so a
+ * poem stitch cannot open a scroll-chasm. Stored text is never changed.
+ */
+export function collapseBlankLines(text: string): string {
+  return text.replace(/\r?\n[ \t]*(?:\r?\n[ \t]*){3,}/g, "\n\n");
 }
 
 function formatLocalDate(date: Date): string {
@@ -41,12 +76,28 @@ function hashSeed(text: string): number {
   return hash >>> 0;
 }
 
+/**
+ * Words by Intl.Segmenter word segments: the segmenter already breaks at
+ * spaces, hyphens, dashes and most punctuation; fusion separators it keeps
+ * inside a segment are broken first (see FUSION_BETWEEN_LETTERS). A segment
+ * over about 30 graphemes counts as ceil(len / 12) words, so one huge fused
+ * token cannot pass as a single word. Emoji segments are not word-like in
+ * the segmenter, so an emoji segment counts as a word in its own right.
+ */
 export function countWords(text: string): number {
+  const prepared = text
+    .replace(FUSION_BETWEEN_LETTERS, " ")
+    .replace(FUSION_BETWEEN_RUNS, " ");
   let count = 0;
-  for (const token of text.split(/\s+/u)) {
-    if (token !== "" && hasLetterOrDigit(token)) {
-      count += 1;
+  for (const part of wordSegmenter.segment(prepared)) {
+    if (!part.isWordLike && !EMOJI_SEGMENT.test(part.segment)) {
+      continue;
     }
+    const graphemes = countGraphemes(part.segment);
+    count +=
+      graphemes > LONG_SEGMENT_GRAPHEMES
+        ? Math.ceil(graphemes / LONG_SEGMENT_GRAPHEMES_PER_WORD)
+        : 1;
   }
   return count;
 }
@@ -227,14 +278,139 @@ export function keptDays(keptDates: string[], todayIso: string): {
   };
 }
 
-/** null if valid. 3–20 chars, letters/digits/space/._- , at least one letter or digit. */
-export function validatePenName(name: string): "length" | "characters" | null {
-  const trimmed = name.trim();
-  if (trimmed.length < 3 || trimmed.length > 20) {
+export type PenNameProblem = "length" | "characters" | "reserved" | "profanity" | "taken";
+
+/** NFC-normalise and trim: decomposed accents (e + combining acute) become the precomposed letter. */
+export function normalizePenName(name: string): string {
+  return name.normalize("NFC").trim();
+}
+
+// Confusable fold for common latin, cyrillic and greek lookalikes, plus the
+// digit lookalikes readers swap for letters. Keys are lowercase; the fold is
+// applied after lowercasing. l, 1 and dotless letters all fold to i, so a
+// name cannot dodge a check by swapping one of them for another.
+const CONFUSABLE_FOLD: Record<string, string> = {
+  // cyrillic lookalikes
+  а: "a", б: "b", в: "b", е: "e", ё: "e", к: "k", м: "m", н: "h", о: "o",
+  р: "p", с: "c", т: "t", у: "y", х: "x", ѕ: "s", і: "i", ј: "j", һ: "h",
+  ԁ: "d",
+  // greek lookalikes
+  α: "a", β: "b", ε: "e", η: "n", ι: "i", κ: "k", μ: "u", ν: "v", ο: "o",
+  π: "n", ρ: "p", τ: "t", υ: "u", χ: "x", ω: "w", ϲ: "c",
+  // latin and digit lookalikes
+  l: "i", "1": "i", ı: "i", ſ: "s", ß: "ss", æ: "ae", œ: "oe",
+  "0": "o", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "2": "z",
+};
+
+/** Lowercase, fold lookalikes, strip combining marks and invisible characters; separators stay. */
+function foldPenName(name: string): string {
+  let folded = "";
+  for (const ch of normalizePenName(name).toLowerCase()) {
+    folded += CONFUSABLE_FOLD[ch] ?? ch;
+  }
+  return folded
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, "");
+}
+
+/**
+ * The uniqueness skeleton of a pen name: the fold with every separator
+ * removed, so case, accents, spaces and lookalike letters cannot make the
+ * same name twice ("MARROW", "mаrrow" and "marrow" share one skeleton).
+ */
+export function penNameSkeleton(name: string): string {
+  return foldPenName(name).replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+const RESERVED_PEN_NAME_SKELETONS = new Set([
+  "anonymous",
+  "admin",
+  "administrator",
+  "moderator",
+  "mod",
+  "staff",
+  "system",
+  "stitched",
+  "stitchedthoughts",
+  "you",
+  "root",
+  "support",
+  "official",
+  "deleted",
+]);
+
+// A small profanity and slur list, matched on folded tokens: a token counts
+// when it equals a stem, or (for stems of 4+ letters) starts or ends with
+// one, so "fuckyou99" and "motherfucker" fail while "scunthorpe" (stem in
+// the middle) and "dickens" (no short stem for d-i-c-k) still pass.
+const PROFANITY_STEMS = [
+  "fuck",
+  "fucker",
+  "shit",
+  "bitch",
+  "whore",
+  "slut",
+  "cunt",
+  "pussy",
+  "asshole",
+  "nigger",
+  "nigga",
+  "faggot",
+  "fag",
+  "dyke",
+  "retard",
+  "porn",
+  "sex",
+  "ass",
+  "cum",
+  "tit",
+];
+
+function hasProfanity(name: string): boolean {
+  const tokens = foldPenName(name)
+    .split(/[^\p{L}]+/u)
+    .filter((token) => token !== "");
+  return tokens.some((token) =>
+    PROFANITY_STEMS.some(
+      (stem) =>
+        token === stem ||
+        (stem.length >= 4 && (token.startsWith(stem) || token.endsWith(stem))),
+    ),
+  );
+}
+
+/**
+ * null if valid. 3–20 graphemes, letters/digits/space/._- (combining marks
+ * allowed where no precomposed form exists), at least one letter or digit.
+ * Also rejects reserved names, profanity, and — when takenNames is given —
+ * any name whose skeleton matches a taken one.
+ */
+export function validatePenName(
+  name: string,
+  takenNames?: Iterable<string>,
+): PenNameProblem | null {
+  const normalized = normalizePenName(name);
+  const graphemes = countGraphemes(normalized);
+  if (graphemes < 3 || graphemes > 20) {
     return "length";
   }
-  if (!/^[\p{L}\p{N} ._-]+$/u.test(trimmed) || !hasLetterOrDigit(trimmed)) {
+  if (!/^[\p{L}\p{M}\p{N} ._-]+$/u.test(normalized) || !hasLetterOrDigit(normalized)) {
     return "characters";
+  }
+  const skeleton = penNameSkeleton(normalized);
+  if (RESERVED_PEN_NAME_SKELETONS.has(skeleton)) {
+    return "reserved";
+  }
+  if (hasProfanity(normalized)) {
+    return "profanity";
+  }
+  if (takenNames !== undefined) {
+    for (const taken of takenNames) {
+      if (penNameSkeleton(taken) === skeleton) {
+        return "taken";
+      }
+    }
   }
   return null;
 }

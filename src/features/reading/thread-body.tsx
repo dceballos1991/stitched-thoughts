@@ -10,7 +10,8 @@
 // screens directly below the active stitch at full column width, so the note
 // never covers the stitch it reveals. Blocked hands' stitches never render.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { countWords, threadColors, visibleStitches } from "@/domain/rules";
+import { collapseBlankLines, countWords, threadColors, visibleStitches } from "@/domain/rules";
+import { errorCode } from "@/data/errors";
 import type { Me, Thread } from "@/domain/types";
 import type { StitchedClient } from "@/data/client";
 import { Button, useMediaQuery, useSoundOptional, useToast, type ThreadIndex } from "@/ui";
@@ -272,7 +273,15 @@ export function ThreadBody({
                           toast("reported.");
                           settleFromAction();
                         } catch (error) {
-                          fail(error);
+                          /* A repeat report is refused by the client state
+                             (not-allowed here can only mean the duplicate);
+                             say so quietly instead of the generic failure. */
+                          if (errorCode(error) === "not-allowed") {
+                            toast("already reported.");
+                            settleFromAction();
+                          } else {
+                            fail(error);
+                          }
                         }
                       }}
                     >
@@ -429,9 +438,9 @@ export function ThreadBody({
                 }}
               >
                 <p
-                  className={`font-serif text-piece ${isDimmed ? "text-ink-soft" : "text-ink"} ${preLine ? "whitespace-pre-line" : ""}`}
+                  className={`font-serif text-piece wrap-anywhere ${isDimmed ? "text-ink-soft" : "text-ink"} ${preLine ? "whitespace-pre-line" : ""}`}
                 >
-                  {original.text}
+                  {collapseBlankLines(original.text)}
                 </p>
               </div>
               {sideNote ? null : note}
