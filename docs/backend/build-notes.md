@@ -1077,3 +1077,129 @@ harness DB is shared — poll fixtures clean up after each test (plan
 hands per stitch (insert guard: never twice in a row, max 2 per
 hand), and suffix profile pen names (skeletons collide across
 suites, e.g. invariants' "Marrow").
+## 09 jobs-seed-stats-rank
+
+Shipped: `src/jobs/run-job.ts` (header-only timing-safe `CRON_SECRET`
+check with query-secret rejection, session advisory lock on a dedicated
+max:1 client, counts-only `job_runs` running->ok/failed lifecycle,
+`truncateToMinute` on every stored job timestamp), `seed-words.ts`
+(60 en entries copied from the sim seed values; sim day-index mapping
+mirrored) + `seed.ts` (+/-2 day upsert), `stats-snapshot.ts` (500-writer
+keyset chunks, event-time frozen at the UTC midnight boundary,
+keptCount = keeps by others joined to named-visible-stitch existence,
+`threads_stitched` = distinct visible named threads, plus
+`tags_daily_counts` writes), `rank.ts` (dirty-only, sim `threadRank`
+arithmetic frozen at the same boundary, `RANK_BAND_CONFIG`
+deciles-nearest-rank over the whole dirty set), `cleanup-auth.ts`
+(five chunked retention purges + closed-report reporter nulling +
+11's `pruneHandMarkVersions`), `prune-notifications.ts` (read >12
+months), `idle-expiry.ts` (report-only count, never knots), and the six
+thin cron routes under `src/app/api/cron/`. Verification on throwaway
+Postgres port 54109: `TEST_DB_PORT=54109 npm run test:db` green twice
+(9 files, 102 tests, incl. 11 new plan-09 integration tests); jobs unit
+suites 20 green; eslint on `src/jobs` + `src/app/api/cron` exit 0.
+`npm run check` finally passed exit 0 (typecheck+lint+tokens green,
+61 files / 1092 tests passed; only the pre-existing plan-01 Vite-config
+notice in output, no eslint warnings) after several attempts that hit
+only the load flakes below.
+No dev server started; no Postgres left running (harness-managed).
+No tokens added, no env edits. Jobs make no definer calls and carry no
+caller identity, so `setWriterGuc` is deliberately not used here.
+
+Schedule for plan 16 (`vercel.json`, all UTC; job name = route segment
+= `job_runs.job` = health-detail key):
+
+| Job | Route | Cron |
+|---|---|---|
+| seed | `/api/cron/seed` | `5 0 * * *` |
+| stats | `/api/cron/stats` | `0 0 * * *` |
+| rank | `/api/cron/rank` | `20 0 * * *` |
+| cleanup-auth | `/api/cron/cleanup-auth` | `30 0 * * *` |
+| prune | `/api/cron/prune` | `40 0 * * 1` |
+| idle-expiry | `/api/cron/idle-expiry` | `50 0 * * 1` |
+
+(Order within the day: stats at midnight first, then seed, rank,
+cleanup-auth; the two weekly jobs Monday.)
+
+Retention table for plan 10's privacy copy (verbatim from plan 09):
+
+| Rows | Rule |
+|---|---|
+| `session` / `verification` | deleted once `expires_at` has passed |
+| `email_log` | deleted when older than 30 days |
+| `job_runs` | deleted when older than 90 days |
+| `rate_limit_windows` | deleted once `expires_at` passes (plan 03 sets `expires_at` = window end + 48 h) |
+| `reports` | `reporter_id` set NULL 90 days after a dismissed/actioned report; the row is kept; open reports untouched |
+| `hand_marks` versions | deleted when older than 30 days, not any writer's current mark, and pinned by no stitch |
+| `notifications` | deleted when read more than 12 months ago; unread rows kept |
+| `audit_log` | never purged in v1 |
+| `email_suppressions` | never deleted (must outlive the 30-day `email_log` purge) |
+
+Deviations and interpretations (smallest sound choices):
+
+- **`drizzle-custom/0006_plan09_job_grants.sql` added (outside Owns).**
+  0004 grants `app_runtime` no DELETE on `email_log` or `job_runs`, so
+  the 30/90-day purges cannot run under the runtime login as the plan
+  assumes ("under 02b grants"). Two idempotent GRANT lines; the
+  integrator may fold them into 0004 at the next baseline regeneration
+  (D-27) and delete 0006.
+- **`pruneHandMarkVersions` is loaded dynamically with an inline
+  fallback.** Plan 11 has not merged on this branch, so a static import
+  of `@/lib/handmarks/service` cannot typecheck here. cleanup-auth
+  imports the specifier at runtime, calls the helper with its
+  postgres.js `Sql` client when present (its errors propagate), and
+  otherwise runs the equivalent inline purge (same 30-day /
+  not-current / not-pinned predicate). Verified against be/11's
+  committed `service.ts` after this branch was built: the helper takes
+  `(exec?: Sql | TransactionSql, opts?: { now })`, which matches this
+  call (the job's run instant is passed as `now`). Integrator, once 11
+  merges: swap to a static import and delete the fallback block.
+- **Rank inputs follow the plan text literally**: continuations and
+  recency count all stitches before the boundary (no `hidden_at`
+  filter is stated for rank, unlike stats where the plan names the 06
+  predicate), and no stitch before the boundary gives recency 0 (no
+  thread-creation fallback). The arithmetic itself is the sim's
+  `threadRankFrom` verbatim, unit-tested incl. the exact-168h edge.
+- **Skipped runs write no `job_runs` row.** A lock loser returns
+  `{skipped: true}` and executes nothing; only executed invocations
+  get the running->ok/failed row (acceptance's "one ok row per
+  invocation day" reads naturally this way).
+- **Bands are deciles of the whole dirty set of the run**, collected
+  before any update (per-chunk banding would make a band depend on
+  chunking). A kill mid-update leaves the remainder dirty; the rerun
+  re-bands the remainder as its own set.
+- **Integration isolation follows the reads/auth pattern** (unique
+  ids, scoped deletes, no TRUNCATE): integration files share one DB
+  in parallel workers, and my first TRUNCATE version failed other
+  suites. Snapshot rows cannot be deleted (02b immutability trigger)
+  and `audit_log` is append-only, so those fixture rows stay keyed by
+  unique ids; "user" rows likewise stay (snapshot FK RESTRICT).
+  Stats/rank assertions are scoped to fixture ids because both jobs
+  are global operators over the shared DB.
+- **`npm run check` flakes are pre-existing load timeouts**, proven
+  the 06/13 way: `src/sim/client.test.ts` perf#14 and
+  `src/features/compose/compose.test.tsx` (5s test timeouts at load
+  average 7.5 from five parallel wave-2b workers) fail identically on
+  a clean worktree of base HEAD 24c40bd with no plan-09 files, and no
+  failing file imports any plan-09 module. Closed out by retry: a
+  later `npm run check` at load average ~2.8 exited 0 (61 passed files,
+  1092 passed tests, 101 skipped), so the gate is green for the
+  committed be/09 tree as-is.
+
+Later plans must know:
+- 16: create `vercel.json` from the schedule table above verbatim
+  (this plan does not own it). Routes are GET-only, header-bearer
+  auth, 401 = wrong secret or any `secret`/`token`/`key` query param,
+  200 `{skipped: true}` when the lock is held elsewhere.
+- 11: `cleanup-auth` calls `pruneHandMarkVersions(sql)` with the
+  postgres.js client and counts its return into `job_runs` stats as
+  `handMarkVersionsPruned`; see the swap note above.
+- 06/07: no job selects `rank_score`/`rank_band`/live `keep_count`
+  into any payload (grep: only 06 serialize's own guard comment
+  mentions them). Snapshot rows are written for every non-deleted
+  writer nightly (zero rows included), `as_of` = boundary date;
+  profile reads already pick the latest row at or before the query
+  date, so a later fixture row wins over a job-written earlier row.
+- 10: retention table above is the publishable text; `audit_log` and
+  `email_suppressions` are never purged in v1, open reports keep
+  their reporter indefinitely.
