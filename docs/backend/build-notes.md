@@ -2309,3 +2309,129 @@ worker (app_moderator) holds full CRUD on the five tables plus
 thread_label)` UPDATE, `stitches(quarantined_at)` UPDATE. Eval gate
 counts `other-scripts` as provisional (M13.5) — WP-F slice flags must
 match. No tokens added; no founder secrets needed for WP-A.
+
+## mod WP-B
+
+Shipped (plan 20 WP-B: prompts, screens, AI SDK client and registry):
+`src/lib/moderation/prompts.ts` (tier-1/2 system prompts extracted
+byte-for-byte from `docs/moderation/policy-prompt.md` markers,
+`PROMPT_VERSION = "2026-12-12.1"`, re-exports frozen
+`REJECT_CONFIDENCE_MIN`), `deterministic.ts` (mash/spam/legal/repeat
+screens + NFC SHA-256 cache hashing, pure), the logic half of
+`moderate.ts` (payload builders with per-call random delimiter and
+escaping, closed-enum validation, failure classification, routing
+wrapper), and `models.ts` (the M11 registry: 8 static ids +
+eval-only `openrouter/*`, per-vendor shaping, price constants,
+`createModeratorFromEnv`/`createModeratorForModel`). Tests:
+`moderate.test.ts`, `models.test.ts`, `deterministic.test.ts`,
+`prompts.test.ts` (69 new/updated). No DB, no publish wiring, no live
+API call anywhere (stubbed `generateText` and stubbed `fetch` only).
+Verified: `npm run check` exit 0 (1448 passed, 195 skipped; final
+green run — see flake note below), `TEST_DB_PORT=54502 npm run
+test:db` exit 0 (249 passed), sim suite inside `check` green. No
+server started; nothing listening on 4502/54502 after. Grep
+contracts hold: `ai`/`@ai-sdk/*` imported only in `models.ts`;
+provider keys read only there (via handed-in `Env`).
+
+Interfaces for C/D/E/F (all in `src/lib/moderation/`):
+- WP-C: `moderateAtWriteDetailed(moderator, input, {screens, mode,
+  timeoutMs?, signal?, reportError?})` → `ModerationOutcome`
+  `{disposition, computedDisposition, result, attemptReason,
+  failureKind, model, usage}` — use this, not the disposition-only
+  `moderateAtWrite` (kept at WP-A's signature for compat). Pass
+  `screens` from `deterministicScreens({candidateText, form, opening,
+  threadTexts, writerRecentBucket})` and `mode` from
+  `moderationModeOf(getEnv())`. Observe mode converts effective
+  reject/quarantine to `hold`; `computedDisposition` keeps the
+  enforce-shaped value for the attempt row. On refusal/invalid
+  failures `result` is null and `attemptReason` is `"borderline"`;
+  on transport failures both are null/`"unavailable"`. Cache hashing:
+  `await textHash(candidateText, form)` (async WebCrypto, hex).
+  Over-cap/cached dispositions stay the publish flow's (wrapper only
+  routes judged calls). Default failure reporting lazy-imports
+  `captureServerError` with code `moderation-tier1-<kind>`; inject
+  `reportError` in tests/sim.
+- WP-D: registry `tier2()` already maps refusal/invalid/truncation to
+  the `refusal` result and throws transport failures for the retry
+  ladder; `moderateAtReview(moderator, input)` gives fakes the same
+  contract. Budget rollup pricing: `estimateCostUsd(usage, modelId)`
+  (stored `usage.input` is the UNCACHED portion — see deviations).
+- WP-E: import screens/routing from `deterministic.ts`/`moderate.ts`
+  only (never `models.ts`); inject `reportError: () => {}` so the
+  lazy observability import never runs in the browser.
+- WP-F: `createModeratorForModel(env, id, {allowEvalOnly: true})` for
+  per-candidate runs (both tiers on the one id, tier-1 retries off);
+  `TIER1_CANDIDATE_IDS`/`TIER2_CANDIDATE_IDS`; `resolveModelEntry`
+  (null = unknown, never substitute); `subprocessorNamesForEnv(env)`
+  for M14 legal copy; simulate stubs throw
+  `ModerationRefusalError` / `ModerationInvalidOutputError` /
+  `ModerationUnavailableError` or hang (wrapper timeout 2.5s).
+
+Deviations / smallest sound choices:
+- **ai@7 API corrections (probed against installed packages):**
+  `generateObject` is deprecated in `ai@7.1.5` (console
+  DeprecationWarning on call), so calls use `generateText` +
+  `Output.object({schema})` with our zod schemas plus our own
+  re-validation — same structured-output discipline M11 specifies.
+  System-role messages in `messages` are rejected by ai@7
+  (`AI_InvalidPromptError`, probed incl. Anthropic), so the policy
+  prefix rides the top-level `system` option; Anthropic's cache
+  breakpoint rides that system message's `providerOptions`
+  (verified in a stubbed-fetch request body:
+  `cache_control: {type: "ephemeral"}` on the system block, usage
+  cache tokens read back). Seam renamed accordingly:
+  `ModeratorFactoryDeps.generateTextFn` (was `generateObjectFn` in
+  early drafts of this package only; nothing shipped under that name).
+- **DeepInfra via `@ai-sdk/openai-compatible`** (base URL
+  `https://api.deepinfra.com/v1/openai`, `supportsStructuredOutputs`)
+  instead of `@ai-sdk/deepinfra@3`, per WP-A's flagged major mismatch;
+  one table line switches back. Groq/Mistral/OpenAI/Anthropic use
+  their first-party factories. Reasoning shaping: Anthropic
+  tier-1 `thinking: disabled` + `effort: low` (tier-2 `medium`),
+  OpenAI/Groq/DeepInfra `reasoningEffort` low/medium, Mistral/Meta
+  none — all unverified live (no keys); a rejected option surfaces as
+  a transport failure and fails open, never hangs the budget.
+- **Meta `meta/muse-ember-1.1` base URL is UNVERIFIED**
+  (`META_MODEL_BASE_URL = "https://api.meta.ai/v1"` in `models.ts`;
+  vendor research confirms model/prices/structured-output support
+  but no endpoint). Founder/integrator must confirm before
+  configuring that id; failure mode is safe (unavailable → fail-open).
+- **`Usage.input` is uncached tokens.** The SDK total includes
+  cache-read/write tokens; storing it as `input` would double-count
+  cached input in the budget meter. `usageFromSdkUsage` maps
+  `noCacheTokens` (falling back to the total when a provider omits
+  details). WP-D rollups must price buckets as stored.
+- **Prices** are per-token constants from the vendor-research tables
+  read 2026-12-12 (`vendors/labs.md`, `open.md` $/MTok figures;
+  Anthropic cache-creation 1.25× input, OpenAI Luna $0.125/MTok
+  writes; unpublished write rates 0 except Mistral = input rate,
+  stated assumption). M13.4 re-derivation after the founder eval
+  still applies. OpenRouter dynamic entries carry a labelled
+  placeholder price (eval estimates only; production refuses them).
+- **Screens were tuned against `eval.jsonl`** and pinned slice-wide in
+  `deterministic.test.ts`: mash 25/25, spam 25/25, legal 25/25 fire;
+  testimony silent; zero mash/spam/legal false-fires on
+  pass-labelled items. Legal tripwires include description-shaped
+  phrases ("real person's home address", "credible threat") so the
+  failure-path legal items route to quarantine under stubbed
+  failures per the eval contract. Mash repetition alone never fires
+  (refrains are craft); thresholds tighten in poem/lyric/fragment.
+- **`src/lib/sentry-scrub.ts` gained keys** (`prompt`, `systemprompt`,
+  `verdict`, `reason`, `candidatetext`, `previoustext`, `priortier1`)
+  per plan 20's "scrub keys join plan 13's list in WP-B" — the one
+  WP-B edit outside its Owns list; no WP owns that file. `models.ts`
+  keeps WP-A's no-`server-only` stance (vitest imports it directly).
+- **Compose flake:** three `compose.test.tsx` tests garble typed
+  text under parallel-wave load (WP-A recorded the same). Proven
+  pre-existing here: the clean WP-A tree failed 4/109 under the same
+  load while WP-B files have no import path into compose; final
+  full `check` was green (1448 passed). The only warnings in check
+  output are the pre-existing Vite configLoader and jsdom
+  canvas/navigation notices — none from WP-B files.
+
+Later packages must know: moderation OFF still = unset
+`MODERATION_MODEL_T1` (publish flow skips entirely; `createModeratorFromEnv`
+returns null only when BOTH models are unset — a T2-only config builds
+a moderator whose tier-1 is unavailable). Tier-1 timeout is enforced
+twice (wrapper race + SDK abort signal). No tokens added; no env
+changes (WP-A declared every name); no founder secrets needed for WP-B.

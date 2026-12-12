@@ -27,6 +27,15 @@ export const SENSITIVE_KEYS: ReadonlySet<string> = new Set([
   "strokes",
   "mutationid",
   "writerid",
+  // AI moderation (plan 20 WP-B): prompt/verdict fields can carry stitch
+  // text or reviewer notes; lowercased forms of camelCase field names.
+  "prompt",
+  "systemprompt",
+  "verdict",
+  "reason",
+  "candidatetext",
+  "previoustext",
+  "priortier1",
 ]);
 
 /** String values under these keys have their query string and fragment cut. */
