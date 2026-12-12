@@ -271,8 +271,17 @@ type LifecycleCopy = {
   lineLabel: string;
   lineContinue: string;
   lineGlossLabel: string;
+  seedLabel: string;
   doorsIntro: string;
   doorRead: string;
+  doorJoiner: string;
+  /** Text-free door state (no terminal stop; the join adds it). */
+  doorOpenState: string;
+  /** Canonical thread form → localized door noun (with article where
+   * the language has one); null for a form this locale does not name. */
+  doorForm: (form: string) => string | null;
+  doorHands: (count: number) => string;
+  inviteCta: string;
   digestSubject: string;
   digestMoved: string;
   digestKnotted: string;
@@ -302,8 +311,17 @@ const COPY_EN: LifecycleCopy = {
   lineLabel: "today's line.",
   lineContinue: "continue it.",
   lineGlossLabel: "a word on it.",
+  seedLabel: "seed:",
   doorsIntro: "still open.",
   doorRead: "read it.",
+  doorJoiner: ", ",
+  doorOpenState: "still open",
+  doorForm: (form) => {
+    if (!["story", "poem", "lyric", "fragment"].includes(form)) return null;
+    return `${/^[aeiou]/.test(form) ? "an" : "a"} ${form}`;
+  },
+  doorHands: (count) => `${count} hand${count === 1 ? "" : "s"}`,
+  inviteCta: "add a stitch.",
   digestSubject: "a thread you are in moved.",
   digestMoved: "a thread you are in moved since you left it.",
   digestKnotted: "a thread you are in was knotted. read it whole, or keep it aside.",
@@ -352,8 +370,20 @@ const COPY_ES: LifecycleCopy = {
   lineLabel: "la línea de hoy.",
   lineContinue: "contínuala.",
   lineGlossLabel: "una palabra sobre ella.",
+  seedLabel: "semilla:",
   doorsIntro: "aún abiertos.",
   doorRead: "léelo.",
+  doorJoiner: ", ",
+  doorOpenState: "aún abierto",
+  doorForm: (form) =>
+    ({
+      story: "una historia",
+      poem: "un poema",
+      lyric: "una lírica",
+      fragment: "un fragmento",
+    })[form] ?? null,
+  doorHands: (count) => `${count} mano${count === 1 ? "" : "s"}`,
+  inviteCta: "añade una puntada.",
   digestSubject: "un hilo en el que estás se movió.",
   digestMoved: "un hilo en el que estás se movió desde la última vez.",
   digestKnotted: "un hilo en el que estás se anudó. léelo entero, o déjalo a un lado.",
@@ -385,8 +415,20 @@ const COPY_JA: LifecycleCopy = {
   lineLabel: "今日のライン。",
   lineContinue: "続ける。",
   lineGlossLabel: "ひとこと。",
+  seedLabel: "種：",
   doorsIntro: "まだ開かれています。",
   doorRead: "読む。",
+  doorJoiner: "、",
+  doorOpenState: "まだ開かれています",
+  doorForm: (form) =>
+    ({
+      story: "物語",
+      poem: "詩",
+      lyric: "歌",
+      fragment: "断片",
+    })[form] ?? null,
+  doorHands: (count) => `${count}つの手`,
+  inviteCta: "一針加える。",
   digestSubject: "参加しているスレッドが動きました。",
   digestMoved: "離れている間に、参加しているスレッドが動きました。",
   digestKnotted: "参加しているスレッドが結ばれました。全部読むか、横に置いてください。",
@@ -475,11 +517,76 @@ function footerText(footer: LifecycleFooter, copy: LifecycleCopy): string[] {
   ];
 }
 
-function footerHtml(footer: LifecycleFooter, copy: LifecycleCopy): string[] {
+// Email-safe mirrors of src/styles/tokens.css (oklch composited to hex
+// over the paper ground): washi paper, sumi ink, one vermilion seal.
+// Light values ride inline styles; the <style> below carries the dark
+// ground truth for clients that honour prefers-color-scheme.
+const C = { paper: "#f5f2ea", raised: "#faf8f2", sunken: "#eee9df", ink: "#25231c", soft: "#5f5d56", faint: "#65635c", rule: "#d8d5cd", ruleStrong: "#838079", seal: "#c2452c" } as const; // tokens-ok
+const D = { paper: "#181612", raised: "#201e19", ink: "#e8e4da", soft: "#b2afa6", faint: "#9d9a92", rule: "#35332e", ruleStrong: "#73716a", seal: "#db6143" } as const; // tokens-ok
+
+const SERIF =
+  "'Iowan Old Style', Georgia, 'Palatino Linotype', Palatino, 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', 'Times New Roman', serif";
+const MONO =
+  "ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace";
+
+function fSerif(size: number, extra = ""): string {
+  return `font-family:${SERIF};font-size:${size}px;${extra}`; // tokens-ok
+}
+
+function fMono(size: number, extra = ""): string {
+  return `font-family:${MONO};font-size:${size}px;${extra}`; // tokens-ok
+}
+
+const EMAIL_STYLE = [
+  ":root{color-scheme:light dark;}",
+  `html,body{background-color:${C.paper};}`,
+  "body{margin:0;padding:0;}",
+  "table{border-collapse:collapse;}",
+  "a{text-decoration:none;}",
+  "@media (prefers-color-scheme:dark){",
+  `html,body{background-color:${D.paper} !important;}`,
+  `.st-outer{background-color:${D.paper} !important;}`,
+  `.st-sheet{background-color:${D.raised} !important;}`,
+  `.st-ink{color:${D.ink} !important;}`,
+  `.st-soft{color:${D.soft} !important;}`,
+  `.st-faint{color:${D.faint} !important;}`,
+  `.st-rule{border-color:${D.rule} !important;}`,
+  `.st-rule-strong{border-color:${D.ruleStrong} !important;}`,
+  `.st-seal{color:${D.seal} !important;}`,
+  `.st-btn-cell{background-color:${D.raised} !important;}`,
+  "}",
+  "@media only screen and (max-width:620px){",
+  ".st-pad{padding-left:22px !important;padding-right:22px !important;}",
+  ".st-hero{font-size:24px !important;}",
+  "}",
+].join("\n");
+
+function shellHtml(
+  preview: string,
+  copy: LifecycleCopy,
+  footer: LifecycleFooter,
+  blocks: string[],
+): string {
+  const footLink = (url: string, label: string) =>
+    `<a href="${escapeHtml(url)}" class="st-soft" style="${fMono(12)}line-height:18px;color:${C.soft};text-decoration:underline;">${escapeHtml(label)}</a>`;
   return [
-    `<p>${escapeHtml(footer.senderLine)}<br>${escapeHtml(footer.postalAddress)}</p>`,
-    `<p><a href="${escapeHtml(footer.preferencesUrl)}">${escapeHtml(copy.footerPreferences)}</a> · <a href="${escapeHtml(footer.unsubscribeUrl)}">${escapeHtml(copy.footerUnsubscribe)}</a></p>`,
-  ];
+    `<div hidden aria-hidden="true">${escapeHtml(preview)}&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;</div>`,
+    `<style>${EMAIL_STYLE}</style>`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.paper}"><tr><td align="center" class="st-outer" bgcolor="${C.paper}" style="background-color:${C.paper};padding:0;">`,
+    `<table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" class="st-sheet" bgcolor="${C.raised}" style="width:100%;max-width:560px;background-color:${C.raised};">`,
+    `<tr><td class="st-pad" style="padding:40px 40px 0 40px;">`,
+    `<div style="padding-bottom:20px;border-bottom:1px solid ${C.rule};" class="st-rule"><span class="st-seal" style="color:${C.seal};font-size:9px;vertical-align:2px;">●</span> <span class="st-ink" style="${fSerif(19)}color:${C.ink};">stitched thoughts.</span></div>`,
+    `</td></tr>`,
+    `<tr><td class="st-pad" style="padding:28px 40px 0 40px;">${blocks.join("\n")}</td></tr>`,
+    `<tr><td class="st-pad" style="padding:36px 40px 40px 40px;">`,
+    `<div class="st-rule" style="border-top:1px solid ${C.rule};padding-top:18px;">`,
+    `<div class="st-faint" style="${fMono(12)}line-height:19px;color:${C.faint};">${escapeHtml(footer.senderLine)}<br>${escapeHtml(footer.postalAddress)}</div>`,
+    `<div style="${fMono(12)}line-height:19px;padding-top:8px;">${footLink(footer.preferencesUrl, copy.footerPreferences)} <span class="st-faint" style="color:${C.faint};">·</span> ${footLink(footer.unsubscribeUrl, copy.footerUnsubscribe)}</div>`,
+    `</div>`,
+    `</td></tr>`,
+    `</table>`,
+    `</td></tr></table>`,
+  ].join("\n");
 }
 
 function assemble(
@@ -492,11 +599,7 @@ function assemble(
 ): LifecycleRenderedEmail {
   requireFooter(footer);
   const text = [...textBody, "", ...footerText(footer, copy), ""].join("\n");
-  const html = [
-    `<div hidden>${escapeHtml(preview)}</div>`,
-    ...htmlBody,
-    ...footerHtml(footer, copy),
-  ].join("\n");
+  const html = shellHtml(preview, copy, footer, htmlBody);
   return { subject, preview, text, html };
 }
 
@@ -504,9 +607,39 @@ function linkText(label: string, url: string): string {
   return `${label} ${url}`;
 }
 
-function linkHtml(label: string, url: string): string {
-  return `<p><a href="${escapeHtml(url)}">${escapeHtml(label)}</a></p>`;
+function labelBlock(text: string): string {
+  return `<div class="st-faint" style="${fMono(11)}line-height:16px;letter-spacing:0.08em;text-transform:uppercase;color:${C.faint};padding-bottom:14px;">${escapeHtml(text)}</div>`;
 }
+
+function heroBlock(text: string): string {
+  return `<div class="st-hero st-ink" style="${fSerif(28)}font-style:italic;line-height:1.45;color:${C.ink};padding-bottom:16px;">${escapeHtml(text)}</div>`;
+}
+
+function bodyBlock(text: string): string {
+  return `<div class="st-soft" style="${fSerif(18)}line-height:1.6;color:${C.soft};padding-bottom:22px;">${escapeHtml(text)}</div>`;
+}
+
+function metaBlock(htmlInner: string): string {
+  return `<div class="st-soft" style="${fMono(12)}line-height:19px;color:${C.soft};padding-bottom:22px;">${htmlInner}</div>`;
+}
+
+function buttonBlock(label: string, url: string): string {
+  return `<div style="padding-bottom:6px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td class="st-btn-cell st-rule-strong" bgcolor="${C.raised}" style="border:1px solid ${C.ruleStrong};border-radius:2px;background-color:${C.raised};"><a href="${escapeHtml(url)}" class="st-ink" style="display:inline-block;padding:11px 20px;${fMono(13)}line-height:18px;color:${C.ink};text-decoration:none;">${escapeHtml(label)}</a></td></tr></table></div>`;
+}
+
+function inlineLinkBlock(sentence: string, url: string, cta: string): string {
+  return `<div class="st-soft" style="${fSerif(18)}line-height:1.6;color:${C.soft};padding-bottom:22px;">${escapeHtml(sentence)} <a href="${escapeHtml(url)}" class="st-ink" style="${fSerif(18)}color:${C.ink};text-decoration:underline;white-space:nowrap;">${escapeHtml(cta)}</a></div>`;
+}
+
+/** One weekly door, described text-free: form, hands, still-open state. */
+export type LineLetterDoor = {
+  threadId: string;
+  /** Canonical thread form (story · poem · lyric · fragment); anything
+   * else is ignored rather than rendered, so no stitch text can ride. */
+  form?: string | null;
+  /** Hands in the thread; counts only, never names. */
+  hands?: number | null;
+};
 
 export type LineLetterInput = {
   cadence: "daily" | "weekly";
@@ -514,13 +647,36 @@ export type LineLetterInput = {
   lineText: string;
   /** Optional one-line gloss from the line table (never stitch text). */
   gloss?: string | null;
+  /** Today's seed word (from the day's seed entry); renders with its gloss. */
+  seedWord?: string | null;
+  /** The seed word's one-line gloss (no terminal stop; the letter adds it). */
+  seedGloss?: string | null;
   dailyLineId: string;
-  /** Weekly variant only: open door thread ids (at most three render). */
+  /** Weekly doors with text-free descriptors (at most three render). */
+  doors?: readonly LineLetterDoor[];
+  /** Legacy weekly door thread ids (at most three render); `doors` wins. */
   doorThreadIds?: readonly string[];
   locale?: string;
   baseUrl: string;
   footer: LifecycleFooter;
 };
+
+function doorDescription(copy: LifecycleCopy, door: LineLetterDoor): string {
+  const parts: string[] = [];
+  const form = typeof door.form === "string" ? door.form.trim().toLowerCase() : "";
+  const formPart = form !== "" ? copy.doorForm(form) : null;
+  if (formPart) parts.push(formPart);
+  if (
+    typeof door.hands === "number" &&
+    Number.isInteger(door.hands) &&
+    door.hands >= 1 &&
+    door.hands <= 64
+  ) {
+    parts.push(copy.doorHands(door.hands));
+  }
+  parts.push(copy.doorOpenState);
+  return `${parts.join(copy.doorJoiner)}.`;
+}
 
 /**
  * The Today's Line letter (growth §2): under 120 words plus footer,
@@ -533,30 +689,60 @@ export function renderLineLetter(input: LineLetterInput): LifecycleRenderedEmail
   const lineText = requireText(input.lineText, "line text", 1000);
   const dailyLineId = requireText(input.dailyLineId, "daily line id", 128);
   const gloss = input.gloss ? requireText(input.gloss, "gloss", 300) : null;
+  const seedWord = input.seedWord
+    ? requireText(input.seedWord, "seed word", 64)
+    : null;
+  const seedGloss = input.seedGloss
+    ? requireText(input.seedGloss, "seed gloss", 300)
+    : null;
   const url = lineUrl(baseUrl, dailyLineId);
 
   const textBody = [copy.lineLabel, "", lineText];
-  const htmlBody = [
-    `<p>${escapeHtml(copy.lineLabel)}</p>`,
-    `<p><em>${escapeHtml(lineText)}</em></p>`,
-  ];
-  if (gloss) {
+  const htmlBody = [labelBlock(copy.lineLabel), heroBlock(lineText)];
+  if (seedWord) {
+    const seedLine = seedGloss
+      ? `${copy.seedLabel} ${seedWord} — ${seedGloss}.`
+      : `${copy.seedLabel} ${seedWord}.`;
+    textBody.push("", seedLine);
+    htmlBody.push(
+      metaBlock(
+        `${escapeHtml(copy.seedLabel)} <span class="st-ink" style="color:${C.ink};">${escapeHtml(seedWord)}</span>${seedGloss ? ` — ${escapeHtml(seedGloss)}.` : "."}`,
+      ),
+    );
+  } else if (gloss) {
     textBody.push("", `${copy.lineGlossLabel} ${gloss}`);
-    htmlBody.push(`<p>${escapeHtml(copy.lineGlossLabel)} ${escapeHtml(gloss)}</p>`);
+    htmlBody.push(metaBlock(`${escapeHtml(copy.lineGlossLabel)} ${escapeHtml(gloss)}`));
   }
   textBody.push("", linkText(copy.lineContinue, url));
-  htmlBody.push(linkHtml(copy.lineContinue, url));
+  htmlBody.push(buttonBlock(copy.lineContinue, url));
 
   if (input.cadence === "weekly") {
-    const doors = (input.doorThreadIds ?? []).slice(0, 3);
+    const described: LineLetterDoor[] = (input.doors ?? []).map((d) => ({
+      threadId: requireText(d.threadId, "door thread id", 128),
+      form: d.form ?? null,
+      hands: d.hands ?? null,
+    }));
+    const seen = new Set(described.map((d) => d.threadId));
+    for (const threadId of input.doorThreadIds ?? []) {
+      const id = requireText(threadId, "door thread id", 128);
+      if (!seen.has(id)) {
+        described.push({ threadId: id, form: null, hands: null });
+        seen.add(id);
+      }
+    }
+    const doors = described.slice(0, 3);
     if (doors.length > 0) {
       textBody.push("", copy.doorsIntro);
-      for (const threadId of doors) {
-        textBody.push(linkText(copy.doorRead, threadUrl(baseUrl, threadId)));
-      }
-      htmlBody.push(`<p>${escapeHtml(copy.doorsIntro)}</p>`);
-      for (const threadId of doors) {
-        htmlBody.push(linkHtml(copy.doorRead, threadUrl(baseUrl, threadId)));
+      htmlBody.push(
+        `<div style="padding-top:22px;">${labelBlock(copy.doorsIntro)}</div>`,
+      );
+      for (const door of doors) {
+        const doorUrl = threadUrl(baseUrl, door.threadId);
+        const description = doorDescription(copy, door);
+        textBody.push(linkText(description, doorUrl));
+        htmlBody.push(
+          `<div class="st-rule" style="border-top:1px solid ${C.rule};padding:13px 0;"><a href="${escapeHtml(doorUrl)}" class="st-soft" style="${fSerif(17)}font-style:italic;line-height:24px;color:${C.soft};text-decoration:underline;">${escapeHtml(description)}</a></div>`,
+        );
       }
     }
   }
@@ -595,9 +781,7 @@ export function renderThreadDigest(input: ThreadDigestInput): LifecycleRenderedE
     const sentence = line.kind === "knotted" ? copy.digestKnotted : copy.digestMoved;
     const url = threadUrl(baseUrl, requireText(line.threadId, "thread id", 128));
     textBody.push(linkText(sentence, url));
-    htmlBody.push(
-      `<p>${escapeHtml(sentence)} <a href="${escapeHtml(url)}">${escapeHtml(copy.digestRead)}</a></p>`,
-    );
+    htmlBody.push(inlineLinkBlock(sentence, url, copy.digestRead));
   }
   return assemble(
     copy.digestSubject,
@@ -637,7 +821,7 @@ export function renderInvitePrompt(input: InvitePromptInput): LifecycleRenderedE
     copy,
     input.footer,
     [linkText(sentence, url)],
-    [`<p>${escapeHtml(sentence)} <a href="${escapeHtml(url)}">${escapeHtml(copy.digestRead)}</a></p>`],
+    [bodyBlock(sentence), buttonBlock(copy.inviteCta, url)],
   );
 }
 
@@ -663,7 +847,7 @@ export function renderOnboardingDoor(input: OnboardingInput): LifecycleRenderedE
     copy,
     input.footer,
     [linkText(copy.onboardingDoorBody, url)],
-    [linkHtml(copy.onboardingDoorBody, url)],
+    [bodyBlock(copy.onboardingDoorBody), buttonBlock(copy.lineContinue, url)],
   );
 }
 
@@ -678,7 +862,7 @@ export function renderOnboardingRead(input: OnboardingInput): LifecycleRenderedE
     copy,
     input.footer,
     [linkText(copy.onboardingReadBody, url)],
-    [linkHtml(copy.onboardingReadBody, url)],
+    [bodyBlock(copy.onboardingReadBody), buttonBlock(copy.lineContinue, url)],
   );
 }
 
@@ -705,7 +889,7 @@ export function renderReturnTouch(input: ReturnTouchInput): LifecycleRenderedEma
     copy,
     input.footer,
     [linkText(sentence, url)],
-    [`<p>${escapeHtml(sentence)} <a href="${escapeHtml(url)}">${escapeHtml(copy.returnRead)}</a></p>`],
+    [bodyBlock(sentence), buttonBlock(copy.returnRead, url)],
   );
 }
 
@@ -726,7 +910,7 @@ export function renderBoundMonth(input: BoundMonthInput): LifecycleRenderedEmail
     copy,
     input.footer,
     [linkText(copy.boundBody, url)],
-    [linkHtml(copy.boundOpen, url)],
+    [bodyBlock(copy.boundBody), buttonBlock(copy.boundOpen, url)],
   );
 }
 
@@ -750,7 +934,7 @@ export function renderProductNote(input: ProductNoteInput): LifecycleRenderedEma
     copy,
     input.footer,
     paragraphs,
-    paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`),
+    paragraphs.map((p) => bodyBlock(p)),
   );
 }
 

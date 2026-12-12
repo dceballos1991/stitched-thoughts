@@ -31,7 +31,10 @@ const FOOTER: LifecycleFooter = {
 };
 
 function all(rendered: { subject: string; preview: string; text: string; html: string }) {
-  return `${rendered.subject}\n${rendered.preview}\n${rendered.text}\n${rendered.html}`;
+  // The exclamation ban is on copy, not on the dark-mode stylesheet's
+  // `!important` declarations, so the style block is out of scope here.
+  const html = rendered.html.replace(/<style>[\s\S]*?<\/style>/, "");
+  return `${rendered.subject}\n${rendered.preview}\n${rendered.text}\n${html}`;
 }
 
 describe("lifecycle catalogue (plan 21 WP-B)", () => {
@@ -96,6 +99,69 @@ describe("renderLineLetter", () => {
     });
     expect(hostile.html).not.toContain("<script>");
     expect(hostile.html).toContain("&lt;script&gt;");
+  });
+
+  it("renders the real seed word and gloss from the day's entry", () => {
+    const seeded = renderLineLetter({
+      cadence: "daily",
+      lineText: LINE,
+      seedWord: "hoarfrost",
+      seedGloss: "white frost on grass on a clear cold night",
+      dailyLineId: "l1",
+      baseUrl: BASE,
+      footer: FOOTER,
+    });
+    expect(seeded.text).toContain(
+      "seed: hoarfrost — white frost on grass on a clear cold night.",
+    );
+    expect(seeded.html).toContain("hoarfrost");
+    expect(seeded.html).toContain("white frost on grass on a clear cold night.");
+    expect(seeded.subject).not.toContain("hoarfrost");
+    expect(seeded.preview).not.toContain("hoarfrost");
+  });
+
+  it("html is a centred table column with a dark-mode twin and no images", () => {
+    expect(daily.html).toContain('role="presentation"');
+    expect(daily.html).toContain("max-width:560px");
+    expect(daily.html).toContain("prefers-color-scheme:dark");
+    expect(daily.html).toContain("color-scheme:light dark");
+    expect(daily.html).not.toContain("<img");
+    expect(daily.html).toContain(
+      `href="${BASE}/?dailyLineId=line-2026-01-02"`,
+    );
+  });
+
+  it("weekly doors describe form, hands, and still-open state text-free", () => {
+    const weekly = renderLineLetter({
+      cadence: "weekly",
+      lineText: LINE,
+      dailyLineId: "line-mon",
+      doors: [
+        { threadId: "t1", form: "story", hands: 3 },
+        { threadId: "t2", form: "poem", hands: 1 },
+        { threadId: "t3", form: "fragment", hands: null },
+      ],
+      baseUrl: BASE,
+      footer: FOOTER,
+    });
+    expect(weekly.text).toContain("a story, 3 hands, still open.");
+    expect(weekly.text).toContain("a poem, 1 hand, still open.");
+    expect(weekly.text).toContain("a fragment, still open.");
+    expect(weekly.text).toContain(`${BASE}/t/t1`);
+    expect(weekly.html).toContain("a story, 3 hands, still open.");
+  });
+
+  it("ignores a door form outside the canonical forms", () => {
+    const weekly = renderLineLetter({
+      cadence: "weekly",
+      lineText: LINE,
+      dailyLineId: "line-mon",
+      doors: [{ threadId: "t1", form: "<script>alert(1)</script>", hands: 2 }],
+      baseUrl: BASE,
+      footer: FOOTER,
+    });
+    expect(weekly.html).not.toContain("<script>alert");
+    expect(weekly.text).toContain("2 hands, still open.");
   });
 
   it("weekly variant renders at most three open doors by thread id", () => {
