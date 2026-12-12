@@ -120,6 +120,23 @@ export async function markEmailFailed(
   `;
 }
 
+/**
+ * Release a send claim this call inserted (integrator seam): on a
+ * transient provider failure nothing was delivered, so the queued
+ * email_log row is deleted and WP-C's retry ladder can claim the
+ * dedupe key again. Guarded to the queued shape this call created —
+ * a row another drainer has since marked is never touched.
+ */
+export async function deleteEmailLogClaim(
+  sql: Sql,
+  dedupeKey: string,
+): Promise<void> {
+  await sql`
+    DELETE FROM email_log
+    WHERE dedupe_key = ${dedupeKey} AND status = 'queued'
+  `;
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle queue handoff (plan 21 WP-B). WP-C enqueues rows in
 // email_send_queue and drains them; at send time the row's dedupe key

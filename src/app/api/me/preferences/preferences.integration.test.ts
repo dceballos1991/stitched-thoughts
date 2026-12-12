@@ -205,7 +205,7 @@ describeDb("plan 21 WP-D preference core against local Postgres", () => {
       { source: "preference-centre", locale: "en" },
     );
     expect(saved.pausedUntil).toBe("2027-01-11");
-    expect(kinds).toEqual(["paused"]);
+    expect(kinds).toEqual(["pause"]);
     expect(await readConsent({ sql: app.sql }, userId, "digest")).toBe(true);
     const after = await app.sql`
       SELECT count(*)::int AS n FROM email_consents WHERE user_id = ${userId}

@@ -166,7 +166,7 @@ describeDb("plan 21 lifecycle mailer against local Postgres", () => {
     expect(call.replyTo).toContain("desk@mail.example.test");
     const token = mintUnsubscribeToken(userId, "line", TOKEN_SECRET);
     expect(call.headers?.["List-Unsubscribe"]).toBe(
-      `<${BASE}/api/email/unsubscribe?stream=line&token=${token}>`,
+      `<${BASE}/api/email/unsubscribe?u=${userId}&s=line&t=${token}>`,
     );
     expect(call.headers?.["List-Unsubscribe-Post"]).toBe(
       "List-Unsubscribe=One-Click",

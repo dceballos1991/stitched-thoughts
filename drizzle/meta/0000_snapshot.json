@@ -1,5 +1,5 @@
 {
-  "id": "c61ae243-fbc8-4cf4-9f1c-5ee1877b7a93",
+  "id": "33e25093-656b-4774-8f63-81584408012b",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -4131,6 +4131,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "withdrawn_source": {
+          "name": "withdrawn_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4245,6 +4251,14 @@
         "email_consents_withdrawn_after_granted": {
           "name": "email_consents_withdrawn_after_granted",
           "value": "\"email_consents\".\"withdrawn_at\" IS NULL OR \"email_consents\".\"withdrawn_at\" >= \"email_consents\".\"granted_at\""
+        },
+        "email_consents_withdrawn_source_shape": {
+          "name": "email_consents_withdrawn_source_shape",
+          "value": "\"email_consents\".\"withdrawn_source\" IS NULL OR \"email_consents\".\"withdrawn_source\" IN ('unsubscribe-link', 'one-click', 'preference-centre')"
+        },
+        "email_consents_withdrawn_source_with_at": {
+          "name": "email_consents_withdrawn_source_with_at",
+          "value": "(\"email_consents\".\"withdrawn_at\" IS NULL) = (\"email_consents\".\"withdrawn_source\" IS NULL)"
         }
       },
       "isRLSEnabled": false

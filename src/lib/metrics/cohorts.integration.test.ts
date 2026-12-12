@@ -178,10 +178,11 @@ async function seedConsent(opts: {
   await owner().sql`
     insert into email_consents
       (user_id, stream, email_hmac, source, copy_version, locale, "window",
-       granted_at, withdrawn_at)
+       granted_at, withdrawn_at, withdrawn_source)
     values (${opts.userId}, ${opts.stream}, ${opts.emailHmac},
       'preference-centre', 'lifecycle-v1', ${opts.locale}, null,
-      ${opts.grantedAt}, ${opts.withdrawnAt ?? null})`;
+      ${opts.grantedAt}, ${opts.withdrawnAt ?? null},
+      ${opts.withdrawnAt ? "preference-centre" : null})`;
 }
 
 async function seedSend(opts: {

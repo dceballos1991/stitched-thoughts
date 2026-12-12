@@ -16,34 +16,20 @@ import type {
   LifecycleWindow,
   Notification,
 } from "@/domain/types";
+import {
+  LIFECYCLE_TEMPLATE_SUBJECTS_EN,
+  type LifecycleTemplateBase,
+} from "@/lib/email/templates";
 
 /**
  * The frozen template catalogue (plan 21 §Template keys). Subjects
- * are copied here, not imported from WP-B's templates module, so the
- * simulator stays buildable on its own branch; the integrator
- * re-points this map at WP-B's catalogue when both land.
+ * point at WP-B's catalogue (integrator seam) so the demo outbox can
+ * never drift from the real letters.
  */
-export type SimLetterTemplateKey =
-  | "line-letter"
-  | "thread-digest"
-  | "invite-prompt"
-  | "onboarding-door"
-  | "onboarding-read"
-  | "return-touch"
-  | "bound-month"
-  | "product-note";
+export type SimLetterTemplateKey = LifecycleTemplateBase;
 
-export const SIM_LETTER_SUBJECTS: Record<SimLetterTemplateKey, string> = {
-  "line-letter": "today's line.",
-  "thread-digest": "a thread you are in moved.",
-  "invite-prompt": "you were invited to add a stitch.",
-  "onboarding-door": "today's line is still there.",
-  "onboarding-read": "there is time to read first.",
-  "return-touch": "a thread you are in has moved.",
-  "bound-month": "your month, bound.",
-  // WP-B owns the real product-note copy; this is a sim placeholder.
-  "product-note": "a material change.",
-};
+export const SIM_LETTER_SUBJECTS: Record<SimLetterTemplateKey, string> =
+  LIFECYCLE_TEMPLATE_SUBJECTS_EN;
 
 export const SIM_LETTER_STREAM_LABELS: Record<LifecycleStream, string> = {
   line: "today's line",

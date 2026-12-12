@@ -26,7 +26,7 @@ const LINE = "the ferry was late again, and nobody on the quay minded.";
 const FOOTER: LifecycleFooter = {
   senderLine: "stitched thoughts letters.",
   postalAddress: "Stitched Thoughts, 1 Test Street, Testville",
-  unsubscribeUrl: `${BASE}/api/email/unsubscribe?stream=line&token=tok`,
+  unsubscribeUrl: `${BASE}/api/email/unsubscribe?u=user-1&s=line&t=tok`,
   preferencesUrl: `${BASE}/me`,
 };
 

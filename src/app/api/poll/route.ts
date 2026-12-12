@@ -6,6 +6,11 @@
 import { getDbClientFromEnv } from "@/db/client";
 import { getFreshSession } from "@/lib/auth/require-writer";
 import {
+  createLifecycleDelivery,
+  lifecycleAppBaseUrl,
+} from "@/lib/email/lifecycle-delivery";
+import { kickLifecycleDrain } from "@/lib/email/send-jobs";
+import {
   getPoll,
   parsePollLimit,
   type PollResponse,
@@ -80,6 +85,13 @@ async function resolveSessionFromCookie(
 }
 
 export async function GET(request: Request): Promise<Response> {
+  // Opportunistic lifecycle drain (plan 21, G4): after() runs the
+  // work post-response; with the master switch off this is a pure
+  // env check and opens nothing. Awaited only to register the hook
+  // inside request scope.
+  await kickLifecycleDrain({
+    deliver: createLifecycleDelivery({ appBaseUrl: lifecycleAppBaseUrl() }),
+  });
   return handlePoll(request, {
     resolveSession: resolveSessionFromCookie,
     loadPoll: ({ userId, sessionTokenHash, cursor, limit }) =>

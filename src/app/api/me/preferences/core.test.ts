@@ -138,12 +138,12 @@ describe("preferenceChangeKinds", () => {
   it("names the pause outcome last", () => {
     expect(
       preferenceChangeKinds(prefs(), prefs({ pausedUntil: "2027-01-01" })),
-    ).toEqual(["paused"]);
+    ).toEqual(["pause"]);
     expect(
       preferenceChangeKinds(
         prefs({ pausedUntil: "2027-01-01" }),
         prefs({ digest: true }),
       ),
-    ).toEqual(["digest", "resumed"]);
+    ).toEqual(["digest", "pause"]);
   });
 });

@@ -328,6 +328,22 @@ const COPY_EN: LifecycleCopy = {
   footerUnsubscribe: "unsubscribe from these letters",
 };
 
+/** Frozen EN subjects by template base (plan 21 catalogue); the sim
+ * outbox reads its subjects from here so the demo never drifts (seam). */
+export const LIFECYCLE_TEMPLATE_SUBJECTS_EN: Record<
+  LifecycleTemplateBase,
+  string
+> = {
+  "line-letter": COPY_EN.lineSubject,
+  "thread-digest": COPY_EN.digestSubject,
+  "invite-prompt": COPY_EN.inviteSubject,
+  "onboarding-door": COPY_EN.onboardingDoorSubject,
+  "onboarding-read": COPY_EN.onboardingReadSubject,
+  "return-touch": COPY_EN.returnSubject,
+  "bound-month": COPY_EN.boundSubject,
+  "product-note": COPY_EN.productSubject,
+};
+
 // Draft ES/JA copy: exists so the catalogue is complete (G5); native
 // sign-off is required before LIFECYCLE_LOCALES may include them.
 const COPY_ES: LifecycleCopy = {

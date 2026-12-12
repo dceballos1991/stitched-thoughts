@@ -61,6 +61,7 @@ type ConsentRow = {
   window: string | null;
   granted_at: Date | string;
   withdrawn_at: Date | string | null;
+  withdrawn_source?: string | null;
 };
 
 type PreferenceRow = {
@@ -185,11 +186,11 @@ export async function withdrawConsent(
   const at = input.at ? truncateToMinute(input.at) : nowOf(deps);
   const updated = await sql<ConsentRow[]>`
     UPDATE email_consents
-    SET withdrawn_at = ${minuteIso(at)}
+    SET withdrawn_at = ${minuteIso(at)}, withdrawn_source = ${input.source}
     WHERE user_id = ${input.userId}
       AND stream = ${input.stream}
       AND withdrawn_at IS NULL
-    RETURNING stream, source, copy_version, locale, "window", granted_at, withdrawn_at
+    RETURNING stream, source, copy_version, locale, "window", granted_at, withdrawn_at, withdrawn_source
   `;
   return updated.length > 0;
 }

@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import { LIFECYCLE_STREAMS } from "@/domain/rules";
 import type { LifecycleStream } from "@/domain/types";
 import { truncateToMinute } from "@/lib/time";
+import { LIFECYCLE_TEMPLATE_STREAMS } from "./templates";
 
 // Resend webhook outcomes + lifecycle pause brakes (plan 21 WP-H, G2).
 // The webhook route classifies each bounce/complaint, records one
@@ -60,17 +61,11 @@ export function sanitizeBounceSubtype(subType: unknown): string | null {
 }
 
 /** Frozen template-key → stream catalogue (plan 21 §Template keys).
- * Transactional keys deliberately absent: they never pause. */
-export const TEMPLATE_STREAMS: Readonly<Record<string, LifecycleStream>> = {
-  "line-letter": "line",
-  "onboarding-door": "line",
-  "onboarding-read": "line",
-  "thread-digest": "digest",
-  "return-touch": "digest",
-  "invite-prompt": "invites",
-  "bound-month": "bound-month",
-  "product-note": "product-notes",
-};
+ * Reconciled at integration: derived from WP-B's catalogue
+ * (templates.ts) so the two maps can never drift. Transactional keys
+ * are absent: they never pause. */
+export const TEMPLATE_STREAMS: Readonly<Record<string, LifecycleStream>> =
+  LIFECYCLE_TEMPLATE_STREAMS;
 
 /** Stream for a template key, or null for transactional/unknown keys.
  * Locale-suffixed catalogue twins ("line-letter-es") map to the same

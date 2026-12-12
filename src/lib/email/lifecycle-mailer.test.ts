@@ -213,10 +213,11 @@ describe("unsubscribe url + headers + dedupe shape", () => {
       secret: TOKEN_SECRET,
     });
     const token = mintUnsubscribeToken("user-1", "digest", TOKEN_SECRET);
+    // Integrator seam: WP-F's frozen ?u=&s=&t= shape (the writer id
+    // rides the link WP-F parses; the token itself carries no id).
     expect(url).toBe(
-      `https://stitchedthoughts.com/api/email/unsubscribe?stream=digest&token=${token}`,
+      `https://stitchedthoughts.com/api/email/unsubscribe?u=user-1&s=digest&t=${token}`,
     );
-    expect(url).not.toContain("user-1");
   });
 
   it("RFC 8058 headers carry the url and One-Click post", () => {

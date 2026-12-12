@@ -15,6 +15,7 @@ import { captureServerError } from "@/lib/observability";
 import { truncateToMinute } from "@/lib/time";
 import { mintUnsubscribeToken } from "./consent";
 import {
+  deleteEmailLogClaim,
   emailLogExists,
   insertEmailLog,
   markEmailFailed,
@@ -504,7 +505,8 @@ export function buildUnsubscribeUrl(args: {
 }): string {
   const base = args.baseUrl.trim().replace(/\/+$/, "");
   const token = mintUnsubscribeToken(args.userId, args.stream, args.secret);
-  return `${base}/api/email/unsubscribe?stream=${encodeURIComponent(args.stream)}&token=${token}`;
+  // WP-F's frozen link shape (?u=&s=&t=); integrator seam.
+  return `${base}/api/email/unsubscribe?u=${encodeURIComponent(args.userId)}&s=${encodeURIComponent(args.stream)}&t=${token}`;
 }
 
 /**
@@ -770,9 +772,17 @@ export function createLifecycleMailer(
         return { status: "sent", providerId: id };
       } catch (err) {
         const bounceClass = classifySendError(err);
-        await markEmailFailed(sql, input.dedupeKey);
-        if (input.queueRowId) {
-          await markQueueFailed(sql, input.queueRowId);
+        if (bounceClass === "transient") {
+          // Integrator seam (WP-C retry ladder): nothing delivered, so
+          // release this call's email_log claim and leave the queue
+          // row queued for WP-C's +1h/+6h/+24h backoff. Permanent
+          // failures stay terminal on both rows.
+          await deleteEmailLogClaim(sql, input.dedupeKey);
+        } else {
+          await markEmailFailed(sql, input.dedupeKey);
+          if (input.queueRowId) {
+            await markQueueFailed(sql, input.queueRowId);
+          }
         }
         return { status: "failed", bounceClass };
       }

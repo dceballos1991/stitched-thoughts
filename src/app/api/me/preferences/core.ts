@@ -13,7 +13,7 @@ import {
   type ConsentSource,
 } from "@/lib/email/consent";
 import { emailHmacFor, resolveEmailHmacKey } from "@/lib/email/suppression";
-import { trackAggregate, type AggregateEventName } from "@/lib/analytics";
+import { trackAggregate } from "@/lib/analytics";
 
 // Preference-centre server core (plan 21 WP-D, D-54). The HTTP route
 // (route.ts) and the re-homed Server Actions (src/data/actions.ts,
@@ -41,7 +41,7 @@ export type PreferenceSaveSource = Extract<
 /** Analytics kinds emitted on a save (WP-G allowlist). One event per
  * changed stream, plus a pause kind. Values are stream names or the
  * pause outcome; no writer, address, or count ever rides along. */
-export type PreferenceChangeKind = LifecycleStream | "paused" | "resumed";
+export type PreferenceChangeKind = LifecycleStream | "pause";
 
 export class PreferenceValidationError extends Error {
   readonly field: string;
@@ -181,7 +181,9 @@ export function preferenceChangeKinds(
     }
   }
   if (before.pausedUntil !== after.pausedUntil) {
-    kinds.push(after.pausedUntil !== null ? "paused" : "resumed");
+    // Integrator seam: WP-G's allowlist carries one pause kind for
+    // both directions (six kinds total: five streams + "pause").
+    kinds.push("pause");
   }
   return kinds;
 }
@@ -250,14 +252,10 @@ async function defaultTrack(
   kind: PreferenceChangeKind,
   secGpc: boolean | undefined,
 ): Promise<void> {
-  // WP-G adds "preference_changed" to the plan-13 allowlist; until
-  // that lands in the merged tree the validation throw is swallowed
-  // by the caller below, so a save can never fail on analytics.
-  await trackAggregate(
-    "preference_changed" as AggregateEventName,
-    { kind },
-    { secGpc },
-  );
+  // WP-G's allowlist carries preference_changed {kind} with exactly
+  // these six kinds (integrator seam); the caller below still swallows
+  // any analytics failure so a save can never fail on tracking.
+  await trackAggregate("preference_changed", { kind }, { secGpc });
 }
 
 /** The writer's current preferences (own-account row, session-derived). */

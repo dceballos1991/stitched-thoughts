@@ -478,13 +478,16 @@ CREATE TABLE "email_consents" (
 	"window" text,
 	"granted_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
 	"withdrawn_at" timestamp with time zone,
+	"withdrawn_source" text,
 	CONSTRAINT "email_consents_stream_shape" CHECK ("email_consents"."stream" IN ('line', 'digest', 'invites', 'bound-month', 'product-notes')),
 	CONSTRAINT "email_consents_source_shape" CHECK ("email_consents"."source" IN ('claim', 'preference-centre', 'unsubscribe-link', 'one-click')),
 	CONSTRAINT "email_consents_window_shape" CHECK ("email_consents"."window" IS NULL OR "email_consents"."window" IN ('morning', 'evening')),
 	CONSTRAINT "email_consents_window_line_only" CHECK ("email_consents"."stream" = 'line' OR "email_consents"."window" IS NULL),
 	CONSTRAINT "email_consents_granted_at_minute" CHECK ("email_consents"."granted_at" = date_trunc('minute', "email_consents"."granted_at")),
 	CONSTRAINT "email_consents_withdrawn_at_minute" CHECK ("email_consents"."withdrawn_at" = date_trunc('minute', "email_consents"."withdrawn_at")),
-	CONSTRAINT "email_consents_withdrawn_after_granted" CHECK ("email_consents"."withdrawn_at" IS NULL OR "email_consents"."withdrawn_at" >= "email_consents"."granted_at")
+	CONSTRAINT "email_consents_withdrawn_after_granted" CHECK ("email_consents"."withdrawn_at" IS NULL OR "email_consents"."withdrawn_at" >= "email_consents"."granted_at"),
+	CONSTRAINT "email_consents_withdrawn_source_shape" CHECK ("email_consents"."withdrawn_source" IS NULL OR "email_consents"."withdrawn_source" IN ('unsubscribe-link', 'one-click', 'preference-centre')),
+	CONSTRAINT "email_consents_withdrawn_source_with_at" CHECK (("email_consents"."withdrawn_at" IS NULL) = ("email_consents"."withdrawn_source" IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "email_log" (

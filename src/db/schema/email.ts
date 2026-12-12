@@ -103,6 +103,10 @@ export const emailConsents = pgTable(
       .notNull()
       .default(minuteNow),
     withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+    // Integrator seam (WP-F): the withdrawal source is persisted
+    // alongside withdrawn_at so the ledger records how consent ended
+    // (one-click vs footer link vs preference centre), not only when.
+    withdrawnSource: text("withdrawn_source"),
   },
   (table) => [
     uniqueIndex("email_consents_open_unique")
@@ -140,6 +144,14 @@ export const emailConsents = pgTable(
     check(
       "email_consents_withdrawn_after_granted",
       sql`${table.withdrawnAt} IS NULL OR ${table.withdrawnAt} >= ${table.grantedAt}`,
+    ),
+    check(
+      "email_consents_withdrawn_source_shape",
+      sql`${table.withdrawnSource} IS NULL OR ${table.withdrawnSource} IN ('unsubscribe-link', 'one-click', 'preference-centre')`,
+    ),
+    check(
+      "email_consents_withdrawn_source_with_at",
+      sql`(${table.withdrawnAt} IS NULL) = (${table.withdrawnSource} IS NULL)`,
     ),
   ],
 );

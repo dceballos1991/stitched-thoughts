@@ -1,7 +1,8 @@
 import { handleCronJob } from "@/jobs/run-job";
+import { buildDigestRows } from "@/lib/email/digest-build";
 import {
   enqueueLifecycleMail,
-  type LifecycleEnqueueDeps,
+  ownerSqlFromEnv,
 } from "@/lib/email/send-jobs";
 import { getEnv } from "@/lib/env";
 
@@ -14,21 +15,26 @@ import { getEnv } from "@/lib/env";
 // (CRON_SECRET guard, advisory lock, job_runs row). With
 // LIFECYCLE_EMAIL_ENABLED unset this is a recorded no-op.
 //
-// Integrator: pass WP-E's digest builder as buildDigestRows here once
-// merged (src/lib/email/digest-build.ts) — until then digest rows are
-// counted as digestSeamMissing and nothing is enqueued for that stream.
-function enqueueDeps(): LifecycleEnqueueDeps {
-  return { env: getEnv() };
-}
-
+// Integrator seam: WP-E's digest builder is wired as buildDigestRows,
+// and the owner connection (DATABASE_MIGRATION_URL, when configured)
+// resolves dormant writers the session path cannot reach.
 export async function GET(request: Request): Promise<Response> {
-  return handleCronJob(request, "lifecycle-enqueue", (sql) =>
-    enqueueLifecycleMail({ ...enqueueDeps(), sql }),
-  );
+  return handleCronJob(request, "lifecycle-enqueue", async (sql) => {
+    const env = getEnv();
+    const ownerSql = ownerSqlFromEnv(env);
+    try {
+      return await enqueueLifecycleMail({
+        env,
+        sql,
+        ownerSql: ownerSql ?? undefined,
+        buildDigestRows,
+      });
+    } finally {
+      await ownerSql?.end({ timeout: 1 }).catch(() => undefined);
+    }
+  });
 }
 
 export async function POST(request: Request): Promise<Response> {
-  return handleCronJob(request, "lifecycle-enqueue", (sql) =>
-    enqueueLifecycleMail({ ...enqueueDeps(), sql }),
-  );
+  return GET(request);
 }

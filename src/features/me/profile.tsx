@@ -46,6 +46,7 @@ import { ThreadView } from "@/features/reading";
 import { FeedCardView } from "@/features/reading/feed-card-view";
 import { SoundOffer } from "@/features/gates/sound-offer";
 import { FollowButton, PenNameLink } from "@/features/people";
+import { LetterPreferences } from "@/features/letters";
 import { KeptDays } from "./kept-days";
 import { ReadLanguagesControl } from "./languages";
 
@@ -781,6 +782,7 @@ export function MePage(): ReactNode {
         )}
       </Section>
 
+      <LetterPreferences />
       <SafetyLinks />
     </div>
   );

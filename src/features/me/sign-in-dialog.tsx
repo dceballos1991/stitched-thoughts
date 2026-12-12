@@ -17,7 +17,13 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { Check } from "lucide-react";
 import { useClient, useClientMode, useSignInGate, useStitched } from "@/data/provider";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
-import { countGraphemes, normalizePenName, validatePenName } from "@/domain/rules";
+import { countGraphemes, DEFAULT_EMAIL_PREFERENCES, normalizePenName, validatePenName } from "@/domain/rules";
+import type { EmailPreferences } from "@/domain/types";
+import {
+  ClaimLettersOffer,
+  claimPreferencesToSave,
+  isDefaultEmailPreferences,
+} from "@/features/letters";
 import {
   Button,
   Checkbox,
@@ -408,6 +414,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
   const [readLanguages, setReadLanguages] = useState<string[]>([]);
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [ageAttested, setAgeAttested] = useState(false);
+  const [letters, setLetters] = useState<EmailPreferences>({ ...DEFAULT_EMAIL_PREFERENCES });
   const [busy, setBusy] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const timezones = useMemo(() => timezoneOptions(), []);
@@ -421,6 +428,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
     setClaimError(null);
     setAcceptTerms(false);
     setAgeAttested(false);
+    setLetters({ ...DEFAULT_EMAIL_PREFERENCES });
     setBusy(false);
   }, []);
   const { open, handleOpenChange, closeClaimed } = useSignInOpener(props, resetForm);
@@ -484,6 +492,12 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
         turnstileToken,
       })
       .then(() => {
+        // Letters opt-in rides the claim's success path but never
+        // blocks it (WP-D hook): unticked saves nothing.
+        const toSave = claimPreferencesToSave(letters);
+        if (!isDefaultEmailPreferences(toSave)) {
+          void client.setEmailPreferences?.(toSave).catch(() => undefined);
+        }
         // No success sound unless sound is on (D-18): the provider
         // gates play() on the setting, so off stays silent.
         sound?.play("signin");
@@ -622,6 +636,8 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
         <span className="font-mono text-meta text-ink-soft">languages i read</span>
         <ReadLanguagesControl value={readLanguages} onChange={setReadLanguages} />
       </div>
+
+      <ClaimLettersOffer value={letters} onChange={setLetters} />
 
       <TurnstileWidget onToken={setTurnstileToken} />
 

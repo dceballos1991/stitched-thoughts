@@ -9,7 +9,9 @@
 -- is account life plus counsel's tail (D-48), and deletion runs inside
 -- tombstone_self below as the definer owner.
 GRANT SELECT, INSERT ON public.email_consents TO app_runtime;
-GRANT UPDATE (withdrawn_at) ON public.email_consents TO app_runtime;
+-- Integrator seam (WP-F): the UPDATE grant also covers
+-- withdrawn_source so withdrawConsent stamps how consent ended.
+GRANT UPDATE (withdrawn_at, withdrawn_source) ON public.email_consents TO app_runtime;
 
 -- email_preferences: own-row CRUD filtered by the session-derived
 -- writer in app code (the house pattern); no DELETE.

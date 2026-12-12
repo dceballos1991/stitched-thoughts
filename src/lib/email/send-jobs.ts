@@ -17,6 +17,7 @@ import {
 import { captureServerError } from "@/lib/observability";
 import { truncateToMinute } from "@/lib/time";
 import { insertEmailLog } from "./log";
+import { readStreamPauseTriggers } from "./webhook-health";
 import {
   canonicalEmail,
   computeEmailHmac,
@@ -48,13 +49,20 @@ import {
 //
 // Delivery is a seam (deps.deliver): rendering, the lifecycle From /
 // Reply-To / RFC 8058 headers, the permanent-vs-transient bounce split,
-// and the email_log handoff belong to WP-B's mailer. The default
-// delivery wired by the cron routes refuses loudly (rows stay queued),
-// so nothing can send until the integrator wires WP-B. Timezone-free
-// counts only ever reach job_runs stats (assertCountsOnly in run-job).
+// and the email_log handoff belong to WP-B's mailer. The cron routes
+// wire WP-B through lifecycle-delivery.ts (integrator seam); the
+// unwired refusal below remains only as a loud default for direct
+// callers. Timezone-free counts only ever reach job_runs stats
+// (assertCountsOnly in run-job).
 
 export type LifecycleEnqueueDeps = {
   sql?: Sql;
+  /** Owner/migration connection (integrator seam): resolves claimed
+   * timezone + spool reads for writers with no live session — the
+   * dormant writers return touches target. Cron routes pass it from
+   * DATABASE_MIGRATION_URL when configured; absent, the session-tx
+   * path alone runs and sessionless writers count as noSession. */
+  ownerSql?: Sql;
   now?: () => Date;
   env?: Env;
   /** WP-E digest queue builder; absent ⇒ digest rows are skipped
@@ -100,6 +108,10 @@ export type LifecycleDelivery = (
 
 export type LifecycleDrainDeps = {
   sql?: Sql;
+  /** Owner/migration connection (integrator seam): see enqueue. Also
+   * resolves recipient addresses when my_email()'s recent-auth rule
+   * cannot (any session older than ten minutes). */
+  ownerSql?: Sql;
   now?: () => Date;
   env?: Env;
   deliver?: LifecycleDelivery;
@@ -386,6 +398,7 @@ async function writerTimezone(
   userId: string,
   nowIso: string,
   work: (tx: Sql, timeZone: string) => Promise<void>,
+  ownerSql?: Sql,
 ): Promise<boolean> {
   const ran = await withWriterSession(sql, userId, nowIso, async (tx) => {
     const rows = await tx<{ tz: string | null }[]>`
@@ -400,7 +413,30 @@ async function writerTimezone(
     await work(tx, timeZone);
     return true;
   });
-  return ran === true;
+  if (ran === true) {
+    return true;
+  }
+  if (ran === false || !ownerSql) {
+    // A live session with no timezone answers false on either path;
+    // without an owner connection sessionless writers stay skipped.
+    return false;
+  }
+  // Integrator seam: no live session (dormant writer). The owner
+  // connection reads the claimed timezone directly and runs the same
+  // work in its own transaction (owner bypasses the own-row RLS;
+  // the timezone still never leaves the transaction).
+  const tzRows = await ownerSql<{ timezone: string | null }[]>`
+    SELECT timezone FROM writer_profiles WHERE user_id = ${userId}
+  `;
+  const timeZone = tzRows[0]?.timezone ?? null;
+  if (!timeZone) {
+    return false;
+  }
+  wallPartsAt(timeZone, new Date());
+  await ownerSql.begin(async (tx) => {
+    await work(tx as unknown as Sql, timeZone);
+  });
+  return true;
 }
 
 type EnqueueWriterRow = {
@@ -848,7 +884,7 @@ export async function enqueueLifecycleMail(
             }
           }
         }
-        });
+        }, deps.ownerSql);
       } catch {
         // Invalid stored timezone or a vanished writer mid-tx: skip
         // this writer; the daily rerun retries from the beginning.
@@ -893,26 +929,72 @@ type DueQueueRow = {
   attempts: number;
 };
 
-/** Default recipient resolution: my_email() in the writer's session tx
- * (recent-auth in SQL; a dormant writer's session fails closed to
- * null here and the row stays queued — see build-notes). */
+/** Default recipient resolution, called with the drain's per-writer
+ * transaction: my_email() on that tx (recent-auth in SQL — only a
+ * session under ten minutes old answers, so a cron drain almost
+ * always falls through). It must not open its own session tx: the
+ * passed tx already carries the session GUC on the session path and
+ * cannot nest a begin (integrator seam; WP-C's tests stubbed this).
+ * Integrator seam: when the session path cannot answer and an owner
+ * connection is wired, the address resolves directly on it
+ * (cron/operator surface only; previews hold no owner URL and the
+ * master switch stays off there). The address never leaves the
+ * drain call. */
 export async function defaultResolveRecipientEmail(
   sql: Sql,
   userId: string,
   nowIso: string,
+  ownerSql?: Sql,
 ): Promise<string | null> {
+  void nowIso;
   let resolved: string | null = null;
-  await withWriterSession(sql, userId, nowIso, async (tx) => {
-    try {
-      const rows = await tx<{ my_email: string | null }[]>`
-        SELECT restricted.my_email() AS my_email
+  try {
+    // A failed definer call poisons the caller's transaction
+    // (postgres.js aborts the tx), so only call my_email() when the
+    // session GUC names a session the recent-auth rule will accept —
+    // checked with plain selects that cannot poison the tx.
+    const tokRows = await sql<{ token: string | null }[]>`
+      SELECT current_setting('app.session_token_hash', true) AS token
+    `;
+    const token = tokRows[0]?.token ?? null;
+    if (token) {
+      const freshRows = await sql<{ fresh: boolean }[]>`
+        SELECT (created_at > now() - interval '10 minutes') AS fresh
+        FROM "session"
+        WHERE token = ${token} AND expires_at > now()
       `;
-      resolved = rows[0]?.my_email ?? null;
-    } catch {
-      resolved = null;
+      if (freshRows[0]?.fresh === true) {
+        const rows = await sql<{ my_email: string | null }[]>`
+          SELECT restricted.my_email() AS my_email
+        `;
+        resolved = rows[0]?.my_email ?? null;
+      }
     }
-  });
+  } catch {
+    resolved = null;
+  }
+  if (resolved === null && ownerSql) {
+    const rows = await ownerSql<{ email: string | null }[]>`
+      SELECT email FROM "user" WHERE id = ${userId}
+    `;
+    resolved = rows[0]?.email ?? null;
+  }
   return resolved;
+}
+
+/** Dedicated owner/migration client for the cron fallback paths, or
+ * null when DATABASE_MIGRATION_URL is unset (previews, local sim). */
+export function ownerSqlFromEnv(env: Env = getEnv()): Sql | null {
+  const url = env.DATABASE_MIGRATION_URL?.trim();
+  if (!url) {
+    return null;
+  }
+  return postgres(url, {
+    prepare: false,
+    max: 1,
+    connect_timeout: 10,
+    idle_timeout: 20,
+  });
 }
 
 /**
@@ -995,12 +1077,36 @@ export async function drainLifecycleMail(
     return stats;
   }
 
+  // Deliverability brakes (WP-H): streams breaching the 7-day
+  // complaint / hard-bounce / unsubscribe rates pause this drain —
+  // rows stay queued (counted), transactional mail is never paused.
+  // A failed counter read is captured code-only and does not block
+  // the drain (the cron run still records the run).
+  const pausedStreams = new Set<LifecycleStream>();
+  try {
+    const triggers = await readStreamPauseTriggers(sql, now);
+    for (const trigger of triggers) {
+      if (trigger.paused) {
+        pausedStreams.add(trigger.stream);
+      }
+    }
+    if (pausedStreams.size > 0) {
+      inc(stats, "pausedStreams", pausedStreams.size);
+    }
+  } catch (thrown) {
+    capture(thrown, "lifecycle-pause-read-failed");
+  }
+
   const deliver = deps.deliver ?? unwiredLifecycleDelivery;
   const sentTodayLocal = new Set<string>();
   let capturedThrow = false;
 
   for (const row of due) {
     const userId = row.user_id;
+    if (pausedStreams.has(row.stream)) {
+      inc(stats, "streamPaused");
+      continue;
+    }
     if (!lifecycleStreamEnabledOf(env, row.stream)) {
       await sql`
         UPDATE email_send_queue SET status = 'skipped'
@@ -1088,8 +1194,9 @@ export async function drainLifecycleMail(
         return;
       }
 
-      const to = await (deps.resolveRecipientEmail ??
-        defaultResolveRecipientEmail)(tx, userId, nowIso);
+      const to = deps.resolveRecipientEmail
+        ? await deps.resolveRecipientEmail(tx, userId, nowIso)
+        : await defaultResolveRecipientEmail(tx, userId, nowIso, deps.ownerSql);
       if (!to) {
         state.outcome = "deferred";
         return;
@@ -1188,7 +1295,7 @@ export async function drainLifecycleMail(
         `;
       }
       state.outcome = "deferred";
-    }).catch(() => false);
+    }, deps.ownerSql).catch(() => false);
     if (!ran || !state.processed) {
       // No live writer session (or a vanished row mid-tx): the row
       // stays queued for a later drain.
@@ -1242,11 +1349,22 @@ async function sentOnLocalDay(
 export async function kickLifecycleDrain(
   deps: LifecycleDrainDeps = {},
 ): Promise<void> {
+  // Master off (the default) makes the kick a pure env check, so the
+  // poll route can call it on every request without opening a
+  // connection or taking the advisory lock (integrator seam).
+  try {
+    if (!lifecycleEnabledOf(deps.env ?? getEnv())) {
+      return;
+    }
+  } catch {
+    return;
+  }
   try {
     const { after } = await import("next/server");
     after(async () => {
       const sql = deps.sql ?? null;
       let client: Sql | null = sql;
+      let ownerClient: Sql | null = deps.ownerSql ?? null;
       try {
         if (!client) {
           client = postgres(getDatabaseUrlOrThrow(), {
@@ -1256,6 +1374,9 @@ export async function kickLifecycleDrain(
             idle_timeout: 20,
           });
         }
+        if (!ownerClient) {
+          ownerClient = ownerSqlFromEnv(deps.env ?? getEnv());
+        }
         const locks = (await client`
           SELECT pg_try_advisory_lock(hashtext('lifecycle-send')) AS locked
         `) as unknown as { locked: boolean }[];
@@ -1263,7 +1384,7 @@ export async function kickLifecycleDrain(
           return;
         }
         try {
-          await drainLifecycleMail({ ...deps, sql: client });
+          await drainLifecycleMail({ ...deps, sql: client, ownerSql: ownerClient ?? undefined });
         } finally {
           await client`
             SELECT pg_advisory_unlock(hashtext('lifecycle-send'))
@@ -1279,6 +1400,9 @@ export async function kickLifecycleDrain(
       } finally {
         if (!sql && client) {
           await client.end({ timeout: 1 }).catch(() => undefined);
+        }
+        if (!deps.ownerSql && ownerClient) {
+          await ownerClient.end({ timeout: 1 }).catch(() => undefined);
         }
       }
     });
