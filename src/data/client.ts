@@ -138,6 +138,15 @@ export type StitchedClient = {
   fetchThread(id: string): Promise<Thread | null>;
   /** One writer's profile page of feed cards; null profile when not found. */
   fetchProfilePage(penName: string, cursor?: string): Promise<ProfilePage>;
+  /**
+   * Public hand-mark bodies for a set of mark ids (D-51, plan 14c):
+   * the frozen FeedCard carries ids only, so card surfaces resolve
+   * the visible slice's marks here to draw colophons. Public marks
+   * only — deleted, hidden, and unpinned ids resolve to nothing,
+   * and no writer id is ever in a returned mark. Optional while
+   * clients grow into it; the real arms implement it.
+   */
+  fetchHandMarksByIds?(markIds: string[]): Promise<HandMark[]>;
   /** The bell history, walked by the poll cursor (plan 08's endpoint). */
   fetchNotificationsPage(cursor?: string): Promise<NotificationsPage>;
   /** Writers I may invite to continue a thread, with their recent lines. */

@@ -152,7 +152,7 @@ export type StitchRow = {
   hidden_at: Date | string | null;
 };
 
-function markFromRow(row: {
+export function markFromRow(row: {
   id: string;
   width: number;
   height: number;

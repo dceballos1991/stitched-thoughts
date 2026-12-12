@@ -5,6 +5,9 @@
 // - plan 05 publish, knot, and account deletion -> invalidateThreads
 // - plan 11 set/clear hand mark and steward clearMarkPins -> both
 // - plan 10 hide/unhide -> both
+// - plan 11 writer clear and plan 10 steward mark hide additionally
+//   call invalidateHandMarks with the cleared mark ids, so the D-51
+//   public lookup never serves a cleared stroke body
 // Publish and knot call invalidateThreads before responding, so the
 // author's next fetchThread/fetchFeedPage never serves the
 // pre-write body (read-your-own-writes, E33).
@@ -19,6 +22,17 @@ export function invalidateThreads(ids: readonly string[]): void {
   for (const id of ids) {
     try {
       updateTag(`thread:${id}`);
+    } catch {
+      // No active Next cache scope: nothing to invalidate.
+    }
+  }
+}
+
+/** Invalidate public hand-mark lookup entries (one mark:<id> tag each, D-51). */
+export function invalidateHandMarks(ids: readonly string[]): void {
+  for (const id of ids) {
+    try {
+      updateTag(`mark:${id}`);
     } catch {
       // No active Next cache scope: nothing to invalidate.
     }

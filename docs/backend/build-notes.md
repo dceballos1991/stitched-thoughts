@@ -2051,3 +2051,94 @@ Deviations and interpretations (smallest sound choices):
   only through the resuming gate (14a partition design);
   cross-tab claims leave them orphaned in the signed-out
   partition by design.
+
+## 14c hand-mark lookup read
+
+Shipped: the D-51 public hand-mark lookup — cached loader
+`src/lib/reads/hand-marks.ts` (`'use cache'`, one `mark:<id>`
+tag per requested id, 60 s / 300 s life mirroring open thread
+bodies) behind the `fetchHandMarksByIds` Server Action in
+`src/data/read-actions.ts`; `invalidateHandMarks` in
+`invalidate.ts`, called post-commit by the writer clear
+(plan 11: `clearHandMarkForWriter` now also returns every
+version id as `markIds`) and by steward `hideHandMark`
+(plan 10, through the deps seam like its sibling
+invalidators); the optional `StitchedClient.fetchHandMarksByIds`
+seam (additive — `FeedCard` gained no field, no card payload
+changed shape) implemented by the HTTP client (one batched
+prime per feed/profile page over the visible slice ids,
+viewer-independent cache kept across identities, prime
+failure degrades to name-only colophons), the sim, and the
+fake, with the conformance transport delegating to the sim
+arm; `FeedCardView` resolves its slice's marks and attaches
+them in `threadFromCard`, so card colophons and stitch notes
+draw through the same `HandMarkView` paths as the full thread
+page. ADR D-51 recorded in `00-decisions.md` (+ index row).
+Verification: `npm ci` clean; `npm run check` exit 0, zero
+lint warnings (1278 tests; the Vite-config and jsdom notices
+are the pre-existing plan-01 tooling notices, identical on
+base); `TEST_DB_PORT=54016 npm run test:db` green (15 files,
+196 tests, incl. the new 7-case hand-marks suite); Playwright
+`e2e/14c` 1 passed + `e2e/14b/feed-profile` 4 passed against a
+manual dev server on port 4462 + throwaway Postgres 54016;
+no-env production build exit 0 and `next start` serves the
+simulator (browser-verified sim UI; `/api/health` db:false).
+No server or cluster left running; no new tokens, env vars,
+or migrations.
+
+Deviations and interpretations (smallest sound choices):
+
+- **No 14c plan file exists in `docs/backend/`** (this
+  follow-up was briefed in the job text only), so file
+  ownership was derived from the brief: the 06 read path,
+  the 11 clear service/action, the 10 hide action, the 14a
+  HTTP client, the 14b card view, and the sim/fake arms.
+- **"Public" means pinned.** A mark resolves only while
+  `deleted_at IS NULL`, strokes survive, and a named,
+  non-hidden stitch in a non-hidden thread (opening not
+  hidden) pins it — the same visibility card assembly
+  applied when it shipped the id. An arbitrary-id probe
+  therefore cannot read a never-pinned or hidden draft
+  version. Input is deduped, UUID-shaped, and capped at
+  200 ids; unknown ids resolve to nothing.
+- **Negative results cache for the same 60 s.** A mark
+  checked before its first pinning publish resolves only
+  after revalidation; card-driven asks always follow a pin
+  the assembly already saw, so feed rendering is unaffected.
+  Account deletion adds no mark-tag invalidation (pins are
+  nulled, so cards stop asking; the 60 s life bounds the
+  rest) — the brief scoped invalidation to clear/hide.
+- **Shared-DB hazards found and fenced.** The integration
+  seeds knot their threads so they stay out of the plan 06
+  golden-parity open-candidate set (first run: golden order
+  shifted; after knotting, green). The e2e seeds a knotted
+  card and deletes it in `finally`, so 14b's knotted
+  empty-state test is unaffected in either run order. One
+  `jobs` rank-board assertion (`updated === evaluated`)
+  flaked off-by-one on two of four full-suite runs with
+  varying evaluated counts (parallel suites insert into the
+  same DB); it passed on the final two runs and is the
+  pre-existing count-relative fragility plans 10/16 noted.
+- **`postgres.js` `::jsonb` string params double-encode
+  under the e2e helpers' raw client** (probed: the string
+  form lands as a JSON string, violating
+  `hand_marks_strokes_shape`; the `createDbClient` form
+  plan 11 uses behaves). The e2e seed therefore inserts
+  strokes via `sql.json(...)`. Later SQL seeders should
+  probe before copying the string form into a raw client.
+- **Localhost origin again:** against the manual dev server
+  the 127.0.0.1 origin leaves client JS unhydrated (14b's
+  note reconfirmed); the spec header records it.
+
+Later plans must know: 17 — search thread cards are not
+primed (search bylines stay slice-local per 14b; priming in
+`search()` is the same one-liner if search colophons are
+ever wanted); the client method and transport entry are
+optional, so older fakes keep compiling — surfaces that
+need marks must still handle clients without them by
+rendering name-only, as `FeedCardView` does. If a future
+plan adds mark-tag invalidation to account deletion or
+publish (first pin), `invalidateHandMarks` in
+`invalidate.ts` is the entry point. Founder — nothing owed:
+no env, migration, or token changes; the lookup ships in
+the same deploy as the HTTP client.

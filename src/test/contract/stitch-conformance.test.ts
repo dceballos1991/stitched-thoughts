@@ -54,6 +54,7 @@ function simTransport(sim: SimClient): HttpTransport {
     fetchFeedPage: (_kind, cursor) => sim.fetchFeedPage(_kind, cursor),
     fetchThread: (id) => sim.fetchThread(id),
     fetchProfilePage: (penName, cursor) => sim.fetchProfilePage(penName, cursor),
+    fetchHandMarksByIds: (ids) => sim.fetchHandMarksByIds?.(ids) ?? Promise.resolve([]),
     getInviteCandidates: (threadId) => sim.getInviteCandidates(threadId),
     fetchSeed: (lang) => sim.fetchSeed(lang),
     fetchSentInvites: () => sim.fetchSentInvites(),

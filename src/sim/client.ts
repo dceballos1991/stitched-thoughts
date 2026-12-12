@@ -2427,6 +2427,26 @@ export function createSimClient(): SimClient {
       return thread ?? null;
     },
 
+    async fetchHandMarksByIds(markIds) {
+      // D-51 public lookup, sim arm: only marks pinned on named
+      // stitches resolve (a cleared mark's pins are nulled in snap,
+      // so it never resolves here either).
+      const wanted = new Set(markIds);
+      const found = new Map<string, HandMark>();
+      for (const thread of snap(state).threads) {
+        for (const stitch of thread.stitches) {
+          if (stitch.signature !== "named" || !stitch.handMark) continue;
+          if (wanted.has(stitch.handMark.id) && !found.has(stitch.handMark.id)) {
+            found.set(stitch.handMark.id, clone(stitch.handMark));
+          }
+        }
+      }
+      return [...new Set(markIds)].flatMap((id) => {
+        const mark = found.get(id);
+        return mark === undefined ? [] : [mark];
+      });
+    },
+
     async fetchMyAnonymousThreads() {
       const snapshot = snap(state);
       if (snapshot.me === null) {
