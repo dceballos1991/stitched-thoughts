@@ -16,7 +16,6 @@ if (typeof document !== "undefined") {
     },
     true,
   );
-  document.addEventListener("submit", (event) => event.preventDefault(), true);
 }
 
 
