@@ -255,3 +255,99 @@ Later plans must know:
   composer attempt sequence.
 - 14b: replace the interim profile/search renders; `signIn` is
   sim-only and excluded from conformance.
+
+## 02b schema-restricted
+
+Shipped: `drizzle-custom/0001`–`0005` (extensions + `app` schema helper;
+restricted schema with `author_links`, `hand_links`, `reveal_audit`,
+`reveal_limits` seeded cap 5, empty `reveal_hmac_key`; the 17 definers;
+insert/update/thread/tag/timezone/snapshot triggers; role shells + the
+column-grant matrix + per-function EXECUTE; audit append-only) and
+`src/db/schema-invariants.integration.test.ts` (25 cases). The baseline
+was literally wiped and regenerated per D-27; the regenerated SQL is
+byte-identical to 02a's after re-adding the `pg_trgm` extension line as
+the first statement (new random filename only). Verification on
+throwaway Postgres port 54012: empty DB -> `db:migrate` twice (both
+exit 0, re-run a no-op) -> `TEST_DB_PORT=54012 npm run test:db` green
+(3 files, 35 tests); `npm run check:migrations` ok; `npm run check`
+exit 0 (980 unit tests; the two warnings in output are the pre-existing
+Vite-config and jsdom notices from plan 01 files, none from 02b files).
+Simulator untouched and still the default provider.
+
+Deviations and interpretations (smallest sound choices, probe-verified
+where marked):
+
+- **`daily_spool` carries SELECT + row-level security (biggest one).**
+  The matrix's "SELECT none" cannot execute plan 05's D-39 upsert:
+  Postgres privilege-checks the conflict-row reads (SET/WHERE/RETURNING
+  on `units_used`, arbiter columns) as SELECT, so INSERT/UPDATE alone
+  fails with permission denied (probed). `app_runtime` therefore holds
+  SELECT on `daily_spool`, scoped by an RLS policy
+  (`user_id = app.session_writer_id()`, FOR ALL): a direct SELECT as
+  writer B returns only B's rows, a cross-writer INSERT violates the
+  policy, and with no GUC nothing is visible -- the S24 intent (no
+  aggregate spool read) holds, though the plan's literal
+  permission-denied expectation becomes row invisibility. The D-39
+  upsert must run inside a transaction with the GUC set.
+- **`moderator_reveal` RETURNS text, not uuid.** Writer ids are text
+  (`user.id`), so the plan's uuid return cannot carry the revealed id
+  (probed: invalid uuid input syntax). The function is DROP+CREATE in
+  0002 so re-runs stay idempotent across the return-type change. The
+  plan's HMAC expression also needed a cast: `hmac(text, bytea, text)`
+  does not resolve, so data is `(writer_id || ':' || stitch_id)::bytea`
+  -- same input bytes.
+- **Definer bodies pin `#variable_conflict use_variable`** so argument
+  names stay exactly as specified while every column reference is
+  qualified (bare names otherwise raise "column reference is
+  ambiguous", probed). Consequence: `get_or_create_hand` uses plain
+  `ON CONFLICT DO NOTHING` (an inferred `(thread_id, writer_id)` target
+  substitutes PL/pgSQL variables and matches no constraint, probed),
+  then re-selects the hand.
+- **`app.session_writer_id()` lives in a new `app` schema** (the plan
+  names it `app.*`); EXECUTE to both app roles, revoked from PUBLIC.
+  Recent-auth definers query `public."session"` directly for
+  `created_at`; no definer beyond the 17 exists.
+- **Grants slightly wider than the matrix letter** where the matrix
+  cannot serve its named consumers: `seeds` INSERT+UPDATE and `tags`
+  INSERT for `app_runtime` (plan 09's seed upsert; plan 05 openThread
+  creating tags), and `UPDATE (last_stitch_id, seq)` on `read_markers`
+  (advance-only upsert). `app_moderator` keeps SELECT+INSERT on
+  seeds/tags/thread_tags per the matrix.
+- **Moderator definer edges:** `set_writer_status` accepts only
+  `active|banned` (`deleted` is `tombstone_self`'s alone); a missing
+  target writer raises `P0002` in both moderator definers;
+  `moderator_reveal` raises `P0002` when the stitch has no author
+  link, `42501` for role/recent/cap/key failures, `22023` for a
+  missing/over-500-char reason. `my_anonymous_stitches` raises `42501`
+  with no live session but returns empty for a live stale one (the
+  plan's "empty without recent-auth").
+- **Trigger readings:** the stitch insert guard counts actual stitch
+  rows (transaction-visible), not the `threads.stitch_count` column,
+  so it agrees with plan 05 regardless of counter-update order. The
+  timezone guard always passes the tombstone shape
+  (`status='deleted'` + `timezone NULL`) or `tombstone_self` would
+  refuse its own profile update; owner override resolves through the
+  GUC session as specified. Trigger guard functions live in `public`
+  with EXECUTE to the two app roles only (revoked from PUBLIC).
+- **`author_links.created_at` included** (D-02 lists it; the 02b
+  parenthetical omits it), plus plain `writer_id` indexes on
+  `author_links` and `hand_links` for the my_* lookups.
+- **Acceptance grep:** the only hit for the banned linkage pattern is
+  02a's intentional `src/db/schema/audit-log.ts` column (outside this
+  plan's Owns; the smoke suite already scopes that exception). The
+  invariants test file itself is clean.
+
+Later plans must know: the 17 definers keep the plan's names and
+argument order (`moderator_reveal` returns text); callers set
+`app.session_token_hash` via `set_config(..., true)` inside
+`sql.begin` -- including inside the spool debit transaction, since the
+RLS policy derives the writer from it. `app_moderator` is created
+NOLOGIN by 0004 (founder creates the LOGIN member per README step 2);
+tests exercise it via `SET LOCAL ROLE` on an owner connection. The
+founder must insert `restricted.reveal_hmac_key` before the first
+reveal or the definer refuses (the suite inserts a throwaway random
+key). `audit_log_id_seq` USAGE is granted so runtime audit INSERTs
+fire the bigserial default. Trigger names: `stitches_insert_guard`,
+`stitches_immutability`, `threads_immutability`, `thread_tags_guard`,
+`writer_profiles_timezone_guard`, `public_stats_snapshots_immutable`,
+`reveal_audit_immutable`, `audit_log_append_only`.
