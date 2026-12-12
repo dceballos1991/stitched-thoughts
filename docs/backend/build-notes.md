@@ -808,3 +808,97 @@ Later plans must know: 05 imports `setWriterGuc`/`requireWriter` from
 headers entry + unfixme of the two e2e specs; anyone starting a
 manual Postgres for e2e copies test-db.sh's `app_runtime LOGIN` step
 and uses the localhost origin for passkey specs.
+
+## 05 write-paths
+
+Shipped: `src/lib/writes/{errors-map,stitch,open-thread,knot,
+keep-follow,invite,block-report,read-markers,account}.ts`,
+`src/data/actions.ts` (all mutation Server Actions; claim/read stay
+with 03/06), and `src/app/api/me/export/route.ts`. Publish runs the
+plan's exact 11-step transaction (lock -> replay -> re-checks ->
+hand -> spool via `my_timezone()` -> stitch -> author link ->
+counters/bucket/auto-knot -> author rows -> in-SQL fan-out + same-tx
+stamp); open/knot/delete invalidate and emit aggregates post-commit
+inside the action, failures reported via `captureServerError` and
+never failing the committed write. Verification on throwaway
+Postgres port 54105: `TEST_DB_PORT=54105 npm run test:db` green
+twice (9 files, 125 tests, incl. 34 new integration cases in
+`src/lib/writes/writes.integration.test.ts`, plus 16 unit cases in
+`errors-map.test.ts` under `npm test`); `npm run check` green except the pre-existing
+sim `caps notifications at MAX_NOTIFICATIONS` timeout failure,
+reproduced identically on the clean tree with this plan's files
+stashed (parallel-wave load; no plan-05 file was involved). No dev
+server started; no Postgres left running (harness-managed, port
+free after). Simulator untouched and still the default provider.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Cores take injected deps; actions are thin.** Each
+  `lib/writes` core takes `WriteDeps {sql, writer{userId,
+  sessionTokenHash}, now?, secGpc?, trackAggregate?,
+  invalidateThreads?, invalidateWriter?}`; `data/actions.ts`
+  resolves the writer via 03's `requireWriter` (recent-auth for
+  delete) with the trailing-`headers?` harness convention from
+  plan 03. Integration tests drive cores with seeded sessions
+  (plan 06's pattern) plus one action-seam test (signed-out
+  `setReadLanguages`); no signed-cookie action integration —
+  cookie/session machinery is 03's tested surface.
+- **U+061C checked locally.** Plan 04's `hasForbiddenControls`
+  omits U+061C though the plan-05 set and DB CHECKs include it;
+  `validatePublishText`/`validateOpenTitle` test for it explicitly
+  (same `not-allowed` the CHECK mapping would give anyway).
+- **Codes follow plan 05 over sim parity:** forbidden controls ->
+  `not-allowed`, title over-cap -> `too-long` (sim: `too-long` /
+  `title-too-long`). Word stitches also enforce the 400-grapheme
+  backstop -> `too-long` (sim parity; DB CHECK).
+- **Step-7 race via the boolean:** `insert_author_link` is
+  `ON CONFLICT DO NOTHING`, so a lost concurrent-duplicate race
+  returns false; the publish core throws an internal
+  `ReplayConflictError`, rolls back, and re-runs the replay lookup
+  in a fresh transaction (`runPublish`, max 3 attempts).
+- **openThread inserts its thread row first** (placeholder
+  `opener_hand_id`, set for real in the step-8 counter update)
+  because `get_or_create_hand` requires the row. Seed word copies
+  only when `useSeed` (Thread.seed semantics/sim parity), read
+  pre-tx for (today UTC, lang). Lang overrides accept only
+  `^[a-z]{2,3}$` primaries (threads CHECK), else `detectLanguage`.
+- **Stamps:** `stitch_lead` = `quoteLead(text,6).text` (no
+  ellipsis, plan literal); `thread_label` = title ?? opening
+  words *with* cut ellipsis (features `threadLabel` semantics the
+  bell expects). `quoteLead` is mirrored locally in `stitch.ts`
+  (lib must not import features). `color_seq` is the
+  `threadColors` rank 1..6 by first appearance over public
+  stitches including the new one (= `hand_links.color_idx + 1`).
+- **toggleFollow predicate** = plan 06 visibility (named stitch,
+  stitch/thread not hidden, opening not hidden) + `status='active'`
+  per the plan bullet; literal reading also refuses unfollowing a
+  now-invisible writer. Invite on a missing thread silently voids
+  (uniform response; sim throws not-found — plan wins). Report
+  requires a visible (`hidden_at IS NULL`) stitch row.
+- **Buckets:** only buckets in `RATE_LIMITS` are recorded —
+  publish-burst attempts (publish + knot), publish-writer /
+  thread-open-writer successes in-tx, invite/report attempt pairs
+  pre-tx. Keep/follow/block/read-marker actions have no bucket
+  row, so none is recorded.
+- **Export route test** stubs plan 03's `requireRecentAuth` at the
+  module seam (signed cookies are 03's surface); the route's
+  200/401/403 + `no-store` mapping and the builder shape (anon via
+  `my_anonymous_stitches()`, email via `my_email()`, spool via
+  `my_spool()`) are exercised for real. Deletion reads `my_email()`
+  before `tombstone_self()` to purge verification rows.
+- **errors-map:** lock-timeout (55P03) maps to `unknown` (no plan
+  code fits) and is reported; expected trigger/constraint failures
+  are not reported. Acceptance greps are clean on implementation
+  files; the integration test's owner-side `restricted.*` queries
+  are harness asserts, same pattern as plan 06's suite.
+
+Later plans must know: 08 — stamped rows are quote-ready exactly as
+above (`knotted`/`invited` rows carry null lead/colour; `invited`
+actor null unless the inviter has a named stitch in-thread).
+11 — named publishes pin `current_hand_mark_id`; returned Stitch
+objects carry the live mark object or null. 14a — actions match the
+frozen client signatures (plus optional trailing headers for
+tests); `setReadLanguages(langs[])` is positional; publish-burst
+counts retries (recorded pre-tx per plan order). 17 — banned
+mid-session rejection is in-tx (integration-tested); replays emit
+no events and debit no spool.
