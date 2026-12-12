@@ -1384,3 +1384,97 @@ walks `nextCursor` as shipped. 16 — fold 0006's two GRANTs into
 isolation patterns above (stitch_count=8 except where the tag
 freeze guard reads the column — there use word_count at cap;
 never delete `"user"` rows other suites' global jobs read).
+
+## 15 product-gates
+
+Shipped: `src/features/gates/{write-first,sound-offer,script-meter,
+gates.test}.tsx` (17 gate tests), the sound provider flip in
+`src/ui/sound/provider.tsx` + `provider.test.tsx` (9 tests), and
+`e2e/15-gates/write-first.spec.ts`. `sound-toggle.tsx` needed no
+change (it cycles through the provider, so the off default and
+per-account persistence apply unchanged). Verification:
+`npm run check` exit 0 (typecheck + lint zero warnings + tokens +
+1194 unit tests; the Vite-config/jsdom notices are the pre-existing
+plan-01 ones); no-env production build (`env -i ... npx next build`)
+exit 0; Playwright spec 2 passed + 3 fixme-skipped via
+`PLAYWRIGHT_BASE_URL=http://localhost:3100` against a manual dev
+server (see deviation below). No Postgres needed (plan defines no
+db tests; port 54215 unused), no server left running, simulator
+untouched and still the default provider.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Sign-in gate seam is a local carrier until 14a lands.** 14a's
+  `@/data/provider` value + `useSignInGate` do not exist yet, and
+  that file is not owned here, so `write-first.tsx` carries a local
+  `SignInGateContext`/`useSignInGate` typed by 04's imported
+  `SignInGateContextValue` (never redefined; default resolves
+  `"abandoned"` with no opener). 14a swap: delete the local context,
+  import the hook from `@/data/provider`, point `gates.test.tsx`
+  injection at 14a's provider. Same class as 06/09's local helpers.
+- **`draftStore.transferSignedOutDraft` does not exist yet (14a).**
+  The claimed path calls one local `transferHeldDraft` body — the
+  single swap point: pre-14a it re-saves the held draft under the
+  claimed identity (correct resting state for sim/fake partitions);
+  14a replaces the body with the draft-store transfer. Exact props
+  for 14b are in the `write-first.tsx` header comment:
+  `held={{draft, clientMutationId}}` + `onPublishReady(held)`, the
+  wrapped button carries no publish onClick of its own, and the
+  mutation id is minted once per attempt sequence and reused on
+  resume (never re-minted). The gate reads fresh `me` via
+  `client.getSnapshot()` at tap time.
+- **Sound identity reset is an `accountId` prop, not a subscription.**
+  `SoundProvider` subscribing to `me.id` itself would throw outside
+  `StitchedProvider` and break isolated mounts (kit/tests rely on
+  the bare mount), and `providers.tsx` is 14a's file. The provider
+  takes optional `accountId` (omitted = signed-out partition, so
+  every existing mount compiles unchanged); changing it mutes,
+  re-resolves the key, and resets. 14a must pass the live `me.id`
+  from `providers.tsx` for the real app to partition per account —
+  until then the app uses the signed-out partition (correct for
+  signed-out; a signed-in writer's choice would land there). Keys:
+  `st-sound:signed-out` or `st-sound:<sha256(me.id)>` (FNV fallback
+  only where `crypto.subtle` is absent; partition key, never a
+  credential). The legacy bare `st-sound` value is not migrated —
+  unset per-account means off (D-18). The third setting's stored
+  literal stays `music` (the existing `SoundSetting`/`isSoundSetting`
+  vocabulary), not the plan text's `sounds+music` spelling.
+  `SoundApi` gained optional `accountId`/`storageKey`/
+  `hasExplicitSetting` so `src/test/fake-sound.tsx` stays valid.
+  No `AudioContext` is built while off: the engine still constructs
+  on mount so gesture capture survives, but `unlock()` stays blocked
+  (asserted via `FakeAudioContext.instances === 0` after gesture +
+  play).
+- **`ScriptMeter` remaining is after this draft.** Pool remaining
+  uses the plan formula (`LIMITS[unit].spool - spoolByUnit[unit]`,
+  never `wordsUsedToday` for char); the displayed remainder subtracts
+  the current draft's units, preserving the existing `WordCounts`
+  line it replaces. Danger (`text-danger`) only when over the stitch
+  limit, per plan. Signed-out shows the full pool.
+- **`src/features/me/app-header.test.tsx` edited (outside Owns).**
+  Two assertions encoded the superseded sounds-on default (account
+  menu cycle + toggle name). Minimal adaptation to the off default;
+  14b owns the file at merge. No other outside-Owns edits.
+- **Playwright needs the localhost origin.** Next dev blocks
+  cross-origin dev resources from `127.0.0.1` (the config default),
+  leaving the shell unhydrated — reproduced identically on the
+  clean tree, so not a plan-15 regression. Spec header documents
+  `PLAYWRIGHT_BASE_URL=http://localhost:3100` (plan 03's recorded
+  fact). Acceptance flows are `test.fixme` until 14b mounts the
+  gates (plan 03's fixme precedent); demo-wiring silent/turn-on
+  tests run green now.
+
+Later plans must know: 14a — (1) swap the gate hook import +
+`transferHeldDraft` body + test injection (above); (2) pass live
+`me.id` as `SoundProvider accountId` in `providers.tsx` (a small
+bridge inside `StitchedProvider`, since the provider component
+itself creates the client). 14b — mounting contract is the header
+comment in `src/features/gates/write-first.tsx`; `<SoundOffer>`
+mounts on `/me` + first-publish surface; `<ScriptMeter text>`
+replaces `WordCounts`; unfixme the three acceptance specs and
+verify composer selectors. 17 — fresh-profile silence evidence:
+unit (`FakeAudioContext.instances === 0`) + e2e `__audioContexts`
+counter; per-account keys are `st-sound:<sha256>` (assert no raw
+account id / pen name in storage keys). Docs follow-up for the
+founder (out of scope here): `docs/SOUND.md` still describes the
+sounds-on default D-18 reversed.
