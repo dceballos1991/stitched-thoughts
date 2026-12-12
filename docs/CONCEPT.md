@@ -353,7 +353,10 @@ is never a hand among the stitches: no colour, no colophon place, no word or sti
 seam serves a thread (integration round) and null exactly when the id is null or no longer
 resolves; stored threads carry the id only, and a stored copy of the words is dropped unread.
 `ClientState.dailyLine?: DailyLine | null` (`{ id; text; date; lang }`, date the local spool day)
-carries today's line for the reader's shard; null hides the card. `DailyWallCard = { threadId;
+carries today's line for the reader's shard; null hides the card.
+`FeedCard.dailyLineId`/`dailyLineHead` carry the same pair on every card
+(feed, profile, search — D-50, below), assembled from the thread beside
+the counts; the head counts in none of them. `DailyWallCard = { threadId;
 text }` is the wall's whole projection. `NewThreadDraft.dailyLineId?: string | null` makes a
 resting line draft the new-thread draft plus this id (restore revalidates it like any opening id;
 the simulator's draft comparison carries it, and a draft holding only the id still rests nothing).
@@ -391,13 +394,22 @@ my own continuations and blocked openings excluded, ordered by a stable hash of 
 viewer, line and thread (ruling T3) so reopening the sheet never reshuffles. An unknown line id
 returns no cards. Gating the wall behind a publish today is the caller's (WP2/WP3), as the plan
 puts it; the seam only serves words. In search, the head scores as title-like text: a thread
-matched only by its head carries no snippet and no byline (the WP0 gate, tested), because the
-head is a given of the day with no hand to name.
+matched only by its head carries no snippet and no matched-stitch id (the WP0 gate, tested on
+the v2 search rows), because the head is a given of the day with no hand to name; the card
+still carries the head. `openThread` also carries the frozen contract's required
+`clientMutationId` — a retry with the same key returns the existing thread with its head,
+one debit, detected before the line check. These additions are recorded as ADR D-50
+(`docs/backend/00-decisions.md`); backend support is plan 18
+(`docs/backend/18-daily-line.md`), and until it lands a client may omit the wall, hide the
+card with a null line, or ignore the id and open headless.
 
 **Simulator (`src/sim/`).** Persisted state is v7 (`st-sim-v7` keys): the migrator accepts
 v4/v5/v6, reading the v7 keys first and then the legacy keys, clearing them once migrated state
 is persisted as v7. Stored line ids that no longer resolve against the tables drop to null;
-older threads open headless. The first four open English seed threads stand as continuations of
+older threads open headless. The same migrator backfills the frozen contract's required
+fields (claimed, the per-unit spool seeded from the old word pool) and drops what the
+freeze removed (rank, the bulk public-stats map), so a pre-freeze browser lands on v7
+in one step. The first four open English seed threads stand as continuations of
 today's line, and ambient arrivals (about four in ten) open on today's head for their shard on
 the simulated clock, so the wall grows through the day. Yesterday's line threads stay open with
 their old ids; missing a day misses one line, never standing.

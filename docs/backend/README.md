@@ -1,8 +1,9 @@
 # Stitched Thoughts backend — plan index, waves, founder steps
 
 Read [`00-decisions.md`](00-decisions.md) first. It binds every plan below:
-49 ADRs (47 original plus D-48 legal/retention and D-49 red-team launch gate
-from the fix pass) resolving all paper/critique contradictions plus the
+50 ADRs (47 original plus D-48 legal/retention, D-49 red-team launch gate
+from the fix pass, and D-50 daily-line contract additions) resolving all
+paper/critique contradictions plus the
 marketing §6 gates (A grapheme/NFC/save-failure/atomic deploys, B
 safety/stewards, C discovery, H write-first + sim-never-prod, S sound-off,
 G CJK counting). Plans 02 and 14 are split (02a/02b, 14a/14b, ruling R5);
@@ -38,6 +39,7 @@ regenerate freely — no plan ships incremental migrations or compat shims.
 | 14b ui-surfaces | Page/feature migration, auth dialog, copy, gate mounting | 4 |
 | 16 deployment-previews | Vercel crons, Neon branch per preview, atomic promote | 4 |
 | 17 redteam-hardening | Anonymity linkage suite, abuse, restore drill, `check:redteam` CI wiring | 5 |
+| 18 daily-line | Line tables per shard, `daily_line_id` validation, wall + doors queries (D-50 server arm) | 2b |
 
 ## Wave order and parallelism
 

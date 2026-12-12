@@ -204,7 +204,11 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   new sounds. The one "today." block (ruling T1), the light doors strip (ruling T2) and the wall
   sheet are WP1–WP3 work on the existing kit.
 - Search: a daily-line head scores like a title, so a head-only match renders exactly like a
-  title-only match — heading, no snippet, no byline — with no search-sheet change.
+  title-only match — heading, no snippet, no matched-stitch id — with no search-sheet change.
+- Merged onto the frozen contract (D-50): `FeedCard` carries `dailyLineId`/`dailyLineHead`
+  beside its counts, so the paged surfaces (feed pages, profiles, search rows) serve the
+  head with the card; the snapshot facade surfaces are unchanged, and no new tokens,
+  components or sounds arrived with the merge.
 - Wall cards arrive from the client as words only (`{ threadId; text }`), already shuffled with a
   stable per-viewer-per-day order and capped at six (ruling T3); the sheet renders them as
   received and never re-sorts, counts, times or colours them.

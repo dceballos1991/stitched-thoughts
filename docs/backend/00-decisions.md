@@ -729,6 +729,76 @@ purge (S17), passkey persistence (S21), ban latency inside the cookie cache
 passes against the defects it exists to catch is worse than no suite,
 because it manufactures confidence.
 
+**D-50 Daily line contract additions (post-freeze, by ADR per plan 04 freeze rule).**
+The daily-line prototype (binding plan `docs/plans/daily-line.md`, rulings
+T1–T7) landed on the simulator after the plan 04 freeze. Its contract
+additions are frozen here as of the dl/all merge into wave 1; backend
+support is the follow-up plan 18 (`docs/backend/18-daily-line.md`, one
+worker session). Every addition, exactly as shipped in the merge:
+
+- `Thread.dailyLineId: string | null` (required): the id of the shard line
+  the thread was opened on (`<shard>-NNN`), or null for an ordinary thread.
+  Threads store the id only, never a copy of the words.
+- `Thread.dailyLineHead: string | null` (required): the head words
+  resolved from the shard line table by `dailyLineId` at serve time —
+  derived, never stored — and null exactly when the id is null or no
+  longer resolves. The head has no hand: no colour, no colophon place, no
+  byline, and it counts toward neither the 8-stitch cap nor the per-unit
+  thread caps (500 words / 1500 chars) nor the spool in either unit.
+- `FeedCard.dailyLineId: string | null` and `FeedCard.dailyLineHead:
+  string | null` (both required, D-50): the same two fields on every card
+  projection (feed pages, writer profiles, search rows), assembled by
+  `feedCardForThread` from the thread beside the counts. Card
+  stitch/word/char counts and the visible slice derive from stitches only.
+- `DailyLine = { id; text; date; lang }` and `ClientState.dailyLine?:
+  DailyLine | null`: today's line for the reader's shard (first language
+  read, else browser/cookie list, else English — `dailyLineShard`); `date`
+  is the reader-local spool day. Null or absent hides the line card.
+  Signed-out readers receive it too (the line card and its sign-in door
+  are visible signed out, as the seed is).
+- `DailyWallCard = { threadId; text }` and `StitchedClient.getDailyWall?
+  (lineId: string): Promise<DailyWallCard[]>`: at most six other
+  continuations of one line as words only — no bylines, times, counts,
+  colours, hands or owner fields cross this seam. Order is shuffled with
+  a stable per-viewer-per-day seed (ruling T3), so reopening never
+  reshuffles; an unknown line id returns no cards; the viewer's own
+  continuations and threads opened by a hand the viewer blocked never
+  appear. Optional in the seam: a client without it has no wall. Gating
+  behind a publish today is the caller's (the seam only serves words).
+- `StitchedClient.openThread` input gains optional `dailyLineId?: string`,
+  checked server/sim-side against today's line for the opener's shard
+  (opener-local spool day): a stale, wrong-shard or unknown id opens an
+  ordinary headless thread (`dailyLineId: null` on the result) and never
+  blocks publishing. Head words spend no spool in either unit. A retry
+  with the same `clientMutationId` returns the existing thread unchanged,
+  head included, with no double debit.
+- `NewThreadDraft.dailyLineId?: string | null` (drafts only): a resting
+  line draft is the new-thread draft plus this id; restore revalidates it
+  against today's line exactly like a fresh opening id.
+- Search: a daily-line head scores as title-like text. A thread matched
+  only by its head carries `snippet: null` and no `matchedStitchId` key
+  (absent, never null — D-36 unchanged); the card still carries the head
+  fields above. No snippet, byline or hand is ever taken from the head.
+- Domain helpers shipped beside the seam (pure, shared by sim and any
+  server port): `DAILY_WALL_MAX = 6`, `dailyLineShard(langs, browserLangs?)`,
+  `dailyLineIndex(date, shard, count)` (per-shard permutation, no repeat
+  within fourteen days at table sizes 28+), `dailyDoors(state,
+  excludeThreadIds?)` (at most one thread per Open stretch, longest-waiting
+  first, stable per local date and shard; plumbing only — no name, count
+  or reason for a door ever reaches the reader), and `seedPlacement(text,
+  seed)` (whole-word bucket for the share clause only; fails open; never
+  surfaced as a verdict).
+
+Safe degradation until plan 18 lands: an HTTP client may omit
+`getDailyWall` (no wall), serve `dailyLine: null` (no card), and ignore
+`dailyLineId` on open (every thread headless). The conformance suite
+(`src/test/contract/stitch-conformance.test.ts`) gained must-match sim-arm
+rows for each addition above plus golden vectors (`dailyCard` in
+`golden-feeds.json`, plan 06 consumes them unchanged); plan 14a's HTTP arm
+must run the same rows. Reason: the freeze rule exists so contract growth
+is deliberate and reviewed; the daily line is a shipped prototype surface,
+so its growth is recorded here rather than smuggled past the freeze.
+
 ## Decision index
 
 | ADR | Subject | Plans |
@@ -744,6 +814,7 @@ because it manufactures confidence.
 | D-43–D-47 | Sim/demo, previews/atomic deploys, observability, IDOR | 13, 14a, 14b, 16, 17 |
 | D-48 | Legal pages, legal-request runbook, retention | 09, 10, 16 |
 | D-49 | Red-team launch gate | 01, 17 |
+| D-50 | Daily line contract additions | 05, 06, 18 |
 
 
 
