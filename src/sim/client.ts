@@ -41,7 +41,19 @@ import {
   visibleStitches,
   writerProfile,
 } from "@/domain/rules";
+import type { Tier1Result } from "@/lib/moderation/moderate";
 import { truncateToMinute } from "@/lib/time";
+import {
+  SIM_FAKE_MODEL,
+  SIM_PROMPT_VERSION,
+  emptySimModerationState,
+  fakeModerator,
+  fakeTier2,
+  moderateSimAtWrite,
+  simScreenFlags,
+  type SimModerationState,
+  type SimWriteOutcome,
+} from "./moderator";
 import { runSearch, suggestTagsFromThreads } from "./search";
 import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS } from "./seed/threads";
@@ -154,6 +166,10 @@ export function randomPenName(except?: string | null): string {
 type InternalStitch = Omit<Stitch, "handMark"> & {
   ownerPenName?: string | null;
   handMarkRef?: string | null;
+  /** AI moderation quarantine/hide stamps (plan 20, WP-E): internal only,
+   * never served — snapshots filter stamped stitches out entirely. */
+  hiddenAt?: string | null;
+  quarantinedAt?: string | null;
 };
 type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
 /* Stored threads never carry the head words: `dailyLineHead` is derived
@@ -203,6 +219,9 @@ type InternalState = Omit<ClientState, "threads" | "me"> & {
   feedRotationKey: string;
   /** The local day the rotation secret above belongs to. */
   feedRotationDay: string;
+  /** Fake AI moderation records (plan 20, WP-E), shaped like the real
+   * tables' projections; vanish with src/sim. */
+  moderation: SimModerationState;
 };
 
 type Identity = { me: Me; notifications: Notification[]; day: string };
@@ -396,6 +415,7 @@ function threadsBeforeBoundary(
   return threads.map((thread) => ({
     ...thread,
     stitches: thread.stitches.filter((stitch) => {
+      if (!isServedStitch(stitch)) return false;
       const at = Date.parse(stitch.createdAt);
       return Number.isFinite(at) && at < cutoff;
     }),
@@ -470,9 +490,18 @@ function dailyLineHeadFor(thread: InternalThread): string | null {
   return resolveDailyLine(thread.dailyLineId)?.text ?? null;
 }
 
+/** A stitch is served only while neither hidden nor quarantined (plan 20). */
+function isServedStitch(stitch: InternalStitch): boolean {
+  return !stitch.hiddenAt && !stitch.quarantinedAt;
+}
+
 /** A stored thread as the domain rules read it: head derived, never stored. */
 function serveThread(thread: InternalThread): Thread {
-  return { ...thread, dailyLineHead: dailyLineHeadFor(thread) };
+  return {
+    ...thread,
+    dailyLineHead: dailyLineHeadFor(thread),
+    stitches: thread.stitches.filter(isServedStitch),
+  };
 }
 
 function toSnapshot(
@@ -503,7 +532,7 @@ function toSnapshot(
       createdAt: thread.createdAt,
       knottedAt: thread.knottedAt,
       keptByMe: internal.me !== null && internal.me.keeps.includes(thread.id),
-      stitches: thread.stitches.map((stitch) => {
+      stitches: thread.stitches.filter(isServedStitch).map((stitch) => {
         const base = {
           id: stitch.id,
           threadId: stitch.threadId,
@@ -555,7 +584,7 @@ function searchThreads(internal: InternalState): Thread[] {
     createdAt: thread.createdAt,
     knottedAt: thread.knottedAt,
     keptByMe: internal.me !== null && internal.me.keeps.includes(thread.id),
-    stitches: thread.stitches.map((stitch) => {
+    stitches: thread.stitches.filter(isServedStitch).map((stitch) => {
       const base: Stitch = {
         id: stitch.id,
         threadId: stitch.threadId,
@@ -690,6 +719,7 @@ function buildSeedState(now: Date): InternalState {
     mutationIds: {},
     feedRotationKey: randomId("feedrot"),
     feedRotationDay: localDate(now.toISOString()),
+    moderation: emptySimModerationState(),
   };
 }
 
@@ -989,6 +1019,14 @@ function migrateState(raw: unknown): InternalState | null {
     mutationIds,
     feedRotationKey,
     feedRotationDay,
+    // Fake moderation records (plan 20, WP-E): older payloads rest none.
+    moderation:
+      isRecord(raw.moderation) &&
+      Array.isArray(raw.moderation.attempts) &&
+      Array.isArray(raw.moderation.verdicts) &&
+      Array.isArray(raw.moderation.jobs)
+        ? (clone(raw.moderation) as SimModerationState)
+        : emptySimModerationState(),
   } as InternalState;
 }
 
@@ -1256,6 +1294,14 @@ function isValidState(value: unknown): value is InternalState {
       }
     }
   }
+  if (
+    !isRecord(value.moderation) ||
+    !Array.isArray(value.moderation.attempts) ||
+    !Array.isArray(value.moderation.verdicts) ||
+    !Array.isArray(value.moderation.jobs)
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -1313,8 +1359,98 @@ export function createSimClient(): SimClient {
       target.feedRotationDay = day;
     }
   };
+  /**
+   * Fake AI tier-2 settling (plan 20, WP-E): pending holds/quarantines
+   * settle synchronously at the next read after publish (the sim has
+   * no cron; determinism beats realism). Publish commits suppress it
+   * so a quarantined stitch stays unpublished until that next read.
+   */
+  let settleSuppressed = false;
+  let settling = false;
+  function settleModeration(target: InternalState): void {
+    if (settling || settleSuppressed) return;
+    target.moderation ??= emptySimModerationState();
+    const moderation = target.moderation;
+    if (!moderation.jobs.some((job) => job.status === "pending")) return;
+    settling = true;
+    try {
+      for (const job of moderation.jobs) {
+        if (job.status !== "pending") continue;
+        let ownerThread: InternalThread | undefined;
+        let stitch: InternalStitch | undefined;
+        for (const thread of target.threads) {
+          const found = thread.stitches.find((entry) => entry.id === job.stitchId);
+          if (found) {
+            ownerThread = thread;
+            stitch = found;
+            break;
+          }
+        }
+        if (!ownerThread || !stitch) continue; // partial snapshot target: leave pending
+        const payloadStitches = ownerThread.stitches.filter(
+          (entry) => entry.id === stitch.id || isServedStitch(entry),
+        );
+        const handNumber = new Map<string, number>();
+        for (const entry of payloadStitches) {
+          if (!handNumber.has(entry.hand)) handNumber.set(entry.hand, handNumber.size + 1);
+        }
+        const prior = [...moderation.verdicts]
+          .reverse()
+          .find((verdict) => verdict.stitchId === stitch.id && verdict.tier === 1);
+        const result = fakeTier2({
+          candidateText: stitch.text,
+          thread: payloadStitches.map((entry) => ({
+            hand: handNumber.get(entry.hand) ?? 1,
+            text: entry.text,
+          })),
+          form: ownerThread.form,
+          priorTier1: prior
+            ? ({
+                verdict: prior.verdict,
+                reason: prior.reason,
+                confidence: prior.confidence ?? 0,
+              } as Tier1Result)
+            : null,
+          reportSummary: target.reportedStitchIds?.includes(stitch.id)
+            ? { highestTier: "established", weightedCount: 1 }
+            : null,
+        });
+        const verdictId = randomId("modverdict");
+        moderation.verdicts = [
+          ...moderation.verdicts,
+          {
+            id: verdictId,
+            stitchId: stitch.id,
+            tier: 2 as const,
+            verdict: result.verdict,
+            reason: result.reason,
+            confidence: result.confidence,
+            model: SIM_FAKE_MODEL,
+            promptVersion: SIM_PROMPT_VERSION,
+            mode: "enforce" as const,
+            createdAt: stampIso(target.now),
+          },
+        ].slice(-500);
+        job.status = "done";
+        job.verdictId = verdictId;
+        if (result.verdict === "keep") {
+          stitch.hiddenAt = null;
+          stitch.quarantinedAt = null;
+        } else if (result.verdict === "hide") {
+          stitch.hiddenAt = stampIso(target.now);
+          stitch.quarantinedAt = null;
+          if (target.me !== null && stitch.ownerPenName === target.me.penName) {
+            pushNotification(target, "moderation", ownerThread.id, null, stitch.id);
+          }
+        }
+      }
+    } finally {
+      settling = false;
+    }
+  }
   /** Snapshot with only my own sent invites (one per writer per thread). */
   const snap = (target: InternalState): ClientState => {
+    settleModeration(target);
     ensureDailySnapshot(target);
     ensureFeedRotation(target);
     return toSnapshot(
@@ -1727,6 +1863,98 @@ export function createSimClient(): SimClient {
       me.keptDates = [...me.keptDates, today].sort();
     }
     me.lastSignature = signature;
+  }
+
+  /** The writer's recent served texts (cross-thread repeat screen input). */
+  function writerRecentTexts(target: InternalState, penName: string): string[] {
+    const texts: string[] = [];
+    for (const thread of target.threads) {
+      for (const stitch of thread.stitches) {
+        if (stitch.ownerPenName === penName && isServedStitch(stitch)) texts.push(stitch.text);
+      }
+    }
+    return texts.slice(-20);
+  }
+
+  /** Commit a publish draft with tier-2 settling suppressed (plan 20, WP-E). */
+  function commitPublish(next: InternalState): void {
+    settleSuppressed = true;
+    try {
+      commit(next);
+    } finally {
+      settleSuppressed = false;
+    }
+  }
+
+  function recordModerationAttempt(
+    target: InternalState,
+    stitchId: string | null,
+    outcome: SimWriteOutcome,
+    form: string,
+    source: "hold" | "fail-open" | null,
+  ): void {
+    target.moderation ??= emptySimModerationState();
+    target.moderation.attempts = [
+      ...target.moderation.attempts,
+      {
+        id: randomId("modattempt"),
+        stitchId,
+        disposition: outcome.disposition,
+        verdict: outcome.tier1?.verdict ?? null,
+        reason:
+          outcome.tier1?.reason ?? (outcome.disposition === "unavailable" ? "borderline" : null),
+        confidence: outcome.tier1?.confidence ?? null,
+        screens: outcome.screens,
+        form,
+        source,
+        createdAt: stampIso(target.now),
+      },
+    ].slice(-500);
+  }
+
+  function recordModerationVerdict(
+    target: InternalState,
+    stitchId: string,
+    tier1: Tier1Result,
+  ): void {
+    target.moderation ??= emptySimModerationState();
+    target.moderation.verdicts = [
+      ...target.moderation.verdicts,
+      {
+        id: randomId("modverdict"),
+        stitchId,
+        tier: 1 as const,
+        verdict: tier1.verdict,
+        reason: tier1.reason,
+        confidence: tier1.confidence,
+        model: SIM_FAKE_MODEL,
+        promptVersion: SIM_PROMPT_VERSION,
+        mode: "enforce" as const,
+        createdAt: stampIso(target.now),
+      },
+    ].slice(-500);
+  }
+
+  function queueModerationJob(
+    target: InternalState,
+    stitchId: string,
+    source: "hold" | "fail-open",
+  ): void {
+    target.moderation ??= emptySimModerationState();
+    if (target.moderation.jobs.some((job) => job.stitchId === stitchId && job.status === "pending")) {
+      return;
+    }
+    target.moderation.jobs = [
+      ...target.moderation.jobs,
+      {
+        id: randomId("modjob"),
+        stitchId,
+        source,
+        status: "pending",
+        verdictId: null,
+        createdAt: stampIso(target.now),
+      },
+    ];
   }
 
   /** Remember a published mutation id (bounded ledger, oldest evicted). */
@@ -2292,9 +2520,17 @@ export function createSimClient(): SimClient {
       // spool debit.
       const priorThread = state.mutationIds?.[clientMutationId];
       if (priorThread?.startsWith("thread:")) {
-        const existing = snapshot.threads.find(
-          (entry) => entry.id === priorThread.slice("thread:".length),
-        );
+        const priorId = priorThread.slice("thread:".length);
+        // Fake moderation (plan 20, WP-E): a retry of a quarantined
+        // opening waits again; a settled hide does not come back.
+        const priorStitch = state.threads.find((entry) => entry.id === priorId)?.stitches[0];
+        if (priorStitch?.quarantinedAt) {
+          throw new StitchedError("second-read", "this one is waiting for a second read");
+        }
+        if (priorStitch?.hiddenAt) {
+          throw new StitchedError("not-a-stitch", "this one doesn't read as a stitch yet");
+        }
+        const existing = snapshot.threads.find((entry) => entry.id === priorId);
         if (existing) return existing;
       }
       const draft = freshDraft();
@@ -2349,6 +2585,27 @@ export function createSimClient(): SimClient {
         finalTitle = trimmedTitle;
       }
       const counted = validateStitchWords(text, me, null);
+      // Fake tier 1 at write (plan 20, WP-E), before any state mutates:
+      // reject keeps the draft and spends no spool; quarantine records
+      // the unpublished stitch below and throws after its commit.
+      const tier1Input = {
+        candidateText: text,
+        previousText: null,
+        sameHandAsPrevious: false,
+        form,
+        opening: { title: finalTitle, tags: normalizedTags },
+      };
+      const outcome = await moderateSimAtWrite(
+        fakeModerator,
+        tier1Input,
+        simScreenFlags(tier1Input, { writerRecentTexts: writerRecentTexts(draft, me.penName) }),
+      );
+      if (outcome.disposition === "reject") {
+        recordModerationAttempt(draft, null, outcome, form, null);
+        commitPublish(draft);
+        throw new StitchedError("not-a-stitch", "this one doesn't read as a stitch yet");
+      }
+      const quarantined = outcome.disposition === "quarantine";
       const threadId = randomId("thread");
       const hand = randomId("hand");
       const stitch: InternalStitch = {
@@ -2362,6 +2619,9 @@ export function createSimClient(): SimClient {
         ownerPenName: me.penName,
         text,
         createdAt: stampIso(draft.now),
+        ...(quarantined
+          ? { hiddenAt: stampIso(draft.now), quarantinedAt: stampIso(draft.now) }
+          : {}),
       };
       const thread: InternalThread = {
         id: threadId,
@@ -2380,8 +2640,25 @@ export function createSimClient(): SimClient {
       draft.keepsBy[threadId] = [];
       recordPublish(me, counted, signature);
       recordMutation(draft, clientMutationId, `thread:${threadId}`);
-      markReadUpTo(me, threadId, stitch.id);
-      commit(draft);
+      if (outcome.tier1) recordModerationVerdict(draft, stitch.id, outcome.tier1);
+      recordModerationAttempt(
+        draft,
+        stitch.id,
+        outcome,
+        form,
+        quarantined || outcome.disposition === "hold"
+          ? "hold"
+          : outcome.disposition === "unavailable"
+            ? "fail-open"
+            : null,
+      );
+      if (quarantined || outcome.disposition === "hold") queueModerationJob(draft, stitch.id, "hold");
+      if (outcome.disposition === "unavailable") queueModerationJob(draft, stitch.id, "fail-open");
+      if (!quarantined) markReadUpTo(me, threadId, stitch.id);
+      commitPublish(draft);
+      if (quarantined) {
+        throw new StitchedError("second-read", "this one is waiting for a second read");
+      }
       scheduleReply(threadId);
       const returned = snapshot.threads.find((entry) => entry.id === threadId);
       if (!returned) throw new StitchedError("unknown", "thread not found");
@@ -2395,6 +2672,17 @@ export function createSimClient(): SimClient {
       const priorStitch = state.mutationIds?.[clientMutationId];
       if (priorStitch?.startsWith("stitch:")) {
         const stitchId = priorStitch.slice("stitch:".length);
+        // Fake moderation (plan 20, WP-E): retries of quarantined or
+        // settled-hidden stitches never publish a second copy.
+        for (const thread of state.threads) {
+          const existing = thread.stitches.find((entry) => entry.id === stitchId);
+          if (existing?.quarantinedAt) {
+            throw new StitchedError("second-read", "this one is waiting for a second read");
+          }
+          if (existing?.hiddenAt) {
+            throw new StitchedError("not-a-stitch", "this one doesn't read as a stitch yet");
+          }
+        }
         for (const thread of snapshot.threads) {
           const existing = thread.stitches.find((entry) => entry.id === stitchId);
           if (existing) return existing;
@@ -2413,6 +2701,30 @@ export function createSimClient(): SimClient {
         throw new StitchedError("not-allowed", "signature is locked for this thread");
       }
       const counted = validateStitchWords(text, me, snapThread);
+      // Fake tier 1 at write (plan 20, WP-E), before the stitch lands.
+      const visibleThreadStitches = thread.stitches.filter(isServedStitch);
+      const previousVisible = visibleThreadStitches[visibleThreadStitches.length - 1] ?? null;
+      const tier1Input = {
+        candidateText: text,
+        previousText: previousVisible?.text ?? null,
+        sameHandAsPrevious:
+          previousVisible !== null && previousVisible.ownerPenName === me.penName,
+        form: thread.form,
+      };
+      const outcome = await moderateSimAtWrite(
+        fakeModerator,
+        tier1Input,
+        simScreenFlags(tier1Input, {
+          threadTexts: visibleThreadStitches.map((entry) => entry.text),
+          writerRecentTexts: writerRecentTexts(draft, me.penName),
+        }),
+      );
+      if (outcome.disposition === "reject") {
+        recordModerationAttempt(draft, null, outcome, thread.form, null);
+        commitPublish(draft);
+        throw new StitchedError("not-a-stitch", "this one doesn't read as a stitch yet");
+      }
+      const quarantined = outcome.disposition === "quarantine";
       let hand = mine?.hand ?? null;
       if (hand === null) {
         hand = randomId("hand");
@@ -2428,16 +2740,36 @@ export function createSimClient(): SimClient {
         ownerPenName: me.penName,
         text,
         createdAt: stampIso(draft.now),
+        ...(quarantined
+          ? { hiddenAt: stampIso(draft.now), quarantinedAt: stampIso(draft.now) }
+          : {}),
       };
       thread.stitches.push(stitch);
       recordPublish(me, counted, signature);
       recordMutation(draft, clientMutationId, `stitch:${stitch.id}`);
-      markReadUpTo(me, thread.id, stitch.id);
+      if (outcome.tier1) recordModerationVerdict(draft, stitch.id, outcome.tier1);
+      recordModerationAttempt(
+        draft,
+        stitch.id,
+        outcome,
+        thread.form,
+        quarantined || outcome.disposition === "hold"
+          ? "hold"
+          : outcome.disposition === "unavailable"
+            ? "fail-open"
+            : null,
+      );
+      if (quarantined || outcome.disposition === "hold") queueModerationJob(draft, stitch.id, "hold");
+      if (outcome.disposition === "unavailable") queueModerationJob(draft, stitch.id, "fail-open");
+      if (!quarantined) markReadUpTo(me, thread.id, stitch.id);
       if (isFull(thread)) {
         thread.knottedAt = stampIso(draft.now);
         maybeNotifyKnotted(draft, thread, me.penName);
       }
-      commit(draft);
+      commitPublish(draft);
+      if (quarantined) {
+        throw new StitchedError("second-read", "this one is waiting for a second read");
+      }
       if (thread.knottedAt === null) scheduleReply(thread.id);
       const returned = snapshot.threads
         .find((entry) => entry.id === thread.id)
@@ -2563,7 +2895,7 @@ export function createSimClient(): SimClient {
         if (myName !== null && thread.stitches.some((stitch) => stitch.ownerPenName === myName)) {
           continue;
         }
-        const opening = thread.stitches[0];
+        const opening = thread.stitches.find(isServedStitch);
         if (opening === undefined) continue;
         if (blocked.has(`${thread.id}:${opening.hand}`)) continue;
         cards.push({ threadId: thread.id, text: opening.text });

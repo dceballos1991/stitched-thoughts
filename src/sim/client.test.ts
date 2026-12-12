@@ -332,26 +332,31 @@ describe("publishing rules", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    // 34 counted words (ceil(401 / 12)) but 401 graphemes: over the cap.
+    // 403 graphemes over 46 counted words: over the grapheme cap.
+    // (WP-E: the old "y".repeat(400) probe is keyboard mash to the fake
+    // moderator now, so the counting probe uses varied words instead.)
+    const graphemeWall = (tokenCount: number): string =>
+      Array.from({ length: tokenCount }, (_, index) => `t${index}xyzab`).join(" ");
     await expect(
       client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: null,
-        text: "x".repeat(401),
+        text: graphemeWall(46),
         signature: "anonymous",
         useSeed: false,
         tags: [],
       }),
     ).rejects.toMatchObject({ code: "too-long" });
+    const wallText = graphemeWall(45);
     const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
-      text: "y".repeat(400),
+      text: wallText,
       signature: "anonymous",
       useSeed: false,
       tags: [],
     });
-    expect(thread.stitches[0]?.text).toBe("y".repeat(400));
+    expect(thread.stitches[0]?.text).toBe(wallText);
   });
 
   it("counts emoji against the word limit", async () => {

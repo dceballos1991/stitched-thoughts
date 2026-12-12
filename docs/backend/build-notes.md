@@ -2309,3 +2309,93 @@ worker (app_moderator) holds full CRUD on the five tables plus
 thread_label)` UPDATE, `stitches(quarantined_at)` UPDATE. Eval gate
 counts `other-scripts` as provisional (M13.5) — WP-F slice flags must
 match. No tokens added; no founder secrets needed for WP-A.
+
+## mod WP-E
+
+Shipped: the simulator fake for plan 20 (`src/sim/moderator.ts`,
+`src/sim/client.ts` wiring, `src/sim/moderator.test.ts` 32 tests, one
+panel line, one counting-probe fixture change in
+`src/sim/client.test.ts`). `fakeModerator` implements WP-A's frozen
+`Moderator` with deterministic sync cores (`fakeTier1`/`fakeTier2`):
+the four pure screens (form/script-aware mash, spam over stitch +
+title/tags, legal tripwires with a testimony guard, trigram repeat
+buckets in-thread and writer-recent via domain helpers), tier-1 rules
+in prompt order (legal → spam/mash/repeat rejects → testimony pass →
+injection/graphic/troll/hate/derail holds → script/form/sincere
+passes), and a tier-2 fake that hides only legal-floor readings,
+mash/spam/repeat, and graphic catalogues (derail holds keep). The
+sim wrapper `moderateSimAtWrite` mirrors WP-B's routing rules
+(confidence floor, allowlist + corroboration, legal → quarantine,
+failure → unavailable/quarantine-under-suspicion, error names only)
+and returns a rich outcome, because WP-A's stub `moderateAtWrite`
+signature (`(moderator, input) => Disposition`, no screens/verdict)
+cannot carry the routing inputs.
+
+Client wiring: `openThread`/`addStitch` judge after the existing
+validators and before any mutation (replay probe first, as on the
+server). Reject throws `not-a-stitch` after committing only the
+attempt row (draft and spool untouched). Quarantine debits spool,
+records the stitch internally with `hidden_at`+`quarantined_at`,
+verdict + attempt + priority job, commits, then throws `second-read`;
+a same-mutation retry throws `second-read` again (settled hide:
+`not-a-stitch`). Pass/hold publish normally with verdict + attempt
+rows (+ job for hold/fail-open). Settling is a synchronous pass at
+the next snapshot read (`snap()`), suppressed during publish commits:
+keep clears quarantine stamps, hide stamps `hidden_at` and writes a
+`kind='moderation'` bell row to the author when it is me. Stamped
+stitches are filtered from every served projection (snapshot, search,
+daily wall, stats snapshots). Records live in
+`InternalState.moderation` (attempts/verdicts/jobs shaped like the
+real tables, model `sim-fake`, prompt `sim-fake-v1`, mode `enforce`),
+persisted in the v7 payload as optional fields — old saves migrate
+to empty records, no storage version bump. `MODERATION_CONTRACT_ROWS`
+in `moderator.ts` is the must-match table: the sim arm runs here; the
+server-fake arm (WP-C) runs the same rows through the real publish
+cores at integration. The sim panel states fake moderation is on.
+
+Verified here: `npm run typecheck` exit 0; eslint on touched files
+clean; `src/sim/client.test.ts` 109/109 and `src/sim/moderator.test.ts`
+32/32 (probe script kept at `/tmp/probe-mod.ts`). No DB/server code
+touched, so no `test:db` run; no dev server started.
+
+Deviations / smallest sound choices:
+
+- **No `deterministic.ts` import.** WP-B's screens do not exist on
+  this branch (WP-B is parallel), so the sim carries conservative
+  local copies over the shared domain trigram helpers, as the file
+  header states. Integrator: when WP-B lands, dedupe by importing
+  its screens into `moderator.ts` and re-run
+  `src/sim/moderator.test.ts`; keep rule order and
+  `routeTier1Disposition` identical, then swap `moderateSimAtWrite`
+  for WP-B's real `moderateAtWrite` if its signature gains
+  screens/verdict returns (client call sites are the two judge blocks
+  in `openThread`/`addStitch`).
+- **No per-writer 40/day cap, no exact-text cache, no 1% sampling in
+  the sim.** None is reachable through the frozen sim surface the
+  plan's sim matrix tests; pub­lish stays deterministic. Server owns
+  all three (WP-B/WP-C).
+- **Second-read appeals are not a sim client method.** The frozen
+  `StitchedClient` has no such call (WP-D's action owns it server-
+  side; WP-C's composer offer owns the UI). The sim demo covers the
+  quarantine → settle path instead. Sim moderation notifications
+  carry no `moderation_category` (the domain `Notification` type is
+  plan-04-frozen); category rendering is WP-D's bell work.
+- **Silent settle staleness:** settling inside `snap()` mutates state
+  without a listener round-trip, so `getSnapshot()`'s cached copy
+  refreshes at the next commit (paged reads always settle first and
+  return fresh views). Acceptable for a demo double; the server
+  worker notifies through invalidation instead.
+- **Counting probe fixture** in `client.test.ts`: `"y".repeat(400)`
+  is keyboard mash to the fake now, so the grapheme-cap test uses
+  varied tokens at the same 403/394 grapheme boundary. One line in
+  `panel.tsx` (not in the WP-E Owns list) carries §Simulator's
+  "panel states fake moderation is on" requirement.
+- Ambient fake-writer stitches bypass moderation (only my publishes
+  are judged), matching the demo surface the plan tests.
+
+Later packages must know: sim mode is enforce-shaped by design
+(D-43 demo rule) — merges must not wire `moderateSimAtWrite` into any
+server path. `routeTier1Disposition` in `moderator.ts` is the routing
+spec WP-B's wrapper should match clause for clause (the moderate.test
+routing cases pin it until WP-B's own matrix lands). No tokens added;
+no env touched (sim never reads moderation env); no founder secrets.
