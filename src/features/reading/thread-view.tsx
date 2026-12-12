@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Bookmark } from "lucide-react";
-import { canKnot, visibleStitches } from "@/domain/rules";
+import { canKnot, colophon, visibleStitches } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import {
@@ -19,11 +19,14 @@ import {
   ResponsiveDialogDescription,
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
+  Text,
   Toggle,
   useSoundOptional,
   useToast,
 } from "@/ui";
 import { StitchComposer } from "@/features/compose";
+import { HandMarkView } from "@/features/hand";
+import { PenNameLink } from "@/features/people";
 import { ShareButton } from "@/features/share";
 import { InviteControl } from "./invite-control";
 import { ThreadBody } from "./thread-body";
@@ -123,6 +126,87 @@ function KeepToggle({ thread }: { thread: Thread }) {
   );
 }
 
+/**
+ * The closing colophon of a knotted thread (docs/HAND-MARK.md): a quiet
+ * "hands" micro label, then every named hand in order of first appearance
+ * with the mark pinned at their last named stitch here. Writers without a
+ * mark show only their pen name, in serif italic; anonymous writers
+ * contribute nothing (colophon() already excludes them). Marks draw on
+ * the first time the colophon scrolls into view, staggered 150 ms each.
+ */
+function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full" }) {
+  const me = useStitched((state) => state.me);
+  const ref = useRef<HTMLDivElement>(null);
+  const seenId = `${thread.id}:${thread.knottedAt ?? ""}`;
+  const [seenFor, setSeenFor] = useState<string | null>(null);
+  const seen = seenFor === seenId;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (el === null || typeof IntersectionObserver === "undefined") {
+      queueMicrotask(() => setSeenFor(seenId));
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setSeenFor(seenId);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.25 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [seenId]);
+
+  if (thread.knottedAt === null) {
+    return null;
+  }
+  const entries = colophon({ ...thread, stitches: visibleStitches(thread, me) });
+  if (entries.length === 0) {
+    return null;
+  }
+
+  return (
+    <div
+      ref={ref}
+      data-colophon=""
+      className={
+        variant === "card"
+          ? "mt-6 flex flex-col gap-3"
+          : "mt-8 flex flex-col gap-3"
+      }
+    >
+      <Text variant="micro" className="text-ink-faint">
+        hands
+      </Text>
+      <ul className={variant === "card" ? "flex flex-wrap gap-x-6 gap-y-4" : "flex flex-wrap gap-x-10 gap-y-5"}>
+        {entries.map((entry, index) => (
+          <li key={entry.penName} className="flex flex-col items-start gap-1.5">
+            {entry.handMark !== null ? (
+              <HandMarkView
+                mark={entry.handMark}
+                penName={entry.penName}
+                size="colophon"
+                replay={seen}
+                replayDelayMs={index * 150}
+              />
+            ) : (
+              <span aria-hidden="true" className="block h-6" />
+            )}
+            {entry.handMark !== null ? (
+              <PenNameLink penName={entry.penName} className="font-mono text-meta text-ink-soft" />
+            ) : (
+              <PenNameLink penName={entry.penName} className="font-serif text-meta italic text-ink-soft" />
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function CardThread({ thread }: { thread: Thread }) {
   const client = useClient();
   const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
@@ -155,6 +239,8 @@ function CardThread({ thread }: { thread: Thread }) {
       <div className="mt-3">
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
+
+      <Colophon thread={thread} variant="card" />
 
       {hasMore || isOpen ? (
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -266,6 +352,8 @@ function FullThread({ thread }: { thread: Thread }) {
       <div className="mt-4">
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
+
+      <Colophon thread={thread} variant="full" />
 
       <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">
         <ShareButton thread={thread} />

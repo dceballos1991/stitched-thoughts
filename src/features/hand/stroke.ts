@@ -36,15 +36,50 @@ export const MAX_DRAW_MS = 8000;
 export const MIN_WIDTH = 2;
 export const MAX_WIDTH = 7;
 
-/** Holding still at least this long pools ink. */
-export const POOL_HOLD_MS = 450;
-const POOL_MAX_RADIUS = 6.8;
-/** Mark units of (speed-adjusted) travel that drain a full nib. */
-const INK_RANGE = 900;
-
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const dist = (ax: number, ay: number, bx: number, by: number) => Math.hypot(bx - ax, by - ay);
+
+/** Holding still at least this long pools ink. */
+export const POOL_HOLD_MS = 450;
+
+/** Pointer jumps longer than this are interpolated before outlining, so a
+ * fast mouse move lands as a smooth curve rather than one long corner. */
+export const DENSIFY_MAX_STEP = 3;
+
+/**
+ * Insert interpolated points wherever successive captured points are more
+ * than DENSIFY_MAX_STEP units apart. Time (and pressure, when present) is
+ * interpolated with position, so speeds along the jump are preserved.
+ */
+export function densifyPoints(points: CapturedPoint[]): CapturedPoint[] {
+  if (points.length < 2) return [...points];
+  const out: CapturedPoint[] = [points[0]];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const d = dist(a.x, a.y, b.x, b.y);
+    const steps = Math.ceil(d / DENSIFY_MAX_STEP);
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      const pressure =
+        a.pressure !== undefined && b.pressure !== undefined
+          ? lerp(a.pressure, b.pressure, t)
+          : (b.pressure !== undefined && t > 0.5 ? b.pressure : a.pressure);
+      out.push({
+        x: lerp(a.x, b.x, t),
+        y: lerp(a.y, b.y, t),
+        t: lerp(a.t, b.t, t),
+        ...(pressure !== undefined ? { pressure } : {}),
+      });
+    }
+    out.push(b);
+  }
+  return out;
+}
+const POOL_MAX_RADIUS = 6.8;
+/** Mark units of (speed-adjusted) travel that drain a full nib. */
+const INK_RANGE = 900;
 
 /** Deterministic 0..1 hash, so starved gaps repeat identically everywhere. */
 function hash01(n: number): number {
@@ -295,7 +330,9 @@ function outlineRun(run: CentreSample[]): number[] {
     }
     diag = Math.hypot(maxX - minX, maxY - minY);
   }
-  const simplified = diag > 0 ? simplifyOutline(poly.map((p) => [p.x, p.y] as [number, number]), Math.min(0.25, diag * 0.03)) : poly.map((p) => [p.x, p.y] as [number, number]);
+  // A whisper of simplification for storage size only: at this epsilon the
+  // smooth render below cannot facet at zoom (the old 0.25 chord cut did).
+  const simplified = diag > 0 ? simplifyOutline(poly.map((p) => [p.x, p.y] as [number, number]), Math.min(0.12, 0.04 + diag * 0.002)) : poly.map((p) => [p.x, p.y] as [number, number]);
   const flat: number[] = [];
   for (const [x, y] of simplified) flat.push(x, y);
   return flat;
@@ -368,7 +405,9 @@ function findStillRuns(points: CapturedPoint[]): StillRun[] {
  * Starved fast ends break into flying-white flecks; held-still points pool.
  */
 export function strokeToPolygons(points: CapturedPoint[], startLoad = 1): StrokeResult {
-  const clean = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.t));
+  const clean = densifyPoints(
+    points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.t)),
+  );
   const load0 = clamp(startLoad, 0, 1);
   if (clean.length === 0) return { polygons: [], endInkLoad: load0, pools: [] };
 
@@ -465,14 +504,14 @@ export function strokeToPolygons(points: CapturedPoint[], startLoad = 1): Stroke
     if (last && !s.keep && dist(last.x, last.y, s.x, s.y) < 0.35) continue;
     collapsed.push(s);
   }
-  samples = resample(collapsed, 5);
-  samples = simplifySamples(samples, 0.7);
+  samples = resample(collapsed, DENSIFY_MAX_STEP);
+  samples = simplifySamples(samples, 0.55);
   samples = chaikin(samples);
   samples = chaikin(samples);
   samples = chaikin(samples);
-  samples = resample(samples, 6);
+  samples = resample(samples, DENSIFY_MAX_STEP);
   samples = chaikin(samples);
-  samples = resample(samples, 6);
+  samples = resample(samples, DENSIFY_MAX_STEP);
 
   // Arc positions for load, gaps and pool ordering.
   const arcs: number[] = [0];
@@ -604,18 +643,43 @@ export function polygonPoints(poly: number[]): string {
   return parts.join(" ");
 }
 
-/** Flattened polygons to one SVG path of closed subpaths. */
+const pathNum = (v: number): string => `${Math.round(v * 100) / 100}`;
+
+/**
+ * One flattened outline polygon to a smooth closed SVG path: quadratic
+ * Beziers through successive edge midpoints, with each stored vertex as
+ * the control point. The curve passes through every edge midpoint and
+ * never cuts a straight chord between vertices, so a zoomed edge stays
+ * round instead of faceted. A closing duplicate vertex is dropped.
+ */
+export function polygonToSmoothPath(poly: number[]): string {
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i + 1 < poly.length; i += 2) {
+    pts.push([poly[i], poly[i + 1]]);
+  }
+  if (
+    pts.length > 3 &&
+    pts[0][0] === pts[pts.length - 1][0] &&
+    pts[0][1] === pts[pts.length - 1][1]
+  ) {
+    pts.pop();
+  }
+  if (pts.length < 3) return "";
+  const mid = (a: [number, number], b: [number, number]): string =>
+    `${pathNum((a[0] + b[0]) / 2)} ${pathNum((a[1] + b[1]) / 2)}`;
+  const parts: string[] = [`M${mid(pts[pts.length - 1], pts[0])}`];
+  for (let i = 0; i < pts.length; i++) {
+    const vertex = pts[i];
+    const next = pts[(i + 1) % pts.length];
+    parts.push(`Q${pathNum(vertex[0])} ${pathNum(vertex[1])} ${mid(vertex, next)}`);
+  }
+  parts.push("Z");
+  return parts.join(" ");
+}
+
+/** Flattened polygons to one SVG path of smooth closed subpaths. */
 export function polygonsToPath(polys: number[][]): string {
-  return polys
-    .map((poly) => {
-      const pts: string[] = [];
-      for (let i = 0; i + 1 < poly.length; i += 2) {
-        pts.push(`${i === 0 ? "M" : "L"}${Math.round(poly[i] * 100) / 100} ${Math.round(poly[i + 1] * 100) / 100}`);
-      }
-      return pts.length > 0 ? `${pts.join(" ")} Z` : "";
-    })
-    .filter(Boolean)
-    .join(" ");
+  return polys.map((poly) => polygonToSmoothPath(poly)).filter(Boolean).join(" ");
 }
 
 export type BBox = { minX: number; minY: number; maxX: number; maxY: number };

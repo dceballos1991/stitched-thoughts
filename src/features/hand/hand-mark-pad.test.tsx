@@ -125,7 +125,10 @@ describe("HandMarkPad", () => {
     ]);
     const initial = { id: "old", createdAt: "", ...built };
     const { container } = render(<HandMarkPad onSave={() => {}} onCancel={() => {}} initial={initial} penName="moth light" />);
-    expect(container.querySelectorAll("polygon.text-ink-faint").length).toBeGreaterThan(0);
+    expect(container.querySelectorAll("path.text-ink-faint").length).toBeGreaterThan(0);
+    const ghost = container.querySelector("path.text-ink-faint");
+    expect(ghost?.getAttribute("d")).toContain("Q");
+    expect(ghost?.getAttribute("d")).not.toContain("L");
   });
 
   it("renders and draws without a SoundProvider", () => {

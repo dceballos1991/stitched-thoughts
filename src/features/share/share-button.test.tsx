@@ -109,6 +109,18 @@ describe("ShareButton", () => {
     expect(screen.queryByText("share…")).toBeNull();
   });
 
+  it("offers include hand marks as a checkbox, off by default", async () => {
+    stubMatchMedia(false);
+    renderShare();
+    const user = await openShareDialog();
+    const box = screen.getByRole("checkbox", { name: "include hand marks", hidden: true }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    await user.click(box);
+    expect(box.checked).toBe(true);
+    await user.click(box);
+    expect(box.checked).toBe(false);
+  });
+
   it("copies the thread link and confirms quietly", async () => {
     stubMatchMedia(false);
     const writeText = vi.fn(async () => {});

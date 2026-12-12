@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { useStitched } from "@/data/provider";
+import { useClient, useStitched } from "@/data/provider";
 import { keptDays, localDate } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
-import { Button, Text } from "@/ui";
+import { Button, Text, useToast } from "@/ui";
+import { HandMarkDialog, HandMarkView } from "@/features/hand";
 import { ThreadView } from "@/features/reading";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { KeptDays } from "./kept-days";
@@ -50,11 +51,15 @@ function ThreadList({ threads }: { threads: Thread[] }): ReactNode {
 
 /** The /me page: pen name, kept days, your threads, kept threads, and who you follow. */
 export function MePage(): ReactNode {
+  const client = useClient();
+  const toast = useToast();
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
   const threads = useStitched((state) => state.threads);
   const now = useStitched((state) => state.now);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [handOpen, setHandOpen] = useState(false);
+  const [removingHand, setRemovingHand] = useState(false);
 
   if (!ready) {
     return null;
@@ -87,6 +92,18 @@ export function MePage(): ReactNode {
   const totalText = `${kept.total} kept ${kept.total === 1 ? "day" : "days"}`;
   const freezesText = `${kept.freezesLeftThisMonth} ${kept.freezesLeftThisMonth === 1 ? "freeze" : "freezes"} left this month`;
 
+  const removeHandMark = async (): Promise<void> => {
+    setRemovingHand(true);
+    try {
+      await client.setHandMark(null);
+      toast("your hand mark is removed.");
+    } catch {
+      toast("something went wrong. try again.");
+    } finally {
+      setRemovingHand(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-12">
       <div className="flex flex-col gap-8">
@@ -105,6 +122,42 @@ export function MePage(): ReactNode {
           </div>
         </div>
       </div>
+
+      <section className="flex flex-col gap-6 border-t border-rule pt-8">
+        <Text as="h2" variant="micro">
+          your hand
+        </Text>
+        {me.handMark ? (
+          <>
+            <HandMarkView mark={me.handMark} penName={me.penName} size="profile" />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setHandOpen(true)}>
+                redraw
+              </Button>
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={removingHand}
+                onClick={() => void removeHandMark()}
+              >
+                remove
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Text variant="meta" className="font-serif italic text-ink-soft">
+              no hand mark yet. draw one if you like — it appears when your threads are knotted.
+            </Text>
+            <div>
+              <Button variant="secondary" size="sm" onClick={() => setHandOpen(true)}>
+                make your hand mark
+              </Button>
+            </div>
+          </>
+        )}
+        <HandMarkDialog open={handOpen} onOpenChange={setHandOpen} />
+      </section>
 
       <Section title="your threads" emptyText="You have not stitched a thread yet." isEmpty={myThreads.length === 0}>
         <ThreadList threads={myThreads} />

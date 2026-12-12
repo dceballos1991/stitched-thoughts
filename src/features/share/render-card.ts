@@ -2,7 +2,7 @@
 // The planner turns a thread into measured lines and coordinates; the drawing
 // pass only paints a plan with theme colours and loaded font families read at
 // runtime, so the card always matches the app around it.
-import { countWords, threadColors } from "@/domain/rules";
+import { colophon, countWords, threadColors } from "@/domain/rules";
 import type { Stitch, Thread } from "@/domain/types";
 
 export const CARD_WIDTH = 1080;
@@ -54,6 +54,21 @@ export type CardGrain = {
   fibres: { x: number; y: number; length: number; alpha: number }[];
 };
 
+export type CardHandMark = {
+  penName: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** outline polygons already scaled into card coordinates */
+  strokes: number[][];
+  labelBaselineY: number;
+};
+
+export type CardRenderOptions = {
+  includeHandMarks?: boolean;
+};
+
 export type CardPlan = {
   width: number;
   height: number;
@@ -82,6 +97,7 @@ export type CardPlan = {
   footer: string;
   footerBaselineY: number;
   bodyBottom: number;
+  handMarks: CardHandMark[];
   grain: CardGrain;
 };
 
@@ -100,6 +116,11 @@ const BYLINE_RISE = 34;
 const STITCH_GAP = 28;
 const BODY_PX_CANDIDATES = [40, 38, 36, 34, 32, 31];
 const LINE_HEIGHT_FACTOR = 1.52;
+const HAND_MARK_MAX_WIDTH = 240;
+const HAND_MARK_GAP = 36;
+/** Marks (84px tall at most) + pen-name line + breathing room above the footer. */
+const HAND_MARK_RESERVE = 150;
+const HAND_MARK_LABEL_RISE = 26;
 
 function hasLetterOrDigit(token: string): boolean {
   return /[\p{L}\p{N}]/u.test(token);
@@ -304,11 +325,59 @@ export function planGrain(seed = 987654321): CardGrain {
   return { specks, fibres };
 }
 
+/**
+ * Colophon hand marks for the card footer (only when asked), scaled into
+ * card coordinates in a row above the footer line. Anonymous writers
+ * contribute nothing; each mark keeps its aspect, bottoms aligned.
+ */
+export function planHandMarks(thread: Thread, includeHandMarks: boolean): CardHandMark[] {
+  if (!includeHandMarks) {
+    return [];
+  }
+  const entries = colophon(thread).filter((entry) => entry.handMark !== null);
+  if (entries.length === 0) {
+    return [];
+  }
+  const textWidth = CARD_WIDTH - TEXT_X - RIGHT_MARGIN;
+  const perWidth = Math.min(
+    HAND_MARK_MAX_WIDTH,
+    Math.floor((textWidth - HAND_MARK_GAP * (entries.length - 1)) / entries.length),
+  );
+  const maxHeight = HAND_MARK_MAX_WIDTH * 0.35;
+  const rowBottom = FOOTER_BASELINE - HAND_MARK_RESERVE + maxHeight;
+  const labelBaselineY = rowBottom + HAND_MARK_LABEL_RISE;
+  return entries.map((entry, index) => {
+    const mark = entry.handMark as NonNullable<typeof entry.handMark>;
+    const width = perWidth;
+    const height = Math.max(1, Math.round(width * (mark.height / Math.max(mark.width, 1))));
+    const x = TEXT_X + index * (width + HAND_MARK_GAP);
+    const y = rowBottom - height;
+    const sx = width / Math.max(mark.width, 1);
+    const sy = height / Math.max(mark.height, 1);
+    return {
+      penName: entry.penName,
+      x,
+      y,
+      width,
+      height,
+      strokes: mark.strokes.map((poly) => {
+        const out: number[] = [];
+        for (let i = 0; i + 1 < poly.length; i += 2) {
+          out.push(x + poly[i] * sx, y + poly[i + 1] * sy);
+        }
+        return out;
+      }),
+      labelBaselineY,
+    };
+  });
+}
+
 type LayoutInput = {
   thread: Thread;
   measure: CardMeasure;
   bodyPx: number;
   selected: Stitch[];
+  handMarks: CardHandMark[];
 };
 
 function layoutAt(input: LayoutInput): Omit<CardPlan, "grain" | "bodyPx"> & { bodyBottom: number } {
@@ -417,6 +486,7 @@ function layoutAt(input: LayoutInput): Omit<CardPlan, "grain" | "bodyPx"> & { bo
     footer: cardFooter(thread),
     footerBaselineY: FOOTER_BASELINE,
     bodyBottom,
+    handMarks: input.handMarks,
   };
 }
 
@@ -429,23 +499,26 @@ function layoutAt(input: LayoutInput): Omit<CardPlan, "grain" | "bodyPx"> & { bo
 export function planCard(
   thread: Thread,
   measure: CardMeasure,
-  options?: { maxWords?: number },
+  options?: { maxWords?: number; includeHandMarks?: boolean },
 ): CardPlan {
+  const handMarks = planHandMarks(thread, options?.includeHandMarks ?? false);
+  // With hand marks in the footer the body must stop above their row.
+  const bodyLimit = handMarks.length > 0 ? FOOTER_BASELINE - HAND_MARK_RESERVE - 36 : BODY_LIMIT;
   const initial = selectCardStitches(thread, options?.maxWords ?? CARD_MAX_WORDS);
   // Prefer keeping every selected stitch: step the body type down first.
   for (const bodyPx of BODY_PX_CANDIDATES) {
-    const layout = layoutAt({ thread, measure, bodyPx, selected: initial.stitches });
-    if (layout.bodyBottom <= BODY_LIMIT) {
+    const layout = layoutAt({ thread, measure, bodyPx, selected: initial.stitches, handMarks });
+    if (layout.bodyBottom <= bodyLimit) {
       return { ...layout, bodyPx, grain: planGrain() };
     }
   }
   // Only at the smallest size drop trailing stitches whole until it fits.
   const fallbackBodyPx = BODY_PX_CANDIDATES[BODY_PX_CANDIDATES.length - 1] ?? 31;
   let selected = [...initial.stitches];
-  let layout = layoutAt({ thread, measure, bodyPx: fallbackBodyPx, selected });
-  while (layout.bodyBottom > BODY_LIMIT && selected.length > 1) {
+  let layout = layoutAt({ thread, measure, bodyPx: fallbackBodyPx, selected, handMarks });
+  while (layout.bodyBottom > bodyLimit && selected.length > 1) {
     selected = selected.slice(0, -1);
-    layout = layoutAt({ thread, measure, bodyPx: fallbackBodyPx, selected });
+    layout = layoutAt({ thread, measure, bodyPx: fallbackBodyPx, selected, handMarks });
   }
   return { ...layout, bodyPx: fallbackBodyPx, grain: planGrain() };
 }
@@ -556,6 +629,68 @@ export function drawCard(
     ctx.fillText(plan.moreLine, plan.textX, plan.moreLineBaselineY);
   }
 
+  const handMarks = plan.handMarks ?? [];
+  if (handMarks.length > 0) {
+    // Ink in the theme colour (read from CSS variables by the caller),
+    // with a whisper of canvas blur so the edge bleeds a little.
+    ctx.save();
+    ctx.fillStyle = colours.ink;
+    ctx.globalAlpha = 0.92;
+    try {
+      ctx.filter = "blur(0.6px)";
+    } catch {
+      // A context without filter support still draws the outlines.
+    }
+    for (const mark of handMarks) {
+      for (const poly of mark.strokes) {
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i + 1 < poly.length; i += 2) {
+          pts.push([poly[i], poly[i + 1]]);
+        }
+        if (pts.length < 3) {
+          continue;
+        }
+        ctx.beginPath();
+        if (typeof ctx.quadraticCurveTo === "function") {
+          const first = pts[0];
+          const last = pts[pts.length - 1];
+          ctx.moveTo((last[0] + first[0]) / 2, (last[1] + first[1]) / 2);
+          for (let i = 0; i < pts.length; i++) {
+            const vertex = pts[i];
+            const next = pts[(i + 1) % pts.length];
+            ctx.quadraticCurveTo(
+              vertex[0],
+              vertex[1],
+              (vertex[0] + next[0]) / 2,
+              (vertex[1] + next[1]) / 2,
+            );
+          }
+        } else {
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i][0], pts[i][1]);
+          }
+        }
+        if (typeof ctx.closePath === "function") {
+          ctx.closePath();
+        }
+        ctx.fill();
+      }
+    }
+    try {
+      ctx.filter = "none";
+    } catch {
+      // See above.
+    }
+    ctx.globalAlpha = 1;
+    ctx.font = `400 ${plan.bylinePx}px ${fonts.mono}`;
+    ctx.fillStyle = colours.inkSoft;
+    for (const mark of handMarks) {
+      ctx.fillText(mark.penName, mark.x, mark.labelBaselineY);
+    }
+    ctx.restore();
+  }
+
   ctx.font = `400 23px ${fonts.mono}`;
   ctx.fillStyle = colours.inkFaint;
   ctx.fillText(plan.footer, plan.textX, plan.footerBaselineY);
@@ -608,7 +743,10 @@ export function readCardColours(): CardColours {
 }
 
 /** Render the card canvas for a thread using the page theme and loaded fonts. */
-export async function renderCardCanvas(thread: Thread): Promise<HTMLCanvasElement> {
+export async function renderCardCanvas(
+  thread: Thread,
+  options?: CardRenderOptions,
+): Promise<HTMLCanvasElement> {
   if (typeof document.fonts !== "undefined") {
     await document.fonts.ready;
   }
@@ -631,14 +769,14 @@ export async function renderCardCanvas(thread: Thread): Promise<HTMLCanvasElemen
     }
     return ctx.measureText(text).width;
   };
-  const plan = planCard(thread, measure);
+  const plan = planCard(thread, measure, options);
   drawCard(ctx, plan, colours, fonts);
   return canvas;
 }
 
 /** Render the card and encode it as a PNG blob. */
-export async function renderCardBlob(thread: Thread): Promise<Blob> {
-  const canvas = await renderCardCanvas(thread);
+export async function renderCardBlob(thread: Thread, options?: CardRenderOptions): Promise<Blob> {
+  const canvas = await renderCardCanvas(thread, options);
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob !== null) {

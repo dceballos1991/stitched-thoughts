@@ -9,6 +9,7 @@ import { notFound } from "next/navigation";
 import { useStitched } from "@/data/provider";
 import { writerProfile } from "@/domain/rules";
 import { Text } from "@/ui";
+import { HandMarkView } from "@/features/hand";
 import { ThreadView } from "@/features/reading";
 import { FollowButton } from "./index";
 
@@ -43,6 +44,9 @@ export function ProfilePage(props: { penName: string }): ReactNode {
         <Text variant="meta" className="text-ink-faint">
           {countsLine(profile.namedStitchCount, profile.threads.length)}
         </Text>
+        {profile.handMark !== null ? (
+          <HandMarkView mark={profile.handMark} penName={profile.penName} size="profile" />
+        ) : null}
         {profile.isMe ? (
           <Text variant="meta">
             this is how others see your named work.{" "}

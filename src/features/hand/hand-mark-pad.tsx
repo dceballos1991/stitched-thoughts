@@ -16,7 +16,7 @@ import {
   MAX_STROKES,
   buildHandMark,
   isMeaningfulMark,
-  polygonPoints,
+  polygonToSmoothPath,
   strokeDurationMs,
   strokeToPolygons,
   type CapturedPoint,
@@ -342,19 +342,19 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
           {initial
             ? initial.strokes.map((poly, i) =>
                 poly.length >= 6 ? (
-                  <polygon key={`ghost-${i}`} points={polygonPoints(poly)} fill="currentColor" className="text-ink-faint" />
+                  <path key={`ghost-${i}`} d={polygonToSmoothPath(poly)} fill="currentColor" className="text-ink-faint" />
                 ) : null,
               )
             : null}
           {done.map((stroke, i) => (
             <g key={i} className={dryingIndex === i ? "hand-mark-drying" : undefined}>
               {stroke.polygons.map((poly, j) => (
-                <polygon key={j} points={polygonPoints(poly)} fill="currentColor" />
+                <path key={j} d={polygonToSmoothPath(poly)} fill="currentColor" />
               ))}
             </g>
           ))}
           {currentPolygons.map((poly, j) => (
-            <polygon key={j} points={polygonPoints(poly)} fill="currentColor" />
+            <path key={j} d={polygonToSmoothPath(poly)} fill="currentColor" />
           ))}
         </svg>
         <IconButton
