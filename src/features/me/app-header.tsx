@@ -4,8 +4,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Bell, User } from "lucide-react";
 import { useClient, useStitched } from "@/data/provider";
-import { SPOOL_WORDS, keptToday, threadColors, wordsLeftToday } from "@/domain/rules";
-import type { Notification, Stitch, Thread } from "@/domain/types";
+import { SPOOL_WORDS, keptToday, threadColors, visibleStitches, wordsLeftToday } from "@/domain/rules";
+import type { Me, Notification, Stitch, Thread } from "@/domain/types";
 import {
   Button,
   IconButton,
@@ -51,29 +51,37 @@ function threadLabel(thread: Thread | undefined): string {
   return hasMore ? `${text}...` : text;
 }
 
-/** The stitch a bell row quotes: the notice's own stitch when recorded, else the latest other hand's stitch at or before the notice. */
-function bellStitch(notification: Notification, thread: Thread | undefined): Stitch | undefined {
+/**
+ * The stitch a bell row quotes: the notice's own stitch when recorded,
+ * else the latest other hand's stitch at or before the notice. Resolved
+ * against visible stitches only (code#4): a blocked hand's stitch never
+ * quotes, and a recorded stitch that is blocked or gone resolves to
+ * nothing rather than falling through to a later stitch.
+ */
+function bellStitch(
+  notification: Notification,
+  thread: Thread | undefined,
+  me: Me | null,
+): Stitch | undefined {
   if (thread === undefined) {
     return undefined;
   }
+  const visible = visibleStitches(thread, me);
   if (notification.stitchId !== undefined) {
-    const hit = thread.stitches.find((stitch) => stitch.id === notification.stitchId);
-    if (hit !== undefined) {
-      return hit;
-    }
+    return visible.find((stitch) => stitch.id === notification.stitchId);
   }
   if (notification.kind !== "stitched") {
-    return thread.stitches[thread.stitches.length - 1];
+    return visible[visible.length - 1];
   }
   const at = Date.parse(notification.createdAt);
-  const before = thread.stitches.filter(
+  const before = visible.filter(
     (stitch) => !stitch.isMine && (Number.isNaN(at) || Date.parse(stitch.createdAt) <= at),
   );
   if (before.length > 0) {
     return before[before.length - 1];
   }
-  const others = thread.stitches.filter((stitch) => !stitch.isMine);
-  return others[others.length - 1] ?? thread.stitches[thread.stitches.length - 1];
+  const others = visible.filter((stitch) => !stitch.isMine);
+  return others[others.length - 1] ?? visible[visible.length - 1];
 }
 
 const bellRowLink =
@@ -88,17 +96,21 @@ const bellRowLink =
 function NotificationRow({
   notification,
   thread,
+  me,
   now,
   onNavigate,
 }: {
   notification: Notification;
   thread: Thread | undefined;
+  me: Me | null;
   now: string;
   onNavigate: () => void;
 }): ReactNode {
-  const label = threadLabel(thread);
+  const visibleThread =
+    thread !== undefined ? { ...thread, stitches: visibleStitches(thread, me) } : undefined;
+  const label = threadLabel(visibleThread);
   const when = ago(notification.createdAt, now).long;
-  const stitch = bellStitch(notification, thread);
+  const stitch = bellStitch(notification, thread, me);
   const color =
     thread !== undefined && stitch !== undefined
       ? (threadColors(thread).get(stitch.hand) ?? 1)
@@ -114,12 +126,16 @@ function NotificationRow({
   if (notification.kind === "stitched") {
     const lead = stitch !== undefined ? quoteLead(stitch.text, 6) : null;
     // A recorded stitch is authoritative for its signature; without one a
-    // null pen name on the notice itself means an anonymous stitcher.
+    // null pen name on the notice itself means an anonymous stitcher. When
+    // no visible stitch resolves (blocked or gone), the row stays
+    // words-free and nameless: "someone continued." (code#4).
     const actor =
-      notification.penName ??
-      (notification.stitchId !== undefined && stitch !== undefined
-        ? stitchActorName(stitch)
-        : "someone");
+      stitch === undefined && thread !== undefined
+        ? "someone"
+        : (notification.penName ??
+          (notification.stitchId !== undefined && stitch !== undefined
+            ? stitchActorName(stitch)
+            : "someone"));
     return (
       <Link
         href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
@@ -140,7 +156,7 @@ function NotificationRow({
   }
 
   if (notification.kind === "knotted") {
-    const hands = new Set((thread?.stitches ?? []).map((entry) => entry.hand)).size;
+    const hands = new Set((visibleThread?.stitches ?? []).map((entry) => entry.hand)).size;
     return (
       <Link
         href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
@@ -218,6 +234,7 @@ function NotificationsButton(): ReactNode {
   const toast = useToast();
   const notifications = useStitched((state) => state.notifications);
   const threads = useStitched((state) => state.threads);
+  const me = useStitched((state) => state.me);
   const now = useStitched((state) => state.now);
   const [open, setOpen] = useState(false);
 
@@ -231,6 +248,10 @@ function NotificationsButton(): ReactNode {
   );
   const unreadCount = notifications.filter((notification) => !notification.read).length;
   const hasUnread = unreadCount > 0;
+  /* One vermilion mark in the header (code#14): while today's seal dot
+     shows beside the spool, the bell dot stands down; the unread count
+     stays in the button's aria-label. */
+  const sealShows = me !== null && keptToday(me, now);
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
@@ -251,7 +272,7 @@ function NotificationsButton(): ReactNode {
             className="relative size-11 shrink-0"
           >
             <Bell className="size-4" aria-hidden="true" />
-            {hasUnread ? (
+            {hasUnread && !sealShows ? (
               <span aria-hidden="true" className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-seal" />
             ) : null}
           </IconButton>
@@ -269,6 +290,7 @@ function NotificationsButton(): ReactNode {
                   <NotificationRow
                     notification={notification}
                     thread={threadsById.get(notification.threadId)}
+                    me={me}
                     now={now}
                     onNavigate={() => setOpen(false)}
                   />
@@ -314,7 +336,7 @@ export function AppHeader(): ReactNode {
 
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-2 pl-10 pr-6 sm:gap-4 sm:pl-12 wide:pl-6">
         <Link
           href="/"
           className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-meta text-ink sm:text-title"

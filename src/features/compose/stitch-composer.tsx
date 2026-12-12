@@ -18,7 +18,7 @@ import type { Signature, Stitch, StitchDraft, Thread } from "@/domain/types";
 import { HandMarkDialog } from "@/features/hand";
 import { SignInDialog } from "@/features/me";
 import { KnotMark } from "@/features/reading/knot-mark";
-import { ThreadBody } from "@/features/reading/thread-body";
+import { READBACK_OPEN_EVENT, ThreadBody } from "@/features/reading/thread-body";
 import { Button, Textarea, Toggle, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
@@ -520,7 +520,9 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           className="shrink-0"
           onPressedChange={(next) => {
             setReadBack(next);
-            if (!next) {
+            if (next) {
+              window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
+            } else {
               requestAnimationFrame(() => textareaRef.current?.focus());
             }
           }}

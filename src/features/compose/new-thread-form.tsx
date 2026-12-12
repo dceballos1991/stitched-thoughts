@@ -4,7 +4,7 @@ import { useId, useRef, useState } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import { TITLE_MAX_WORDS } from "@/domain/rules";
 import type { Form, Signature, Stitch, Thread } from "@/domain/types";
-import { ThreadBody } from "@/features/reading/thread-body";
+import { READBACK_OPEN_EVENT, ThreadBody } from "@/features/reading/thread-body";
 import {
   Button,
   cx,
@@ -264,7 +264,9 @@ export function NewThreadForm({
             className="shrink-0"
             onPressedChange={(next) => {
               setReadBack(next);
-              if (!next) {
+              if (next) {
+                window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
+              } else {
                 requestAnimationFrame(() => textareaRef.current?.focus());
               }
             }}

@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   Button,
+  Checkbox,
+  CheckboxIndicator,
   Dialog,
   DialogBackdrop,
   DialogClose,
@@ -212,6 +214,26 @@ describe("Toggle", () => {
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     await user.click(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("Checkbox (code#7)", () => {
+  it("toggles through the label and reports aria-checked", async () => {
+    const user = userEvent.setup();
+    render(
+      <label>
+        <Checkbox aria-label="include hand marks">
+          <CheckboxIndicator />
+        </Checkbox>
+        include hand marks
+      </label>,
+    );
+    const box = screen.getByRole("checkbox", { name: "include hand marks" });
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    await user.click(screen.getByText("include hand marks"));
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    await user.click(box);
+    expect(box.getAttribute("aria-checked")).toBe("false");
   });
 });
 

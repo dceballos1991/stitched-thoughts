@@ -110,7 +110,7 @@ function KeepToggle({ thread }: { thread: Thread }) {
       aria-label={kept ? "kept" : `keep ${threadLabel(thread)}`}
       variant="icon"
       pressed={kept}
-      className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+      className="shrink-0 min-h-11 min-w-11"
       onPressedChange={async (next) => {
         try {
           await client.toggleKeep(thread.id);
@@ -305,7 +305,7 @@ function CardThread({ thread }: { thread: Thread }) {
       <div className="flex items-start justify-between gap-4">
         <MetaLine thread={thread} now={now} me={me} linkTime={!titled} />
         <div className="flex shrink-0 items-center gap-1">
-          {thread.knottedAt !== null ? <ShareButton thread={thread} /> : null}
+          {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
           <KeepToggle thread={thread} />
         </div>
       </div>
@@ -408,7 +408,12 @@ function KnotButton({
                    Then the slip is offered, once the confirm is gone. */
                 closeTimerRef.current = setTimeout(() => {
                   onOpenChange(false);
-                  onKnotted?.();
+                  /* The router cache keeps this page mounted (hidden)
+                     after navigating away, so the delayed offer must
+                     check the route still shows this thread (code#8). */
+                  if (window.location.pathname === `/t/${thread.id}`) {
+                    onKnotted?.();
+                  }
                 }, KNOT_CLOSE_DELAY_MS);
               } catch (error) {
                 toast(errorToastCopy(error));
@@ -607,12 +612,13 @@ function FullThread({ thread }: { thread: Thread }) {
       <Colophon thread={thread} variant="full" />
 
       <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <ShareButton thread={thread} />
+        <ShareButton thread={thread} me={me} />
         <KeepToggle thread={thread} />
         <InviteControl thread={thread} />
       </div>
       <ShareButton
         thread={thread}
+        me={me}
         open={shareOpen}
         onOpenChange={handleShareOpenChange}
         hideTrigger
@@ -624,7 +630,7 @@ function FullThread({ thread }: { thread: Thread }) {
           className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-rule pt-5"
         >
           <p className="font-mono text-ui text-ink-soft">
-            You opened this thread. Knot it when it feels complete.
+            you opened this thread. knot it when it feels complete.
           </p>
           <KnotButton
             thread={thread}

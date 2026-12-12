@@ -266,6 +266,105 @@ describe("AppHeader notifications", () => {
     );
   });
 
+  it("never quotes a blocked hand: the row falls back to someone continued (code#4)", async () => {
+    const blockedThread = makeThread({
+      stitches: [
+        {
+          id: "s1",
+          threadId: "t1",
+          hand: "h1",
+          signature: "named",
+          penName: "late_ferry",
+          isMine: true,
+          text: "The ferry was late again.",
+          createdAt: "2026-12-10T09:00:00",
+        },
+        {
+          id: "s2",
+          threadId: "t1",
+          hand: "h2",
+          signature: "named",
+          penName: "moth",
+          isMine: false,
+          text: "Words from a hand I hid away quietly.",
+          createdAt: "2026-12-11T10:00:00",
+        },
+      ],
+    });
+    const quoted: Notification = { ...unread, penName: "moth", stitchId: "s2" };
+    const me = makeMe({ blockedHands: [{ threadId: "t1", hand: "h2" }] });
+    renderHeader(makeClient(baseState({ me, threads: [blockedThread], notifications: [quoted] })));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
+
+    const row = await screen.findByRole("link", { name: /someone continued/, hidden: true });
+    expect(row.closest("li")?.textContent).toContain("someone continued:");
+    expect(row.closest("li")?.textContent).not.toContain("Words from a hand I hid");
+    expect(row.closest("li")?.textContent).not.toContain("moth");
+    expect(row.querySelector(".font-serif.italic")).toBeNull();
+  });
+
+  it("counts only visible hands on a knotted notice (code#4)", async () => {
+    const knottedThread = makeThread({
+      id: "t2",
+      title: "Night train",
+      knottedAt: "2026-12-11T08:00:00",
+      stitches: [
+        { id: "s1", threadId: "t2", hand: "h1", signature: "named", penName: "moth", isMine: false, text: "We left at dawn.", createdAt: "2026-12-10T09:00:00" },
+        { id: "s2", threadId: "t2", hand: "h2", signature: "anonymous", penName: null, isMine: false, text: "The platform was empty.", createdAt: "2026-12-10T10:00:00" },
+      ],
+    });
+    const knotted: Notification = {
+      id: "n-blocked",
+      kind: "knotted",
+      threadId: "t2",
+      penName: null,
+      createdAt: "2026-12-11T08:00:00",
+      read: true,
+    };
+    const me = makeMe({ blockedHands: [{ threadId: "t2", hand: "h2" }] });
+    renderHeader(makeClient(baseState({ me, threads: [makeThread(), knottedThread], notifications: [knotted] })));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
+    const row = await screen.findByRole("link", { name: /Night train was knotted/, hidden: true });
+    expect(row.closest("li")?.textContent).toBe("Night train was knotted. 1 hand.4h ago");
+  });
+
+  it("ends a cut bell quote with one ellipsis when the cut lands on a stop (flows#2)", async () => {
+    const rainyThread = makeThread({
+      stitches: [
+        {
+          id: "s1",
+          threadId: "t1",
+          hand: "h1",
+          signature: "named",
+          penName: "late_ferry",
+          isMine: true,
+          text: "The ferry was late again.",
+          createdAt: "2026-12-10T09:00:00",
+        },
+        {
+          id: "s2",
+          threadId: "t1",
+          hand: "h2",
+          signature: "anonymous",
+          penName: null,
+          isMine: false,
+          text: "Rain in the third act, unscripted. Then the lights failed twice, and nobody minded.",
+          createdAt: "2026-12-11T10:00:00",
+        },
+      ],
+    });
+    const quoted: Notification = { ...unread, penName: null, stitchId: "s2" };
+    renderHeader(makeClient(baseState({ threads: [rainyThread], notifications: [quoted] })));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /notifications/ }));
+    const row = await screen.findByRole("link", { name: /someone continued:/, hidden: true });
+    const quote = row.querySelector(".font-serif.italic");
+    expect(quote?.textContent).toBe(`"Rain in the third act, unscripted..."`);
+    expect(row.closest("li")?.textContent).not.toContain("....");
+  });
+
   it("lands an invitation in the composer as one whole-row link", async () => {
     const invited: Notification = { ...unread, id: "n-invited", kind: "invited", penName: "moth" };
     renderHeader(makeClient(baseState({ notifications: [invited] })));
@@ -378,6 +477,30 @@ describe("AppHeader seal where you are", () => {
     expect(seal.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("shows one vermilion mark in the header: the seal stands, the bell dot stands down (code#14)", () => {
+    const unreadNotice: Notification = {
+      id: "n-seal",
+      kind: "stitched",
+      threadId: "t1",
+      penName: "moth",
+      createdAt: "2026-12-11T10:00:00",
+      read: false,
+    };
+    const { container } = renderHeader(
+      makeClient(
+        baseState({
+          me: makeMe({ keptDates: ["2026-12-11"] }),
+          notifications: [unreadNotice],
+        }),
+      ),
+    );
+    const marks = container.querySelectorAll(".bg-seal");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.className).toContain("size-2");
+    // The unread count still reaches the reader through the label.
+    expect(screen.getByRole("button", { name: "notifications, 1 unread" })).toBeTruthy();
+  });
+
   it("shows no seal before the first stitch of the day, or once midnight has passed", () => {
     renderHeader(makeClient(baseState()));
     expect(screen.queryByRole("img", { name: "today is kept." })).toBeNull();
@@ -430,6 +553,12 @@ describe("AppHeader narrow-width structure", () => {
     expect(track).toBeTruthy();
     expect(track?.className).toContain("hidden");
     expect(track?.className).toContain("sm:block");
+    /* The header mirrors the column's left padding at every width, so
+       the wordmark shares the text edge with the threads below. */
+    const bar = screen.getByText("Stitched Thoughts").parentElement;
+    expect(bar?.className).toContain("pl-10");
+    expect(bar?.className).toContain("sm:pl-12");
+    expect(bar?.className).toContain("wide:pl-6");
     /* The wordmark shrinks below sm instead of pushing the controls out. */
     const wordmark = screen.getByText("Stitched Thoughts");
     expect(wordmark.className).toContain("text-meta");

@@ -170,7 +170,11 @@ export function InviteControl({ thread }: { thread: Thread }): React.ReactNode {
       thread={thread}
       open={open}
       onOpenChange={setOpen}
-      trigger={<ResponsiveDialogTrigger variant="quiet">invite a writer</ResponsiveDialogTrigger>}
+      trigger={
+        <ResponsiveDialogTrigger variant="quiet" className="min-h-11 px-0">
+          invite a writer
+        </ResponsiveDialogTrigger>
+      }
     />
   );
 }
@@ -183,12 +187,19 @@ export function InviteControl({ thread }: { thread: Thread }): React.ReactNode {
 export function InviteAuthorButton({
   thread,
   penName,
+  onOpenChange,
 }: {
   thread: Thread;
   penName: string;
+  /** notified alongside the sheet's own state (the note hides while open, flows#6) */
+  onOpenChange?: (open: boolean) => void;
 }): React.ReactNode {
   const state = useStitched((clientState) => clientState);
   const [open, setOpen] = useState(false);
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
   const me = state.me;
   if (
     !canInvite(thread, me) ||
@@ -202,7 +213,7 @@ export function InviteAuthorButton({
     <InviteSheet
       thread={thread}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={handleOpenChange}
       candidate={penName}
       trigger={
         <ResponsiveDialogTrigger
