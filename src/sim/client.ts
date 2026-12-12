@@ -732,17 +732,35 @@ function draftMatchesKey(draft: Draft, key: DraftKey): boolean {
   return draft.kind === "stitch" && draft.threadId === key.threadId;
 }
 
-/** An empty draft rests nothing: blank words and nothing else chosen yet. */
+/** An empty draft rests nothing: blank words and nothing else chosen yet (code#1: tags, language and pending tag text count too). */
 function draftIsEmpty(draft: Draft): boolean {
   if (draft.text.trim() !== "") return false;
   if (draft.kind === "stitch") return draft.signature === null;
-  return draft.signature === null && draft.title.trim() === "" && draft.form === "fragment";
+  return (
+    draft.signature === null &&
+    draft.title.trim() === "" &&
+    draft.form === "fragment" &&
+    (draft.tags ?? []).length === 0 &&
+    (draft.lang ?? null) === null &&
+    (draft.tagInput ?? "") === ""
+  );
 }
 
 function sameDraftContent(a: Draft, b: Draft): boolean {
   if (a.kind !== b.kind || a.text !== b.text || a.signature !== b.signature) return false;
   if (a.kind === "stitch" && b.kind === "stitch") return a.threadId === b.threadId;
-  if (a.kind === "new-thread" && b.kind === "new-thread") return a.form === b.form && a.title === b.title;
+  if (a.kind === "new-thread" && b.kind === "new-thread") {
+    const aTags = a.tags ?? [];
+    const bTags = b.tags ?? [];
+    return (
+      a.form === b.form &&
+      a.title === b.title &&
+      aTags.length === bTags.length &&
+      aTags.every((tag, index) => tag === bTags[index]) &&
+      (a.lang ?? null) === (b.lang ?? null) &&
+      (a.tagInput ?? "") === (b.tagInput ?? "")
+    );
+  }
   return false;
 }
 

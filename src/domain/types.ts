@@ -109,6 +109,8 @@ export type NewThreadDraft = {
   tags?: string[];
   /** The opener's language override (primary subtag); null or absent means auto-detected from the opening. */
   lang?: string | null;
+  /** Uncommitted tag text kept aside as typed (code#2); absent or empty when nothing is pending. */
+  tagInput?: string;
   updatedAt: string;
 };
 

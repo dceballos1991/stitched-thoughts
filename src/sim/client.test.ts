@@ -1964,6 +1964,122 @@ describe("drafts that rest and the seed gloss", () => {
     expect(client.getSnapshot().drafts).toEqual([]);
   });
 
+  it("code#1: tags-only, language-only and pending-tag-text drafts rest with no words", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "",
+      signature: null,
+      tags: ["casa"],
+      lang: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "new-thread", text: "", tags: ["casa"] }),
+    ]);
+
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "",
+      signature: null,
+      tags: [],
+      lang: "es",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "new-thread", text: "", tags: [], lang: "es" }),
+    ]);
+
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "",
+      signature: null,
+      tags: [],
+      lang: null,
+      tagInput: "harb",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "new-thread", text: "", tagInput: "harb" }),
+    ]);
+  });
+
+  it("code#1: tag-only and language-only changes persist, and clearing words keeps a tagged draft", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "kept opening",
+      signature: null,
+      tags: [],
+      lang: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "new-thread", text: "kept opening", tags: [] }),
+    ]);
+
+    /* Only the tags change: the resting draft must take the new tags. */
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "kept opening",
+      signature: null,
+      tags: ["casa"],
+      lang: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "new-thread", text: "kept opening", tags: ["casa"] }),
+    ]);
+
+    /* Only the language pick changes. */
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "kept opening",
+      signature: null,
+      tags: ["casa"],
+      lang: "es",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "new-thread", text: "kept opening", tags: ["casa"], lang: "es" }),
+    ]);
+
+    /* Clearing the words while tags and language remain keeps the draft. */
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "",
+      signature: null,
+      tags: ["casa"],
+      lang: "es",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "new-thread", text: "", tags: ["casa"], lang: "es" }),
+    ]);
+  });
+
   it("round-trips resting drafts through localStorage into a new client", async () => {
     const first = makeClient();
     first.hydrate();
