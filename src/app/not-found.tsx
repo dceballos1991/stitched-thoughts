@@ -2,13 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "this isn't here · stitched thoughts",
+  title: "this isn't here",
 };
 
 export default function NotFound() {
   return (
     <main className="mx-auto max-w-column px-6 pb-24 pt-20">
-      <p className="font-serif text-display text-ink">this isn&apos;t here.</p>
+      <h1 className="font-serif text-display text-ink">this isn&apos;t here.</h1>
       <p className="mt-6">
         <Link
           href="/"

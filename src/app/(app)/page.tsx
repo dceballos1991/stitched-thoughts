@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
 import { Feed } from "@/features/reading";
+import { SITE_DESCRIPTION } from "@/lib/seo/indexing";
 
+// Home metadata (SEO-A): the absolute site title (the root template
+// would double it), the site description, and the canonical root.
+// Robots inherit the root indexing decision (S2).
 export const metadata: Metadata = {
-  title: "stitched thoughts",
+  title: { absolute: "stitched thoughts" },
+  description: SITE_DESCRIPTION,
+  alternates: { canonical: "/" },
 };
 
 export default function Home() {

@@ -1928,17 +1928,17 @@ describe("meta line tags and language (round 3 WP1)", () => {
     ],
   });
 
-  it("shows each tag as a quiet link to its search", () => {
+  it("shows each tag as a quiet link to its hub (SEO-A)", () => {
     renderWith(makeState({ threads: [taggedThread] }), <ThreadView thread={taggedThread} variant="card" />);
 
-    const casa = screen.getByRole("link", { name: "search #casa" });
-    expect(casa.getAttribute("href")).toBe("/search?q=%23casa");
+    const casa = screen.getByRole("link", { name: "open #casa" });
+    expect(casa.getAttribute("href")).toBe("/tag/casa");
     expect(casa.textContent).toBe("#casa");
     expect(casa.className).toContain("underline-offset-4");
     expect(casa.className).toContain("hover:underline");
 
-    const pan = screen.getByRole("link", { name: "search #pan caliente" });
-    expect(pan.getAttribute("href")).toBe("/search?q=%23pan%20caliente");
+    const pan = screen.getByRole("link", { name: "open #pan caliente" });
+    expect(pan.getAttribute("href")).toBe("/tag/pan%20caliente");
     expect(pan.textContent).toBe("#pan caliente");
   });
 
@@ -1948,7 +1948,7 @@ describe("meta line tags and language (round 3 WP1)", () => {
       <ThreadView thread={spanishThread} variant="full" />,
     );
     expect(screen.getByText("spanish")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "search #faros" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "open #faros" })).toBeTruthy();
   });
 
   it("stays quiet about the language inside the reader's languages, or when all are read", () => {
@@ -1965,6 +1965,6 @@ describe("meta line tags and language (round 3 WP1)", () => {
       <ThreadView thread={spanishThread} variant="card" />,
     );
     expect(screen.queryByText("spanish")).toBeNull();
-    expect(screen.getByRole("link", { name: "search #faros" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "open #faros" })).toBeTruthy();
   });
 });

@@ -5,6 +5,7 @@ import {
   tokenHash,
   validateCallbackURL,
 } from "@/lib/auth/magic-link-continue";
+import { NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 
 // Magic-link continue page (D-20): loading it consumes nothing —
 // the token is verified only when the reader presses Continue
@@ -15,8 +16,9 @@ import {
 // entry; this page deliberately sets no headers.
 
 export const metadata: Metadata = {
-  title: "continue · stitched thoughts",
+  title: "continue",
   referrer: "no-referrer",
+  robots: NOINDEX_ROBOTS,
 };
 
 type ContinuePageProps = {

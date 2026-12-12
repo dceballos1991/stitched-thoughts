@@ -5,6 +5,13 @@ import { headers } from "next/headers";
 import { Geist_Mono, Shippori_Mincho } from "next/font/google";
 import "./globals.css";
 import { resolveClientMode } from "@/data/client-mode";
+import {
+  robotsFor,
+  resolveRequestIndexing,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_URL,
+} from "@/lib/seo/indexing";
 import { Providers } from "./providers";
 
 /* preload stays off (perf#1): Shippori generates hundreds of unicode-range
@@ -19,10 +26,32 @@ const serif = Shippori_Mincho({
   preload: false,
 });
 
-export const metadata: Metadata = {
-  title: "Stitched Thoughts",
-  description: "A few words a day, stitched together.",
-};
+/**
+ * Site-wide metadata (SEO-A, S1/S2): canonical host www, one title
+ * template for every child segment, and the indexing decision —
+ * indexable only in http mode off a preview host; simulator mode
+ * and previews are noindex everywhere (the proxy stamps the same
+ * decision as X-Robots-Tag). No images here: the opengraph-image
+ * file conventions own them (SEO-B). Child titles are bare
+ * segments so the template applies exactly once.
+ */
+export async function generateMetadata(): Promise<Metadata> {
+  const { mode } = await resolveRequestIndexing();
+  return {
+    metadataBase: new URL(SITE_URL),
+    title: { default: SITE_NAME, template: "%s · stitched thoughts" },
+    description: SITE_DESCRIPTION,
+    applicationName: SITE_NAME,
+    robots: robotsFor(mode, "public"),
+    openGraph: {
+      type: "website",
+      siteName: SITE_NAME,
+      locale: "en_US",
+      url: "/",
+    },
+    twitter: { card: "summary_large_image" },
+  };
+}
 
 export const viewport: Viewport = {
   themeColor: [
