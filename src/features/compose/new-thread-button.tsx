@@ -70,7 +70,7 @@ function restoredTagInput(draft: NewThreadDraft | undefined): string {
   return draft?.tagInput ?? "";
 }
 import { usePublishSequelSounds } from "./sound-hooks";
-import { NewThreadForm } from "./new-thread-form";
+import { NewThreadForm, type OptionField } from "./new-thread-form";
 import { tryAddTag } from "./tag-field";
 
 type EntryVariant = "header" | "inline" | "seed" | "prompt" | "line";
@@ -154,8 +154,9 @@ function NewThreadEntry({
   } | null>(null);
   const [tagReason, setTagReason] = useState<string | null>(null);
   const tagInputRef = useRef<HTMLInputElement | null>(null);
-  /* Expanded summary controls, lifted so a refused publish can open them. */
-  const [expanded, setExpanded] = useState(false);
+  /* The open option field, lifted so a refused publish can open the
+     tags field (ui1 chips row). */
+  const [openField, setOpenField] = useState<OptionField | null>(null);
   const [restored, setRestored] = useState(initialDraft !== undefined);
   const [publishing, setPublishing] = useState(false);
   const suppressSaveRef = useRef(false);
@@ -476,7 +477,7 @@ function NewThreadEntry({
        under the field and focus lands in it. */
     const pending = tryAddTag(held.draft.tags ?? [], held.draft.tagInput ?? "");
     if (pending.reason !== null) {
-      setExpanded(true);
+      setOpenField("tags");
       setTagReason(pending.reason);
       requestAnimationFrame(() => tagInputRef.current?.focus());
       return;
@@ -565,7 +566,7 @@ function NewThreadEntry({
       setTagInput("");
       setDraftLineId(null);
       setTagReason(null);
-      setExpanded(false);
+      setOpenField(null);
       /* Share first (daily line round, WP2): a thread opened on today's
          line offers its plain-text share slip in a quiet sheet before
          the writer lands in the thread. The owed finish — hand offer,
@@ -627,8 +628,8 @@ function NewThreadEntry({
       tagReason={tagReason}
       onTagReasonChange={changeTagReason}
       tagInputRef={tagInputRef}
-      expanded={expanded}
-      onExpandedChange={setExpanded}
+      openField={openField}
+      onOpenFieldChange={setOpenField}
       lang={lang}
       onLangChange={changeLangOverride}
       titleInputId={titleInputId}
@@ -694,9 +695,9 @@ function NewThreadEntry({
         open={sheetOpen}
         onOpenChange={(open) => {
           setSheetOpen(open);
-          /* Closing settles the expanded controls (they were form-local
-             until code#2 lifted them) so the next opening starts collapsed. */
-          if (!open) setExpanded(false);
+          /* Closing settles the open option field so the next opening
+             starts with every field tucked behind its chip. */
+          if (!open) setOpenField(null);
         }}
       >
         <ResponsiveDialogContent initialFocus={`#${textareaId}`}>
@@ -715,7 +716,7 @@ function NewThreadEntry({
               if (pending.reason !== null) {
                 event.preventDefault();
                 event.stopPropagation();
-                setExpanded(true);
+                setOpenField("tags");
                 setTagReason(pending.reason);
                 requestAnimationFrame(() => tagInputRef.current?.focus());
               }

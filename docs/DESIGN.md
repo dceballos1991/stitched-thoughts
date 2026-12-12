@@ -52,7 +52,8 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Wash**: soft, not a slab — `bg-thread/8`, `rounded-xs`, no negative margins beyond `-mx-1 px-1`.
 - **Seam ending**: a knotted thread's seam ends in a small closing knot (filled ink dot) under its last line; an open thread's seam ends in a short dashed tail that fades — it invites the next stitch.
 - **Your own stitch** byline: "you, as anonymous" / "you, as <pen name>".
-- **Feed cards** never fade text: show whole stitches up to ~90 words, then a quiet line "+ 4 more stitches · read the whole thread".
+- **Feed cards** never fade text: show whole stitches up to ~90 words. The card hierarchy is
+  title, body, one footer row, then the tags row (see the ui1 section below).
 - **Knot focus ring** hugs the dot, not the 44px hit area.
 - **Knot it** lives right under the thread (opener only): "you opened this thread. knot it when it feels complete." + secondary "knot it".
 
@@ -105,9 +106,10 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   quiet "discard" button — above the textarea. No colour, no count, no warning anywhere else;
   closing a composer never explains itself. The feed's resting line is mono `text-ui` ink-soft,
   a quiet link to the thread, present only while a draft exists.
-- **Words first**: the new-thread sheet opens focused on the textarea, seed row above it. The
-  summary line is a quiet full-width button ("fragment · no title · anonymous · no tags — change.") that
-  expands in place to form, title, tags, language and signing; expanded it reads "— hide." Signing is also stated
+- **Words first**: the new-thread sheet opens focused on the textarea, seed row above it. Under
+  the textarea, a chips row (`OptionChip` in the compose feature: secondary small buttons, filled
+  values in the sunken well, the open chip washed) names form, title, tags, language and signing
+  from the start; each chip opens only its field in place and lands focus there. Signing is also stated
   in words beside its control in both composers (see CONCEPT.md for the exact sentences).
 - **Read back**: a "read it back" toggle (pressed = ink-filled) in the composer footer area swaps
   the textarea for the thread typeset by the same ThreadBody readers get, draft in place, headed
@@ -148,12 +150,11 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   well and gains combobox duties (`role="combobox"`, `aria-expanded`/`aria-controls`/
   `aria-activedescendant`). Suggestions open as a quiet `bg-paper-raised shadow-float` listbox directly
   under the field; the active option takes `bg-ink-wash`. No new tokens.
-- **Language line**: the same quiet disclosure pattern as the summary line — "in english — change." /
-  "— hide." — opening a labelled `Field` whose control is the new kit `Select`
+- **Language line**: the language chip (ui1) opens a labelled `Field` whose control is the kit `Select`
   (`src/ui/select.tsx`, a themed wrapper over the UI SDK select; trigger in the sunken well, popup
   `bg-paper-raised shadow-float`, highlighted/selected items `bg-ink-wash`; demo in the kit Fields
-  section). Options are lowercase language names; an undetected language reads "language — change."
-  with an "undetermined" placeholder.
+  section). Options are lowercase language names; an undetected language's chip reads "language"
+  with an "undetermined" placeholder in the select.
 - **Meta line** (`MetaLine` in thread-view): tags join the existing mono `text-meta text-ink-faint`
   parts after the hands count, each a quiet link in the time link's style (underline on hover,
   coarse pointers get the tall target) to `/search?q=%23tag`. The lowercase language name is one more
@@ -297,3 +298,26 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Composer**: the write-first gate wraps the existing publish without changing the
   sheet; the held draft carries the pinned line id, and a landed line opening still
   offers the share slip before navigation. No new tokens or `src/ui` primitives.
+
+## Founder feedback round — chips, cards, the bell (ui1)
+
+- **Option chips**: one quiet row under the new-thread textarea (`flex flex-wrap gap-2`), five
+  secondary small chips whose labels are the values ("fragment", the title once set, "#casa,
+  #noche", the detected language's name, "signed as moth light" / "anonymous"). An open chip
+  takes `border-ink bg-ink-wash`; a filled one sits in `bg-paper-sunken`. No new tokens.
+- **Card hierarchy** (`CardTitle`/`CardFooter` in thread-view, shared by `FeedCardView` and the
+  snapshot card): serif title first; the excerpt; one footer row — mono `text-meta`
+  `text-ink-faint` meta left ("lyric · 3 hands · seed: glove · 26m ago", knotted / outside
+  language / "began with today's line." appended when they apply), actions right ("read all
+  4 stitches." / "read the whole thread", then fainter "add a stitch" or the reason in words,
+  then keep/share); then tags in one faint row (`flex-nowrap`, `overflow-hidden`,
+  `mask-fade-r` — the globals utility beside `mask-fade-b`) with each tag linking to its
+  search. The full thread page's `MetaLine` is unchanged. No new tokens besides the mask utility.
+- **Sound menu**: the header bell (`SoundBellIcon`, `src/ui/icons/sound-bell.tsx` — muted stroke
+  off, plain bell on, bell plus arc with music; demoed in the kit Sound section) opens the kit
+  `Menu` with three radio items ("no sound." / "sound effects." / "sound and music."), the
+  current one checked. The account menu carries the same three radio choices below `sm`.
+  No new tokens and no new sounds; switching reuses `sound.on`/`sound.off`.
+- **Sheet triggers**: a controlled `ResponsiveDialog`'s trigger is a plain themed button that
+  calls the root's `onOpenChange(true)` (ui1 bug 4a); uncontrolled sheets keep the SDK trigger.
+  Captures: `docs/shots/ui1-*.png`.

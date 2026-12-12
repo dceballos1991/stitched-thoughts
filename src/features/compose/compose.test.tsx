@@ -242,10 +242,16 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-/** Expand the words-first summary line to reach form, title and signing. */
-async function expandSheet(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByRole("button", { name: /— change\.$/ }));
+/** Open one option field from the chips row under the textarea (ui1). */
+async function openOptionField(user: ReturnType<typeof userEvent.setup>, name: RegExp): Promise<void> {
+  await user.click(screen.getByRole("button", { name }));
 }
+const openFormField = (user: ReturnType<typeof userEvent.setup>) => openOptionField(user, /^form:/);
+const openTitleField = (user: ReturnType<typeof userEvent.setup>) => openOptionField(user, /^title/);
+const openTagsField = (user: ReturnType<typeof userEvent.setup>) => openOptionField(user, /^tags/);
+const openLanguageField = (user: ReturnType<typeof userEvent.setup>) => openOptionField(user, /^language/);
+const openSigningField = (user: ReturnType<typeof userEvent.setup>) =>
+  openOptionField(user, /(change signing|hide signing)\.$/);
 
 describe("StitchComposer blocked reasons", () => {
   it("signed-out composes freely and asks for a pen name only at publish", async () => {
@@ -665,17 +671,22 @@ describe("NewThreadButton", () => {
     await user.click(trigger);
 
     /* Words first: the sheet opens on the textarea with the seed visible;
-       form, title and signing wait behind the one summary line. */
+       the options sit in a visible chips row, their fields tucked away. */
     expect(await screen.findByPlaceholderText("begin the thread...")).toBeTruthy();
     expect(screen.queryByPlaceholderText("optional, up to 6 words")).toBeNull();
     expect(document.querySelector('[data-slot="dialog-content"]')).not.toBeNull();
-    expect(screen.getByRole("button", { name: "fragment · no title · anonymous · no tags · undetermined — change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "form: fragment. change the form." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "title, none yet. add a title." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "tags, none yet. add tags." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "language, undetermined. change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "anonymous. change signing." })).toBeTruthy();
     expect(screen.getByRole("button", { name: "use seed" })).toBeTruthy();
     expect(screen.getByText(SEED)).toBeTruthy();
     expect(mediaQueries).toContain("(max-width: 639px), (pointer: coarse)");
 
-    await expandSheet(user);
+    await openFormField(user);
     expect(screen.getByRole("radio", { name: "fragment" }).getAttribute("aria-checked")).toBe("true");
+    await openSigningField(user);
     expect(screen.getByRole("radio", { name: "anonymous" }).getAttribute("aria-checked")).toBe("true");
   });
 
@@ -731,10 +742,12 @@ describe("NewThreadButton", () => {
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await expandSheet(user);
+    await openFormField(user);
     await user.click(await screen.findByRole("radio", { name: "poem" }));
+    await openTitleField(user);
     await user.type(screen.getByPlaceholderText("optional, up to 6 words"), "last train north");
     await user.type(screen.getByPlaceholderText("begin the thread..."), "the signal failed north of the river");
+    await openSigningField(user);
     await user.click(screen.getByRole("radio", { name: "moth light" }));
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
@@ -870,7 +883,7 @@ describe("NewThreadButton", () => {
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await expandSheet(user);
+    await openTitleField(user);
     const titleInput = screen.getByPlaceholderText("optional, up to 6 words") as HTMLInputElement;
     await user.type(titleInput, "one two three four five six seven");
     await user.type(screen.getByPlaceholderText("begin the thread..."), "some opening words");
@@ -887,7 +900,7 @@ describe("NewThreadButton", () => {
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await expandSheet(user);
+    await openTitleField(user);
     await user.type(screen.getByPlaceholderText("optional, up to 6 words"), "!!! ???");
     await user.type(screen.getByPlaceholderText("begin the thread..."), "some opening words");
 
@@ -917,7 +930,7 @@ describe("NewThreadButton", () => {
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await expandSheet(user);
+    await openTitleField(user);
     await user.type(await screen.findByPlaceholderText("optional, up to 6 words"), "kept title");
     await user.type(screen.getByPlaceholderText("begin the thread..."), "words I am not done with");
     await user.click(screen.getByRole("button", { name: "cancel" }));
@@ -933,10 +946,11 @@ describe("NewThreadButton", () => {
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
 
-    /* Reopening shows the summary with the kept title; expanding shows both fields. */
-    expect(await screen.findByRole("button", { name: "fragment · kept title · anonymous · no tags · english — change." })).toBeTruthy();
+    /* Reopening shows the chips with the kept title; opening the title
+       chip shows the field. */
+    expect(await screen.findByRole("button", { name: "title: kept title. change." })).toBeTruthy();
     expect(screen.getByText(/kept aside/)).toBeTruthy();
-    await expandSheet(user);
+    await openTitleField(user);
     const titleInput = (await screen.findByPlaceholderText("optional, up to 6 words")) as HTMLInputElement;
     const box = screen.getByPlaceholderText("begin the thread...") as HTMLTextAreaElement;
     expect(titleInput.value).toBe("kept title");
@@ -983,7 +997,7 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("button", { name: "start a thread" }));
 
     expect(await screen.findByPlaceholderText("begin the thread...")).toBeTruthy();
-    await expandSheet(user);
+    await openTitleField(user);
     expect(await screen.findByPlaceholderText("optional, up to 6 words")).toBeTruthy();
     expect(document.querySelector('[data-slot="drawer-content"]')).not.toBeNull();
     expect(mediaQueries).toContain("(max-width: 639px), (pointer: coarse)");
@@ -1185,21 +1199,51 @@ describe("seed gloss in the stitch composer", () => {
 });
 
 describe("new-thread summary, draft and read back", () => {
-  it("the summary line states form, title and signing, and tracks changes", async () => {
+  it("the chips row states form, title and signing, and tracks changes", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    expect(await screen.findByRole("button", { name: "fragment · no title · anonymous · no tags · undetermined — change." })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "form: fragment. change the form." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "title, none yet. add a title." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "anonymous. change signing." })).toBeTruthy();
 
-    await expandSheet(user);
+    await openSigningField(user);
     await user.click(screen.getByRole("radio", { name: "moth light" }));
     expect(screen.getByText("signing as moth light.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "fragment · no title · moth light · no tags · undetermined — hide." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "signing as moth light. hide signing." })).toBeTruthy();
 
+    await openTitleField(user);
     await user.type(screen.getByPlaceholderText("optional, up to 6 words"), "kept title");
-    expect(screen.getByRole("button", { name: "fragment · kept title · moth light · no tags · undetermined — hide." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "title: kept title. hide." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "signing as moth light. change signing." })).toBeTruthy();
+  });
+
+  it("each chip opens only its own field, filled values riding the chips", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    await screen.findByRole("button", { name: "tags, none yet. add tags." });
+
+    await openTitleField(user);
+    expect(screen.getByPlaceholderText("optional, up to 6 words")).toBeTruthy();
+    await user.type(screen.getByPlaceholderText("optional, up to 6 words"), "night shift");
+    expect(screen.getByRole("button", { name: "title: night shift. hide." })).toBeTruthy();
+
+    /* Opening tags tucks the title field away; the value stays on its chip. */
+    await openTagsField(user);
+    expect(screen.queryByPlaceholderText("optional, up to 6 words")).toBeNull();
+    expect(screen.getByRole("button", { name: "title: night shift. change." })).toBeTruthy();
+    await user.type(screen.getByRole("combobox", { name: "tags" }), "harbour{Enter}");
+    expect(screen.getByRole("button", { name: "tags: #harbour. hide." })).toBeTruthy();
+
+    /* Tapping the open chip again tucks its field back under the row. */
+    await user.click(screen.getByRole("button", { name: "tags: #harbour. hide." }));
+    expect(screen.queryByRole("combobox", { name: "tags" })).toBeNull();
+    expect(screen.getByRole("button", { name: "tags: #harbour. change." })).toBeTruthy();
   });
 
   it("opens the sheet focused on the textarea, words first", async () => {
@@ -1240,12 +1284,16 @@ describe("new-thread summary, draft and read back", () => {
     const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
     expect(box.value).toBe("kept opening");
     expect(screen.getByText(/kept aside/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "poem · kept title · moth light · no tags · undetermined — change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "form: poem. change the form." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "title: kept title. change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "signing as moth light. change signing." })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "discard" }));
 
     expect(box.value).toBe("");
-    expect(screen.getByRole("button", { name: "fragment · no title · anonymous · no tags · undetermined — change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "form: fragment. change the form." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "title, none yet. add a title." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "anonymous. change signing." })).toBeTruthy();
     expect(client.discardDraft).toHaveBeenCalledWith({ kind: "new-thread" });
   });
 
@@ -1293,11 +1341,11 @@ describe("new-thread tags and language (round 3 WP1)", () => {
 
   async function openSheetExpanded(user: ReturnType<typeof userEvent.setup>): Promise<void> {
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await screen.findByRole("button", { name: "fragment · no title · anonymous · no tags · undetermined — change." });
-    await expandSheet(user);
+    await screen.findByRole("button", { name: "tags, none yet. add tags." });
+    await openTagsField(user);
   }
 
-  it("enter and comma commit chips, and the summary line lists them", async () => {
+  it("enter and comma commit chips, and the tags chip lists them", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="header" />);
@@ -1305,14 +1353,14 @@ describe("new-thread tags and language (round 3 WP1)", () => {
 
     const tagInput = screen.getByRole("combobox", { name: "tags" });
     await user.type(tagInput, "casa{Enter}");
-    expect(screen.getByText("#casa")).toBeTruthy();
+    expect(screen.getAllByText("#casa")).toBeTruthy();
     expect((tagInput as HTMLInputElement).value).toBe("");
 
     await user.type(tagInput, "noche,");
-    expect(screen.getByText("#noche")).toBeTruthy();
+    expect(screen.getAllByText("#noche")).toBeTruthy();
 
     expect(
-      screen.getByRole("button", { name: "fragment · no title · anonymous · #casa, #noche · undetermined — hide." }),
+      screen.getByRole("button", { name: "tags: #casa, #noche. hide." }),
     ).toBeTruthy();
   });
 
@@ -1351,7 +1399,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
 
     await user.keyboard("{Backspace}");
     expect(screen.queryByText("#noche")).toBeNull();
-    expect(screen.getByText("#casa")).toBeTruthy();
+    expect(screen.getAllByText("#casa")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "remove #casa" }));
     expect(screen.queryByText("#casa")).toBeNull();
@@ -1376,7 +1424,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
     expect(tagInput.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
 
     await user.keyboard("{ArrowDown}{Enter}");
-    expect(screen.getByText("#harbour")).toBeTruthy();
+    expect(screen.getAllByText("#harbour")).toBeTruthy();
     expect((tagInput as HTMLInputElement).value).toBe("");
 
     await user.type(tagInput, "har");
@@ -1404,7 +1452,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
     await user.type(screen.getByRole("combobox", { name: "tags" }), "har");
     await user.click(await screen.findByRole("option", { name: "#harbour wall" }));
 
-    expect(screen.getByText("#harbour wall")).toBeTruthy();
+    expect(screen.getAllByText("#harbour wall")).toBeTruthy();
   });
 
   it("detection follows the opening until the writer picks a language", async () => {
@@ -1416,25 +1464,24 @@ describe("new-thread tags and language (round 3 WP1)", () => {
     const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
     await user.type(box, spanishOpening);
 
-    await expandSheet(user);
-    expect(screen.getByRole("button", { name: "in spanish — change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "language: spanish. change." })).toBeTruthy();
 
     /* Detection keeps following the words while nothing is picked. */
     await user.clear(box);
     await user.type(box, englishOpening);
-    expect(screen.getByRole("button", { name: "in english — change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "language: english. change." })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "in english — change." }));
+    await openLanguageField(user);
     const trigger = await screen.findByRole("combobox", { name: "language" });
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name: "french" }));
-    expect(screen.getByRole("button", { name: "in french — hide." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "language: french. hide." })).toBeTruthy();
 
     /* The pick holds even as the words change language again. */
     await user.clear(box);
     await user.type(box, spanishOpening);
-    expect(screen.getByRole("button", { name: "in french — hide." })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "in spanish — hide." })).toBeNull();
+    expect(screen.getByRole("button", { name: "language: french. hide." })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "language: spanish. hide." })).toBeNull();
   });
 
   it("publishes the tags and the effective language", async () => {
@@ -1447,7 +1494,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
       await screen.findByPlaceholderText("begin the thread..."),
       "the ferry leaves before dawn and the gulls settle on the railing",
     );
-    await expandSheet(user);
+    await openTagsField(user);
     await user.type(screen.getByRole("combobox", { name: "tags" }), "mar{Enter}");
 
     await user.click(screen.getByRole("button", { name: "open thread" }));
@@ -1469,9 +1516,9 @@ describe("new-thread tags and language (round 3 WP1)", () => {
       await screen.findByPlaceholderText("begin the thread..."),
       "the ferry leaves before dawn and the gulls settle on the railing",
     );
-    await expandSheet(user);
+    await openTagsField(user);
     await user.type(screen.getByRole("combobox", { name: "tags" }), "casa{Enter}");
-    await user.click(screen.getByRole("button", { name: "in english — change." }));
+    await openLanguageField(user);
     await user.click(await screen.findByRole("combobox", { name: "language" }));
     await user.click(await screen.findByRole("option", { name: "spanish" }));
 
@@ -1488,15 +1535,16 @@ describe("new-thread tags and language (round 3 WP1)", () => {
     await user.click(screen.getByRole("button", { name: "start a thread" }));
 
     expect(
-      await screen.findByRole("button", { name: "fragment · no title · anonymous · #casa · spanish — change." }),
+      await screen.findByRole("button", { name: "tags: #casa. change." }),
     ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "language: spanish. change." })).toBeTruthy();
 
-    await expandSheet(user);
-    expect(screen.getByText("#casa")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "in spanish — change." })).toBeTruthy();
+    await openTagsField(user);
+    expect(screen.getAllByText("#casa")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "language: spanish. change." })).toBeTruthy();
   });
 
-  it("flows#6: the collapsed summary line carries the detected language as the words change", async () => {
+  it("flows#6: the language chip carries the detected language as the words change", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="header" />);
@@ -1505,13 +1553,13 @@ describe("new-thread tags and language (round 3 WP1)", () => {
     const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
     await user.type(box, spanishOpening);
     expect(
-      screen.getByRole("button", { name: "fragment · no title · anonymous · no tags · spanish — change." }),
+      screen.getByRole("button", { name: "language: spanish. change." }),
     ).toBeTruthy();
 
     await user.clear(box);
     await user.type(box, englishOpening);
     expect(
-      screen.getByRole("button", { name: "fragment · no title · anonymous · no tags · english — change." }),
+      screen.getByRole("button", { name: "language: english. change." }),
     ).toBeTruthy();
   });
 
@@ -1525,7 +1573,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
       await screen.findByPlaceholderText("begin the thread..."),
       "the ferry leaves before dawn and the gulls settle on the railing",
     );
-    await expandSheet(user);
+    await openTagsField(user);
     await user.type(screen.getByRole("combobox", { name: "tags" }), "harbour");
 
     await user.click(screen.getByRole("button", { name: "open thread" }));
@@ -1545,7 +1593,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
       await screen.findByPlaceholderText("begin the thread..."),
       "the ferry leaves before dawn and the gulls settle on the railing",
     );
-    await expandSheet(user);
+    await openTagsField(user);
     const tagInput = screen.getByRole("combobox", { name: "tags" });
     await user.type(tagInput, "nope!");
 
@@ -1569,7 +1617,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
       await screen.findByPlaceholderText("begin the thread..."),
       "the ferry leaves before dawn and the gulls settle on the railing",
     );
-    await expandSheet(user);
+    await openTagsField(user);
     await user.type(screen.getByRole("combobox", { name: "tags" }), "harbour");
 
     await waitFor(
@@ -1580,7 +1628,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
       },
       { timeout: 3000 },
     );
-    expect(await screen.findByText("#harbour")).toBeTruthy();
+    expect(await screen.findAllByText("#harbour")).toBeTruthy();
   });
 
   it("code#2: refused pending tag text rests as typed and returns to the field on reopen", async () => {
@@ -1593,7 +1641,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
       await screen.findByPlaceholderText("begin the thread..."),
       "the ferry leaves before dawn and the gulls settle on the railing",
     );
-    await expandSheet(user);
+    await openTagsField(user);
     await user.type(screen.getByRole("combobox", { name: "tags" }), "nope!");
 
     await waitFor(
@@ -1607,7 +1655,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
 
     await user.click(screen.getByRole("button", { name: "cancel" }));
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await expandSheet(user);
+    await openTagsField(user);
     expect(
       (screen.getByRole("combobox", { name: "tags" }) as HTMLInputElement).value,
     ).toBe("nope!");
@@ -1633,6 +1681,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
     /* Let the 180ms debounce fire so the fetch is in flight, then blur
        away to the title field before its answer lands. */
     await new Promise((resolve) => setTimeout(resolve, 300));
+    await openTitleField(user);
     await user.click(screen.getByPlaceholderText("optional, up to 6 words"));
     await act(async () => {
       resolveSuggest(["harbour"]);
@@ -1924,7 +1973,9 @@ describe("findings regression (code#1/#11 thread switch and mount autosave)", ()
     const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
     expect(box.value).toBe("late opening words");
     expect(screen.getByText(/kept aside/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "poem · late title · moth light · no tags · undetermined — change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "form: poem. change the form." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "title: late title. change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "signing as moth light. change signing." })).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 700));
     expect(second.client.saveDraft).not.toHaveBeenCalled();
   });
@@ -1945,7 +1996,7 @@ describe("findings regression (code#2 hand offer on opening, code#13 reset)", ()
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await expandSheet(user);
+    await openSigningField(user);
     await user.click(screen.getByRole("radio", { name: "moth light" }));
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "an opening signed in my name");
     await user.click(screen.getByRole("button", { name: "open thread" }));
@@ -1979,24 +2030,28 @@ describe("findings regression (code#2 hand offer on opening, code#13 reset)", ()
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await expandSheet(user);
+    await openFormField(user);
     await user.click(screen.getByRole("radio", { name: "poem" }));
+    await openTitleField(user);
     await user.type(screen.getByPlaceholderText("optional, up to 6 words"), "last train north");
+    await openSigningField(user);
     await user.click(screen.getByRole("radio", { name: "moth light" }));
     await user.type(screen.getByPlaceholderText("begin the thread..."), "the signal failed north of the river");
     await user.click(screen.getByRole("button", { name: "open thread" }));
     expect(await screen.findByText(/^thread opened\. others can stitch to it now\./)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    const summary = await screen.findByRole("button", { name: /fragment · no title · moth light · no tags · undetermined —/ });
-    if (summary.textContent.includes("change.")) {
-      await expandSheet(user);
-    }
+    expect(await screen.findByRole("button", { name: "form: fragment. change the form." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "title, none yet. add a title." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "signing as moth light, as last time. change signing." })).toBeTruthy();
+    await openFormField(user);
     expect(screen.getByRole("radio", { name: "fragment" }).getAttribute("aria-checked")).toBe("true");
+    await openSigningField(user);
     expect(screen.getByRole("radio", { name: "moth light" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("signing as moth light, as last time.")).toBeTruthy();
+    await openTitleField(user);
     expect((screen.getByPlaceholderText("optional, up to 6 words") as HTMLInputElement).value).toBe("");
     expect((screen.getByPlaceholderText("begin the thread...") as HTMLTextAreaElement).value).toBe("");
-    expect(screen.getByText("signing as moth light, as last time.")).toBeTruthy();
   });
 });
 
@@ -2272,7 +2327,7 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     renderWith(client, <DailyLineButton />);
 
     await user.click(screen.getByRole("button", { name: "continue it." }));
-    await expandSheet(user);
+    await openSigningField(user);
     await user.click(await screen.findByRole("radio", { name: "moth light" }));
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "we waited under the awning");
     await user.click(screen.getByRole("button", { name: "open thread" }));
@@ -2341,7 +2396,7 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     expect(screen.queryByText("you continued · fragment · still open")).toBeNull();
   });
 
-  it("a resting line draft pins any entry point and saves its id; signing waits behind the summary", async () => {
+  it("a resting line draft pins any entry point and saves its id; signing waits behind its chip", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(
       makeState({

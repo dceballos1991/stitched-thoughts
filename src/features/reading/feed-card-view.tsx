@@ -2,8 +2,8 @@
 
 // FeedCardView (plan 14b, R2): a feed/profile card rendered from plan
 // 04's FeedCard projection through the same card UI the whole-thread
-// ThreadView used — meta line, title, the bounded visible slice as
-// the thread body, colophon, keep/share and the add-a-stitch door.
+// ThreadView used — title, the bounded visible slice as the thread
+// body, colophon, and the one footer row (ui1 card hierarchy).
 // The slice is the server-assembled per-viewer set (cardSliceCount
 // budget, ≤90 word-units and ≤270 graphemes, first stitch whole), so
 // no client re-truncation runs here; "+ N more" counts the stitches
@@ -17,16 +17,13 @@
 // note). Until then — or when a mark no longer resolves — the
 // colophon shows pen names without drawn marks. No keepCount or
 // rank is rendered anywhere (R9).
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { canAddStitch } from "@/domain/rules";
 import type { FeedCard, HandMark, Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
-import { STITCH_BLOCK_COPY } from "@/features/compose/controls";
 import { ShareButton } from "@/features/share";
 import { ThreadBody } from "./thread-body";
-import { threadLabel } from "./format";
-import { Colophon, DailyLineHead, DailyLineMeta, KeepToggle, MetaLine, quietLink } from "./thread-view";
+import { CardFooter, CardTitle, Colophon, DailyLineHead, KeepToggle } from "./thread-view";
 
 /** The card as a thread-shaped view model for the shared card pieces. */
 export function threadFromCard(
@@ -126,62 +123,32 @@ export function FeedCardView({ card }: { card: FeedCard }) {
     index,
   }));
 
+  /* Card hierarchy (ui1): title, then the body excerpt, then the one
+     footer row (meta left, actions right), then the faint tags row. */
   return (
     <article data-testid="thread-card">
-      <div className="flex items-start justify-between gap-4">
-        <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} linkTime={!titled} />
-        <div className="flex shrink-0 items-center gap-1">
-          {card.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
-          <KeepToggle thread={thread} />
-        </div>
-      </div>
+      {titled ? <CardTitle threadId={card.id} title={card.title as string} /> : null}
 
-      <DailyLineMeta thread={thread} />
-
-      {titled ? (
-        <h2 className="mt-2 font-serif text-title text-ink">
-          <Link
-            href={`/t/${card.id}`}
-            className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
-          >
-            {card.title}
-          </Link>
-        </h2>
-      ) : null}
-
-      <div className="mt-3">
+      <div className={titled ? "mt-3" : undefined}>
         <DailyLineHead headText={thread.dailyLineHead} />
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
 
       <Colophon thread={thread} variant="card" />
 
-      {hasMore || door || reason ? (
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
-          {hasMore ? (
-            <Link
-              href={`/t/${card.id}`}
-              aria-label={`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} · read the whole thread`}
-              className={`${quietLink} flex-wrap`}
-            >
-              <span className="whitespace-nowrap">{`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} `}</span>
-              <span className="whitespace-nowrap">·</span>
-              <span className="whitespace-nowrap"> read the whole thread</span>
-            </Link>
-          ) : null}
-          {door ? (
-            <Link
-              href={{ pathname: `/t/${card.id}`, hash: "add" }}
-              aria-label={`add a stitch to ${threadLabel(thread)}`}
-              className={quietLink}
-            >
-              add a stitch
-            </Link>
-          ) : reason ? (
-            <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[reason]}</p>
-          ) : null}
-        </div>
-      ) : null}
+      <CardFooter
+        thread={thread}
+        now={now}
+        me={me}
+        readLanguages={readLanguages}
+        totalStitches={card.stitchCount}
+        hasMore={hasMore}
+        door={door}
+        reason={reason}
+      >
+        {card.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
+        <KeepToggle thread={thread} />
+      </CardFooter>
     </article>
   );
 }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { Plus } from "lucide-react";
@@ -690,5 +691,31 @@ describe("Select", () => {
     await user.click(option);
 
     expect(onValueChange).toHaveBeenCalledWith("es", expect.objectContaining({ reason: expect.any(String) }));
+  });
+});
+
+describe("ResponsiveDialogTrigger (ui1 bug 4a)", () => {
+  function ControlledSheet() {
+    const [open, setOpen] = useState(false);
+    return (
+      <ResponsiveDialog open={open} onOpenChange={setOpen}>
+        <ResponsiveDialogTrigger variant="quiet">see other lines from today.</ResponsiveDialogTrigger>
+        <ResponsiveDialogContent>
+          <ResponsiveDialogTitle>other lines from today.</ResponsiveDialogTitle>
+          <ResponsiveDialogDescription>tap a line to open its thread.</ResponsiveDialogDescription>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+    );
+  }
+
+  it("a controlled trigger opens on a plain click, once", async () => {
+    const user = userEvent.setup();
+    render(<ControlledSheet />);
+    const trigger = screen.getByRole("button", { name: "see other lines from today." });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await user.click(trigger);
+    expect(await screen.findByText("tap a line to open its thread.")).toBeTruthy();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
   });
 });

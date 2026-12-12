@@ -1,6 +1,17 @@
 "use client";
 
-import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
+import {
+  cloneElement,
+  createContext,
+  isValidElement,
+  useContext,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { Button } from "./button";
+import { cx } from "./cx";
 import {
   Dialog,
   DialogBackdrop,
@@ -53,7 +64,11 @@ export type ResponsiveDialogTitleProps = DialogTitleProps;
 export type ResponsiveDialogDescriptionProps = DialogDescriptionProps;
 export type ResponsiveDialogCloseProps = DialogCloseProps;
 
-const ResponsiveContext = createContext<{ narrow: boolean }>({ narrow: false });
+const ResponsiveContext = createContext<{
+  narrow: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}>({ narrow: false });
 
 function useNarrow(): boolean {
   return useContext(ResponsiveContext).narrow;
@@ -62,15 +77,72 @@ function useNarrow(): boolean {
 export function ResponsiveDialog({ children, ...props }: ResponsiveDialogProps) {
   const narrow = useIsNarrow();
   return (
-    <ResponsiveContext.Provider value={{ narrow }}>
+    <ResponsiveContext.Provider value={{ narrow, open: props.open, onOpenChange: props.onOpenChange }}>
       {narrow ? <Drawer {...props}>{children}</Drawer> : <Dialog {...props}>{children}</Dialog>}
     </ResponsiveContext.Provider>
   );
 }
 
-export function ResponsiveDialogTrigger(props: ResponsiveDialogTriggerProps) {
+/*
+ * Trigger (ui1 bug 4a): the SDK drawer trigger's press handling ignored
+ * mouse clicks at narrow widths and answered taps racily, so a sheet
+ * that could not be opened by mouse had to be tapped, sometimes twice.
+ * Every feature sheet is controlled (`open` + `onOpenChange` on the
+ * root), so there the trigger is a plain themed button whose click
+ * asks the root to open — one click, one open, at every width and
+ * pointer. Uncontrolled sheets keep the SDK trigger untouched.
+ */
+export function ResponsiveDialogTrigger({
+  variant = "secondary",
+  size = "md",
+  className,
+  render,
+  disabled,
+  onClick,
+  style,
+  children,
+  ...rest
+}: ResponsiveDialogTriggerProps) {
   const narrow = useNarrow();
-  return narrow ? <DrawerTrigger {...props} /> : <DialogTrigger {...props} />;
+  const { open, onOpenChange } = useContext(ResponsiveContext);
+  if (open !== undefined && onOpenChange !== undefined) {
+    const handleClick = (event: MouseEvent) => {
+      onClick?.(event as MouseEvent<HTMLButtonElement>);
+      if (!event.defaultPrevented && !disabled) {
+        onOpenChange(true);
+      }
+    };
+    const shared = {
+      "aria-haspopup": "dialog" as const,
+      "aria-expanded": open,
+      disabled,
+      onClick: handleClick,
+    };
+    if (isValidElement(render)) {
+      const element = render as ReactElement<Record<string, unknown>>;
+      return cloneElement(element, {
+        ...shared,
+        className: cx(element.props.className as string | undefined, className),
+      });
+    }
+    return (
+      <Button {...rest} {...shared} variant={variant} size={size} className={className} style={style as CSSProperties | undefined}>
+        {children as ReactNode}
+      </Button>
+    );
+  }
+  const triggerProps = {
+    variant,
+    size,
+    className,
+    render,
+    disabled,
+    onClick,
+    style,
+    ...rest,
+    children,
+  };
+  return narrow ? <DrawerTrigger {...triggerProps} /> : <DialogTrigger {...triggerProps} />;
 }
 
 /*

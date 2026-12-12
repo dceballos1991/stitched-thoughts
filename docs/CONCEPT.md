@@ -111,9 +111,11 @@ go. While any draft rests, the Open feed shows one line, "a draft is resting in 
 "a draft is resting, not yet opened."), and no line at all otherwise. Publishing spends the draft.
 Drafts never leave the device and are never a count, a badge, or a nudge.
 
-**Words first, signing stated.** The new-thread sheet opens on the textarea with the seed visible;
-form, title and signing wait behind one summary line ("fragment · no title · anonymous — change")
-that expands to those controls. Every composer states signing in words before anything is sent:
+**Words first, signing stated.** The new-thread sheet opens on the textarea with the seed visible,
+focused. Under it a quiet chips row names every option from the start — form, title, tags,
+language, signing — each chip showing its filled value once set ("#night shift", the detected
+language's name, "signed as moth light") and opening its one field in place. Nothing hides
+behind prose a first-time writer has to guess at. Every composer states signing in words before anything is sent:
 "signing as moth light." / "anonymous." — with "as last time" when the choice was carried over, and
 "as this thread asks" when the thread has locked it. Nothing about signing changes silently.
 
@@ -249,9 +251,9 @@ fr ×2, pt, ja, de, ko — with tags in their language, openings detected as the
 35 threads in all (12 knotted). Ambient openings (18, six non-English) carry tags and language;
 ambient stitches (52, twelve non-English) prefer the thread's language and fall back to any.
 
-**Tags, language and the meta line (WP1, shipped).** The new-thread summary line now carries the tags —
-"fragment · no title · anonymous · no tags — change" (tags listed as "#casa, #noche" when set). Behind
-it, the tag field commits a chip on Enter or comma, Backspace on an empty field removes the last chip,
+**Tags, language and the meta line (WP1, shipped).** The new-thread chips row now carries the tags
+(tags listed on their chip as "#casa, #noche" when set). Behind
+the tags chip, the tag field commits a chip on Enter or comma, Backspace on an empty field removes the last chip,
 and each chip has its own remove button. At most 3 tags; an invalid, duplicate or fourth tag says why
 inline under the field ("a tag is up to 24 letters, numbers, spaces or hyphens." / "that tag is already
 there." / "up to 3 tags."). Existing spellings suggest themselves from `client.suggestTags` as a quiet
@@ -469,7 +471,7 @@ today's line pins above the textarea under the label "today's line.", typeset in
 italic and uneditable — the head is never part of the textarea, its words spend no spool and
 count toward neither cap, and it carries no hand, colour or byline. The seed row and its
 gloss sit between the head and the textarea, exactly as the seed sits in every composer;
-form, title, tags, language and signing wait behind the existing summary line, signing is
+form, title, tags, language and signing sit in the chips row under the textarea, signing is
 stated in words before sending, and the footer states the word and spool counts as always.
 "Ignoring the line" is not a state the interface can notice: a four-word continuation that
 never touches the seed or the head's sense publishes identically and keeps the day (ruling
@@ -570,3 +572,31 @@ rows assert exactly that degradation; the sim arm keeps the full D-50 rows.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).
+
+## Founder feedback round — discoverability, cards, sound (ui1)
+
+**Options you can see.** The new-thread sheet's quiet summary line hid form, title, tags,
+language and signing behind a tap on prose; it is gone. A chips row under the textarea shows
+them from the first moment, values inline once set, one field open at a time in place, focus
+landing in the field that opened. The pinned daily-line head above the textarea is unchanged.
+
+**Cards, top to bottom.** Feed, profile and snapshot cards no longer lead with the wrapping
+meta line. The order is title (when there is one), the body excerpt, then one footer row —
+form, hands, the seed as "seed: glove" only when the thread used it, and the time at the
+left; "read all 4 stitches." (or "read the whole thread" when nothing is cut), a secondary
+"add a stitch", and keep/share at the right — with the tags as one faint single row beneath
+that never wraps (overflow fades). A line thread's footer ends "began with today's line.".
+The full thread page keeps its meta line as before.
+
+**Sound, chosen not cycled.** The header bell now opens a menu — "no sound.", "sound
+effects.", "sound and music." — with a check on the current choice, mapping to the same
+persisted per-account setting (default off, D-18). The bell is drawn for this app (`SoundBellIcon`
+in `src/ui/icons/`): a muted stroke when off, a plain bell for effects, a sound arc for music.
+The account menu's sound cycle became the same three checked choices on small screens.
+
+**Two bugs fixed.** Controlled sheets no longer depend on the drawer trigger's press
+handling: their trigger is a plain button that asks the root to open, so mouse and tap both
+open once at every width (the daily wall included). And the provider's pre-mode HTTP shell
+now holds its transport calls at a start gate the simulator's arrival settles, so sim mode
+never fires HTTP read actions (the console 500s on a fresh sim load are gone); http mode
+starts through the same gate unchanged. Captures: `docs/shots/ui1-*.png`.

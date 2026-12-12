@@ -550,12 +550,12 @@ describe("the seed strip", () => {
     expect(seedRows()).toHaveLength(1);
   });
 
-  it("shows the seed word in a seed thread's card meta, and not otherwise", () => {
+  it("shows the seed word in a seed thread's card footer, and not otherwise", () => {
     renderWith(makeState(), <ThreadView thread={seedThread} variant="card" />);
-    expect(screen.getByText("seed · tide")).toBeTruthy();
+    expect(screen.getByText("seed: tide")).toBeTruthy();
     cleanup();
     renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
-    expect(screen.queryByText("seed · tide")).toBeNull();
+    expect(screen.queryByText("seed: tide")).toBeNull();
   });
 
   it("tapping the seed word shows its one-line gloss, and again hides it", async () => {
@@ -709,7 +709,7 @@ describe("ThreadView card", () => {
     renderWith(makeState(), <ThreadView thread={manyStitchThread} variant="card" />);
 
     const whole = screen.getByRole("link", {
-      name: "+ 1 more stitch · read the whole thread",
+      name: "read all 3 stitches.",
     });
     expect(whole.getAttribute("href")).toBe("/t/card-long-1");
 
@@ -722,9 +722,10 @@ describe("ThreadView card", () => {
     expect(text).not.toContain("c1 c2 c3");
   });
 
-  it("does not link to the whole thread when the card shows it all", () => {
+  it("links to the whole thread when the card shows it all", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
-    expect(screen.queryByRole("link", { name: /read the whole thread/ })).toBeNull();
+    const whole = screen.getByRole("link", { name: "read the whole thread" });
+    expect(whole.getAttribute("href")).toBe("/t/open-1");
     expect(screen.getByRole("link", { name: "add a stitch to The tide was turning" })).toBeTruthy();
   });
 
@@ -778,11 +779,11 @@ describe("ThreadView card", () => {
     expect(screen.queryByRole("link", { name: /add a stitch/ })).toBeNull();
   });
 
-  it("has no title line when untitled; the meta time links into the thread", () => {
+  it("has no title line when untitled; the footer action links into the thread", () => {
     renderWith(makeState(), <ThreadView thread={longThread} variant="card" />);
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
-    const time = screen.getByRole("link", { name: "open thread from 5h ago" });
-    expect(time.getAttribute("href")).toBe("/t/long-1");
+    const whole = screen.getByRole("link", { name: /^(read all \d+ stitches\.|read the whole thread)$/ });
+    expect(whole.getAttribute("href")).toBe("/t/long-1");
     expect(screen.getByText(/w1 w2 w3/)).toBeTruthy();
   });
 
