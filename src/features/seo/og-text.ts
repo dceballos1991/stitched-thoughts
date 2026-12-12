@@ -15,11 +15,17 @@ export const OG_HEIGHT = 630;
 export const OG_CONTENT_TYPE = "image/png";
 
 /**
- * Cache lifetime on the image response itself (D-42): unfurler caches
+ * Cache lifetime on the static fallback card (D-42): unfurler caches
  * key by URL for days, so the versioned URL (?v=) carries freshness
- * and this bounds same-URL reuse. Never immutable.
+ * and this bounds same-URL reuse. Never immutable. Thread cards do
+ * NOT use this: a thread can be hidden, and a shared cache must
+ * never keep serving its card at the old URL (review P3) — they
+ * answer `private, no-store` below.
  */
 export const OG_CACHE_CONTROL = "public, max-age=3600";
+
+/** Thread cards: never stored by shared caches (review P3, within D-42's ≤3600 cap). */
+export const THREAD_OG_CACHE_CONTROL = "private, no-store";
 
 function hasLetterOrDigit(token: string): boolean {
   return /[\p{L}\p{N}]/u.test(token);

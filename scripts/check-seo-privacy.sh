@@ -14,6 +14,18 @@
 # from a warning into a failure (use it on staging/production, where
 # seo-a's routes must exist; locally on a seo-c-only tree they are
 # warnings). Exit 0 = every assertion held, 1 = at least one failed.
+#
+# Fixture checks (review P8/P6; skipped with warnings when unset):
+#   SEO_CHECK_THREAD_ID=<visible thread id> — page answers 200 and
+#     its advertised og:image path resolves to a PNG on this origin
+#     (the minted route hash must match the running build).
+#   SEO_CHECK_HIDDEN_THREAD_ID=<hidden thread id> — page answers the
+#     generic 404 and the id is absent from sitemap.xml.
+#   SEO_CHECK_ANON_PENNAME=<url-encoded pen name> — an anonymous-only
+#     writer answers 404 at /w/<name>.
+# Host-fence checks always run: preview and non-canonical Host
+# spellings must carry X-Robots-Tag (meaningful where the origin
+# routes by Host, e.g. local/staging drills).
 
 set -u
 
@@ -44,6 +56,28 @@ expect_header() { # PATH HEADER-LOWERCASE DESCRIPTION
     fail "$3 (missing $2 on $1)"
   fi
 }
+
+# headers_for_host HOST PATH -> response headers (lowercased keys).
+headers_for_host() {
+  curl -s -o /dev/null -D - --max-time 15 -H "Host: $1" "$BASE_URL$2" 2>/dev/null | tr '[:upper:]' '[:lower:]'
+}
+
+expect_header_for_host() { # HOST PATH HEADER-LOWERCASE DESCRIPTION
+  if headers_for_host "$1" "$2" | grep -q "^$3:"; then
+    pass "$4"
+  else
+    fail "$4 (missing $3 for Host $1 on $2)"
+  fi
+}
+
+status_for() { # PATH
+  curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$BASE_URL$1" 2>/dev/null
+}
+
+SEO_CHECK_THREAD_ID="${SEO_CHECK_THREAD_ID:-}"
+SEO_CHECK_HIDDEN_THREAD_ID="${SEO_CHECK_HIDDEN_THREAD_ID:-}"
+SEO_CHECK_ANON_PENNAME="${SEO_CHECK_ANON_PENNAME:-}"
+sitemap_body=""
 
 # --- sitewide security headers on / ---------------------------------
 for spec in \
@@ -140,6 +174,72 @@ elif [ "$REQUIRE_SEO_ROUTES" = "1" ]; then
   fail "sitemap.xml returned $sitemap_status (required on this host)"
 else
   warn "sitemap.xml returned $sitemap_status (seo-a route not present on this tree/host)"
+fi
+
+# --- host fences (S2/P2/P5): preview and non-canonical hosts ------
+for host in preview.vercel.app preview.vercel.app. staging.example.com; do
+  expect_header_for_host "$host" "/" "x-robots-tag" "noindex header for Host $host"
+done
+expect_header_for_host "DEMO.stitchedthoughts.com" "/" "x-robots-tag" "noindex header for Host DEMO.stitchedthoughts.com"
+
+# --- fixture threads/writers (P8) -----------------------------------
+if [ -n "$SEO_CHECK_THREAD_ID" ]; then
+  thread_status="$(status_for "/t/$SEO_CHECK_THREAD_ID")"
+  if [ "$thread_status" = "200" ]; then
+    pass "fixture thread /t/$SEO_CHECK_THREAD_ID answers 200"
+  else
+    fail "fixture thread /t/$SEO_CHECK_THREAD_ID answered $thread_status (expected 200)"
+  fi
+  # The advertised og:image path must resolve on this origin (P6):
+  # a stale hardcoded route hash 404s here instead of in unfurls.
+  thread_html="$(curl -s --max-time 15 "$BASE_URL/t/$SEO_CHECK_THREAD_ID" 2>/dev/null)"
+  og_tag="$(printf '%s' "$thread_html" | grep -o '<meta[^>]*property="og:image"[^>]*>' | head -1)"
+  og_url="$(printf '%s' "$og_tag" | sed -n 's/.*content="\([^"]*\)".*/\1/p')"
+  og_path="$(printf '%s' "$og_url" | sed 's|^https\?://[^/]*||')"
+  if [ -z "$og_path" ]; then
+    fail "fixture thread page carries no og:image (cannot verify the minted path resolves)"
+  else
+    og_result="$(curl -s -o /dev/null -w '%{http_code} %{content_type}' --max-time 15 "$BASE_URL$og_path" 2>/dev/null)"
+    case "$og_result" in
+      "200 image/png"|"200 image/png;"*)
+        pass "advertised og:image path resolves to a PNG ($og_path)" ;;
+      *)
+        fail "advertised og:image path $og_path answered '$og_result' (expected 200 image/png)" ;;
+    esac
+  fi
+else
+  warn "SEO_CHECK_THREAD_ID not set; visible-thread fixture checks skipped"
+fi
+
+if [ -n "$SEO_CHECK_HIDDEN_THREAD_ID" ]; then
+  hidden_status="$(status_for "/t/$SEO_CHECK_HIDDEN_THREAD_ID")"
+  if [ "$hidden_status" = "404" ]; then
+    pass "hidden fixture thread answers 404"
+  else
+    fail "hidden fixture thread answered $hidden_status (expected 404)"
+  fi
+  if [ -n "$sitemap_body" ]; then
+    if printf '%s' "$sitemap_body" | grep -q "/t/$SEO_CHECK_HIDDEN_THREAD_ID"; then
+      fail "sitemap still lists the hidden fixture thread"
+    else
+      pass "sitemap omits the hidden fixture thread"
+    fi
+  else
+    warn "sitemap unavailable; hidden-thread omission check skipped"
+  fi
+else
+  warn "SEO_CHECK_HIDDEN_THREAD_ID not set; hidden-thread fixture checks skipped"
+fi
+
+if [ -n "$SEO_CHECK_ANON_PENNAME" ]; then
+  writer_status="$(status_for "/w/$SEO_CHECK_ANON_PENNAME")"
+  if [ "$writer_status" = "404" ]; then
+    pass "anonymous-only fixture writer answers 404"
+  else
+    fail "anonymous-only fixture writer answered $writer_status (expected 404)"
+  fi
+else
+  warn "SEO_CHECK_ANON_PENNAME not set; anonymous-writer fixture check skipped"
 fi
 
 printf '\n%d failure(s), %d warning(s)\n' "$failures" "$warnings"

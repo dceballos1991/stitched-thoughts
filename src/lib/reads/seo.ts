@@ -157,7 +157,9 @@ export type TagPageData = {
  * One /tag hub page in http mode: the knotted count (indexability
  * gate, S6) and the newest knotted threads with their public
  * labels. Labels reuse the title-or-opening-words rule over the
- * title and seq-1 text selected here.
+ * title and seq-1 text selected here. Request-scope callers pass
+ * `now` read after `await io()` (tag page); the loader reads no
+ * clock of its own when given one.
  */
 export async function getTagPage(
   tag: string,

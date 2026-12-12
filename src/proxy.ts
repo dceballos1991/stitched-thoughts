@@ -2,13 +2,14 @@ import { NextResponse, type NextRequest } from "next/server";
 import postgres, { type Sql } from "postgres";
 import { resolveClientMode } from "@/data/client-mode";
 import { normalizeTag } from "@/domain/rules";
-import { isPreviewHost } from "@/lib/seo/indexing";
+import { resolveIndexing } from "@/lib/seo/indexing";
 
 // Plan 10 admin no-store stamp, plus the SEO-A fences (S2/S6/S9):
 //
 // 1. X-Robots-Tag noindex for every private surface in every mode,
-//    and for the whole site in simulator mode or on a
-//    *.vercel.app preview host. Header and meta noindex are belt
+//    and for the whole site on any noindex-mode host (simulator,
+//    preview, or non-canonical — the resolveIndexing decision the
+//    metadata path makes, review P2). Header and meta noindex are belt
 //    and braces — the meta is what a crawler renders, the header
 //    covers error pages and any route whose metadata a future
 //    editor forgets. Response headers cannot be set from a Server
@@ -219,8 +220,7 @@ export async function proxy(request: NextRequest) {
     (prefix) =>
       pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
-  const isExcludedHost =
-    resolveClientMode(modeEnv, host) === "sim" || isPreviewHost(host);
+  const isExcludedHost = resolveIndexing(modeEnv, host) === "noindex";
   if (isPrivate || isExcludedHost) {
     response.headers.set(
       "X-Robots-Tag",

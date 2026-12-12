@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { io } from "next/cache";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -106,7 +107,13 @@ async function ResolvedTag({ params }: { params: Params }) {
   }
   let data: Awaited<ReturnType<typeof getTagPage>>;
   try {
-    data = await getTagPage(slug);
+    // The hub loader buckets by the current minute. Await io() so
+    // the clock read is request-time (Cache Components would
+    // otherwise log a sync-IO error per runtime prerender: the
+    // headers() read above does not exempt a later sync read),
+    // then pass the date in so the loader itself reads no clock.
+    await io();
+    data = await getTagPage(slug, { now: new Date() });
   } catch {
     return <TagPage tag={slug} />;
   }
@@ -139,8 +146,8 @@ async function ResolvedTag({ params }: { params: Params }) {
 }
 
 // The hub read (clock bucket + database) sits inside Suspense so
-// Cache Components prerenders the shell and postpones the hole
-// instead of erroring on the request-time clock read.
+// Cache Components prerenders the shell; io() in ResolvedTag keeps
+// the hole request-time instead of erroring on the clock read.
 export default function TagRoute({ params }: { params: Params }) {
   return (
     <Suspense fallback={null}>

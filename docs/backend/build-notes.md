@@ -2684,3 +2684,95 @@ Deviations / follow-ups for the founder:
   without it the open feed throws and home renders empty —
   first http start here omitted it, caught by the Playwright
   perf leg, fixed by env, not code.
+
+## seo review fixes
+
+Tag prerender fix (the deviation above, closed): the /tag hub
+loader buckets by the current minute from the JS clock, and the
+headers() read ahead of it does not exempt a later sync read
+under Cache Components — every runtime prerender logged the
+sync-IO `new Date()` error (reproduced 1:1 per request in http
+mode). `ResolvedTag` now awaits `io()` and passes
+`{ now: new Date() }` into `getTagPage`, so the loader reads no
+clock of its own and feed parity is unchanged (regression test
+`src/app/(app)/tag/[tag]/page.test.ts` pins io() before the read
+plus the sim short-circuit; build and runtime logs are clean).
+
+Dispositions for `seo/review-privacy.md` (P1–P11), each verified
+against source before acting:
+
+- Fixed P2+P5 (host gates): `resolveIndexing` now allowlists
+  hosts — canonical www/apex and loopback index in http mode;
+  every other host (staging custom domains, aliases, previews)
+  is noindex, so a staging deploy sharing the production
+  database can no longer serve indexable pages or a sitemap.
+  Absent host still indexes (prerender/tests; real requests
+  always carry one). `normalizeHost` (lowercase, port strip,
+  one trailing dot) backs both the allowlist and
+  `isPreviewHost`, and `resolveClientMode`'s demo. check is
+  case-insensitive. The proxy's X-Robots-Tag stamp now follows
+  `resolveIndexing` instead of sim-or-preview, so header and
+  meta cannot drift. Tests: indexing.test + client-mode.test
+  gained staging/apex/spelling cases.
+- Fixed P3 (OG cache after hide): thread cards now answer
+  `private, no-store` (`THREAD_OG_CACHE_CONTROL`, within
+  D-42's ≤3600 cap) instead of `public, max-age=3600`, so no
+  shared cache serves a hidden thread's PNG at its old URL.
+  The static generic card keeps the bounded public cache.
+  Unfurler-side copies remain TTL-bound as DEPLOY.md already
+  states honestly.
+- Fixed P4 (ungated callers): `ThreadJsonLdLoader` and
+  `resolveThreadOgImage` now take the same
+  `resolveRequestIndexing` gate as metadata — a sim-forced
+  deployment sharing a database env no longer renders real
+  JSON-LD or serves real OG PNGs. Verified live: with
+  DATABASE_URL set, a demo Host gets zero ld+json blocks and
+  a 404 OG while localhost/www serve both. Tests:
+  `page-jsonld.test.ts`, og-card gate cases.
+- Fixed P6+P8 (checker coverage): `scripts/check-seo-privacy.sh`
+  gained always-on host-fence assertions (preview, trailing-dot
+  preview, staging, uppercase DEMO) and fixture-driven checks
+  (`SEO_CHECK_THREAD_ID` asserts the advertised og:image path
+  resolves to a PNG on this origin — the route-hash tripwire;
+  `SEO_CHECK_HIDDEN_THREAD_ID` asserts generic 404 plus sitemap
+  omission; `SEO_CHECK_ANON_PENNAME` asserts 404). Run live
+  against the seeded 4486 server: 0 failures, 0 warnings. The
+  hardcoded hash still matches the build table (`1vhq0h`).
+- Rejected P1 (sim-mode 200 for missing pages): verified real
+  as plan-S9 non-compliance, but no server-side fix exists —
+  the sim catalog is browser-local, so the server cannot know
+  whether a thread/writer exists; checking the seed catalog
+  would 404 user-created sim threads and breach the sim
+  layering rule. The deviation stands as already recorded
+  above; sim is noindex everywhere, so no index harm. S9
+  needs the sim carve-out recorded in the plan.
+- Rejected P7 (first-minute OG 404): verified, but the window
+  self-heals within the minute and fails safe (404 image, no
+  disclosure past the public thread page itself, whose body
+  the feed rules never withhold). Noindexing the fallback
+  would also withhold threads whose projection merely hit a
+  transient read failure — worse than the cosmetic unfurl gap.
+- Deferred P9 (minute timestamps in SSR flight): the shape is
+  the frozen client contract (plan 04 parity, D-37 minute
+  truncation); the review itself asks for no launch change.
+  PRIVACY.md F13 already carries the day-bucket requirement
+  for the backend contract to build.
+- No action P10/P11 (Info): CSP stays report-only per S7 until
+  the planned soak (watch items noted in the review stand);
+  the 5000-entry sitemap ceiling is the documented
+  `generateSitemaps()` revisit point in sitemap.ts, a
+  discoverability limit with no leak.
+
+Verification: `npm run check` exit 0, zero warnings;
+`TEST_DB_PORT=54486 npm run test:db` green on the final run
+(25 files, 260/260). Earlier attempts flaked in rotating
+time/state-sensitive tests none of which touch SEO files
+(golden parity, jobs rank — the latter also failed on the
+untouched base — hand-marks FK, reveal cap, anonymity
+snapshot day), worst while sibling agents held the machine at
+load ~7; a serial single-worker run flaked once the same way.
+Runtime proof on port 4486/Postgres 54486
+http mode: zero sync-IO errors in build or server logs across
+tag/sitemap/thread/writer/OG requests; host gates, JSON-LD
+gate, OG cache headers, and the extended checker all asserted
+live as above. Every server and cluster started was stopped.

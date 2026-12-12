@@ -165,8 +165,15 @@ async function ResolvedThread({ params }: { params: Params }) {
 }
 
 /* Structured data from the share projection (seo-B): renders nothing
-   when no projection exists (sim mode, hidden, or missing thread). */
+   when no projection exists (sim mode, hidden, or missing thread).
+   Mode-gated like generateMetadata (review P4): a sim-forced
+   deployment sharing a database env must not render real structured
+   data into its fake-catalog pages. */
 async function ThreadJsonLdLoader({ params }: { params: Params }) {
+  const { mode } = await resolveRequestIndexing();
+  if (mode === "noindex") {
+    return <ThreadJsonLd projection={null} />;
+  }
   const { id } = await params;
   const projection = await getPublicShareProjection(id).catch(() => null);
   return <ThreadJsonLd projection={projection} />;

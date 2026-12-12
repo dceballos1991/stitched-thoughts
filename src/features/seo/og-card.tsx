@@ -15,6 +15,7 @@ import {
   OG_CACHE_CONTROL,
   OG_HEIGHT,
   OG_WIDTH,
+  THREAD_OG_CACHE_CONTROL,
   threadHeadline,
 } from "./og-text";
 import {
@@ -24,6 +25,7 @@ import {
   type OgFont,
 } from "./og-fonts";
 import { OG_INK, OG_INK_SOFT, OG_PAPER, OG_RULE_STRONG } from "./og-palette";
+import { resolveRequestIndexing } from "@/lib/seo/indexing";
 
 const rootStyle: CSSProperties = {
   width: "100%",
@@ -118,12 +120,16 @@ function Card({
   );
 }
 
-function toResponse(element: ReactElement, fonts: OgFont[] | null): ImageResponse {
+function toResponse(
+  element: ReactElement,
+  fonts: OgFont[] | null,
+  cacheControl: string,
+): ImageResponse {
   return new ImageResponse(element, {
     width: OG_WIDTH,
     height: OG_HEIGHT,
     fonts: fonts ?? undefined,
-    headers: { "Cache-Control": OG_CACHE_CONTROL },
+    headers: { "Cache-Control": cacheControl },
   });
 }
 
@@ -147,6 +153,7 @@ export async function threadOgImage(input: {
   return toResponse(
     <Card heading={worded ? headline : null} showWordmark />,
     fonts,
+    THREAD_OG_CACHE_CONTROL,
   );
 }
 
@@ -155,7 +162,11 @@ export async function genericOgImage(): Promise<ImageResponse> {
   const fonts = await loadOgFonts();
   // The wordmark alone is the heading here; it renders in the serif
   // when loaded and in Satori's bundled Latin font otherwise.
-  return toResponse(<Card heading="stitched thoughts" showWordmark={false} />, fonts);
+  return toResponse(
+    <Card heading="stitched thoughts" showWordmark={false} />,
+    fonts,
+    OG_CACHE_CONTROL,
+  );
 }
 
 /**
@@ -163,11 +174,17 @@ export async function genericOgImage(): Promise<ImageResponse> {
  * or 404. Runs per request (the routes are dynamic): a hide answers
  * 404 here as soon as the thread:<id> cache tag is purged, and the
  * ?v= content version on the metadata URL is what keeps unfurler
- * caches from holding the old image (plan S3).
+ * caches from holding the old image (plan S3). Mode-gated like the
+ * metadata path (review P4): a sim-forced deployment that happens
+ * to share a database env never serves real cards.
  */
 export async function resolveThreadOgImage(
   threadId: string,
 ): Promise<ImageResponse | Response> {
+  const { mode } = await resolveRequestIndexing();
+  if (mode === "noindex") {
+    return ogNotFoundResponse();
+  }
   const { getPublicShareProjection } = await import("@/lib/reads/share");
   let projection: Awaited<ReturnType<typeof getPublicShareProjection>> = null;
   try {

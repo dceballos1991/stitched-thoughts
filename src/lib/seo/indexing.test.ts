@@ -66,6 +66,20 @@ describe("resolveIndexing", () => {
     expect(resolveIndexing(httpEnv, "stitched-git-feat.vercel.app")).toBe("noindex");
     expect(resolveIndexing(httpEnv, "preview.vercel.app:443")).toBe("noindex");
   });
+
+  it("indexes only allowlisted hosts in http mode (S2, review P2)", () => {
+    expect(resolveIndexing(httpEnv, "stitchedthoughts.com")).toBe("index");
+    expect(resolveIndexing(httpEnv, "staging.example.com")).toBe("noindex");
+    expect(resolveIndexing(httpEnv, "alias-domain.example")).toBe("noindex");
+    expect(resolveIndexing(httpEnv, "127.0.0.1:4486")).toBe("index");
+  });
+
+  it("normalizes host spelling before gating (review P5)", () => {
+    expect(resolveIndexing(httpEnv, "WWW.STITCHEDTHOUGHTS.COM")).toBe("index");
+    expect(resolveIndexing(httpEnv, "www.stitchedthoughts.com.")).toBe("index");
+    expect(resolveIndexing(httpEnv, "preview.vercel.app.")).toBe("noindex");
+    expect(resolveIndexing(httpEnv, "DEMO.stitchedthoughts.com")).toBe("noindex");
+  });
 });
 
 describe("robotsFor", () => {

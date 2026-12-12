@@ -2,8 +2,10 @@
 //
 // One decision drives every robots meta, the sitemap and the
 // X-Robots-Tag proxy stamp: the site is indexable only in http mode
-// off a preview host. Simulator mode (no backend env, the demo flag,
-// demo.*) and every *.vercel.app host are noindex everywhere; their
+// on an allowlisted host (canonical www/apex, loopback for local
+// runs — review P2). Simulator mode (no backend env, the demo flag,
+// demo.*), *.vercel.app previews and every other host are noindex
+// everywhere; their
 // robots.txt still allows crawling so the noindex is seen, and the
 // sitemap returns no URLs. The canonical host is www (S1): the apex
 // 308s there, and metadataBase always points at it, so a local or
@@ -30,13 +32,44 @@ export const SITE_URL = SITE_ORIGIN;
 
 export type IndexingMode = "index" | "noindex";
 
+/**
+ * The one host spelling every gate below compares: lowercased, port
+ * stripped (bracketed IPv6 kept whole), one trailing dot removed —
+ * so `WWW.stitchedthoughts.com.` and `www.stitchedthoughts.com:443`
+ * are the same host the canonicals name (review P5).
+ */
+export function normalizeHost(host: string): string {
+  const trimmed = host.trim().toLowerCase();
+  const bare = trimmed.startsWith("[")
+    ? (trimmed.slice(1, trimmed.indexOf("]")) || trimmed)
+    : (trimmed.split(":")[0] ?? trimmed);
+  return bare.endsWith(".") ? bare.slice(0, -1) : bare;
+}
+
 export function isPreviewHost(host: string | null | undefined): boolean {
   if (host === null || host === undefined) {
     return false;
   }
-  const name = host.split(":")[0]?.toLowerCase() ?? "";
-  return name.endsWith(".vercel.app");
+  return normalizeHost(host).endsWith(".vercel.app");
 }
+
+/**
+ * Hosts that may index in http mode (S2): the canonical www host and
+ * the apex (which 308s there), plus loopback spellings — a local run
+ * is never a public surface, and local verification reads the same
+ * indexable pages production serves. Every other http-mode host
+ * (staging custom domains, aliases sharing the database env) is
+ * noindex (review P2). An absent host (prerender attempts, tests)
+ * indexes: real HTTP requests always carry one, and canonicals
+ * still resolve to www.
+ */
+const INDEXABLE_HOSTS = new Set([
+  "www.stitchedthoughts.com",
+  "stitchedthoughts.com",
+  "localhost",
+  "127.0.0.1",
+  "::1",
+]);
 
 export function resolveIndexing(
   env: ClientModeEnv,
@@ -45,10 +78,10 @@ export function resolveIndexing(
   if (resolveClientMode(env, host) === "sim") {
     return "noindex";
   }
-  if (isPreviewHost(host)) {
-    return "noindex";
+  if (host === null || host === undefined || host.trim() === "") {
+    return "index";
   }
-  return "index";
+  return INDEXABLE_HOSTS.has(normalizeHost(host)) ? "index" : "noindex";
 }
 
 /** Robots meta for a private or otherwise never-indexed surface. */
