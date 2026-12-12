@@ -61,7 +61,8 @@ export function HandMarkView({ mark, penName = "", size, replay = false, replayD
   for (const w of weights) {
     cumulative.push(cumulative[cumulative.length - 1] + (w / weightTotal) * REPLAY_MS);
   }
-  const delay = Math.max(0, replayDelayMs);
+  // Reduced motion: no stagger and no SMIL begin delay — the fade starts now (a11y#27).
+  const delay = reducedMotion ? 0 : Math.max(0, replayDelayMs);
   const slices = weights.map((_, i) => ({
     start: delay + cumulative[i],
     dur: Math.max(cumulative[i + 1] - cumulative[i], 24),

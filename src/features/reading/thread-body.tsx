@@ -398,7 +398,7 @@ export function ThreadBody({
               >
                 <KnotMark
                   revealed={seamLit}
-                  className="rounded-full group-focus-visible:outline-1 group-focus-visible:outline-ink group-focus-visible:outline-offset-2"
+                  className="rounded-full group-focus-visible:outline-2 group-focus-visible:outline-ink group-focus-visible:outline-offset-2"
                 />
               </button>
               <span

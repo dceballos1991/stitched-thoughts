@@ -9,6 +9,7 @@ import type { Thread } from "@/domain/types";
 import {
   Button,
   IconButton,
+  Input,
   ResponsiveDialog,
   ResponsiveDialogClose,
   ResponsiveDialogContent,
@@ -73,6 +74,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
       sound?.play("share");
       toast("link copied.");
     } catch {
+      sound?.play("error");
       toast("couldn't copy the link. try again.");
     }
   };
@@ -89,6 +91,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
       if (error instanceof Error && error.name === "AbortError") {
         return;
       }
+      sound?.play("error");
       toast("couldn't share. try again.");
     }
   };
@@ -107,6 +110,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
       sound?.play("share");
       toast("image saved.");
     } catch {
+      sound?.play("error");
       toast("couldn't make the image. try again.");
     } finally {
       setBusy(false);
@@ -124,7 +128,14 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
           copy a link, share, or save an image of this thread.
         </ResponsiveDialogDescription>
         {linkUrl !== null ? (
-          <p className="break-all font-mono text-meta text-ink-faint">{linkUrl}</p>
+          <Input
+            aria-label="thread link"
+            readOnly
+            value={linkUrl}
+            onFocus={(event) => event.currentTarget.select()}
+            onClick={(event) => event.currentTarget.select()}
+            className="font-mono text-meta text-ink-soft"
+          />
         ) : null}
         <label className="flex min-h-11 cursor-pointer items-center gap-3 font-mono text-ui text-ink-soft">
           <input

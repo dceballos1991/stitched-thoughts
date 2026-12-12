@@ -152,7 +152,9 @@ describe("HandMarkDialog", () => {
     renderDialog(makeClient(false), () => {});
     expect(await screen.findByText("your hand mark")).toBeTruthy();
     expect(
-      screen.getByText("draw your name, initials, or a small mark. hold still to let the ink pool."),
+      screen.getByText(
+        "draw your name, initials, or a small mark. hold still to let the ink pool. or focus the pad and use the arrow keys to move the nib — space lays ink, enter lifts the stroke. or type your initials below and have a mark made for you.",
+      ),
     ).toBeTruthy();
   });
 
@@ -163,13 +165,13 @@ describe("HandMarkDialog", () => {
     await screen.findByText("your hand mark");
     drawOnPad();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "keep", hidden: true }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "use this mark", hidden: true }));
     await waitFor(() => expect(client.setHandMark).toHaveBeenCalledTimes(1));
     const saved = (client.setHandMark as ReturnType<typeof vi.fn>).mock.calls[0][0] as { width: number; strokes: number[][] };
     expect(saved.width).toBe(200);
     expect(saved.strokes.length).toBeGreaterThan(0);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(await screen.findByText("your hand is on file.")).toBeTruthy();
+    expect(await screen.findByText("hand mark saved.")).toBeTruthy();
   });
 
   it("maps a save failure to quiet copy and stays open", async () => {
@@ -182,7 +184,7 @@ describe("HandMarkDialog", () => {
     await screen.findByText("your hand mark");
     drawOnPad();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "keep", hidden: true }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "use this mark", hidden: true }));
     expect(await screen.findByText("you cannot change your hand mark right now.")).toBeTruthy();
     expect(screen.queryByText("raw backend prose")).toBeNull();
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
@@ -194,7 +196,7 @@ describe("HandMarkDialog", () => {
     renderDialog(client, onOpenChange);
     await screen.findByText("your hand mark");
 
-    const remove = await screen.findByRole("button", { name: "remove my hand mark", hidden: true });
+    const remove = await screen.findByRole("button", { name: "remove hand mark", hidden: true });
     await userEvent.setup().click(remove);
     await waitFor(() => expect(client.setHandMark).toHaveBeenCalledWith(null));
     expect(await screen.findByText("your hand mark is removed.")).toBeTruthy();
@@ -203,6 +205,6 @@ describe("HandMarkDialog", () => {
   it("hides removal when no mark is on file", async () => {
     renderDialog(makeClient(false), () => {});
     await screen.findByText("your hand mark");
-    expect(screen.queryByRole("button", { name: "remove my hand mark", hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "remove hand mark", hidden: true })).toBeNull();
   });
 });

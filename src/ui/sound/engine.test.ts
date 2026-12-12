@@ -88,18 +88,18 @@ describe("SoundScheduler priority", () => {
     expect(at(600, "type.letter")).toBe(true);
   });
 
-  it("coalesces notifications for 5 s, resolved stitched over knotted over invited", () => {
+  it("coalesces notifications to one tug per 5 s window, whatever arrived (sound#8)", () => {
     const { scheduler, at } = schedulerWithClock();
     scheduler.setHasGesture(true);
     expect(at(0, "notify.invited")).toBe(true);
     expect(at(1000, "notify.invited")).toBe(false);
-    /* a higher-priority notification replaces the last inside the window */
-    expect(at(1000, "notify.knotted")).toBe(true);
-    expect(at(2000, "notify.invited")).toBe(false);
-    expect(at(2000, "notify.stitched")).toBe(true);
-    expect(at(3000, "notify.knotted")).toBe(false);
+    /* a higher-priority arrival inside the window no longer tugs twice */
+    expect(at(1000, "notify.knotted")).toBe(false);
+    expect(at(2000, "notify.stitched")).toBe(false);
+    expect(at(4999, "notify.knotted")).toBe(false);
     /* after the window, anything may sound again */
-    expect(at(8000, "notify.knotted")).toBe(true);
+    expect(at(5000, "notify.knotted")).toBe(true);
+    expect(at(8000, "notify.stitched")).toBe(false);
   });
 });
 
@@ -136,6 +136,30 @@ describe("SoundEngine", () => {
     expect(sound.play("type.letter")).toBe(true);
     expect(sound.play("type.letter", { force: true })).toBe(true);
     expect(FakeAudioContext.instances).toBe(1);
+  });
+
+  it("builds no AudioContext while sound is off, even on a gesture (sound#14)", () => {
+    const sound = engine();
+    sound.setSetting("off");
+    expect(sound.unlock()).toBe(false);
+    expect(FakeAudioContext.instances).toBe(0);
+    expect(sound.hasContext).toBe(false);
+    /* the gesture was recorded, so turning sound on creates the context */
+    sound.setSetting("sounds");
+    expect(FakeAudioContext.instances).toBe(1);
+    expect(sound.play("type.letter")).toBe(true);
+  });
+
+  it("loads music lazily and survives rapid off-on cycling with one context (sound#13, perf#11)", async () => {
+    const sound = engine();
+    sound.unlock();
+    sound.setSetting("music");
+    sound.setSetting("off");
+    sound.setSetting("music");
+    sound.unlock();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(FakeAudioContext.instances).toBe(1);
+    expect(sound.play("type.letter", { force: true })).toBe(true);
   });
 
   it("plays nothing while the setting is off or the tab is hidden", () => {

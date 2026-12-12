@@ -33,7 +33,7 @@ export function Toggle({ variant = "default", className, ...props }: ToggleProps
     <SdkToggle
       {...props}
       className={cx(
-        "inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-xs border border-transparent px-3 font-mono text-ui text-ink-soft transition-colors duration-calm ease-ink select-none pointer-coarse:h-11 hover:bg-ink-ghost hover:text-ink data-disabled:text-ink-faint",
+        "inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-xs border border-transparent px-3 font-mono text-ui text-ink-soft transition-colors duration-calm ease-ink select-none pointer-coarse:h-11 hover:bg-ink-wash hover:text-ink data-disabled:text-ink-faint",
         variantClasses[variant],
         className,
       )}

@@ -568,8 +568,8 @@ export function drawCard(
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   const headingFont = plan.headingIsTitle
-    ? `500 ${plan.headingPx}px ${fonts.serif}`
-    : `italic 500 ${plan.headingPx}px ${fonts.serif}`;
+    ? `400 ${plan.headingPx}px ${fonts.serif}`
+    : `italic 400 ${plan.headingPx}px ${fonts.serif}`;
   ctx.font = headingFont;
   ctx.fillStyle = colours.ink;
   for (const line of plan.headingLines) {

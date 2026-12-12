@@ -14,6 +14,7 @@ import {
   ResponsiveDialogDescription,
   ResponsiveDialogTitle,
   Text,
+  useSoundOptional,
   useToast,
 } from "@/ui";
 import { HandMarkPad, type HandMarkDraft } from "./hand-mark-pad";
@@ -33,6 +34,7 @@ export function HandMarkDialog({
 }): ReactNode {
   const client = useClient();
   const toast = useToast();
+  const sound = useSoundOptional();
   const me = useStitched((state) => state.me);
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -46,9 +48,10 @@ export function HandMarkDialog({
     setError(null);
     try {
       await client.setHandMark(mark);
-      toast("your hand is on file.");
+      toast("hand mark saved.");
       handleOpenChange(false);
     } catch (caught) {
+      sound?.play("error");
       setError(errorCopy(errorCode(caught)));
     }
   };
@@ -61,6 +64,7 @@ export function HandMarkDialog({
       toast("your hand mark is removed.");
       handleOpenChange(false);
     } catch (caught) {
+      sound?.play("error");
       setError(errorCopy(errorCode(caught)));
     } finally {
       setRemoving(false);
@@ -74,7 +78,9 @@ export function HandMarkDialog({
       <ResponsiveDialogContent>
         <ResponsiveDialogTitle>your hand mark</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
-          draw your name, initials, or a small mark. hold still to let the ink pool.
+          draw your name, initials, or a small mark. hold still to let the ink pool. or focus the pad and use the
+          arrow keys to move the nib — space lays ink, enter lifts the stroke. or type your initials below and have a
+          mark made for you.
         </ResponsiveDialogDescription>
         <HandMarkPad
           onSave={save}
@@ -90,7 +96,7 @@ export function HandMarkDialog({
         {existing !== null ? (
           <div className="flex justify-center">
             <Button variant="quiet" size="sm" disabled={removing} onClick={() => void remove()}>
-              remove my hand mark
+              remove hand mark
             </Button>
           </div>
         ) : null}

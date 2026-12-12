@@ -73,14 +73,22 @@ export function ResponsiveDialogTrigger(props: ResponsiveDialogTriggerProps) {
   return narrow ? <DrawerTrigger {...props} /> : <DialogTrigger {...props} />;
 }
 
+/*
+ * Narrow drawers open with focus on the first field or control, never the
+ * resize handle (a11y#12): the handle is out of the tab order (pointer and
+ * programmatic focus still work) and initialFocus names the first control.
+ */
+const FIRST_CONTROL_SELECTOR =
+  'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]):not([data-slot="drawer-handle"]), [tabindex="0"]:not([data-slot="drawer-handle"])';
+
 export function ResponsiveDialogContent({ children, ...props }: ResponsiveDialogContentProps) {
   const narrow = useNarrow();
   if (narrow) {
     return (
       <>
         <DrawerBackdrop />
-        <DrawerContent {...props}>
-          <DrawerHandle aria-label="Resize sheet" />
+        <DrawerContent {...props} initialFocus={props.initialFocus ?? FIRST_CONTROL_SELECTOR}>
+          <DrawerHandle tabIndex={-1} aria-label="resize sheet" />
           {children}
         </DrawerContent>
       </>

@@ -13,7 +13,9 @@ Offered once, gently, right after your first **named** stitch ("sign your work? 
 - **Velocity**: slow = wide and dark, fast = thin and starved ("flying white"); real pressure overrides when the device reports it.
 - **Hold still ~450 ms** → ink pools into a capped, feathered blot that grows slightly for ~1 s.
 - **Lift** → edges dry first (a quick lighten from rim inward, ~600 ms).
-- Undo last stroke · start over · keep. Limits: ≤ 6 strokes, ≤ 8 s of drawing, minimum size. Wobble is kept — no smoothing beyond what removes jitter.
+- Undo last stroke · start over · use this mark. Limits: ≤ 6 strokes, ≤ 8 s of drawing, minimum size. Wobble is kept — no smoothing beyond what removes jitter.
+- **Keyboard mode** (a11y#3): focus the pad; arrow keys move the nib (Shift for small steps), Space lays ink or lifts it, Enter lifts the stroke — all on the same stroke pipeline, limits, and brush voice as the pointer. A ring shows the nib while the pad is focused.
+- **Type your initials** (a11y#3): a text field under the pad renders one to three letters in one fixed brush hand through the same pipeline (slow strokes, fresh dip per letter), ready to adjust with undo or use as-is. The dialog description names both alternatives.
 - Sound: a continuous wet-brush voice while drawing (speed, pressure and ink load shaped; silence when still), a dip blip at the inkwell, a soft bloom when it pools, a quiet swish on lift (docs/SOUND.md).
 
 ## Rendering

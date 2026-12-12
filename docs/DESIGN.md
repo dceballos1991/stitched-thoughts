@@ -61,3 +61,18 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - Each stitch starts with a **knot**: a `size-2.5 rounded-full` dot on the seam, `bg-thread` when revealed, `bg-rule-strong` at rest; its hit area is 44px. Next to it, on reveal, a `text-micro` stitch number.
 - Hover the thread (desktop): seam segments take their stitch's thread colour (segment = `border-thread`), knots colour in. Nothing else changes.
 - Hover/focus a stitch or its knot, or tap a knot (phone): that stitch gets `bg-thread/10` wash and `text-ink`; other stitches `opacity-40`; the note popover opens beside the knot: byline (`text-thread` pen name or "Anonymous"), `stitch 3 of 7 · 42 words · 2h`, and quiet Report / Block.
+
+## Copy (binding)
+
+- All UI copy is lowercase, including empty states, errors, dialog titles, aria-labels, and toasts. Proper sentences end with a period. Serif reading text (stitches, titles, intro) is exempt. Micro labels may stay uppercase-tracked via CSS (that is styling; the source string is lowercase).
+- "anonymous" is lowercase everywhere. Form names are lowercase everywhere (story, poem, lyric, fragment).
+- Opening a thread is always "start a thread" (button, prompt, dialog title "start a thread").
+- "keep" means only the bookmark: toggle aria-label "keep <thread name>" / "kept"; the /me section is "kept threads". The hand-mark dialog's confirm is "use this mark". Kept days stay "kept days".
+- Dismiss: forms say "cancel", read-only sheets say "close", the knot confirm says "not yet". Sign-in submit says "sign in".
+- Never say "streak"; hide the "N days in a row" line when N < 2.
+
+## Ink tones after the contrast pass (a11y#13/#14)
+
+- `ink-faint` is strong enough for text (≥4.8:1 on paper, raised, and sunken, both themes).
+- `rule-strong` and `ink-ghost` are indicator tones (seam, resting knots, future kept-days dots) at ≥3:1 on paper, both themes.
+- Hover and highlight fills use `ink-wash`, a quieter wash; `ink-ghost` is no longer a fill.

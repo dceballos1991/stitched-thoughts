@@ -25,7 +25,7 @@ const variantClasses: Record<ButtonVariant, string> = {
   primary:
     "border border-ink bg-ink text-paper hover:bg-ink-soft active:border-seal active:bg-seal active:text-seal-ink data-disabled:border-rule data-disabled:bg-transparent data-disabled:text-ink-faint disabled:border-rule disabled:bg-transparent disabled:text-ink-faint",
   secondary:
-    "border border-rule-strong bg-transparent text-ink hover:bg-ink-ghost active:bg-ink-ghost data-disabled:border-rule data-disabled:text-ink-faint disabled:border-rule disabled:text-ink-faint",
+    "border border-rule-strong bg-transparent text-ink hover:bg-ink-wash active:bg-ink-wash data-disabled:border-rule data-disabled:text-ink-faint disabled:border-rule disabled:text-ink-faint",
   quiet:
     "border border-transparent bg-transparent text-ink-soft decoration-rule-strong underline-offset-4 hover:text-ink hover:underline active:text-ink data-disabled:text-ink-faint disabled:text-ink-faint",
 };

@@ -2,7 +2,7 @@
 
 // Simulator controls. Fake on purpose: dashed borders and a micro label keep
 // this apart from product UI. Deleted with src/sim one day.
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import { localDate } from "@/domain/rules";
 import { Button, Separator, Sheet, Text, Toggle } from "@/ui";
@@ -76,12 +76,35 @@ export function SimPanel() {
   const me = state.me;
   const autoOn = client.isAutoActivityOn();
   const signInHint = me === null ? "sign in first" : undefined;
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+
+  // Opening moves focus into the panel; Escape closes and returns it (a11y#29).
+  useEffect(() => {
+    if (!open) return;
+    panelRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        toggleRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   return (
     <div className="fixed bottom-3 left-3 z-50 flex flex-col items-start gap-2 pb-3 sm:bottom-4 sm:left-4 sm:pb-0">
       {open ? (
         <Sheet float className="w-80 border-dashed p-4 sm:w-96 max-sm:p-3">
-          <div className="flex flex-col gap-3 max-sm:gap-2">
+          <div
+            ref={panelRef}
+            role="dialog"
+            aria-label="simulator"
+            id="simulator-panel"
+            tabIndex={-1}
+            className="flex flex-col gap-3 outline-none max-sm:gap-2"
+          >
             <div className="flex flex-col gap-1">
               <Text variant="micro">simulator</Text>
               <Text variant="meta">
@@ -184,10 +207,12 @@ export function SimPanel() {
         </Sheet>
       ) : null}
       <Button
+        ref={toggleRef}
         variant="secondary"
         size="sm"
         aria-label="simulator"
         aria-expanded={open}
+        aria-controls="simulator-panel"
         onClick={() => setOpen((value) => !value)}
         className={`border-dashed shadow-sheet max-sm:px-2 max-sm:transition-opacity max-sm:duration-calm max-sm:hover:opacity-100 max-sm:focus-visible:opacity-100 ${
           open ? "max-sm:opacity-100" : "max-sm:opacity-50"

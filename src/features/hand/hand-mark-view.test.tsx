@@ -83,6 +83,15 @@ describe("HandMarkView", () => {
     expect(firstBegin).toBeCloseTo(0.15, 5);
   });
 
+  it("zeroes the replay delay under reduced motion (a11y#27)", () => {
+    stubMatchMedia(true);
+    const { container } = render(
+      <HandMarkView mark={sampleMark()} penName="moth light" size="colophon" replay replayDelayMs={600} />,
+    );
+    const begin = container.querySelector("g > animate")?.getAttribute("begin");
+    expect(begin).toBe("0s");
+  });
+
   it("falls back to a plain label without a pen name", () => {
     render(<HandMarkView mark={sampleMark()} size="note" />);
     expect(screen.getByRole("img", { name: "hand mark" })).toBeTruthy();
