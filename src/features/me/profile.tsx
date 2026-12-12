@@ -1,14 +1,15 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import { keptDays, localDate } from "@/domain/rules";
-import type { Thread } from "@/domain/types";
+import type { MyStats, Thread } from "@/domain/types";
 import { Button, Text, useToast } from "@/ui";
 import { HandMarkDialog, HandMarkView } from "@/features/hand";
 import { ThreadView } from "@/features/reading";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { KeptDays } from "./kept-days";
+import { ReadLanguagesControl } from "./languages";
 import { SignInDialog } from "./sign-in-dialog";
 
 function Section({
@@ -16,14 +17,16 @@ function Section({
   emptyText,
   isEmpty,
   children,
+  id,
 }: {
   title: string;
   emptyText: string;
   isEmpty: boolean;
   children: ReactNode;
+  id?: string;
 }): ReactNode {
   return (
-    <section className="flex flex-col gap-6 border-t border-rule pt-8">
+    <section id={id} className="flex flex-col gap-6 border-t border-rule pt-8">
       <Text as="h2" variant="micro">
         {title}
       </Text>
@@ -49,6 +52,66 @@ function ThreadList({ threads }: { threads: Thread[] }): ReactNode {
   );
 }
 
+function stitchWord(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
+ * "your writing — only you see this.": my live counts, anonymous work
+ * included (round 3, decision 7), as quiet mono lines. No big numbers.
+ */
+function YourWriting(): ReactNode {
+  const client = useClient();
+  const toast = useToast();
+  const [stats, setStats] = useState<MyStats | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    client
+      .getMyStats()
+      .then((mine) => {
+        if (live) {
+          setStats(mine);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          toast("something went wrong. try again.");
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, toast]);
+
+  const lines: string[] =
+    stats === null
+      ? []
+      : [
+          `${stitchWord(stats.threadsStitched, "thread", "threads")} stitched.`,
+          `${stitchWord(stats.namedStitches, "named stitch", "named stitches")}.`,
+          `${stitchWord(stats.anonymousStitches, "anonymous stitch", "anonymous stitches")}.`,
+          `kept ${stats.keptCount} ${stats.keptCount === 1 ? "time" : "times"}.`,
+        ];
+
+  return (
+    <section className="flex flex-col gap-6 border-t border-rule pt-8">
+      <Text as="h2" variant="micro">
+        your writing — only you see this.
+      </Text>
+      {lines.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          {lines.map((line) => (
+            <Text key={line} variant="meta" className="text-ink-soft">
+              {line}
+            </Text>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 /** The /me page: pen name, kept days, your threads, kept threads, and who you follow. */
 export function MePage(): ReactNode {
   const client = useClient();
@@ -57,6 +120,7 @@ export function MePage(): ReactNode {
   const ready = useStitched((state) => state.ready);
   const threads = useStitched((state) => state.threads);
   const now = useStitched((state) => state.now);
+  const readLanguages = useStitched((state) => state.readLanguages);
   const [signInOpen, setSignInOpen] = useState(false);
   const [handOpen, setHandOpen] = useState(false);
   const [removingHand, setRemovingHand] = useState(false);
@@ -65,19 +129,39 @@ export function MePage(): ReactNode {
     return null;
   }
 
+  const saveReadLanguages = async (langs: string[]): Promise<void> => {
+    try {
+      await client.setReadLanguages(langs);
+    } catch {
+      toast("something went wrong. try again.");
+    }
+  };
+
+  const languagesSection = (
+    <Section title="languages i read" emptyText="" isEmpty={false} id="languages">
+      <ReadLanguagesControl
+        value={readLanguages}
+        onChange={(langs) => void saveReadLanguages(langs)}
+      />
+    </Section>
+  );
+
   if (me === null) {
     return (
-      <div className="flex flex-col gap-6">
-        <Text as="h1" variant="display">
-          your page
-        </Text>
-        <Text variant="meta">sign in to see your kept days, your threads, and the threads you keep.</Text>
-        <div>
-          <Button variant="primary" className="min-h-11" onClick={() => setSignInOpen(true)}>
-            sign in
-          </Button>
+      <div className="flex flex-col gap-12">
+        <div className="flex flex-col gap-6">
+          <Text as="h1" variant="display">
+            your page
+          </Text>
+          <Text variant="meta">sign in to see your kept days, your threads, and the threads you keep.</Text>
+          <div>
+            <Button variant="primary" className="min-h-11" onClick={() => setSignInOpen(true)}>
+              sign in
+            </Button>
+          </div>
+          <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
         </div>
-        <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
+        {languagesSection}
       </div>
     );
   }
@@ -87,6 +171,31 @@ export function MePage(): ReactNode {
   const myThreads = threads.filter((thread) => thread.stitches.some((stitch) => stitch.isMine));
   const keepIds = new Set(me.keeps);
   const keptThreads = threads.filter((thread) => keepIds.has(thread.id));
+  /* Threads holding one of my anonymous stitches, newest anonymous stitch
+     first. Only I ever see this list (round 3, decision 7). */
+  const anonymousThreads = threads
+    .filter((thread) =>
+      thread.stitches.some((stitch) => stitch.isMine && stitch.signature === "anonymous"),
+    )
+    .sort((a, b) => {
+      const latestAnonymous = (thread: Thread): number => {
+        let latest = 0;
+        for (const stitch of thread.stitches) {
+          if (stitch.isMine && stitch.signature === "anonymous") {
+            const at = Date.parse(stitch.createdAt);
+            if (!Number.isNaN(at) && at > latest) {
+              latest = at;
+            }
+          }
+        }
+        return latest;
+      };
+      const byTime = latestAnonymous(b) - latestAnonymous(a);
+      if (byTime !== 0) {
+        return byTime;
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
 
   const runText = `${kept.currentRun} ${kept.currentRun === 1 ? "day" : "days"} in a row`;
   const totalText = `${kept.total} kept ${kept.total === 1 ? "day" : "days"}`;
@@ -124,6 +233,8 @@ export function MePage(): ReactNode {
           </div>
         </div>
       </div>
+
+      <YourWriting />
 
       <section className="flex flex-col gap-6 border-t border-rule pt-8">
         <Text as="h2" variant="micro">
@@ -165,9 +276,19 @@ export function MePage(): ReactNode {
         <ThreadList threads={myThreads} />
       </Section>
 
+      <Section
+        title="your anonymous stitches — only you see these."
+        emptyText="you have no anonymous stitches yet."
+        isEmpty={anonymousThreads.length === 0}
+      >
+        <ThreadList threads={anonymousThreads} />
+      </Section>
+
       <Section title="kept threads" emptyText="threads you keep rest here." isEmpty={keptThreads.length === 0}>
         <ThreadList threads={keptThreads} />
       </Section>
+
+      {languagesSection}
 
       <Section
         title="following"

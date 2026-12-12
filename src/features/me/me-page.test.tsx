@@ -43,7 +43,10 @@ beforeAll(() => {
   }));
 });
 
-function makeClient(initial: ClientState) {
+function makeClient(
+  initial: ClientState,
+  options: { myStats?: { threadsStitched: number; keptCount: number; anonymousStitches: number; namedStitches: number } } = {},
+) {
   let state = initial;
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -51,6 +54,14 @@ function makeClient(initial: ClientState) {
       listener();
     }
   };
+  const setReadLanguages = vi.fn(async (langs: string[]) => {
+    state = {
+      ...state,
+      readLanguages: [...langs],
+      me: state.me !== null ? { ...state.me, readLanguages: [...langs] } : null,
+    };
+    notify();
+  });
   const toggleFollow = vi.fn(async (penName: string) => {
     if (state.me !== null) {
       state = {
@@ -87,10 +98,18 @@ function makeClient(initial: ClientState) {
     setHandMark: vi.fn(async () => {}),
     search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
     suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
+    setReadLanguages,
+    getMyStats: vi.fn(
+      async () =>
+        options.myStats ?? {
+          threadsStitched: 0,
+          keptCount: 0,
+          anonymousStitches: 0,
+          namedStitches: 0,
+        },
+    ),
   };
-  return { client, toggleFollow };
+  return { client, toggleFollow, setReadLanguages };
 }
 
 function makeMe(overrides: Partial<Me> = {}): Me {
@@ -394,5 +413,162 @@ describe("MePage", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "sign in" }));
     expect(await screen.findByText("choose a pen name")).toBeTruthy();
+  });
+
+  it("shows live private counts including anonymous work, as quiet lines", async () => {
+    const { client } = makeClient(baseState(), {
+      myStats: { threadsStitched: 14, keptCount: 31, anonymousStitches: 3, namedStitches: 9 },
+    });
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const section = screen.getByText("your writing — only you see this.").closest("section");
+    if (section === null) throw new Error("missing your writing section");
+    expect(await within(section).findByText("14 threads stitched.")).toBeTruthy();
+    expect(within(section).getByText("9 named stitches.")).toBeTruthy();
+    expect(within(section).getByText("3 anonymous stitches.")).toBeTruthy();
+    expect(within(section).getByText("kept 31 times.")).toBeTruthy();
+    expect(client.getMyStats).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses singulars in the private counts", async () => {
+    const { client } = makeClient(baseState(), {
+      myStats: { threadsStitched: 1, keptCount: 1, anonymousStitches: 1, namedStitches: 1 },
+    });
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(await screen.findByText("1 thread stitched.")).toBeTruthy();
+    expect(screen.getByText("1 named stitch.")).toBeTruthy();
+    expect(screen.getByText("1 anonymous stitch.")).toBeTruthy();
+    expect(screen.getByText("kept 1 time.")).toBeTruthy();
+  });
+
+  it("lists threads with my anonymous stitches, newest anonymous stitch first", () => {
+    const olderAnon = makeThread("t-anon-old", true);
+    olderAnon.stitches = [
+      {
+        id: "t-anon-old-s1",
+        threadId: "t-anon-old",
+        hand: "mine",
+        signature: "anonymous",
+        penName: null,
+        isMine: true,
+        text: "An older quiet stitch.",
+        createdAt: "2026-12-08T09:00:00",
+      },
+    ];
+    const newerAnon = makeThread("t-anon-new", true);
+    newerAnon.stitches = [
+      {
+        id: "t-anon-new-s1",
+        threadId: "t-anon-new",
+        hand: "other",
+        signature: "named",
+        penName: "moth",
+        isMine: false,
+        text: "Moth opened this one.",
+        createdAt: "2026-12-09T09:00:00",
+      },
+      {
+        id: "t-anon-new-s2",
+        threadId: "t-anon-new",
+        hand: "mine",
+        signature: "anonymous",
+        penName: null,
+        isMine: true,
+        text: "A newer quiet stitch.",
+        createdAt: "2026-12-10T09:00:00",
+      },
+    ];
+    const namedOnly = makeThread("t-named", true);
+    const state = baseState({ threads: [olderAnon, namedOnly, newerAnon] });
+    const { client } = makeClient(state);
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const section = screen
+      .getByText("your anonymous stitches — only you see these.")
+      .closest("section");
+    if (section === null) throw new Error("missing anonymous section");
+    const cards = within(section)
+      .getAllByTestId("thread-card")
+      .map((card) => card.textContent);
+    expect(cards).toEqual(["t-anon-new", "t-anon-old"]);
+  });
+
+  it("shows a quiet empty line when there are no anonymous stitches", () => {
+    const { client } = makeClient(baseState());
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const section = screen
+      .getByText("your anonymous stitches — only you see these.")
+      .closest("section");
+    if (section === null) throw new Error("missing anonymous section");
+    expect(within(section).getByText("you have no anonymous stitches yet.")).toBeTruthy();
+    expect(within(section).queryByTestId("thread-card")).toBeNull();
+  });
+
+  it("saves languages from the /me control, signed in", async () => {
+    const state = baseState({ readLanguages: ["en"] });
+    state.me = makeMe({
+      keptDates: dec([1, 2, 3]),
+      following: [],
+      keeps: [],
+      readLanguages: ["en"],
+    });
+    const { client, setReadLanguages } = makeClient(state);
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const section = screen.getByText("languages i read").closest("section");
+    if (section === null) throw new Error("missing languages section");
+    expect(section.id).toBe("languages");
+    expect(within(section).getByRole("checkbox", { name: "english" }).getAttribute("aria-checked")).toBe("true");
+
+    const user = userEvent.setup();
+    await user.click(within(section).getByRole("checkbox", { name: "spanish" }));
+    expect(setReadLanguages).toHaveBeenCalledWith(["en", "es"]);
+    await user.click(within(section).getByRole("checkbox", { name: "all languages" }));
+    expect(setReadLanguages).toHaveBeenLastCalledWith([]);
+  });
+
+  it("shows the languages control signed out, and saves through the client", async () => {
+    const { client, setReadLanguages } = makeClient(
+      baseState({ me: null, readLanguages: ["en"] }),
+    );
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const section = screen.getByText("languages i read").closest("section");
+    if (section === null) throw new Error("missing signed-out languages section");
+    const user = userEvent.setup();
+    await user.click(within(section).getByRole("checkbox", { name: "french" }));
+    expect(setReadLanguages).toHaveBeenCalledWith(["en", "fr"]);
   });
 });

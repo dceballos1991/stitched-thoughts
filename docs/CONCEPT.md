@@ -259,6 +259,39 @@ or submits the words to the page; Escape closes the sheet. Typing keeps its nib 
 its open/close sounds — no new sound names. `thread.rank` orders silently behind relevance and is
 never rendered; a DOM test asserts its value appears nowhere on the sheet or the page. Captures:
 `docs/shots/search-*.png`.
+## Round 3 discovery — profiles, /me, languages (WP3)
+
+**Writer profile line.** Under the pen name, `/w/<pen name>` shows one quiet line from the frozen
+daily snapshot (`WriterProfile.publicStats`), never live numbers: "14 threads stitched · kept 31
+times", with singulars ("1 thread stitched · kept 1 time"). A half at zero hides; the whole line
+hides when both halves are zero or no snapshot exists. The line carries `title="as of <asOf>"`. It
+is the only public count anywhere — no follower counts, no stitch tallies — and these numbers never
+rank or sort writers and never appear on cards.
+
+**Your writing, only you.** `/me` opens its private block, "your writing — only you see this.",
+with the live `myStats` from the client: threads stitched, named stitches, anonymous stitches and
+keeps by others, anonymous work included, as quiet mono lines with terminal periods ("3 anonymous
+stitches."). Below "your threads" sits "your anonymous stitches — only you see these.", listing —
+newest anonymous stitch first, as ordinary reading cards — every thread holding one of my
+anonymous stitches. Anonymous work is listed only here, only to me; it never enters the public
+line at any snapshot boundary.
+
+**Languages I read.** A quiet checkbox list of twenty common languages (display names from
+`Intl.DisplayNames`, lowercased in UI copy) and an "all languages" row sits under "languages i
+read" on `/me` — signed in or signed out — with a shortcut to that section in the account menu.
+The stored list is `ClientState.readLanguages` (`Me.readLanguages` while signed in); an empty list
+means all languages. While the list is empty, the boxes show the browser's languages
+(`navigator.languages` as primaries) as the preselection, standing ready disabled under "all
+languages"; unticking "all languages" materialises that preselection, and ticking it stores the
+empty list. Unticking the last language likewise stores the empty list (all). Codes outside the
+common twenty already stored are preserved through toggles. A fresh reader's client already
+defaults the effective list to the browser languages at hydrate (WP0), signed in or out, and
+sign-in carries it into the account, so no provider-side seeding was needed; the feeds and search
+filter by the effective list exactly as before.
+
+**Rank stays invisible.** `thread.rank` orders threads inside the client only. A DOM test renders
+the writer profile and `/me` over ranked threads and asserts the rank value appears nowhere — not
+as text, not as an attribute.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.
