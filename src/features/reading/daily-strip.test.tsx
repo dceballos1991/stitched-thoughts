@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
 import { StitchedProvider } from "@/data/provider";
+import { localDate } from "@/domain/rules";
 import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
 import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { DailyStrip } from "./daily-strip";
@@ -81,7 +82,9 @@ vi.mock("next/navigation", () => ({
 }));
 
 const NOW = "2026-12-11T12:00:00.000Z";
+const TODAY = localDate(NOW);
 const LINE_TEXT = "the ferry was late again, and";
+const WALL_CARD_TEXT = "a wall continuation in words";
 
 function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
   return {
@@ -196,6 +199,7 @@ function makeFake(initial: ClientState) {
     setHandMark: vi.fn(async () => {}),
     search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
     suggestTags: vi.fn(async () => []),
+    getDailyWall: vi.fn(async () => [{ threadId: "wall-1", text: WALL_CARD_TEXT }]),
     setReadLanguages: vi.fn(async () => {}),
     getMyStats: vi.fn(async () => ({
       threadsStitched: 0,
@@ -304,26 +308,43 @@ beforeAll(() => {
 });
 
 describe("the today block (daily line WP1, ruling T1)", () => {
-  it("shows the seed first, then the line, then the invitation, in one block", () => {
+  it("shows the line first, then the seed section, in one block (Opus taste round)", () => {
     renderStrip(makeState());
 
     const block = todayBlock();
+    expect(within(block).getByText("today's line.")).toBeTruthy();
+    expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
+    /* No separate invitation sentence stands over the button any more. */
+    expect(within(block).queryByText("continue it, if you want.")).toBeNull();
+    /* One secondary line action only: WP2's line button, never a second
+       plain "start a thread" beside the seed door. */
+    const cont = within(block).getByRole("button", { name: "continue it." });
+    expect(cont.className).toContain("border-rule-strong");
+    expect(cont.className).not.toContain("text-paper");
+    expect(within(block).queryByRole("button", { name: "start a thread" })).toBeNull();
+    /* The seed section follows exactly as before: label, word,
+       explanation, its door. */
     expect(within(block).getByText("today's seed")).toBeTruthy();
     expect(within(block).getByText("tide")).toBeTruthy();
-    expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
-    expect(within(block).getByText("continue it, if you want.")).toBeTruthy();
-    /* One line action only (integration round): WP2's line button, never
-       a second plain "start a thread" beside the seed door. */
-    expect(within(block).getByRole("button", { name: "continue the line" })).toBeTruthy();
-    expect(within(block).queryByRole("button", { name: "start a thread" })).toBeNull();
+    expect(within(block).getByText("a word to start from, if you want one")).toBeTruthy();
+    expect(within(block).getByRole("button", { name: "start a thread on tide" })).toBeTruthy();
 
     const text = block.textContent ?? "";
-    const seedAt = text.indexOf("tide");
+    const labelAt = text.indexOf("today's line.");
     const lineAt = text.indexOf(LINE_TEXT);
-    const inviteAt = text.indexOf("continue it, if you want.");
-    expect(seedAt).toBeGreaterThanOrEqual(0);
-    expect(lineAt).toBeGreaterThan(seedAt);
-    expect(inviteAt).toBeGreaterThan(lineAt);
+    const buttonAt = text.indexOf("continue it.");
+    const seedLabelAt = text.indexOf("today's seed");
+    const seedAt = text.indexOf("tide");
+    expect(labelAt).toBeGreaterThanOrEqual(0);
+    expect(lineAt).toBeGreaterThan(labelAt);
+    expect(buttonAt).toBeGreaterThan(lineAt);
+    expect(seedLabelAt).toBeGreaterThan(buttonAt);
+    expect(seedAt).toBeGreaterThan(seedLabelAt);
+
+    /* Hide/show shares the first label's baseline, top right. */
+    const toggle = within(block).getByRole("button", { name: "hide today's seed" });
+    expect(toggle.parentElement?.className).toContain("items-baseline");
+    expect(toggle.parentElement?.textContent).toContain("today's line.");
   });
 
   it("keeps the seed working exactly as before when there is no line", () => {
@@ -332,6 +353,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     const block = todayBlock();
     expect(document.querySelector("[data-daily-line]")).toBeNull();
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
+    expect(within(block).queryByRole("button", { name: "continue it." })).toBeNull();
     expect(within(block).getByText("a word to start from, if you want one")).toBeTruthy();
     expect(within(block).getByRole("button", { name: "start a thread on tide" })).toBeTruthy();
   });
@@ -340,8 +362,10 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     renderStrip(makeState({ seed: "" }));
 
     const block = todayBlock();
+    expect(within(block).getByText("today's line.")).toBeTruthy();
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
-    expect(within(block).getByText("continue it, if you want.")).toBeTruthy();
+    expect(within(block).getByRole("button", { name: "continue it." })).toBeTruthy();
+    expect(within(block).queryByText("continue it, if you want.")).toBeNull();
     expect(within(block).queryByText("today's seed")).toBeNull();
     expect(within(block).queryByText("a word to start from, if you want one")).toBeNull();
   });
@@ -358,7 +382,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
     expect(within(block).getByText("no words left today.")).toBeTruthy();
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
-    expect(within(block).queryByRole("button", { name: "continue the line" })).toBeNull();
+    expect(within(block).queryByRole("button", { name: "continue it." })).toBeNull();
   });
 
   it("offers the line signed out too (the button opens sign-in)", () => {
@@ -366,31 +390,68 @@ describe("the today block (daily line WP1, ruling T1)", () => {
 
     const block = todayBlock();
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
-    expect(within(block).getByRole("button", { name: "continue the line" })).toBeTruthy();
+    expect(within(block).getByRole("button", { name: "continue it." })).toBeTruthy();
   });
 
   it("opens the line composer with today's line pinned from the block's one line action", async () => {
     const user = userEvent.setup();
     renderStrip(makeState());
 
-    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.click(screen.getByRole("button", { name: "continue it." }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("today's line.")).toBeTruthy();
     /* The pinned head typesets quoted, as it stands in the artifact. */
     expect(dialog.textContent).toContain(LINE_TEXT);
   });
 
-  it("collapses as one block: the seed word stays, the line goes with it", async () => {
+  it("collapses as one block: the first label stays, the line and seed go with it", async () => {
     const user = userEvent.setup();
     window.sessionStorage.setItem("st-seed-collapsed", "1");
     renderStrip(makeState());
 
     const block = todayBlock();
-    expect(within(block).getByText("tide")).toBeTruthy();
+    expect(within(block).getByText("today's line.")).toBeTruthy();
     expect(within(block).queryByText(LINE_TEXT)).toBeNull();
+    expect(within(block).queryByText("tide")).toBeNull();
 
     await user.click(within(block).getByRole("button", { name: "show today's seed" }));
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
+    expect(within(block).getByText("tide")).toBeTruthy();
+  });
+
+  it("shows the wall link under the line only after a publish today (Opus taste round)", async () => {
+    const user = userEvent.setup();
+    renderStrip(makeState({ me: makeMe({ keptDates: [] }) }));
+    const before = todayBlock();
+    /* The wall never opens before a publish today. */
+    expect(within(before).queryByRole("button", { name: "see other lines from today." })).toBeNull();
+    cleanup();
+
+    const fake = renderStrip(makeState({ me: makeMe({ keptDates: [TODAY] }) }));
+    const block = todayBlock();
+    const link = within(block).getByRole("button", { name: "see other lines from today." });
+    /* Under the line: it stands inside the line body, after the line text. */
+    const lineBody = document.querySelector<HTMLElement>("[data-daily-line]");
+    expect(lineBody?.contains(link)).toBe(true);
+    const text = block.textContent ?? "";
+    expect(text.indexOf("see other lines from today.")).toBeGreaterThan(text.indexOf(LINE_TEXT));
+
+    await user.click(link);
+    expect(await screen.findByText("other lines from today.")).toBeTruthy();
+    expect(await screen.findByText(WALL_CARD_TEXT)).toBeTruthy();
+    expect(fake.client.getDailyWall).toHaveBeenCalledWith("en-000");
+  });
+
+  it("keeps the wall link at zero spool after a publish, still no wall signed out", () => {
+    renderStrip(makeState({ me: makeMe({ keptDates: [TODAY], wordsUsedToday: 100 }) }));
+    const spent = todayBlock();
+    expect(within(spent).queryByRole("button", { name: "continue it." })).toBeNull();
+    expect(within(spent).getByText("no words left today.")).toBeTruthy();
+    expect(within(spent).getByRole("button", { name: "see other lines from today." })).toBeTruthy();
+    cleanup();
+
+    renderStrip(makeState({ me: null }));
+    expect(within(todayBlock()).queryByRole("button", { name: "see other lines from today." })).toBeNull();
   });
 
   it("keeps the seed gloss on the seed word's first line", async () => {

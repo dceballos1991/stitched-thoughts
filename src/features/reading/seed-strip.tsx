@@ -1,15 +1,17 @@
 "use client";
 
-// Today's seed, at the top of the Open tab inside the one "today" block
-// (daily line WP1, ruling T1): the seed word (tappable for its one-line
-// gloss, idea 6) on the first line, then whatever the block's owner puts
-// under it (today's line and its continue door, from daily-strip), then a
-// one-line explanation, compact rows for seed threads, and a quiet start
-// link that opens the new-thread sheet with the seed word inserted. At
-// zero words left (signed in) the start door is hidden rather than
-// offered. Collapsible as one block; the collapsed choice is remembered
-// for the session (sessionStorage). Rendered without children (or on its
-// own) it is exactly the seed strip it was before the daily line.
+// Today's seed inside the one "today" block (daily line WP1, ruling T1;
+// Opus taste round): today's line comes first — its label is the
+// block's first line, sharing its baseline with the hide/show control —
+// then the line's words and continue door (from daily-strip, as
+// children), then the seed section exactly as before: its label, the
+// seed word (tappable for its one-line gloss, idea 6), a one-line
+// explanation, compact rows for seed threads, and a quiet start link
+// that opens the new-thread sheet with the seed word inserted. At zero
+// words left (signed in) the start door is hidden rather than offered.
+// Collapsible as one block; the collapsed choice is remembered for the
+// session (sessionStorage). Rendered without a heading (or on its own)
+// it is exactly the seed strip it was before the daily line.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -82,7 +84,15 @@ function SeedRow({ thread, me }: { thread: Thread; me: ThreadViewMe }) {
 
 type ThreadViewMe = Parameters<typeof visibleStitches>[1];
 
-export function SeedStrip({ children }: { children?: ReactNode }): React.ReactNode {
+export function SeedStrip({
+  children,
+  heading,
+}: {
+  /** The line's words and door, under the heading (daily-strip). */
+  children?: ReactNode;
+  /** The block's first label, sharing its baseline with hide/show. */
+  heading?: ReactNode;
+}): React.ReactNode {
   const state = useStitched((clientState) => clientState);
   const sound = useSoundOptional();
   const collapsed = useSyncExternalStore(
@@ -154,13 +164,29 @@ export function SeedStrip({ children }: { children?: ReactNode }): React.ReactNo
     writeCollapsed(!collapsed);
   };
 
+  /* With a line heading, the heading is the first label and hide/show
+     sits on its baseline (Opus taste round); the seed label and word
+     then stand in the body under the line. Without one, the header is
+     the seed label and word exactly as before. */
+  const hasHeading = heading !== undefined;
   return (
-    <section aria-label={children !== undefined ? "today" : "today's seed"} className="border-b border-rule pb-6">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s seed</p>
-          <SeedWord seed={state.seed} className="font-serif text-title italic text-ink" />
-        </div>
+    <section
+      aria-label={hasHeading || children !== undefined ? "today" : "today's seed"}
+      className="border-b border-rule pb-6"
+    >
+      <div
+        className={
+          hasHeading ? "flex items-baseline justify-between gap-4" : "flex items-start justify-between gap-4"
+        }
+      >
+        {hasHeading ? (
+          heading
+        ) : (
+          <div className="flex flex-col gap-1">
+            <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s seed</p>
+            <SeedWord seed={state.seed} className="font-serif text-title italic text-ink" />
+          </div>
+        )}
         <Button
           type="button"
           variant="quiet"
@@ -183,6 +209,12 @@ export function SeedStrip({ children }: { children?: ReactNode }): React.ReactNo
       {collapsed ? null : (
         <div id="today-seed-body" className="mt-3 flex flex-col gap-3">
           {children}
+          {hasHeading ? (
+            <div className="flex flex-col gap-1">
+              <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s seed</p>
+              <SeedWord seed={state.seed} className="font-serif text-title italic text-ink" />
+            </div>
+          ) : null}
           <p className="font-mono text-ui text-ink-soft">
             a word to start from, if you want one
           </p>

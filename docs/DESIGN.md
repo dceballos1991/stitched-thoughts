@@ -213,17 +213,22 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 
 - **One today band** (`src/features/reading/daily-strip.tsx`): at most one `border-b
   border-rule pb-6` section at the top of Open. When a seed is carried, the seed strip
-  (`seed-strip.tsx`) is that section — seed label and word (serif italic `text-title`, gloss
-  beneath on tap) first, the line part as its body children, then the explanation, seed rows
-  and seed door exactly as before. Without a seed, the same band carries the line alone;
-  with neither, nothing renders. Collapsing (the seed strip's session toggle) hides the
-  whole body, line included.
-- **The line part**: mono `text-micro uppercase text-ink-faint` "today's line" label, the
-  line in serif italic `text-piece`, then mono `text-ui text-ink-soft` "continue it, if you
-  want." with WP2's primary small `DailyLineButton` ("continue the line") at the text edge —
-  the block's one line action (integration round; no second plain "start a thread" door, the
-  seed door below stays as it was). At zero spool the invitation is replaced by the footer
-  "no words left today." in the same mono voice. A null line renders nothing in this slot.
+  (`seed-strip.tsx`) is that section — the line's label as its heading first, the line
+  part as its body children, then the seed section exactly as before (seed label and word
+  in serif italic `text-title`, gloss beneath on tap, the explanation, seed rows and seed
+  door). Without a seed, the same band carries the line alone; with neither, nothing
+  renders. Collapsing (the seed strip's session toggle) leaves the first label and hides
+  the whole body, line and seed together; without a line the seed label and word stay as
+  the collapsed summary, as before.
+- **The line part**: mono `text-micro uppercase text-ink-faint` "today's line." label on
+  the block's first baseline (hide/show sits top right on that same baseline,
+  `items-baseline`), the line in serif italic `text-piece`, then WP2's secondary small
+  `DailyLineButton` ("continue it.") at the text edge — the block's one line action (no
+  second plain "start a thread" door, the seed door below stays as it was). After a first
+  publish today, the wall sheet's quiet trigger ("see other lines from today.") stands
+  under the line in the same stack. At zero spool the door is replaced by the footer
+  "no words left today." in the same mono voice; the wall link stays. A null line renders
+  nothing in this slot.
 - **Doors strip**: a `border-b border-rule` band (`pt-4 pb-2`) of hairline-divided rows —
   no cards, nothing heavier than the feed. Each row is one whole-row link (`min-h-11`,
   `py-2`): the opening words in serif (`text-ui`, `sm:text-piece`) clipped to one line
@@ -248,20 +253,22 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   lines in mono meta. Footer: quiet "close", primary "copy". A confirmed copy plays the
   existing `share` sound; failure replaces nothing on screen but a toast in words.
 - No new tokens and no new `src/ui` primitives: the head, the sheet and the entry button
-  ("continue the line", primary small) are composed from the existing kit in the compose
+  ("continue it.", secondary small since the Opus taste round) are composed from the existing kit in the compose
   feature; the artifact text itself is pure (`src/features/share/daily-share.ts`).
 ## Daily-line wall (daily line round, WP3)
 
 - **Door**: one quiet `ResponsiveDialogTrigger` ("see other lines from today.") in the full
   thread's action row, beside share, keep and invite — never on feed cards, never auto-opened.
-  It renders on the thread landed in after any first publish today (integration round), and
-  never on a past day's line thread, so the row is unchanged before a publish today.
+  It renders only on a thread opened from today's line after a first publish today (Opus
+  taste round), and never on an ordinary or past day's thread, so the row is unchanged
+  before a publish today; the today block carries the same trigger separately after a publish.
 - **Sheet** (`src/features/reading/wall-sheet.tsx`): the shared `ResponsiveDialog` (centred
   sheet wide, bottom drawer on phones). Title "other lines from today.", description
   "tap a line to open its thread.", then today's line as context — a `today's line.` micro
   label over the words in serif italic `text-piece text-ink-soft` — then the cards as a
   hairline-divided list (`divide-rule`, scrolls within `max-h-96`): each card is the
-  continuation's words as a serif `text-piece` link to the thread composer (`#add`), with one
+  continuation's words as a serif `text-piece` link clamped to five lines (`line-clamp-5`)
+  to the thread composer (`#add`), with one
   quiet "report" button (`aria-label` "report this line"). No colour dots, seam, times or
   counts anywhere in the sheet. Loading reads "loading."; empty reads "few lines so far.";
   dismissal is "close". Sounds are the dialog's own `sheet.open`/`sheet.close` only — the wall
@@ -269,7 +276,8 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Head and meta on the thread**: "began with today's line." is one mono `text-meta`
   `text-ink-faint` row under the meta line, in card and full views alike (line threads only).
   The derived head (`Thread.dailyLineHead`, integration round) stands above stitch one in
-  both views on every day alike: the same micro label over serif italic `text-ink-soft`
-  words, with no knot and no `data-thread` colour — a given, typeset quieter than any hand's
-  ink. No new tokens and no new `src/ui` primitives; every part is token classes in the
-  feature over the existing kit. Captures: `docs/shots/wall-*.png`, `docs/shots/dl-*.png`.
+  both views on every day alike: serif italic `text-ink-soft` words with no label over
+  them (Opus taste round — the meta line already names the head), no knot and no
+  `data-thread` colour — a given, typeset quieter than any hand's ink. No new tokens and
+  no new `src/ui` primitives; every part is token classes in the feature over the existing
+  kit. Captures: `docs/shots/wall-*.png`, `docs/shots/dl-*.png`.

@@ -121,19 +121,19 @@ function DailyLineMeta({ thread }: { thread: Thread }) {
 
 /**
  * The given head above stitch one, typeset as a given: the words in
- * serif italic under a quiet label, with no knot, number, colour or
- * byline — the head is never a hand. The words are `dailyLineHead`,
- * resolved from the line table by the thread's line id when the thread
- * is served (integration round), so every day's head stands here, not
- * only today's; the meta line above names it whenever the id is set.
+ * serif italic, with no knot, number, colour or byline — the head is
+ * never a hand. No label stands over them (Opus taste round): the meta
+ * line "began with today's line." already names the head. The words
+ * are `dailyLineHead`, resolved from the line table by the thread's
+ * line id when the thread is served (integration round), so every
+ * day's head stands here, not only today's.
  */
 function DailyLineHead({ headText }: { headText: string | null }) {
   if (headText === null || headText === "") {
     return null;
   }
   return (
-    <div data-daily-line-head="" className="mb-4 flex flex-col gap-1">
-      <p className="font-mono text-meta text-ink-faint">today&apos;s line.</p>
+    <div data-daily-line-head="" className="mb-4">
       <p className="font-serif text-piece italic wrap-anywhere text-ink-soft">{headText}</p>
     </div>
   );
@@ -560,21 +560,16 @@ function FullThread({ thread }: { thread: Thread }) {
   const visible = visibleStitches(thread, me);
   const stitches = visible.map((stitch, index) => ({ stitch, index }));
   const titled = hasTitle(thread);
-  /* The wall door (WP3, integration round): once I have published
-     today — any publish unlocks it, a new thread, a door stitch or an
-     ordinary stitch alike, never the line stitch itself — the door
-     stands on the thread I land in, offering today's wall. It stays
-     off threads opened on a past day's line: yesterday's wall does
-     not exist, and today's wall is not offered from yesterday's
-     thread. Offered here on the thread, never imposed over the
-     thread or its share slip. A client without getDailyWall hides it
-     inside WallSheet. */
+  /* The wall door (WP3; Opus taste round): once I have published
+     today, the door stands only on a thread opened from today's line,
+     offering today's wall. Ordinary threads and past days' line
+     threads carry no door — yesterday's wall does not exist, and
+     today's wall belongs to today's continuations (the today block
+     offers it separately after a publish). Offered here on the
+     thread, never imposed over the thread or its share slip. A
+     client without getDailyWall hides it inside WallSheet. */
   const wallLineId =
-    dailyLine !== null &&
-    keptToday(me, now) &&
-    (thread.dailyLineId === null || thread.dailyLineId === dailyLine.id)
-      ? dailyLine.id
-      : null;
+    dailyLine !== null && keptToday(me, now) && thread.dailyLineId === dailyLine.id ? dailyLine.id : null;
 
   /* Entering the thread: remember that I have seen it up to now (the
      frozen capture above still rules this visit), and land a "#new"

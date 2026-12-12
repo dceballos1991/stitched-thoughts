@@ -5,7 +5,8 @@
 // six, in the client's stable per-viewer-per-day order (ruling T3). No
 // bylines, times, counts or colours cross into the sheet; the words come
 // from `getDailyWall` exactly as served and are never re-sorted here.
-// Tapping a card opens the real thread, where signing appears as authored
+// Each card's words clamp to five lines (Opus taste round); tapping
+// still opens the real thread, where signing appears as authored
 // and stitching follows the normal rules. Report removes a card at once
 // (and for this visit; the seam carries no wall-report state). The sheet
 // never opens itself: the door lives on the thread, after the share slip.
@@ -127,7 +128,7 @@ export function WallSheet({
 
   return (
     <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
-      <ResponsiveDialogTrigger variant="quiet" className="min-h-11 px-0">
+      <ResponsiveDialogTrigger variant="quiet" className="min-h-11 justify-start px-0">
         {WALL_DOOR_COPY}
       </ResponsiveDialogTrigger>
       <ResponsiveDialogContent>
@@ -159,7 +160,7 @@ export function WallSheet({
                   href={{ pathname: `/t/${card.threadId}`, hash: "add" }}
                   onClick={() => setOpen(false)}
                   aria-label={`open this thread: ${card.text}`}
-                  className="min-w-0 flex-1 font-serif text-piece wrap-anywhere text-ink underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
+                  className="line-clamp-5 min-w-0 flex-1 font-serif text-piece wrap-anywhere text-ink underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
                 >
                   {card.text}
                 </Link>

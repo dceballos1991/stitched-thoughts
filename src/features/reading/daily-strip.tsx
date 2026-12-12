@@ -1,15 +1,17 @@
 "use client";
 
 // The daily round on Open (daily line WP1), under the your-move lines and
-// above the feed, in ruling order (T1): one "today" block, then the doors
-// strip. The today block merges the seed strip and today's line into a
-// single band — seed word and gloss on its first line (the seed strip, in
-// seed-strip.tsx, unchanged in behaviour), then the line in serif italic,
-// then "continue it, if you want." with its button. The seed keeps working
-// exactly as before for writers who ignore the line (ruling T7), and a
-// null line hides only the line part. At zero words left (signed in) the
-// continue invitation gives way to the footer "no words left today."
-// rather than a door that only apologises.
+// above the feed, in ruling order (T1; Opus taste round): one "today"
+// block, then the doors strip. The today block merges the seed strip and
+// today's line into a single band — the line first (its label "today's
+// line." on the block's first baseline, the line in serif italic, then
+// one secondary "continue it." button), then the seed section exactly as
+// before (seed-strip.tsx). After a first publish today, a quiet wall
+// link ("see other lines from today.") stands under the line. The seed
+// keeps working exactly as before for writers who ignore the line
+// (ruling T7), and a null line hides only the line part. At zero words
+// left (signed in) the continue door gives way to the footer "no words
+// left today." rather than a door that only apologises.
 //
 // The doors strip stays light (ruling T2): three compact rows, one thread
 // per stretch from the domain's dailyDoors pick, first words clipped to
@@ -21,13 +23,14 @@
 // waiting thread refills the slot (WP0).
 import { useMemo } from "react";
 import Link from "next/link";
-import { canAddStitch, dailyDoors, openBucket, wordsLeftToday } from "@/domain/rules";
+import { canAddStitch, dailyDoors, keptToday, openBucket, wordsLeftToday } from "@/domain/rules";
 import type { OpenBucket } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { DailyLineButton } from "@/features/compose";
 import { STITCH_BLOCK_COPY } from "@/features/compose/controls";
 import { SeedStrip } from "./seed-strip";
+import { WallSheet } from "./wall-sheet";
 
 /** The stretch labels on door rows (ruling T2) — the one place a stretch is ever named. */
 const STRETCH_LABELS: Record<OpenBucket, string> = {
@@ -36,43 +39,61 @@ const STRETCH_LABELS: Record<OpenBucket, string> = {
   "nearly-knotted": "nearly knotted.",
 };
 
+/** The block's first label (Opus taste round): today's line leads the block. */
+function LineLabel(): React.ReactNode {
+  return <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s line.</p>;
+}
+
 /**
- * Today's line inside the today block: the line itself in serif italic,
- * then the invitation with the block's one line action. The button is
- * WP2's `DailyLineButton`: it opens the line composer with today's line
- * pinned as the head (`dailyLineId` through drafts and publish), so
- * "continue it, if you want." never opens an ordinary headless sheet.
- * The block's only other door is the seed strip's own, below.
+ * Today's line under its label: the line itself in serif italic, then
+ * the block's one line action — WP2's `DailyLineButton`, a single
+ * secondary "continue it." opening the line composer with today's line
+ * pinned as the head (`dailyLineId` through drafts and publish), never
+ * an ordinary headless sheet. After a first publish today, the same
+ * wall sheet stands under the line as a quiet text link. At zero words
+ * left (signed in) the door gives way to "no words left today."; the
+ * wall link stays — reading the wall spends no spool. The block's only
+ * other door is the seed strip's own, below.
  */
-function LinePart(): React.ReactNode {
+function LineBody(): React.ReactNode {
   const state = useStitched((clientState) => clientState);
   const line = state.dailyLine ?? null;
   if (line === null || line.text.trim() === "") {
     return null;
   }
   const spoolSpent = state.me !== null && wordsLeftToday(state.me) === 0;
+  const wallOpen = keptToday(state.me, state.now);
   return (
     <div data-daily-line="" className="flex flex-col gap-2">
-      <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s line</p>
       <p className="font-serif text-piece italic text-ink">{line.text}</p>
       {spoolSpent ? (
         <p className="font-mono text-ui text-ink-soft">no words left today.</p>
       ) : (
-        <>
-          <p className="font-mono text-ui text-ink-soft">continue it, if you want.</p>
-          <div>
-            <DailyLineButton />
-          </div>
-        </>
+        <div>
+          <DailyLineButton />
+        </div>
       )}
+      {wallOpen ? <WallSheet lineId={line.id} headText={line.text} /> : null}
+    </div>
+  );
+}
+
+/** The line alone (no seed): label over its body, with no collapse control. */
+function LinePart(): React.ReactNode {
+  return (
+    <div className="flex flex-col gap-2">
+      <LineLabel />
+      <LineBody />
     </div>
   );
 }
 
 /**
- * The one today block (ruling T1): the seed strip carrying the line under
- * its first line when there is a seed; a plain band with just the line
- * when there is not; nothing at all when neither is carried.
+ * The one today block (ruling T1; Opus taste round): the line first —
+ * its label as the seed strip's heading, sharing the hide/show
+ * baseline — then the seed section under it; a plain band with just
+ * the line when there is no seed; nothing at all when neither is
+ * carried. Without a line the seed strip stands exactly as before.
  */
 function TodayBlock(): React.ReactNode {
   const state = useStitched((clientState) => clientState);
@@ -90,8 +111,8 @@ function TodayBlock(): React.ReactNode {
   }
   return (
     <div data-today-block="">
-      <SeedStrip>
-        <LinePart />
+      <SeedStrip heading={hasLine ? <LineLabel /> : undefined}>
+        {hasLine ? <LineBody /> : undefined}
       </SeedStrip>
     </div>
   );

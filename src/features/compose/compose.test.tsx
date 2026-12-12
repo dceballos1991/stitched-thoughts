@@ -2302,7 +2302,7 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
     renderWith(client, <DailyLineButton />);
 
-    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.click(screen.getByRole("button", { name: "continue it." }));
     const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
 
     const head = screen.getByText(HEAD_QUOTED);
@@ -2334,7 +2334,7 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
     renderWith(client, <DailyLineButton />);
 
-    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.click(screen.getByRole("button", { name: "continue it." }));
     await expandSheet(user);
     await user.click(await screen.findByRole("radio", { name: "moth light" }));
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "we waited under the awning");
@@ -2367,7 +2367,7 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
     renderWith(client, <DailyLineButton />);
 
-    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.click(screen.getByRole("button", { name: "continue it." }));
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "we waited");
     await user.click(screen.getByRole("button", { name: "open thread" }));
     expect(await screen.findByText("you continued · fragment · still open")).toBeTruthy();
@@ -2453,7 +2453,7 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     );
     renderWith(client, <DailyLineButton />);
 
-    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.click(screen.getByRole("button", { name: "continue it." }));
     const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
     expect(box.value).toBe("yesterday words");
     /* Today's line is pinned by the entry, so the stale draft id changes
@@ -2499,7 +2499,7 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
     renderWith(client, <DailyLineButton />);
 
-    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.click(screen.getByRole("button", { name: "continue it." }));
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "we waited under the awning");
     await user.click(screen.getByRole("button", { name: "read it back" }));
 
@@ -2517,12 +2517,12 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     const user = userEvent.setup();
     const noLine = makeFakeClient(makeState({ dailyLine: null }));
     renderWith(noLine.client, <DailyLineButton />);
-    expect(screen.queryByRole("button", { name: "continue the line" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "continue it." })).toBeNull();
     cleanup();
 
     const signedOut = makeFakeClient(makeState({ me: null, dailyLine: LINE }));
     renderWith(signedOut.client, <DailyLineButton />);
-    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.click(screen.getByRole("button", { name: "continue it." }));
     expect(await screen.findByText("Sign in dialog")).toBeTruthy();
   });
 });

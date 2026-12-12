@@ -412,19 +412,23 @@ Binding rulings T1 and T2 (`docs/plans/daily-line.md`) shape the top of the Open
 the feed and under the your-move lines: **one today block, then the doors strip, then the
 feed** (the start-a-thread prompt heads the feed itself, after the doors).
 
-**The today block.** The seed strip and the line card are one band, not two. The seed word
-and its gloss keep the first line exactly as the seed strip shows them now, and everything
-the seed strip did — the explanation line, the compact seed rows, the "start a thread on
-<seed>" door, the session collapse, `seed.reveal` on the first showing only — works
-unchanged underneath (ruling T7: the seed keeps working exactly as today for writers who
-ignore the line). Under the seed line sits today's line: a quiet micro label, the line in
-serif italic, then "continue it, if you want." with WP2's `DailyLineButton` — the block's one
-line action, opening the line composer with the head pinned (integration round; the seed
-door below remains the block's only other door). Collapsing hides the whole block
-body, line included, for the session. A null line hides only the line part; no seed shows
-a line-only band; neither renders nothing. At zero words left (signed in) the invitation
-gives way to the footer "no words left today." — the line still shows, the door does not.
-Signed out, the button opens sign-in, like the seed door.
+**The today block.** The seed strip and the line card are one band, not two. Today's line
+leads it (Opus taste round): the quiet micro label "today's line.", the line in serif
+italic, then one secondary "continue it." button (WP2's `DailyLineButton`) — the block's
+one line action, opening the line composer with the head pinned; there is no separate
+invitation sentence. After a first publish today, a quiet "see other lines from today."
+link stands under the line, opening the same wall sheet the line threads carry. Below
+the line sits the seed section exactly as before — its label, the seed word and its gloss,
+the explanation line, the compact seed rows, and the "start a thread on <seed>" door —
+working unchanged (ruling T7: the seed keeps working exactly as today for writers who
+ignore the line), with `seed.reveal` on the first showing only. The hide/show control
+sits on the same baseline as the first label, top right; collapsing leaves that label
+and hides the whole block body, line and seed together, for the session (without a
+line, the seed label and word stay as the collapsed summary, as before). A null line
+hides only the line part; no seed shows a line-only band; neither renders nothing. At
+zero words left (signed in) the continue door gives way to the footer "no words left
+today." — the line still shows, the door does not, and the wall link stays. Signed out,
+the button opens sign-in, like the seed door.
 
 **Three doors.** Three compact rows, one standing thread per stretch from `dailyDoors`:
 the thread's opening words clipped to one line, then a quiet stretch label — "just
@@ -446,7 +450,7 @@ any conflict with the chair text. WP2 lands the line composer, the share artifac
 share-first published sheet; WP1 builds the today block that opens the composer, and WP3 the
 reveal wall and the thread's head presentation.
 
-**The line composer.** The today block's quiet primary button reads "continue the line"
+**The line composer.** The today block's quiet secondary button reads "continue it."
 (`DailyLineButton`, exported from `@/features/compose`; it renders nothing while the client
 carries no line for this reader). It opens the ordinary new-thread sheet with one change:
 today's line pins above the textarea under the label "today's line.", typeset in serif
@@ -507,17 +511,18 @@ any conflict with the chair text. WP3 landed the reveal wall and the reading of 
 WP1 (the daily block and doors) and WP2 (the line composer and published sheet) build beside it.
 
 **The door.** One quiet door sits in the thread's action row — "see other lines from today." —
-beside share, keep and invite. It appears on the thread I land in after any first publish
-today (integration round: a new thread, a door stitch and an ordinary stitch all unlock it,
-never the line stitch itself), but never on a thread opened on a past day's line
-(yesterday's wall does not exist), and only when the client serves the wall seam
-(`getDailyWall`); a client without it has no door. It is offered, never imposed: nothing opens
-over the thread or its share slip, and the feed cards carry no wall door.
+beside share, keep and invite. It appears only on a thread opened from today's line,
+after a first publish today (any publish today unlocks the wall; the thread door itself
+stands on today's continuations alone — ordinary threads carry none, and yesterday's
+wall does not exist), and only when the client serves the wall seam (`getDailyWall`); a
+client without it has no door. The today block offers the same sheet separately after a
+publish (see the today block above). It is offered, never imposed: nothing opens over
+the thread or its share slip, and the feed cards carry no wall door.
 
 **The sheet.** Opening the door fetches the sample fresh and shows it as served, in the client's
 stable per-viewer-per-day order (ruling T3), so reopening never reshuffles; the sheet renders
 the words only — no bylines, times, counts or colours cross it, and the sheet never re-sorts,
-six at most. Today's line stands at the sheet's head as context. With no continuations yet it
+six at most, each card clamped to five lines. Today's line stands at the sheet's head as context. With no continuations yet it
 says "few lines so far." Tapping a card opens its real thread at the composer, where signing
 appears as authored and every normal stitching rule applies (never two in a row, at most two
 per hand, the spool) — the words are the only thing the wall hides. Report is the one act the
@@ -529,8 +534,8 @@ one it fills).
 
 **Reading a line thread.** A line thread carries one meta line, "began with today's line.",
 in the feed card and on the thread page alike. On the day itself the head stands above stitch
-one as a given — today's words in serif italic under "today's line.", with no knot, number,
-colour or byline, and never a place in the colophon. Threads store only the line id; the seam
+one as a given — today's words in serif italic with no label over them (the meta line
+already names the head), no knot, number, colour or byline, and never a place in the colophon. Threads store only the line id; the seam
 derives `dailyLineHead` from it at serve time (integration round), so a past day's thread
 typesets the head it began with above stitch one exactly as today's does, under the same
 meta line — the head words still never count toward caps or spool and carry no hand. Yesterday's

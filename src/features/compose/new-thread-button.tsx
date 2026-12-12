@@ -614,8 +614,8 @@ function NewThreadEntry({
           </div>
         )
       ) : variant === "line" ? (
-        <Button type="button" variant="primary" size="sm" aria-haspopup="dialog" onClick={openSheet}>
-          continue the line
+        <Button type="button" variant="secondary" size="sm" aria-haspopup="dialog" onClick={openSheet}>
+          continue it.
         </Button>
       ) : variant === "seed" ? (
         <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
@@ -680,10 +680,11 @@ export function NewThreadButton({
 }
 
 /**
- * The today-block's way into the line composer (daily line round, WP2):
- * a primary "continue the line" that opens the new-thread sheet pinned
- * to today's line. With no line for this reader it renders nothing —
- * the block hides with it, and no dead door stands in its place.
+ * The today-block's way into the line composer (daily line round, WP2;
+ * Opus taste round): one secondary "continue it." that opens the
+ * new-thread sheet pinned to today's line. With no line for this
+ * reader it renders nothing — the block hides with it, and no dead
+ * door stands in its place.
  */
 export function DailyLineButton(): React.ReactNode {
   const dailyLine = useStitched((state) => state.dailyLine ?? null);
