@@ -323,3 +323,48 @@ this contract. What is pinned here for them:
   per-thread first-appearance — no strand gets a hue of its own.
 - **Simulator panel.** The strands group ("someone stitches while i write") is sim
   chrome only, styled by the existing panel kit like every other group.
+
+## Thread diagram (strands round, ST1)
+
+- **Primitive** (`src/ui/thread-diagram/`, exported from `@/ui`, demoed on
+  `/kit`): `<ThreadDiagram strands hands activeEndId onPick variant="full" |
+  "strip" onUnfold? />` — pure SVG over `DiagramStrand[]` (each strand's
+  opening→end path with hand ids), colours from the caller's per-thread
+  hand→colour map (`threadColors`). `diagramStrandsFromThread(thread)` in
+  the same folder is the adapter (paths from `strandPaths`, knots from
+  `deriveStrands`); ST2 drives fold state and `?s=` from `onPick`/`onUnfold`.
+- **Knot, not beam**: the opening is a small tied knot (two pinched loops,
+  `stroke-ink-soft`) with a short tie to the opening dot. Stitch dots sit on
+  mostly-vertical S-curves (`data-thread` + `stroke-thread`/`fill-thread`,
+  paper halo); at rest segments sit at `opacity-55`. Splits land at real
+  depths: the shared prefix runs down the centre trunk, each strand then
+  eases to its lane, shared stitches averaging their strands' positions so
+  a nested split still forks. All endings share the bottom fringe line.
+- **Tassels**: three short strands under each ending in its last hand's
+  colour; knotted strands tie a `fill-ink` bead below them, open strands
+  hang loose. No new tokens.
+- **Endings**: one quiet button per strand in the fringe row — a short
+  thread-colour sample, the end stitch's first words (five, sixteen
+  characters without spaces) in serif italic `text-meta`, then mono micro
+  "8 stitches." / "knotted."; the picked ending lifts onto `bg-paper-raised
+  shadow-sheet` with `aria-pressed`. Header row: "this thread splits here."
+  left, "pick an ending." right, mono meta in `text-ink-faint`.
+- **Lit path**: picking draws the path on from its tassel to the knot —
+  a `pathLength=100` dash settling over `duration-calm ease-ink`,
+  stagger from the end upward (`delay-*` utilities), keyed by the picked
+  end so re-picking redraws. The one globals.css addition is the
+  dashoffset transition for `[data-lit-segment]` (token durations, no new
+  raw values). Off-path strands slacken: `opacity-20` with a deeper seeded
+  bow; the lit path bows less (taut). Reduced motion drops the stagger and
+  the global rule zeroes the duration, so the path is simply lit.
+- **Folded strip** (`variant="strip"`): the same drawing on a wide-short
+  frame (narrower lanes, so the parting still falls steeply), shown 40px
+  tall, chosen path lit, others slack; the whole strip is one button
+  ("unfold the strands.") when `onUnfold` is given, resting quietly without.
+- **Stability**: jitter and per-segment bow come from a mulberry32 seed over
+  the stitch ids — the same thread lays out identically on every render,
+  different threads differ slightly. Endings keep the fringe line (y fixed).
+- **Sound**: picking sounds the existing `knot.hover` at the ending hand's
+  thread colour; nothing else. Unsplit/empty models render nothing.
+  Captures: `docs/shots/strands-diagram-*.png` (full, lit, strip, dark,
+  reduced motion; 2- and 3-strand; 390 and 1280).

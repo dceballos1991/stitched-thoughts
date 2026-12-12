@@ -619,5 +619,31 @@ anonymous stitches). The simulator panel's strands group — "someone stitches w
 i write" — stitches the loom thread's newest open end, so a composer aimed there
 collides on publish, for trying the choice by hand.
 
+## Strands — the diagram (ST1, shipped)
+
+`ThreadDiagram` (`src/ui/thread-diagram/`, demoed on `/kit`) draws the whole
+shape of a split thread — and only a split thread; an unsplit thread renders
+nothing and reads exactly as before. The opening is a small tied knot (roots'
+mark, not loom's beam); stitches are dots on organic coloured curves, each
+segment in its hand's thread colour, parting at their real split depths —
+a later split inside one strand still reads as a fork, because a shared
+stitch sits between its strands' lanes. Every strand ends at the bottom
+fringe in a tassel dyed by its last hand: tied with a bead when knotted,
+loose when open. Under the tassels, each ending is a quiet button — its
+first words in serif italic, then "8 stitches." and "knotted." when knotted —
+under "this thread splits here." / "pick an ending.". Picking an ending
+lights that path from its tassel up to the knot (the draw settles
+bottom to top, staggered stitch by stitch; instant, unstaggered, under
+reduced motion) while the other strands slacken — faded, and bowed a
+touch more; the lit path pulls taut. The diagram then folds to a slim
+strip: the same shape as a 40px miniature with the chosen path lit,
+one tap to unfold. The component is pure SVG over a strands model
+(`DiagramStrand[]` paths + the per-thread hand→colour map), driven by the
+caller (`activeEndId`, `onPick`, `variant="full" | "strip"`); the layout's
+slight irregularity is seeded by the stitch ids, so a thread always draws
+the same way. `diagramStrandsFromThread` is the adapter ST2 builds its
+props from. No strand is ever ranked, counted against another, or given a
+hue of its own. Captures: `docs/shots/strands-diagram-*.png`.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).

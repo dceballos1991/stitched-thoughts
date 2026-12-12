@@ -276,6 +276,17 @@ export {
   type MeterValueProps,
 } from "./meter";
 
+export {
+  ThreadDiagram,
+  diagramStrandsFromThread,
+  strandCountLabel,
+  strandLead,
+  type DiagramStrand,
+  type DiagramStitch,
+  type ThreadDiagramProps,
+  type ThreadDiagramVariant,
+} from "./thread-diagram/index";
+
 export { SoundProvider, useSound, useSoundOptional, type SoundApi } from "./sound/provider";
 export { SoundToggle } from "./sound/sound-toggle";
 export {
