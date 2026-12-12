@@ -312,7 +312,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     renderStrip(makeState());
 
     const block = todayBlock();
-    expect(within(block).getByText("today's line.")).toBeTruthy();
+    expect(within(block).getByText("today's line")).toBeTruthy();
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
     /* No separate invitation sentence stands over the button any more. */
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
@@ -362,7 +362,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     renderStrip(makeState({ seed: "" }));
 
     const block = todayBlock();
-    expect(within(block).getByText("today's line.")).toBeTruthy();
+    expect(within(block).getByText("today's line")).toBeTruthy();
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
     expect(within(block).getByRole("button", { name: "continue it." })).toBeTruthy();
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
@@ -399,7 +399,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
 
     await user.click(screen.getByRole("button", { name: "continue it." }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("today's line.")).toBeTruthy();
+    expect(within(dialog).getByText("today's line")).toBeTruthy();
     /* The pinned head typesets quoted, as it stands in the artifact. */
     expect(dialog.textContent).toContain(LINE_TEXT);
   });
@@ -410,7 +410,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     renderStrip(makeState());
 
     const block = todayBlock();
-    expect(within(block).getByText("today's line.")).toBeTruthy();
+    expect(within(block).getByText("today's line")).toBeTruthy();
     expect(within(block).queryByText(LINE_TEXT)).toBeNull();
     expect(within(block).queryByText("tide")).toBeNull();
 

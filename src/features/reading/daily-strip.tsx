@@ -41,7 +41,7 @@ const STRETCH_LABELS: Record<OpenBucket, string> = {
 
 /** The block's first label (Opus taste round): today's line leads the block. */
 function LineLabel(): React.ReactNode {
-  return <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s line.</p>;
+  return <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s line</p>;
 }
 
 /**
@@ -64,7 +64,7 @@ function LineBody(): React.ReactNode {
   const spoolSpent = state.me !== null && wordsLeftToday(state.me) === 0;
   const wallOpen = keptToday(state.me, state.now);
   return (
-    <div data-daily-line="" className="flex flex-col gap-2">
+    <div data-daily-line="" className="flex flex-col gap-2 pb-6">
       <p className="font-serif text-piece italic text-ink">{line.text}</p>
       {spoolSpent ? (
         <p className="font-mono text-ui text-ink-soft">no words left today.</p>
