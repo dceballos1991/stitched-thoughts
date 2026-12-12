@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Bookmark, Plus, X } from "lucide-react";
 import {
@@ -46,11 +46,14 @@ import {
   ResponsiveDialogDescription,
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
+  SOUND_EVENTS,
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
   Separator,
   Sheet,
+  SoundProvider,
+  SoundToggle,
   Tabs,
   TabsIndicator,
   TabsList,
@@ -66,7 +69,12 @@ import {
   TooltipArrow,
   TooltipContent,
   TooltipTrigger,
+  renderSoundOffline,
+  useSound,
   useToast,
+  type SoundName,
+  type SoundPlayOptions,
+  type ThreadIndex,
 } from "@/ui";
 
 const pieceSample =
@@ -136,8 +144,107 @@ function Swatch({ token }: { token: string }) {
 export default function KitPage() {
   return (
     <Toaster>
-      <Kit />
+      <SoundProvider>
+        <Kit />
+      </SoundProvider>
     </Toaster>
+  );
+}
+
+type SoundWindow = Window & {
+  __stRenderSound?: (name: string, thread?: number) => Promise<AudioBuffer>;
+  __stSoundEvents?: string[];
+};
+
+function SoundSection() {
+  const { play, setting, setSetting } = useSound();
+  const timers = useRef<number[]>([]);
+
+  /* scripts/sound-check.mjs drives offline renders through this hook. */
+  useEffect(() => {
+    const w = window as SoundWindow;
+    w.__stSoundEvents = [...SOUND_EVENTS];
+    w.__stRenderSound = (name, thread) =>
+      renderSoundOffline(name as SoundName, { thread: thread as ThreadIndex | undefined, force: true });
+    return () => {
+      delete w.__stRenderSound;
+      delete w.__stSoundEvents;
+      timers.current.forEach((id) => window.clearTimeout(id));
+      timers.current = [];
+    };
+  }, []);
+
+  const audition = (name: SoundName, opts?: SoundPlayOptions) => {
+    if (setting === "off") {
+      setSetting("sounds");
+    }
+    play(name, { ...opts, force: true });
+  };
+
+  const playMelody = () => {
+    if (setting === "off") {
+      setSetting("sounds");
+    }
+    ([1, 2, 3, 4, 5, 6] as ThreadIndex[]).forEach((thread, i) => {
+      const id = window.setTimeout(() => play("knot.hover", { thread, force: true }), i * 240);
+      timers.current.push(id);
+    });
+  };
+
+  const musicOn = setting === "music";
+  const status =
+    setting === "off" ? "sound off" : setting === "sounds" ? "sounds on, music off" : "sounds and music on";
+  const gridEvents = SOUND_EVENTS.filter((name) => name !== "knot.hover");
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <SoundToggle />
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            if (musicOn) {
+              setSetting("sounds");
+            } else {
+              setSetting("music");
+              play("sound.on", { force: true });
+            }
+          }}
+        >
+          {musicOn ? "turn music off" : "turn music on"}
+        </Button>
+        <Text variant="meta">{status}</Text>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Text variant="micro">knot.hover by thread</Text>
+        <div className="flex flex-wrap gap-2">
+          {([1, 2, 3, 4, 5, 6] as ThreadIndex[]).map((thread) => (
+            <Button key={thread} variant="secondary" size="sm" onClick={() => audition("knot.hover", { thread })}>
+              thread {thread}
+            </Button>
+          ))}
+          <Button variant="primary" size="sm" onClick={playMelody}>
+            seam melody
+          </Button>
+        </div>
+        <Text variant="meta">
+          Threads 1 to 6 in D Dorian: D4 F4 A4 C5 E5 G5. The seam melody runs a cursor down all six.
+        </Text>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+        {gridEvents.map((name) => (
+          <Button key={name} variant="secondary" size="sm" onClick={() => audition(name)}>
+            {name}
+          </Button>
+        ))}
+      </div>
+      <Text variant="meta">
+        Every event in the SOUND.md map. Buttons audition at once; rendered WAVs sit in docs/shots/sounds.
+      </Text>
+    </div>
   );
 }
 
@@ -633,6 +740,15 @@ function Kit() {
             <Text variant="meta">right</Text>
           </div>
         </div>
+      </Section>
+
+      <Separator />
+
+      <Section
+        title="Sound"
+        note="Everything is on the desk: nib, paper, thread, wood. Sound starts on the first click, and music only when turned on."
+      >
+        <SoundSection />
       </Section>
 
       <Separator />
