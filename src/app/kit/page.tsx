@@ -59,6 +59,7 @@ import {
   Separator,
   Sheet,
   SoundProvider,
+  SoundBellIcon,
   SoundToggle,
   Tabs,
   TabsIndicator,
@@ -283,6 +284,21 @@ function SoundSection() {
           {musicOn ? "turn music off" : "turn music on"}
         </Button>
         <Text variant="meta">{status}</Text>
+      </div>
+      <div className="flex flex-wrap items-center gap-4">
+        <span className="flex items-center gap-2">
+          <SoundBellIcon muted className="size-4" aria-hidden="true" />
+          <Text variant="meta">no sound.</Text>
+        </span>
+        <span className="flex items-center gap-2">
+          <SoundBellIcon className="size-4" aria-hidden="true" />
+          <Text variant="meta">sound effects.</Text>
+        </span>
+        <span className="flex items-center gap-2">
+          <SoundBellIcon music className="size-4" aria-hidden="true" />
+          <Text variant="meta">sound and music.</Text>
+        </span>
+        <Text variant="meta">the bell, in its three states. the toggle beside it opens the menu.</Text>
       </div>
 
       <div className="flex flex-col gap-2">

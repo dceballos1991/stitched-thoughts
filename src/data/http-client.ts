@@ -266,6 +266,14 @@ export type HttpClientDeps = {
   onDraftSaveFailure?: () => void;
   /** Defaults to true; the app provider starts after its mode probe. */
   autoStart?: boolean;
+  /**
+   * Hold transport-backed calls until start() or dispose() settles
+   * the start gate (ui1 bug 4b). Only the app provider's pre-mode
+   * shell opts in: there, a read fired on mount must not reach the
+   * HTTP transport before the mode decision lands. Direct mounts
+   * (tests, conformance arms) keep the immediate behaviour.
+   */
+  gateUntilStart?: boolean;
   now?: () => Date;
 };
 
@@ -334,6 +342,37 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
   let snapshot: ClientState;
   let yourMoveHeads: YourMoveHead[] = [];
   let unreadCount = 0;
+
+  /*
+   * The start gate (ui1 bug 4b): the app provider mounts this client as
+   * an inert shell before the real mode is known, and screens fire
+   * their first reads on mount. Until start() runs (http mode) or
+   * dispose() settles the gate (sim mode, where the simulator takes
+   * over), no transport call may fire — in sim mode that meant HTTP
+   * read actions 500ing against a backend that was never configured.
+   * Only that shell opts in (`gateUntilStart`); direct mounts proceed
+   * immediately, and a disposed-before-start client never fires.
+   * Reads arriving while gated settle without touching the transport:
+   * pages resolve empty and the real client re-runs their loads.
+   */
+  let settleGate: () => void = () => {};
+  const gatePromise = new Promise<void>((resolve) => {
+    settleGate = resolve;
+  });
+  let gateSettled = false;
+  function settleStartGate(): void {
+    if (!gateSettled) {
+      gateSettled = true;
+      settleGate();
+    }
+  }
+  async function transportReady(): Promise<boolean> {
+    if (deps.gateUntilStart === true && !gateSettled) {
+      await gatePromise;
+      return started && !disposed;
+    }
+    return !(disposed && !started);
+  }
 
   const threadCache = new Map<string, Thread>();
   const notificationById = new Map<string, Notification>();
@@ -616,6 +655,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
   async function start(): Promise<void> {
     if (started || disposed) return;
     started = true;
+    settleStartGate();
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibilityOrFocus);
       window.addEventListener("focus", onVisibilityOrFocus);
@@ -648,6 +688,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
 
   function dispose(): void {
     disposed = true;
+    settleStartGate();
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
     if (typeof document !== "undefined") {
@@ -697,6 +738,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async signOut(): Promise<void> {
+      if (!(await transportReady())) throw new StitchedError("offline");
       let failure: unknown = null;
       try {
         await transport.signOut();
@@ -709,6 +751,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async signOutEverywhere(): Promise<void> {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.signOutEverywhere());
       // Wipe on the response, before the next me fetch (S17/F1).
       sentInvites = [];
@@ -716,17 +759,24 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       await refreshMe();
     },
 
-    requestMagicLink: (input) => guard(() => transport.requestMagicLink(input)),
+    requestMagicLink: async (input) => {
+      if (!(await transportReady())) throw new StitchedError("offline");
+      return guard(() => transport.requestMagicLink(input));
+    },
 
     async claimPenName(input) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.claimPenName(input));
       await refreshMe();
     },
 
-    checkPenNameAvailability: (penName, token) =>
-      guard(() => transport.checkPenNameAvailability(penName, token)),
+    checkPenNameAvailability: async (penName, token) => {
+      if (!(await transportReady())) throw new StitchedError("offline");
+      return guard(() => transport.checkPenNameAvailability(penName, token));
+    },
 
     async openThread(input) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       const thread = await guard(() => transport.openThread(input));
       threadCache.set(thread.id, thread);
       notify(["threads"]);
@@ -738,6 +788,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       // The caller-supplied clientMutationId is reused verbatim on
       // retry (composer-minted, plan 15); this client never mints
       // sequential ids and never re-mints per attempt.
+      if (!(await transportReady())) throw new StitchedError("offline");
       const stitch = await guard(() => transport.addStitch(input));
       const cached = threadCache.get(input.threadId);
       if (cached && !cached.stitches.some((s) => s.id === stitch.id)) {
@@ -765,16 +816,19 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async knot(threadId, endStitchId) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.knot(threadId, endStitchId));
       await refetchThreadIntoCache(threadId);
     },
 
     async invite(input) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.invite(input));
       await refreshSentInvites();
     },
 
     async toggleKeep(threadId) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.toggleKeep(threadId));
       const cached = threadCache.get(threadId);
       if (cached) {
@@ -785,20 +839,24 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async toggleFollow(penName) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.toggleFollow(penName));
       await refreshMe();
     },
 
     async block(input) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.block(input));
       await refreshMe();
     },
 
     async report(stitchId) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.report(stitchId));
     },
 
     async markNotificationsRead() {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.markNotificationsRead());
       for (const [id, notification] of notificationById) {
         if (!notification.read) {
@@ -810,6 +868,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async markThreadRead(threadId) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.markThreadRead(threadId));
       await refreshMe();
     },
@@ -824,19 +883,28 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
         notify(["me", "feed"]);
         return;
       }
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.setReadLanguages(langs));
       await refreshMe();
     },
 
     async setHandMark(mark) {
+      if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.setHandMark(mark));
       await refreshMe();
     },
 
-    search: (query) => guard(() => transport.search(query)),
-    suggestTags: (prefix) => guard(() => transport.suggestTags(prefix)),
+    search: async (query) => {
+      if (!(await transportReady())) return { writers: [], tags: [], threads: [] };
+      return guard(() => transport.search(query));
+    },
+    suggestTags: async (prefix) => {
+      if (!(await transportReady())) return [];
+      return guard(() => transport.suggestTags(prefix));
+    },
 
     async fetchFeedPage(kind, cursor) {
+      if (!(await transportReady())) return { cards: [], nextCursor: null };
       const page = await guard(() => transport.fetchFeedPage(kind, cursor));
       feedCache.set(`${kind}:${cursor ?? ""}`, page);
       notify(["feed"]);
@@ -858,6 +926,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async fetchThread(id) {
+      if (!(await transportReady())) return null;
       const thread = await guard(() => transport.fetchThread(id));
       if (thread !== null) {
         threadCache.set(thread.id, thread);
@@ -867,6 +936,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async fetchProfilePage(penName, cursor) {
+      if (!(await transportReady())) return { profile: null, nextCursor: null };
       const page = await guard(() =>
         transport.fetchProfilePage(penName, cursor),
       );
@@ -887,7 +957,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       const wanted = [...new Set(markIds.filter((id) => typeof id === "string" && id !== ""))];
       const missing = wanted.filter((id) => !handMarkById.has(id));
       const fetchMarks = transport.fetchHandMarksByIds;
-      if (missing.length > 0 && fetchMarks !== undefined) {
+      if (missing.length > 0 && fetchMarks !== undefined && (await transportReady())) {
         const marks = await guard(() => fetchMarks(missing));
         for (const mark of marks ?? []) {
           handMarkById.set(mark.id, mark);
@@ -900,6 +970,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async fetchNotificationsPage(cursor) {
+      if (!(await transportReady())) return { notifications: [], nextCursor: null };
       const poll = await guard(() => transport.pollOnce(cursor ?? null, 50));
       const notifications = poll.notifications.map(bellRowToNotification);
       for (const notification of notifications) {
@@ -918,6 +989,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async getInviteCandidates(threadId) {
+      if (!(await transportReady())) return [];
       const candidates = await guard(() =>
         transport.getInviteCandidates(threadId),
       );
@@ -926,6 +998,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async fetchSeed(lang) {
+      if (!(await transportReady())) return { word: "", gloss: null };
       const result = await guard(() => transport.fetchSeed(lang ?? "en"));
       if ((lang ?? "en") === "en") {
         seed = result.word;
@@ -936,6 +1009,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     },
 
     async fetchSentInvites() {
+      if (!(await transportReady())) return [];
       const invites = await guard(() => transport.fetchSentInvites());
       sentInvites = invites;
       notify(["me"]);
@@ -944,7 +1018,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
 
     async fetchMyAnonymousThreads() {
       const transportFetch = transport.fetchMyAnonymousThreads;
-      if (transportFetch === undefined) {
+      if (transportFetch === undefined || !(await transportReady())) {
         return [];
       }
       return guard(() => transportFetch());
@@ -957,7 +1031,12 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       return publicStatsByPenName.get(penName) ?? null;
     },
 
-    getMyStats: () => guard(() => transport.getMyStats()),
+    getMyStats: async () => {
+      if (!(await transportReady())) {
+        return { threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 };
+      }
+      return guard(() => transport.getMyStats());
+    },
 
     async saveDraft(draft) {
       if (isEmptyDraft(draft)) {

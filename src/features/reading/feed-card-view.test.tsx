@@ -193,3 +193,73 @@ describe("FeedCardView (D-51 colophon marks)", () => {
     expect(screen.queryByRole("img", { name: "heron's hand mark" })).toBeNull();
   });
 });
+
+describe("FeedCardView card hierarchy (ui1)", () => {
+  const AT = "2026-12-11T11:34:00.000Z";
+  const uiThread: Thread = {
+    id: "ui1-1",
+    form: "lyric",
+    title: "Night shift at the harbour",
+    seed: "glove",
+    tags: ["night shift", "harbour"],
+    lang: "en",
+    dailyLineId: null,
+    dailyLineHead: null,
+    createdAt: AT,
+    knottedAt: null,
+    keptByMe: false,
+    stitches: [
+      stitch({ id: "u1", threadId: "ui1-1", text: "The harbour lights hum low tonight.", createdAt: AT }),
+      stitch({ id: "u2", threadId: "ui1-1", hand: "hand-2", text: "A second hand answers quietly.", createdAt: AT }),
+      stitch({ id: "u3", threadId: "ui1-1", hand: "hand-3", text: "And a third joins the song.", createdAt: AT }),
+    ],
+  };
+
+  function renderCard(thread: Thread) {
+    const client = makeFakeStitchedClient(state());
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <FeedCardView card={feedCardForThread(thread, thread.stitches)} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+  }
+
+  it("reads title, body, one footer row, then the faint tags row", () => {
+    renderCard(uiThread);
+
+    expect(screen.getByRole("heading", { level: 2, name: "Night shift at the harbour" })).toBeTruthy();
+    expect(screen.getByText("The harbour lights hum low tonight.")).toBeTruthy();
+
+    /* The one footer row: form, hands, seed when used, time. */
+    expect(screen.getByText("lyric")).toBeTruthy();
+    expect(screen.getByText("3 hands")).toBeTruthy();
+    expect(screen.getByText("seed: glove")).toBeTruthy();
+    expect(screen.getByText("26m ago")).toBeTruthy();
+
+    const whole = screen.getByRole("link", { name: "read the whole thread" });
+    expect(whole.getAttribute("href")).toBe("/t/ui1-1");
+    expect(screen.getByRole("link", { name: /add a stitch to Night shift/ })).toBeTruthy();
+
+    const nightShift = screen.getByRole("link", { name: "search #night shift" });
+    expect(nightShift.getAttribute("href")).toBe("/search?q=%23night%20shift");
+    expect(screen.getByRole("link", { name: "search #harbour" })).toBeTruthy();
+  });
+
+  it("folds the cut count into the read action", () => {
+    const client = makeFakeStitchedClient(state());
+    const full = feedCardForThread(uiThread, uiThread.stitches);
+    const cut = { ...full, visibleStitches: full.visibleStitches.slice(0, 1), stitchCount: 4 };
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <FeedCardView card={cut} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+
+    const whole = screen.getByRole("link", { name: "read all 4 stitches." });
+    expect(whole.getAttribute("href")).toBe("/t/ui1-1");
+  });
+});

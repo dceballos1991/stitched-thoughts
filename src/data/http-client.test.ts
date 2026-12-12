@@ -243,7 +243,7 @@ function makeClient(
 ): { client: HttpStitchedClient; transport: HttpTransport & { calls: string[] }; store: DraftStore } {
   const transport = makeTransport(state);
   const store = draftStore ?? createMemoryDraftStore();
-  const client = makeHttpClient({ transport, draftStore: store, autoStart: false });
+  const client = makeHttpClient({ transport, draftStore: store, autoStart: false, gateUntilStart: true });
   clients.push(client);
   return { client, transport, store };
 }
@@ -612,5 +612,50 @@ describe("http client", () => {
     await expect(client.signIn({ penName: "marrow" })).rejects.toMatchObject({
       code: "not-allowed",
     });
+  });
+});
+
+describe("http client start gate (ui1 bug 4b)", () => {
+  it("reads fired before start never reach the transport once disposed (the sim shell)", async () => {
+    const state: FakeState = { me: null, poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    transport.calls.length = 0;
+
+    /* The shell is mounted inert (autoStart: false); screens fire their
+       first reads straight away. Dispose settles them as empty pages
+       without a single transport call — no HTTP 500s in sim mode. */
+    const feed = client.fetchFeedPage("open");
+    const thread = client.fetchThread("thread-1");
+    const profile = client.fetchProfilePage("marrow");
+    const search = client.search({ q: "harbour" });
+    client.dispose();
+
+    await expect(feed).resolves.toEqual({ cards: [], nextCursor: null });
+    await expect(thread).resolves.toBeNull();
+    await expect(profile).resolves.toEqual({ profile: null, nextCursor: null });
+    await expect(search).resolves.toEqual({ writers: [], tags: [], threads: [] });
+    expect(transport.calls).toEqual([]);
+  });
+
+  it("reads fired before start proceed once start runs (http mode)", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: makeThread(), stats: null };
+    const { client, transport } = makeClient(state);
+    transport.calls.length = 0;
+
+    const feed = client.fetchFeedPage("open");
+    await client.start();
+    await feed;
+    expect(transport.calls).toContain("fetchFeedPage");
+  });
+
+  it("mutations fired before start reject offline without the transport", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    transport.calls.length = 0;
+
+    const knots = client.knot("thread-1");
+    client.dispose();
+    await expect(knots).rejects.toMatchObject({ code: "offline" });
+    expect(transport.calls).toEqual([]);
   });
 });

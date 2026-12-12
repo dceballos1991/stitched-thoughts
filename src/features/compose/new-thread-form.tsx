@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useStitched } from "@/data/provider";
 import { primaryLanguageSubtag, TITLE_MAX_WORDS } from "@/domain/rules";
@@ -41,15 +41,57 @@ import {
 } from "./controls";
 import { useTypingSound, useWordLimitSound } from "./sound-hooks";
 
+/** The one option field open under the chips row at a time (ui1). */
+export type OptionField = "form" | "title" | "tags" | "language" | "signing";
+
+/** One quiet option chip in the row under the textarea (ui1). */
+function OptionChip({
+  id,
+  active,
+  filled,
+  label,
+  ariaLabel,
+  controlsId,
+  onToggle,
+}: {
+  id: string;
+  active: boolean;
+  filled: boolean;
+  label: string;
+  ariaLabel: string;
+  controlsId: string;
+  onToggle: () => void;
+}) {
+  return (
+    <Button
+      id={id}
+      type="button"
+      variant="secondary"
+      size="sm"
+      aria-expanded={active}
+      aria-controls={controlsId}
+      aria-label={ariaLabel}
+      onClick={onToggle}
+      className={cx(
+        filled ? "bg-paper-sunken text-ink" : "text-ink-soft",
+        active ? "border-ink bg-ink-wash text-ink" : undefined,
+      )}
+    >
+      <span className="max-w-44 truncate">{label}</span>
+    </Button>
+  );
+}
+
 /**
  * The fields of the new-thread sheet, words first (idea 3): the sheet opens
- * on the seed and the textarea; form, title, tags, language and signing
- * sit behind one summary line ("fragment · no title · anonymous · no
- * tags · english — change") until asked (flows#6: the detected language
- * rides in the collapsed line too). All values are controlled by the
- * caller, so a draft survives closing the sheet. `lang` is the effective
- * language (detected from the opening until the writer picks one; see
- * the caller). When `dailyLine` is given (daily line round, WP2), the
+ * on the seed and the textarea, focused. Under the textarea a quiet row
+ * of option chips — form, title, tags, language, signing — is visible
+ * from the start (ui1: the old summary line hid them behind a tap on
+ * prose); each chip shows its filled value once set and opens its one
+ * field in place. All values are controlled by the caller, so a draft
+ * survives closing the sheet. `lang` is the effective language
+ * (detected from the opening until the writer picks one; see the
+ * caller). When `dailyLine` is given (daily line round, WP2), the
  * head pins above the textarea and joins the read-back typeset.
  */
 export function NewThreadForm({
@@ -82,8 +124,8 @@ export function NewThreadForm({
   tagReason,
   onTagReasonChange,
   tagInputRef,
-  expanded: expandedProp,
-  onExpandedChange,
+  openField: openFieldProp,
+  onOpenFieldChange,
   dailyLine = null,
 }: {
   form: Form;
@@ -126,9 +168,9 @@ export function NewThreadForm({
   onTagReasonChange?: (reason: string | null) => void;
   /** Focus handle for the tag field (a refused publish lands here). */
   tagInputRef?: RefObject<HTMLInputElement | null>;
-  /** Whether the summary controls are expanded; controlled when given. */
-  expanded?: boolean;
-  onExpandedChange?: (expanded: boolean) => void;
+  /** The option field open under the chips row; controlled when given. */
+  openField?: OptionField | null;
+  onOpenFieldChange?: (field: OptionField | null) => void;
   /**
    * Today's line this opening continues, when the sheet was opened from
    * the line (daily line round, WP2): the head pins above the textarea,
@@ -142,11 +184,14 @@ export function NewThreadForm({
   const me = useStitched((state) => state.me);
   const typing = useTypingSound();
   useWordLimitSound(count, limit);
-  const [internalExpanded, setInternalExpanded] = useState(false);
-  const expanded = expandedProp !== undefined ? expandedProp : internalExpanded;
-  const setExpanded = (next: boolean) => {
-    if (expandedProp === undefined) setInternalExpanded(next);
-    onExpandedChange?.(next);
+  const [internalField, setInternalField] = useState<OptionField | null>(null);
+  const openField = openFieldProp !== undefined ? openFieldProp : internalField;
+  const setOpenField = (next: OptionField | null) => {
+    if (openFieldProp === undefined) setInternalField(next);
+    onOpenFieldChange?.(next);
+  };
+  const toggleField = (field: OptionField) => {
+    setOpenField(openField === field ? null : field);
   };
   const [readBack, setReadBack] = useState(false);
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -192,17 +237,38 @@ export function NewThreadForm({
     });
   };
 
-  const [langOpen, setLangOpen] = useState(false);
-  const signingPart = signature === "named" ? penName.trim() || "named" : "anonymous";
-  const titlePart = title.trim() === "" ? "no title" : title.trim();
-  const tagsPart = tags.length === 0 ? "no tags" : tags.map((tag) => `#${tag}`).join(", ");
+  /* The chips row (ui1): every option named from the start, its filled
+     value in place once set. The detected language rides its chip as
+     the words change (flows#6), before anything is opened. */
   const langPrimary = primaryLanguageSubtag(lang);
   const langKnown = langPrimary !== "" && langPrimary !== "und";
-  /* flows#6: the detected (or picked) language rides in the collapsed
-     summary line, so it is visible before any expansion. */
-  const langPart = langKnown ? languageLabel(lang) : "undetermined";
-  const summary = `${form} · ${titlePart} · ${signingPart} · ${tagsPart} · ${langPart}`;
-  const langBase = langKnown ? `in ${languageLabel(lang)}` : "language";
+  const optionId = (field: OptionField) => `${baseId}-opt-${field}`;
+  const chipId = (field: OptionField) => `${baseId}-chip-${field}`;
+  const fieldRegionRef = useRef<HTMLDivElement | null>(null);
+
+  /* Opening a chip lands focus in its field (the refused-publish path
+     focuses the tag input itself; this covers ordinary chip taps). */
+  useEffect(() => {
+    if (openField === null) {
+      return;
+    }
+    const region = fieldRegionRef.current;
+    if (region === null) {
+      return;
+    }
+    let target: HTMLElement | null = null;
+    if (openField === "title" && titleInputId !== undefined) {
+      target = document.getElementById(titleInputId);
+    } else if (openField === "tags" && tagInputRef?.current) {
+      target = tagInputRef.current;
+    } else if (openField === "tags") {
+      target = region.querySelector<HTMLElement>("input:not([disabled])");
+    } else {
+      target = region.querySelector<HTMLElement>("button:not([disabled])");
+    }
+    target?.focus();
+  }, [openField, tagInputRef, titleInputId]);
+
   const langCodes = langKnown && !COMMON_LANGUAGES.includes(langPrimary)
     ? [langPrimary, ...COMMON_LANGUAGES]
     : [...COMMON_LANGUAGES];
@@ -239,6 +305,47 @@ export function NewThreadForm({
         ? [{ endStitchId: openingStitch.id, length: 1, knotted: false }]
         : [],
   };
+
+  const optionChips: { field: OptionField; label: string; filled: boolean; ariaLabel: string }[] = [
+    {
+      field: "form",
+      label: form,
+      filled: true,
+      ariaLabel: `form: ${form}. ${openField === "form" ? "hide the form." : "change the form."}`,
+    },
+    {
+      field: "title",
+      label: title.trim() === "" ? "title" : title.trim(),
+      filled: title.trim() !== "",
+      ariaLabel:
+        title.trim() === ""
+          ? `title, none yet. ${openField === "title" ? "hide." : "add a title."}`
+          : `title: ${title.trim()}. ${openField === "title" ? "hide." : "change."}`,
+    },
+    {
+      field: "tags",
+      label: tags.length === 0 ? "tags" : tags.map((tag) => `#${tag}`).join(", "),
+      filled: tags.length > 0,
+      ariaLabel:
+        tags.length === 0
+          ? `tags, none yet. ${openField === "tags" ? "hide." : "add tags."}`
+          : `tags: ${tags.map((tag) => `#${tag}`).join(", ")}. ${openField === "tags" ? "hide." : "change."}`,
+    },
+    {
+      field: "language",
+      label: langKnown ? languageLabel(lang) : "language",
+      filled: langKnown,
+      ariaLabel: langKnown
+        ? `language: ${languageLabel(lang)}. ${openField === "language" ? "hide." : "change."}`
+        : `language, undetermined. ${openField === "language" ? "hide." : "change."}`,
+    },
+    {
+      field: "signing",
+      label: signature === "named" ? `signed as ${penName.trim() || "named"}` : "anonymous",
+      filled: signature === "named",
+      ariaLabel: `${signingStatement({ signature, penName, carriedOver: signatureCarriedOver })} ${openField === "signing" ? "hide signing." : "change signing."}`,
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -288,108 +395,108 @@ export function NewThreadForm({
       )}
       <ThresholdAnnouncer count={count} limit={limit} wordsLeft={wordsLeft} />
 
-      <Button
-        type="button"
-        variant="quiet"
-        size="sm"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-        className="h-auto justify-start whitespace-normal px-0 text-left"
-      >
-        {expanded ? `${summary} — hide.` : `${summary} — change.`}
-      </Button>
-
-      {expanded ? (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap">
-            <SegmentedControl aria-label="thread form" value={form} onValueChange={(next) => onFormChange(next as Form)}>
-              <SegmentedControlIndicator />
-              <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
-              <SegmentedControlItem value="poem" casing="none">poem</SegmentedControlItem>
-              <SegmentedControlItem value="lyric" casing="none">lyric</SegmentedControlItem>
-              <SegmentedControlItem value="fragment" casing="none">fragment</SegmentedControlItem>
-            </SegmentedControl>
-          </div>
-
-          <Field
-            count={
-              title.trim() !== "" ? (
-                <span className={cx(titleOver ? "text-danger" : undefined)}>
-                  {titleCount} / {TITLE_MAX_WORDS} words
-                </span>
-              ) : undefined
-            }
-            error={titleError}
-          >
-            <FieldLabel>title</FieldLabel>
-            <Input
-              id={titleInputId}
-              placeholder="optional, up to 6 words"
-              value={title}
-              onValueChange={onTitleChange}
-              aria-invalid={titleError !== undefined || undefined}
-            />
-          </Field>
-
-          <TagField
-            tags={tags}
-            onTagsChange={onTagsChange}
-            input={tagInput}
-            onInputChange={onTagInputChange}
-            reason={tagReason}
-            onReasonChange={onTagReasonChange}
-            inputRef={tagInputRef}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="thread options">
+        {optionChips.map((chip) => (
+          <OptionChip
+            key={chip.field}
+            id={chipId(chip.field)}
+            active={openField === chip.field}
+            filled={chip.filled}
+            label={chip.label}
+            ariaLabel={chip.ariaLabel}
+            controlsId={optionId(chip.field)}
+            onToggle={() => toggleField(chip.field)}
           />
+        ))}
+      </div>
 
-          <div className="flex flex-col gap-2">
-            <Button
-              type="button"
-              variant="quiet"
-              size="sm"
-              aria-expanded={langOpen}
-              onClick={() => setLangOpen((value) => !value)}
-              className="h-auto justify-start whitespace-normal px-0 text-left"
+      {openField !== null ? (
+        <div ref={fieldRegionRef} id={optionId(openField)} className="flex flex-col gap-4">
+          {openField === "form" ? (
+            <div className="flex flex-wrap">
+              <SegmentedControl aria-label="thread form" value={form} onValueChange={(next) => onFormChange(next as Form)}>
+                <SegmentedControlIndicator />
+                <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
+                <SegmentedControlItem value="poem" casing="none">poem</SegmentedControlItem>
+                <SegmentedControlItem value="lyric" casing="none">lyric</SegmentedControlItem>
+                <SegmentedControlItem value="fragment" casing="none">fragment</SegmentedControlItem>
+              </SegmentedControl>
+            </div>
+          ) : null}
+
+          {openField === "title" ? (
+            <Field
+              count={
+                title.trim() !== "" ? (
+                  <span className={cx(titleOver ? "text-danger" : undefined)}>
+                    {titleCount} / {TITLE_MAX_WORDS} words
+                  </span>
+                ) : undefined
+              }
+              error={titleError}
             >
-              {langOpen ? `${langBase} — hide.` : `${langBase} — change.`}
-            </Button>
-            {langOpen ? (
-              <Field>
-                <FieldLabel>language</FieldLabel>
-                <Select
-                  value={langKnown ? langPrimary : null}
-                  placeholder="undetermined"
-                  items={langItems}
-                  onValueChange={(next) => {
-                    if (next !== null) {
-                      onLangChange(next);
-                    }
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                    <ChevronDown className="size-4 shrink-0 text-ink-soft" strokeWidth={1.25} aria-hidden="true" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {langItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                        <SelectItemIndicator>
-                          <Check className="size-4" strokeWidth={1.25} aria-hidden="true" />
-                        </SelectItemIndicator>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            ) : null}
-          </div>
+              <FieldLabel>title</FieldLabel>
+              <Input
+                id={titleInputId}
+                placeholder="optional, up to 6 words"
+                value={title}
+                onValueChange={onTitleChange}
+                aria-invalid={titleError !== undefined || undefined}
+              />
+            </Field>
+          ) : null}
 
-          <div className="flex flex-col gap-2">
-            <p className="font-mono text-meta text-ink-soft">
-              {signingStatement({ signature, penName, carriedOver: signatureCarriedOver })}
-            </p>
-            <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
-          </div>
+          {openField === "tags" ? (
+            <TagField
+              tags={tags}
+              onTagsChange={onTagsChange}
+              input={tagInput}
+              onInputChange={onTagInputChange}
+              reason={tagReason}
+              onReasonChange={onTagReasonChange}
+              inputRef={tagInputRef}
+            />
+          ) : null}
+
+          {openField === "language" ? (
+            <Field>
+              <FieldLabel>language</FieldLabel>
+              <Select
+                value={langKnown ? langPrimary : null}
+                placeholder="undetermined"
+                items={langItems}
+                onValueChange={(next) => {
+                  if (next !== null) {
+                    onLangChange(next);
+                  }
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                  <ChevronDown className="size-4 shrink-0 text-ink-soft" strokeWidth={1.25} aria-hidden="true" />
+                </SelectTrigger>
+                <SelectContent>
+                  {langItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                      <SelectItemIndicator>
+                        <Check className="size-4" strokeWidth={1.25} aria-hidden="true" />
+                      </SelectItemIndicator>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          ) : null}
+
+          {openField === "signing" ? (
+            <div className="flex flex-col gap-2">
+              <p className="font-mono text-meta text-ink-soft">
+                {signingStatement({ signature, penName, carriedOver: signatureCarriedOver })}
+              </p>
+              <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
+            </div>
+          ) : null}
         </div>
       ) : null}
 

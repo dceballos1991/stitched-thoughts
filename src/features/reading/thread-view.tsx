@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, Bookmark } from "lucide-react";
-import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches } from "@/domain/rules";
+import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches, type StitchBlock } from "@/domain/rules";
 import type { HandMark, Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import {
@@ -141,6 +141,119 @@ export function DailyLineHead({ headText }: { headText: string | null }) {
 
 export const quietLink =
   "inline-flex min-h-11 items-center gap-2 whitespace-nowrap font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+
+/** A card's title, linked whole (ui1 card hierarchy: title first). */
+export function CardTitle({ threadId, title }: { threadId: string; title: string }) {
+  return (
+    <h2 className="font-serif text-title text-ink">
+      <Link
+        href={`/t/${threadId}`}
+        className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
+      >
+        {title}
+      </Link>
+    </h2>
+  );
+}
+
+/**
+ * The card's one footer row (ui1): quiet meta at the left — form, hands,
+ * the seed when the thread used it, time, then knotted / an outside
+ * language / the daily-line origin when they apply — and at the right
+ * the card action ("read all 4 stitches." when the slice is cut, else
+ * "read the whole thread"), "add a stitch" secondary beside it (or the
+ * reason in words), and the caller's toggles (keep, share). Under the
+ * row, the tags sit in one faint row that never wraps; overflow fades
+ * into the paper instead of breaking the line.
+ */
+export function CardFooter({
+  thread,
+  now,
+  me,
+  readLanguages,
+  totalStitches,
+  hasMore,
+  door,
+  reason,
+  children,
+}: {
+  thread: Thread;
+  now: string;
+  me: Me | null;
+  readLanguages: string[];
+  totalStitches: number;
+  hasMore: boolean;
+  door: boolean;
+  reason: StitchBlock | null;
+  children?: React.ReactNode;
+}) {
+  const visible = visibleStitches(thread, me);
+  const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
+  const when = ago(last?.createdAt ?? thread.createdAt, now).long;
+  const parts: string[] = [
+    FORM_LABELS[thread.form],
+    handsLabel({ ...thread, stitches: visible }),
+    ...(thread.seed !== null && thread.seed !== "" ? [`seed: ${thread.seed}`] : []),
+    when,
+    ...(thread.knottedAt !== null ? ["knotted"] : []),
+    ...(inReaderLanguages(thread, readLanguages) ? [] : [languageLabel(thread.lang)]),
+    ...(thread.dailyLineId !== null ? ["began with today's line."] : []),
+  ];
+  const readLabel = hasMore
+    ? `read all ${totalStitches} ${totalStitches === 1 ? "stitch" : "stitches"}.`
+    : "read the whole thread";
+  return (
+    <>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <p className="flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
+          {parts.map((part, index) => (
+            <span key={index} className="inline-flex items-center whitespace-nowrap">
+              {part}
+              {index < parts.length - 1 ? (
+                <span aria-hidden="true" className="mx-2">
+                  ·
+                </span>
+              ) : null}
+            </span>
+          ))}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <Link href={`/t/${thread.id}`} aria-label={readLabel} className={quietLink}>
+            {readLabel}
+          </Link>
+          {door ? (
+            <Link
+              href={{ pathname: `/t/${thread.id}`, hash: "add" }}
+              aria-label={`add a stitch to ${threadLabel(thread)}`}
+              className={`${quietLink} text-ink-faint hover:text-ink`}
+            >
+              add a stitch
+            </Link>
+          ) : reason ? (
+            <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[reason]}</p>
+          ) : null}
+          {children}
+        </div>
+      </div>
+      {thread.tags.length > 0 ? (
+        <div className="mt-1 overflow-hidden mask-fade-r">
+          <div className="flex flex-nowrap gap-x-3 whitespace-nowrap">
+            {thread.tags.map((tag) => (
+              <Link
+                key={tag}
+                href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
+                aria-label={`search #${tag}`}
+                className="inline-flex items-center whitespace-nowrap font-mono text-meta text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
+              >
+                {`#${tag}`}
+              </Link>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
 
 function hasTitle(thread: Thread): boolean {
   return thread.title !== null && thread.title !== "";
@@ -338,11 +451,11 @@ function CardThread({ thread }: { thread: Thread }) {
   const client = useClient();
   const { me, now, readLanguages } = useStitched((state) => ({ me: state.me, now: state.now, readLanguages: state.readLanguages }));
   const visible = visibleStitches(thread, me);
-  const { stitches, hasMore, moreCount } = cardStitches(thread, visible);
+  const { stitches, hasMore } = cardStitches(thread, visible);
   /* The card offers "add a stitch" only when this hand can actually
      stitch (domain verdict); otherwise the footer states the reason in
-     words before any tap (council-final #15). A knotted thread's meta
-     line already says knotted, so it needs no second line. */
+     words before any tap (council-final #15). A knotted thread's footer
+     already says knotted, so it needs no second line. */
   const gate = canAddStitch(thread, me);
   /* Signed-out readers still get the door (the thread page asks for a pen
      name); an empty spool is already said once in the header, so cards
@@ -350,63 +463,34 @@ function CardThread({ thread }: { thread: Thread }) {
   const door = gate.ok || gate.reason === "signed-out";
   const reason = !gate.ok && (gate.reason === "twice-in-row" || gate.reason === "max-per-hand") ? gate.reason : null;
   const titled = hasTitle(thread);
+  const totalStitches = visible.length;
 
+  /* Card hierarchy (ui1): title, then the body excerpt, then the one
+     footer row (meta left, actions right), then the faint tags row. */
   return (
     <article>
-      <div className="flex items-start justify-between gap-4">
-        <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} linkTime={!titled} />
-        <div className="flex shrink-0 items-center gap-1">
-          {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
-          <KeepToggle thread={thread} />
-        </div>
-      </div>
+      {titled ? <CardTitle threadId={thread.id} title={thread.title as string} /> : null}
 
-      <DailyLineMeta thread={thread} />
-
-      {titled ? (
-        <h2 className="mt-2 font-serif text-title text-ink">
-          <Link
-            href={`/t/${thread.id}`}
-            className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
-          >
-            {thread.title}
-          </Link>
-        </h2>
-      ) : null}
-
-      <div className="mt-3">
+      <div className={titled ? "mt-3" : undefined}>
         <DailyLineHead headText={thread.dailyLineHead} />
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
 
       <Colophon thread={thread} variant="card" />
 
-      {hasMore || door || reason ? (
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
-          {hasMore ? (
-            <Link
-              href={`/t/${thread.id}`}
-              aria-label={`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} · read the whole thread`}
-              className={`${quietLink} flex-wrap`}
-            >
-              <span className="whitespace-nowrap">{`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} `}</span>
-              <span className="whitespace-nowrap">·</span>
-              <span className="whitespace-nowrap"> read the whole thread</span>
-            </Link>
-          ) : null}
-          {door ? (
-            <Link
-              href={{ pathname: `/t/${thread.id}`, hash: "add" }}
-              aria-label={`add a stitch to ${threadLabel(thread)}`}
-              className={quietLink}
-            >
-              add a stitch
-            </Link>
-          ) : reason ? (
-            <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[reason]}</p>
-          ) : null}
-        </div>
-      ) : null}
+      <CardFooter
+        thread={thread}
+        now={now}
+        me={me}
+        readLanguages={readLanguages}
+        totalStitches={totalStitches}
+        hasMore={hasMore}
+        door={door}
+        reason={reason}
+      >
+        {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
+        <KeepToggle thread={thread} />
+      </CardFooter>
     </article>
   );
 }

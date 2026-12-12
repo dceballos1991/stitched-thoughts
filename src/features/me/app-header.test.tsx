@@ -629,7 +629,7 @@ describe("AppHeader narrow-width structure", () => {
     expect(wordmark.className).toContain("text-meta");
     expect(wordmark.className).toContain("sm:text-title");
     /* The sound toggle steps aside below sm (the account menu carries it). */
-    const soundButton = screen.getByRole("button", { name: /sound: sound off\. press for/ });
+    const soundButton = screen.getByRole("button", { name: "sound: no sound." });
     expect(soundButton.closest("span")?.className).toContain("hidden");
     expect(soundButton.closest("span")?.className).toContain("sm:inline-flex");
   });
@@ -653,14 +653,17 @@ describe("AppHeader narrow-width structure", () => {
     expect(document.getElementById(labelId ?? "")?.textContent).toBe("notifications");
   });
 
-  it("cycles sound from the account menu", async () => {
+  it("chooses sound from the account menu", async () => {
     renderHeader(makeClient(baseState()));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "late_ferry" }));
-    await user.click(await screen.findByText("sound: off"));
+    const effects = (await screen.findByText("sound effects.")).closest('[role="menuitemradio"]');
+    expect(effects?.getAttribute("aria-checked")).toBe("false");
     expect(
-      screen.getByRole("button", { name: /sound: sounds on\. press for sounds and music on\./ }),
-    ).toBeTruthy();
+      (await screen.findByText("no sound.")).closest('[role="menuitemradio"]')?.getAttribute("aria-checked"),
+    ).toBe("true");
+    await user.click(effects as HTMLElement);
+    expect(screen.getByRole("button", { name: "sound: sound effects." })).toBeTruthy();
   });
 
   it("links to the languages section from the account menu", async () => {
