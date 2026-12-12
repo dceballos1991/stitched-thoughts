@@ -1,4 +1,5 @@
 import { PostHog } from "posthog-node";
+import type { LifecycleStream } from "@/domain/types";
 import { DEFAULT_POSTHOG_HOST } from "./env";
 import { hourBucket } from "./time";
 
@@ -6,12 +7,15 @@ import { hourBucket } from "./time";
 // events below may be sent, every timestamp is overridden to the hour bucket
 // so timestamp plus form plus language cannot fingerprint a stitch, and no
 // identity of any kind is attached. Producers (plan 05) call this module
-// after their transactions commit; nothing else sends analytics.
+// after their transactions commit; nothing else sends analytics. D-54
+// (plan 21 WP-G) adds exactly one event here, preference_changed {kind};
+// email counters stay in email_log and nightly SQL, never in PostHog.
 
 export type AggregateEventName =
   | "thread_opened"
   | "stitch_published"
-  | "thread_knotted";
+  | "thread_knotted"
+  | "preference_changed";
 
 export interface ThreadOpenedProps {
   form: string;
@@ -29,10 +33,32 @@ export interface ThreadKnottedProps {
   auto: boolean;
 }
 
+/**
+ * Plan 21 WP-G (D-54/G1): the single PostHog addition for lifecycle
+ * email. `kind` is the lifecycle stream whose preference changed, or
+ * "pause" for a pause-only change (no stream touched). Email send and
+ * click counters never enter PostHog — they stay in email_log and the
+ * nightly SQL cohorts (src/lib/metrics/cohorts.ts).
+ */
+export interface PreferenceChangedProps {
+  kind: LifecycleStream | "pause";
+}
+
+/** Every `kind` value `PreferenceChangedProps` can carry. */
+export const PREFERENCE_CHANGED_KINDS: ReadonlySet<string> = new Set([
+  "line",
+  "digest",
+  "invites",
+  "bound-month",
+  "product-notes",
+  "pause",
+]);
+
 export type AggregateProps =
   | ThreadOpenedProps
   | StitchPublishedProps
-  | ThreadKnottedProps;
+  | ThreadKnottedProps
+  | PreferenceChangedProps;
 
 /** Minimal client surface so tests inject a fake without the SDK. */
 export interface AnalyticsClientLike {
@@ -58,6 +84,7 @@ const ALLOWED_PROPS: Record<AggregateEventName, ReadonlySet<string>> = {
   thread_opened: new Set(["form", "lang"]),
   stitch_published: new Set(["signature", "form", "lang", "count_bucket"]),
   thread_knotted: new Set(["auto"]),
+  preference_changed: new Set(["kind"]),
 };
 
 /** Every bucket `countBucket` can return; values above 50 stay in the top one. */
@@ -122,6 +149,15 @@ function validateProps(
   if (event === "thread_knotted") {
     if (typeof props["auto"] !== "boolean") {
       throw new Error("thread_knotted.auto must be a boolean.");
+    }
+    return;
+  }
+  if (event === "preference_changed") {
+    const kind = props["kind"];
+    if (typeof kind !== "string" || !PREFERENCE_CHANGED_KINDS.has(kind)) {
+      throw new Error(
+        "preference_changed.kind must be a lifecycle stream or \"pause\".",
+      );
     }
     return;
   }
