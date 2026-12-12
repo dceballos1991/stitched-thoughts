@@ -22,6 +22,7 @@ import { canAddStitch } from "@/domain/rules";
 import type { FeedCard, HandMark, Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import { ShareButton } from "@/features/share";
+import { forkRailFromCard } from "./fork-rail";
 import { ThreadBody } from "./thread-body";
 import { openingWords, threadLangAttrs } from "./format";
 import { CardFooter, CardTitle, Colophon, DailyLineHead, KeepToggle } from "./thread-view";
@@ -142,7 +143,14 @@ export function FeedCardView({ card }: { card: FeedCard }) {
 
       <div className={titled ? "mt-3" : undefined}>
         <DailyLineHead headText={thread.dailyLineHead} />
-        <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
+        <ThreadBody
+          thread={thread}
+          stitches={stitches}
+          me={me}
+          client={client}
+          now={now}
+          forkRail={forkRailFromCard(card)}
+        />
       </div>
 
       <Colophon thread={thread} variant="card" />

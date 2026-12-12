@@ -68,8 +68,17 @@ function CardList({ page, emptyLine }: { page: FeedPageHook; emptyLine: ReactNod
           return null;
         }
         seen.add(card.id);
+        /* A split card's rail hangs into the margin and parts below
+           its text; content-visibility's paint containment would clip
+           anything painted outside this wrapper's box (the rail, the
+           knots, the fork), so split cards render unwindowed. They are
+           rare (a thread splits at most once), and every other card
+           keeps the windowing exactly as before. */
         return (
-          <div key={card.id} className="cv-auto py-10 first:pt-4 last:pb-2">
+          <div
+            key={card.id}
+            className={`${card.strandCount > 1 ? "" : "cv-auto "}py-10 first:pt-4 last:pb-2`}
+          >
             <FeedCardView card={card} />
           </div>
         );

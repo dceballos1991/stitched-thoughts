@@ -870,6 +870,12 @@ export function feedCardForThread(thread: Thread, visible: readonly Stitch[]): F
     dailyLineHead: thread.dailyLineHead ?? null,
     strands,
     strandCount: strands.length,
+    /* Ending hands' colour ranks, aligned with `strands` (the card
+       rail's fork dyes): every strand end is a visible stitch by
+       construction, so each rank resolves; 0 is the defensive rest. */
+    strandEndColors: strands.map(
+      (strand) => colorByHand.get(visible[indexInVisible.get(strand.endStitchId) ?? -1]?.hand ?? "") ?? 0,
+    ),
     defaultStrandEndId: shownEnd?.id ?? null,
     stitchCount: shownPath.length,
     wordCount,
