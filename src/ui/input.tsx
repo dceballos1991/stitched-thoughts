@@ -26,6 +26,8 @@ export type InputClearProps = Omit<ComponentProps<typeof SdkInputClear>, "classN
 /*
  * Focus shows as the ink border alone — no offset outline ring around a
  * bordered field (design#15). Buttons keep the global :focus-visible ring.
+ * Text selection is a neutral ink wash, never the seal (flows#5), so a
+ * read-only link copied from a field reads as ink, not as an error.
  */
 export function Input({ className, onKeyDown, readOnly, ...props }: InputProps) {
   const sound = useSoundOptional();
@@ -44,7 +46,7 @@ export function Input({ className, onKeyDown, readOnly, ...props }: InputProps) 
       readOnly={readOnly}
       onKeyDown={handleKeyDown}
       className={cx(
-        "h-11 w-full rounded-xs border border-rule bg-paper-sunken px-3 font-mono text-ui text-ink transition-colors duration-calm ease-ink placeholder:text-ink-faint hover:border-rule-strong focus:border-ink focus:outline-none aria-invalid:border-danger aria-invalid:focus:border-danger data-disabled:bg-transparent data-disabled:text-ink-faint",
+        "h-11 w-full rounded-xs border border-rule bg-paper-sunken px-3 font-mono text-ui text-ink transition-colors duration-calm ease-ink selection:bg-ink-wash selection:text-ink placeholder:text-ink-faint hover:border-rule-strong focus:border-ink focus:outline-none aria-invalid:border-danger aria-invalid:focus:border-danger data-disabled:bg-transparent data-disabled:text-ink-faint",
         className,
       )}
     />

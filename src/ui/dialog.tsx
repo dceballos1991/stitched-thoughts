@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import {
   Dialog as SdkDialog,
   DialogBackdrop as SdkDialogBackdrop,
@@ -14,6 +14,7 @@ import {
 import type { ButtonSize, ButtonVariant } from "./button";
 import { buttonClassName } from "./button";
 import { cx } from "./cx";
+import { useRegisterOverlayOpen } from "./overlay-open";
 import { useSheetSound } from "./sound/use-sheet-sound";
 
 export type DialogProps = ComponentProps<typeof SdkDialog>;
@@ -34,13 +35,20 @@ export type DialogCloseProps = Omit<ComponentProps<typeof SdkDialogClose>, "clas
 };
 
 export function Dialog(props: DialogProps) {
+  const [internalOpen, setInternalOpen] = useState<boolean>(props.defaultOpen ?? false);
+  /* flows#3: while open, toasts offset so they never cover this sheet's title. */
+  useRegisterOverlayOpen(props.open ?? internalOpen);
   const onOpenChange = useSheetSound({
     open: props.open,
     defaultOpen: props.defaultOpen,
-    onOpenChange: props.onOpenChange as (
-      open: boolean,
-      details?: { reason?: string; canceled?: boolean },
-    ) => void,
+    onOpenChange: (open, details) => {
+      if (details?.canceled !== true) {
+        setInternalOpen(open);
+      }
+      (props.onOpenChange as
+        | ((open: boolean, details?: { reason?: string; canceled?: boolean }) => void)
+        | undefined)?.(open, details);
+    },
   });
   return <SdkDialog {...props} onOpenChange={onOpenChange as DialogProps["onOpenChange"]} />;
 }

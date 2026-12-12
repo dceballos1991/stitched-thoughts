@@ -72,6 +72,18 @@ function PanelGroup({ title, children }: { title: string; children: ReactNode })
 export function SimPanel() {
   const client = useClient() as SimClient;
   const [open, setOpen] = useState(false);
+  /* flows#9: why the last world button could not act, shown in the panel. */
+  const [hint, setHint] = useState<string | null>(null);
+  const runBoolean =
+    (act: () => boolean, why: string) =>
+    () =>
+      setHint(act() ? null : why);
+  const runVoid =
+    (act: () => void) =>
+    () => {
+      act();
+      setHint(null);
+    };
   const state = useStitched((current) => current);
   const me = state.me;
   const autoOn = client.isAutoActivityOn();
@@ -93,10 +105,21 @@ export function SimPanel() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  /*
+   * flows#10: the toggle owns the bottom-left corner; the panel is
+   * anchored above it (bottom-full) and can never overlap its hit
+   * area, and the toggle stacks above the panel. The reset button is
+   * named "reset all data" so no other button's name contains
+   * "simulator": a loose role query for the toggle stays unambiguous.
+   */
   return (
-    <div className="fixed bottom-3 left-3 z-50 flex flex-col items-start gap-2 pb-3 sm:bottom-4 sm:left-4 sm:pb-0">
-      {open ? (
-        <Sheet float className="w-80 border-dashed p-4 sm:w-96 max-sm:p-3">
+    <div className="fixed bottom-6 left-3 z-50 sm:bottom-4 sm:left-4">
+      <div className="relative">
+        {open ? (
+          <Sheet
+            float
+            className="absolute bottom-full left-0 mb-2 max-h-dvh w-80 overflow-y-auto border-dashed p-4 sm:w-96 max-sm:p-3"
+          >
           <div
             ref={panelRef}
             role="dialog"
@@ -115,35 +138,40 @@ export function SimPanel() {
               ) : (
                 <Text variant="meta">signed out</Text>
               )}
+              {hint !== null ? (
+                <Text variant="meta" role="status">
+                  {hint}
+                </Text>
+              ) : null}
             </div>
             <Separator />
             <PanelGroup title="identity">
               {me === null ? (
                 <PanelButton
                   label="sign in as a random pen name"
-                  onClick={() => client.signInRandom()}
+                  onClick={runVoid(() => client.signInRandom())}
                 />
               ) : (
-                <PanelButton label="sign out" onClick={() => client.signOut()} />
+                <PanelButton label="sign out" onClick={runVoid(() => client.signOut())} />
               )}
               <PanelButton
                 label="give me a writing history"
                 shortLabel="a writing history"
                 disabled={me === null}
                 hint={signInHint}
-                onClick={() => client.giveWritingHistory()}
+                onClick={runVoid(() => client.giveWritingHistory())}
               />
               <PanelButton
                 label="refill my spool"
                 disabled={me === null}
                 hint={signInHint}
-                onClick={() => client.refillSpool()}
+                onClick={runVoid(() => client.refillSpool())}
               />
               <PanelButton
                 label="clear my hand mark"
                 disabled={me === null}
                 hint={signInHint}
-                onClick={() => client.setHandMark(null)}
+                onClick={runVoid(() => void client.setHandMark(null))}
               />
             </PanelGroup>
             <Separator />
@@ -153,42 +181,57 @@ export function SimPanel() {
                 shortLabel="someone stitches"
                 disabled={me === null}
                 hint={signInHint}
-                onClick={() => client.stitchLatestMineNow()}
+                onClick={runBoolean(
+                  () => client.stitchLatestMineNow(),
+                  "no open thread of mine to stitch.",
+                )}
               />
               <PanelButton
                 label="someone stitches a thread i opened"
                 shortLabel="someone stitches (opened)"
                 disabled={me === null}
                 hint={signInHint}
-                onClick={() => client.stitchOpenedThreadNow()}
+                onClick={runBoolean(
+                  () => client.stitchOpenedThreadNow(),
+                  "no thread it can stitch.",
+                )}
               />
               <PanelButton
                 label="someone invites me to a thread"
                 shortLabel="someone invites me"
                 disabled={me === null}
                 hint={signInHint}
-                onClick={() => client.inviteMeNow()}
+                onClick={runBoolean(
+                  () => client.inviteMeNow(),
+                  "no one it can invite from.",
+                )}
               />
               <PanelButton
                 label="a new thread arrives"
-                onClick={() => client.newThreadArrivesNow()}
+                onClick={runBoolean(
+                  () => client.newThreadArrivesNow(),
+                  "no new thread arrived.",
+                )}
               />
               <PanelButton
                 label="knot a thread I am in"
                 disabled={me === null}
                 hint={signInHint}
-                onClick={() => client.knotRandomOpenThreadImIn()}
+                onClick={runBoolean(
+                  () => client.knotRandomOpenThreadImIn(),
+                  "no open thread of mine to knot.",
+                )}
               />
             </PanelGroup>
             <Separator />
             <PanelGroup title="time">
               <PanelButton
                 label="skip to tomorrow"
-                onClick={() => client.skipToTomorrow()}
+                onClick={runVoid(() => client.skipToTomorrow())}
               />
               <PanelButton
                 label="skip a day without writing"
-                onClick={() => client.skipDayWithoutWriting()}
+                onClick={runVoid(() => client.skipDayWithoutWriting())}
               />
             </PanelGroup>
             <Separator />
@@ -197,7 +240,10 @@ export function SimPanel() {
                 <Text variant="meta">auto activity</Text>
                 <Toggle
                   pressed={autoOn}
-                  onPressedChange={(pressed) => client.setAutoActivity(pressed)}
+                  onPressedChange={(pressed) => {
+                    client.setAutoActivity(pressed);
+                    setHint(null);
+                  }}
                   aria-label="auto activity"
                   className="h-8 px-3"
                 >
@@ -205,33 +251,37 @@ export function SimPanel() {
                 </Toggle>
               </div>
               <PanelButton
-                label="reset all simulator data"
+                label="reset all data"
                 danger
-                onClick={() => client.reset()}
+                onClick={runVoid(() => client.reset())}
               />
             </PanelGroup>
-          </div>
-        </Sheet>
-      ) : null}
-      <Button
-        ref={toggleRef}
-        variant="secondary"
-        size="sm"
-        aria-label="simulator"
-        aria-expanded={open}
-        aria-controls="simulator-panel"
-        onClick={() => setOpen((value) => !value)}
-        className={`border-dashed shadow-sheet max-sm:px-2 max-sm:transition-opacity max-sm:duration-calm max-sm:hover:opacity-100 max-sm:focus-visible:opacity-100 ${
-          open ? "max-sm:opacity-100" : "max-sm:opacity-50"
-        }`}
-      >
-        <Text variant="micro" as="span" className="hidden sm:inline">
-          simulator
-        </Text>
-        <Text variant="micro" as="span" className="sm:hidden">
-          sim
-        </Text>
-      </Button>
+            </div>
+          </Sheet>
+        ) : null}
+        <Button
+          ref={toggleRef}
+          variant="secondary"
+          size="sm"
+          aria-label="simulator"
+          aria-expanded={open}
+          aria-controls="simulator-panel"
+          onClick={() => {
+            setOpen((value) => !value);
+            setHint(null);
+          }}
+          className={`relative z-10 border-dashed shadow-sheet max-sm:px-2 max-sm:transition-opacity max-sm:duration-calm max-sm:hover:opacity-100 max-sm:focus-visible:opacity-100 ${
+            open ? "max-sm:opacity-100" : "max-sm:opacity-50"
+          }`}
+        >
+          <Text variant="micro" as="span" className="hidden sm:inline">
+            simulator
+          </Text>
+          <Text variant="micro" as="span" className="sm:hidden">
+            sim
+          </Text>
+        </Button>
+      </div>
     </div>
   );
 }

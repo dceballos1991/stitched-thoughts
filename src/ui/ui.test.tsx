@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   Button,
+  Checkbox,
+  CheckboxIndicator,
   Dialog,
   DialogBackdrop,
   DialogClose,
@@ -130,6 +132,13 @@ describe("Field and Input", () => {
     fireEvent.keyDown(field, { key: "Shift" });
     fireEvent.keyDown(screen.getByLabelText("thread link"), { key: "x" });
     expect(fake.names()).toEqual(["type.letter", "type.space", "type.erase"]);
+  });
+
+  it("selection is a neutral ink wash, never seal (flows#5)", () => {
+    render(<Input aria-label="thread link" readOnly value="https://example.test/t/1" />);
+    const field = screen.getByLabelText("thread link");
+    expect(field.className).toContain("selection:bg-ink-wash");
+    expect(field.className).toContain("selection:text-ink");
   });
 
   it("wires the label to the input", () => {
@@ -570,5 +579,27 @@ describe("media queries and ResponsiveDialog (code#15)", () => {
     const handle = screen.getByRole("button", { name: "resize sheet" });
     expect(handle).toBeTruthy();
     expect(handle.tabIndex).toBe(-1);
+  });
+});
+
+describe("Checkbox (code#7)", () => {
+  it("toggles through its label and paints the check only while checked", async () => {
+    const user = userEvent.setup();
+    render(
+      <label>
+        <Checkbox aria-label="include hand marks">
+          <CheckboxIndicator />
+        </Checkbox>
+        include hand marks
+      </label>,
+    );
+    const box = screen.getByRole("checkbox", { name: "include hand marks" });
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(box.className).toContain("data-checked:bg-ink");
+    await user.click(screen.getByText("include hand marks"));
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    expect(box.querySelector("svg")).toBeTruthy();
+    await user.click(box);
+    expect(box.getAttribute("aria-checked")).toBe("false");
   });
 });

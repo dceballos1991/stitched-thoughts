@@ -16,6 +16,8 @@ import {
 } from "@ui-sdk/react/toast";
 import { buttonClassName } from "./button";
 import { cx } from "./cx";
+import { WIDE_MEDIA_QUERY, useMediaQuery } from "./media-query";
+import { useOverlayOpen } from "./overlay-open";
 
 export { createToaster, globalToast as toast };
 export type ToasterApi = SdkToaster<ReactNode>;
@@ -90,16 +92,36 @@ export function ToastProgress({ className, ...props }: ToastProgressProps) {
   );
 }
 
-export function ToastRegion({ className, side = "top", children, ...props }: ToastRegionProps) {
+/*
+ * Placement (flows#3, binding): at the wide breakpoint toasts sit
+ * bottom-right, outside the centred column, so they never cover the
+ * composer or dialogs; below wide they sit top-centre just under the
+ * header (h-14, so top-16 clears it). While any dialog or drawer is
+ * open they render above the scrim offset to the bottom (bottom-right
+ * at wide, bottom-centre below it), so they never cover its title.
+ * An explicit `side` keeps the old centred placement.
+ */
+export function ToastRegion({ className, side, align, children, ...props }: ToastRegionProps) {
+  const wide = useMediaQuery(WIDE_MEDIA_QUERY);
+  const overlayOpen = useOverlayOpen();
+  const responsive = side === undefined;
+  const resolvedSide = side ?? (wide || overlayOpen ? "bottom" : "top");
+  const placement = !responsive
+    ? cx(
+        "left-1/2 w-full max-w-sm -translate-x-1/2",
+        resolvedSide === "top" ? "top-4" : "bottom-4",
+      )
+    : wide
+      ? "bottom-4 right-4 w-full max-w-72"
+      : overlayOpen
+        ? "bottom-4 left-1/2 w-full max-w-sm -translate-x-1/2"
+        : "top-16 left-1/2 w-full max-w-sm -translate-x-1/2";
   return (
     <SdkToastRegion
       {...props}
-      side={side}
-      className={cx(
-        "pointer-events-none fixed left-1/2 z-50 w-full max-w-sm -translate-x-1/2",
-        side === "top" ? "top-4" : "bottom-4",
-        className,
-      )}
+      side={resolvedSide}
+      align={align ?? (responsive ? (wide ? "end" : "center") : undefined)}
+      className={cx("pointer-events-none fixed z-50", placement, className)}
     >
       {children ??
         (() => (
@@ -117,9 +139,9 @@ export function ToastRegion({ className, side = "top", children, ...props }: Toa
 
 const ToastContext = createContext<ToasterApi | null>(null);
 
-/* Toasts sit at the top so they never cover the composer, its status
-   line, or the hand-mark offer at the foot of a thread (a11y#24). */
-export function Toaster({ toaster: toasterProp, className, side = "top", align = "center", children, ...props }: ToasterProps) {
+/* Default placement is responsive (flows#3, see ToastRegion); an
+   explicit side/align keeps the centred placement on that side. */
+export function Toaster({ toaster: toasterProp, className, side, align, children, ...props }: ToasterProps) {
   const [queue] = useState<ToasterApi>(() => toasterProp ?? createToaster());
   return (
     <ToastContext.Provider value={queue}>

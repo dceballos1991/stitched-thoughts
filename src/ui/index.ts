@@ -1,5 +1,5 @@
 export { cx } from "./cx";
-export { NARROW_MEDIA_QUERY, useIsNarrow, useMediaQuery } from "./media-query";
+export { NARROW_MEDIA_QUERY, WIDE_MEDIA_QUERY, useIsNarrow, useMediaQuery } from "./media-query";
 
 export {
   ResponsiveDialog,
@@ -57,6 +57,13 @@ export {
 } from "./input";
 
 export { Textarea, type TextareaProps } from "./textarea";
+
+export {
+  Checkbox,
+  CheckboxIndicator,
+  type CheckboxProps,
+  type CheckboxIndicatorProps,
+} from "./checkbox";
 
 export {
   Tabs,

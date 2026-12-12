@@ -33,7 +33,7 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <StitchedProvider client={client}>
       <SoundProvider>
-        <Toaster toaster={toaster} side="top">
+        <Toaster toaster={toaster}>
           {children}
           <SimPanel />
         </Toaster>
