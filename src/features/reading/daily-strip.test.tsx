@@ -330,7 +330,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     expect(within(block).getByRole("button", { name: "start a thread on tide" })).toBeTruthy();
 
     const text = block.textContent ?? "";
-    const labelAt = text.indexOf("today's line.");
+    const labelAt = text.indexOf("today's line");
     const lineAt = text.indexOf(LINE_TEXT);
     const buttonAt = text.indexOf("continue it.");
     const seedLabelAt = text.indexOf("today's seed");
@@ -399,7 +399,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
 
     await user.click(screen.getByRole("button", { name: "continue it." }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("today's line")).toBeTruthy();
+    expect(within(dialog).getByText("today's line.")).toBeTruthy();
     /* The pinned head typesets quoted, as it stands in the artifact. */
     expect(dialog.textContent).toContain(LINE_TEXT);
   });
