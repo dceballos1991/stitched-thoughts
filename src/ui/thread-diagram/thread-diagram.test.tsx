@@ -319,11 +319,15 @@ describe("ThreadDiagram branch hits", () => {
     expect(paths?.[0]?.getAttribute("stroke-width")).toBe("26");
     expect(hit?.querySelectorAll('[data-branch-hit-dot="s5"]')).toHaveLength(1);
     expect(hit?.querySelector('[data-branch-hit-tassel="s5"]')).not.toBeNull();
-    // Warming the branch (hover/focus) lights its hit shapes.
+    // Warming the branch (hover/focus) brightens its own thin line;
+    // the wide hit stroke itself never shows (no halo).
+    const glow = paths?.[0]?.nextElementSibling;
+    expect(glow?.getAttribute("stroke-width")).toBe("2.5");
     fireEvent.mouseEnter(hit as Element);
-    expect(paths?.[0]?.getAttribute("class")).toContain("opacity-30");
-    fireEvent.mouseLeave(hit as Element);
     expect(paths?.[0]?.getAttribute("class")).toContain("opacity-0");
+    expect(glow?.getAttribute("class")).toContain("opacity-100");
+    fireEvent.mouseLeave(hit as Element);
+    expect(glow?.getAttribute("class")).toContain("opacity-0");
   });
 
   it("covers only the stitches unique to each strand, never the shared trunk or a shared subtree", () => {

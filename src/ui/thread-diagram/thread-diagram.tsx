@@ -479,20 +479,32 @@ function DiagramSvg({
                   if (from === undefined || to === undefined) {
                     return null;
                   }
+                  const d = segmentPath(from, to, bowFor(stitch, selected));
+                  // The wide hit stroke stays invisible; hover only
+                  // brightens the branch's own line (Opus taste: no halo).
                   return (
-                    <path
-                      key={stitch.id}
-                      data-branch-hit-path={strand.endStitchId}
-                      d={segmentPath(from, to, bowFor(stitch, selected))}
-                      fill="none"
-                      strokeWidth={26}
-                      strokeLinecap="round"
-                      pointerEvents="all"
-                      className={cx(
-                        "stroke-thread transition-opacity duration-calm ease-ink",
-                        hot ? "opacity-30" : "opacity-0",
-                      )}
-                    />
+                    <g key={stitch.id}>
+                      <path
+                        data-branch-hit-path={strand.endStitchId}
+                        d={d}
+                        fill="none"
+                        strokeWidth={26}
+                        strokeLinecap="round"
+                        pointerEvents="all"
+                        className="stroke-thread opacity-0"
+                      />
+                      <path
+                        d={d}
+                        fill="none"
+                        strokeWidth={2.5}
+                        strokeLinecap="round"
+                        pointerEvents="none"
+                        className={cx(
+                          "stroke-thread transition-opacity duration-calm ease-ink",
+                          hot ? "opacity-100" : "opacity-0",
+                        )}
+                      />
+                    </g>
                   );
                 })}
                 {strand.stitches.map((stitch) => {
@@ -511,10 +523,7 @@ function DiagramSvg({
                       cy={point.y}
                       r={15}
                       pointerEvents="all"
-                      className={cx(
-                        "fill-thread transition-opacity duration-calm ease-ink",
-                        hot ? "opacity-20" : "opacity-0",
-                      )}
+                      className="fill-thread opacity-0"
                     />
                   );
                 })}
@@ -525,10 +534,7 @@ function DiagramSvg({
                     cy={endPoint.y + metrics.dotRadius + 2 + (isStrip ? 10 : 15) / 2}
                     r={15}
                     pointerEvents="all"
-                    className={cx(
-                      "fill-thread transition-opacity duration-calm ease-ink",
-                      hot ? "opacity-20" : "opacity-0",
-                    )}
+                    className="fill-thread opacity-0"
                   />
                 ) : null}
               </g>
