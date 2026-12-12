@@ -64,3 +64,8 @@
 @utility mask-fade-b {
   mask-image: linear-gradient(to bottom, black 55%, transparent 98%);
 }
+
+/* fades a single-row overflow (card tags) into the paper at the right edge */
+@utility mask-fade-r {
+  mask-image: linear-gradient(to right, black 82%, transparent 98%);
+}

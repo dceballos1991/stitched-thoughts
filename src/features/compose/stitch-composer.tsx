@@ -1,17 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { StitchedError } from "@/data/errors";
 import { useClient, useStitched } from "@/data/provider";
 import {
   canAddStitch,
   collapseBlankLines,
   countWords,
+  defaultStrand,
   isFull,
   keptDays,
   LIMITS,
   STITCH_MAX_WORDS,
-  stitchWordLimit,
-  THREAD_MAX_WORDS,
+  strandOf,
+  strandPaths,
   threadWords,
   visibleStitches,
   wordsLeftToday,
@@ -26,6 +28,7 @@ import { KnotMark } from "@/features/reading/knot-mark";
 import { Button, Textarea, Toggle, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
+  CollisionPanel,
   composeErrorCopy,
   consumeHandOfferPending,
   DRAFT_DISCARD_FAILED_COPY,
@@ -61,6 +64,13 @@ function mintMutationId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`;
 }
 
+/** The end of the strand a fresh composer writes to: the default strand's
+ *  last stitch (rules §9 — the stitch the writer was reading). */
+function defaultEndId(thread: Thread): string | null {
+  const path = defaultStrand(thread);
+  return path[path.length - 1]?.id ?? null;
+}
+
 function subscribeLocation(onChange: () => void): () => void {
   window.addEventListener("popstate", onChange);
   window.addEventListener("hashchange", onChange);
@@ -79,6 +89,17 @@ function invitedFromLocation(): boolean {
 }
 
 const BLOCKED_COPY: Record<StitchBlock, string> = STITCH_BLOCK_COPY;
+
+/** One publish attempt (ST3): the words, the signing, and the stitch they
+ *  continue. A collision retry reuses the same attempt shape with a new
+ *  target — after the unseen stitches, or as a strand from where the
+ *  writer was — and the same clientMutationId, per the seam contract. */
+type PublishAttempt = {
+  text: string;
+  signature: Signature;
+  afterStitchId: string | null;
+  startStrand: boolean;
+};
 
 /** Inline composer at the end of a full thread view. Renders the reason instead when canAddStitch is not ok. */
 export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode {
@@ -124,6 +145,22 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
      re-minted on success or thread switch. Held in state so the
      gate's held prop never reads a ref during render. */
   const [mutationId, setMutationId] = useState<string>(mintMutationId);
+  /* The stitch this writer is continuing (strands round, ST3; rules §2):
+     captured when the composer opens on a thread — the default strand's
+     end as first read — and re-aimed only by the writer's own publish and
+     by an explicit collision choice. A stitch landing from another hand
+     while they write never moves the aim silently: publish then answers
+     `thread-moved` and the collision panel offers the two choices. */
+  const [aim, setAim] = useState<{ threadId: string; stitchId: string | null }>(() => ({
+    threadId: thread.id,
+    stitchId: defaultEndId(thread),
+  }));
+  /* The open collision, once a publish answers `thread-moved` (ST3):
+     the stitch the writer was on, and the unseen stitches under it. */
+  const [collision, setCollision] = useState<{
+    afterStitchId: string | null;
+    newStitches: Stitch[];
+  } | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [handOfferOpen, setHandOfferOpen] = useState(false);
   /* Landing from an outside invite (?next): the composer shows before any
@@ -181,9 +218,21 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const zeroHintId = `${describedByBase}-zero-hint`;
   const reasonId = `${describedByBase}-reason`;
 
+  /* The aim, resolved for this thread: the captured stitch while it
+     still stands in the thread, else the default strand's end (a thread
+     switch or a vanished stitch re-aims at what can be read now). */
+  const aimStitchId =
+    aim.threadId === thread.id &&
+    (aim.stitchId === null || thread.stitches.some((stitch) => stitch.id === aim.stitchId))
+      ? aim.stitchId
+      : defaultEndId(thread);
+
   /* The gate verdict and the thread-closed fact, both pure: the autosave
-     and the stranded-draft rendering below read them before any return. */
-  const gate = canAddStitch(thread, me);
+     and the stranded-draft rendering below read them before any return.
+     The gate reads along the aim's strand (ST0 `canAddStitch` with a
+     target): twice-in-row, caps and a knotted strand end all speak for
+     the path the writer is actually continuing. */
+  const gate = canAddStitch(thread, me, "word", aimStitchId);
   const threadClosed = thread.knottedAt !== null || isFull(thread);
   /* Write-first (D-17, plan 14b): signed-out and unclaimed writers
      compose freely here; publish interrupts to the sign-in gate. */
@@ -192,10 +241,16 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
      trial is bounded by the stitch/thread caps only; the real spool
      is checked after claim, server-side. */
   const effectiveLeft = me === null ? LIMITS.word.spool : wordsLeftToday(me);
+  /* Strand-aware limit (ST3; rules §4): the word room is the aim path's
+     room under the 500-word per-strand cap, never the whole thread's —
+     on an unsplit thread the path is the thread, so copy and counts
+     there are unchanged. */
+  const aimPath = aimStitchId !== null ? strandOf(thread, aimStitchId) : defaultStrand(thread);
+  const strandRoom = LIMITS.word.thread - threadWords({ stitches: aimPath });
   const effectiveLimit =
     me === null
-      ? Math.max(0, Math.min(STITCH_MAX_WORDS, LIMITS.word.thread - threadWords(thread)))
-      : stitchWordLimit(thread, me);
+      ? Math.max(0, Math.min(STITCH_MAX_WORDS, strandRoom))
+      : Math.max(0, Math.min(STITCH_MAX_WORDS, wordsLeftToday(me), strandRoom));
 
   /* A reused composer instance following a thread-prop change starts over
      for the new thread (code#1): its own resting draft (if any) is adopted
@@ -215,6 +270,8 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     setReadBack(false);
     setHandOfferOpen(false);
     setMutationId(mintMutationId());
+    setAim({ threadId: thread.id, stitchId: defaultEndId(thread) });
+    setCollision(null);
   }
 
   const changeText = (next: string) => {
@@ -347,6 +404,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     setAdoptedAt(null);
     setText("");
     setSignatureChoice(null);
+    setCollision(null);
     discardPendingRef.current = (async () => {
       try {
         await client.discardDraft?.({ kind: "stitch", threadId: thread.id });
@@ -386,7 +444,11 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       </div>
     ) : null;
 
-  if (invitedNext && threadClosed) {
+  /* An open collision keeps the composer (panel, editable draft) standing
+     even when the world moved under it — their stitch may have closed the
+     aim strand, but starting a strand from where the writer was is still
+     theirs to choose. */
+  if (invitedNext && threadClosed && collision === null) {
     /* An outside invite to a knotted (or full) thread (flows#1): the
        finished thread itself, no composer, one quiet line. A resting
        draft still shows its words read-only below, with discard. */
@@ -400,7 +462,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       </>
     );
   }
-  if (!gate.ok && gate.reason !== "signed-out") {
+  if (!gate.ok && gate.reason !== "signed-out" && collision === null) {
     /* Blocked for this thread (knotted, twice-in-row, max-per-hand,
        no words): the reason in words, no composer. Signed-out never
        lands here — write-first composes below and asks at publish. */
@@ -425,7 +487,12 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const count = countWords(text);
   const left = effectiveLeft;
   const limit = effectiveLimit;
-  const reason = stitchLimitReason(limit, THREAD_MAX_WORDS - threadWords(thread), left);
+  const reason = stitchLimitReason(
+    limit,
+    strandRoom,
+    left,
+    strandPaths(thread).length > 1 ? "strand" : "thread",
+  );
   const punctuationOnly = text.trim() !== "" && count === 0;
   const canPublish = count > 0 && count <= limit && !publishing;
   const describedBy = [countsId, punctuationOnly ? zeroHintId : null, reason !== null ? reasonId : null]
@@ -439,7 +506,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const draftStitch: Stitch = {
     id: "draft-readback",
     threadId: thread.id,
-    parentStitchId: thread.stitches[thread.stitches.length - 1]?.id ?? null,
+    parentStitchId: aimStitchId,
     hand: mine?.hand ?? "hand-readback",
     signature,
     penName: signature === "named" ? (me?.penName ?? null) : null,
@@ -484,16 +551,17 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     };
   }
 
-  async function publishHeld(held: HeldPublish) {
-    if (held.draft.kind !== "stitch" || !canPublish) {
-      return;
-    }
+  /* One publish attempt, shared by the ordinary publish and by both
+     collision choices (ST3): the seam carries the aim (`afterStitchId`)
+     every time, so a stitch that landed unseen under it answers
+     `thread-moved` instead of being silently written over (rules §2).
+     That verdict opens the collision panel — no toast, because the
+     panel explains in words — and the draft stays exactly as written. */
+  async function runPublish(attempt: PublishAttempt) {
     const currentMe = client.getSnapshot().me;
     if (currentMe === null || !currentMe.claimed) {
       return;
     }
-    const heldSignature: Signature =
-      held.draft.signature ?? currentMe.lastSignature ?? "anonymous";
     setPublishing(true);
     try {
       const keptTodayBefore = keptDays(currentMe.keptDates, now).keptToday;
@@ -504,18 +572,22 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         .then((stats) => stats.namedStitches)
         .catch(() => 0);
       const willOfferHand = handOfferDue({
-        signature: heldSignature,
+        signature: attempt.signature,
         namedMineBefore,
         hasHandMark: hadHandMark,
         dismissed: handOfferDismissed(),
       });
       const stitch = await client.addStitch({
-        threadId: held.draft.threadId,
-        text: held.draft.text.trim(),
-        signature: heldSignature,
-        clientMutationId: held.clientMutationId,
+        threadId: thread.id,
+        text: attempt.text.trim(),
+        signature: attempt.signature,
+        clientMutationId: mutationId,
+        afterStitchId: attempt.afterStitchId,
+        ...(attempt.startStrand ? { startStrand: true } : {}),
       });
       setMutationId(mintMutationId());
+      setAim({ threadId: thread.id, stitchId: stitch.id });
+      setCollision(null);
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
       const wordsAfter = wordsLeftBefore - countWords(stitch.text);
       /* Published words no longer rest: the draft is spent, quietly. */
@@ -587,11 +659,67 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       };
       pendingFrameRef.current = requestAnimationFrame(tryFocus);
     } catch (error) {
-      /* The toast explains the failure on screen, so no error sound. */
-      toast(composeErrorCopy(error));
+      const newStitches =
+        error instanceof StitchedError && error.code === "thread-moved"
+          ? error.newStitches
+          : undefined;
+      if (newStitches !== undefined && newStitches.length > 0) {
+        /* Collision is never silent and never auto-picked (rules §2):
+           the unseen stitches stand in the panel, the draft below
+           stays editable, and only the writer's choice publishes. A
+           second move keeps the original stitch for the strand choice
+           and refreshes what "after theirs" would continue. */
+        setCollision((prev) => ({
+          afterStitchId: prev?.afterStitchId ?? attempt.afterStitchId,
+          newStitches,
+        }));
+      } else {
+        /* The toast explains the failure on screen, so no error sound. */
+        toast(composeErrorCopy(error));
+      }
     } finally {
       setPublishing(false);
     }
+  }
+
+  async function publishHeld(held: HeldPublish) {
+    if (held.draft.kind !== "stitch" || !canPublish) {
+      return;
+    }
+    const currentMe = client.getSnapshot().me;
+    if (currentMe === null || !currentMe.claimed) {
+      return;
+    }
+    await runPublish({
+      text: held.draft.text,
+      signature: held.draft.signature ?? currentMe.lastSignature ?? "anonymous",
+      afterStitchId: aimStitchId,
+      startStrand: false,
+    });
+  }
+
+  /* The collision choices (ST3, plan item 5): equal weight, never
+     auto-picked. "add mine after theirs" retries after the last unseen
+     stitch; "start a strand from where i was" retries as a sibling
+     continuation of the stitch the writer was on. Both reuse the same
+     clientMutationId, and both publish the words as they stand now —
+     the writer may edit first, since nothing publishes until a choice
+     is pressed. A refusal (the strand limits, the spool) toasts in
+     words and the panel stays for the other choice. */
+  async function chooseCollision(startStrand: boolean) {
+    if (collision === null || publishing || count === 0) {
+      return;
+    }
+    const lastNew = collision.newStitches[collision.newStitches.length - 1];
+    if (!startStrand && lastNew === undefined) {
+      return;
+    }
+    await runPublish({
+      text,
+      signature,
+      afterStitchId: startStrand ? collision.afterStitchId : (lastNew?.id ?? null),
+      startStrand,
+    });
   }
 
   return (
@@ -602,6 +730,15 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         </p>
       ) : null}
       {restored ? <DraftBanner onDiscard={discardRestored} /> : null}
+      {collision !== null ? (
+        <CollisionPanel
+          thread={thread}
+          newStitches={collision.newStitches}
+          disabled={publishing || count === 0}
+          onAddAfterTheirs={() => void chooseCollision(false)}
+          onStartStrand={() => void chooseCollision(true)}
+        />
+      ) : null}
       {readBack ? (
         /* Read back (idea 4, code#6): a static typeset preview — the
            words as readers will see them, draft in place, with no knots,

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, User } from "lucide-react";
+import { Bell, Check, User } from "lucide-react";
 import { useClient, useNotificationsPage, useStitched } from "@/data/provider";
 import { SPOOL_WORDS, keptToday, threadColors, visibleStitches, wordsLeftToday } from "@/domain/rules";
 import type { Me, Notification, Stitch, Thread } from "@/domain/types";
@@ -13,6 +13,9 @@ import {
   Menu,
   MenuContent,
   MenuItem,
+  MenuItemIndicator,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
   Meter,
@@ -23,6 +26,7 @@ import {
   PopoverContent,
   PopoverTitle,
   PopoverTrigger,
+  SOUND_CHOICE_LABELS,
   SoundToggle,
   Text,
   Tooltip,
@@ -32,9 +36,8 @@ import {
   useToast,
   type SoundSetting,
 } from "@/ui";
-import { nextSoundSetting } from "@/styles/sound-tokens";
 import { SearchEntry } from "@/features/search";
-import { ago, quoteLead, stitchActorName, truncateWords } from "../reading/format";
+import { ago, bellStitchStartsStrand, quoteLead, stitchActorName, strandEndForStitch, truncateWords } from "../reading/format";
 import { useNotificationSounds } from "./notification-sounds";
 import { SignInDialog } from "./sign-in-dialog";
 
@@ -125,14 +128,29 @@ function NotificationRow({
           (notification.stitchId !== undefined && stitch !== undefined
             ? stitchActorName(stitch)
             : "someone"));
+    /* Path-only copy (strands round, ST3): the verb speaks for the
+       stitch's own path — a sibling that split away "started a strand",
+       the line's next step simply "continued". The landing names the
+       stitch's strand (?s=<endStitchId>, the ST2 contract) beside #new,
+       so the reader arrives on the path the notice is about. */
+    const verb =
+      stitch !== undefined && thread !== undefined && bellStitchStartsStrand(thread, stitch.id)
+        ? "started a strand"
+        : "continued";
+    const strandEnd =
+      stitch !== undefined && thread !== undefined ? strandEndForStitch(thread, stitch.id) : null;
     return (
       <Link
-        href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
+        href={
+          strandEnd !== null
+            ? { pathname: `/t/${notification.threadId}`, query: { s: strandEnd }, hash: "new" }
+            : { pathname: `/t/${notification.threadId}`, hash: "new" }
+        }
         onClick={onNavigate}
         {...ruleProps}
       >
         <span className="block font-mono text-ui text-ink">
-          {`${actor} continued: `}
+          {`${actor} ${verb}: `}
           {lead !== null && lead.text !== "" ? (
             <span className="font-serif italic">{`"${lead.text}${lead.hasMore ? "..." : ""}"`}</span>
           ) : null}
@@ -231,12 +249,6 @@ function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
     </Tooltip>
   );
 }
-
-const SOUND_STATE_WORDS: Record<SoundSetting, string> = {
-  off: "off",
-  sounds: "sounds on",
-  music: "sounds and music on",
-};
 
 function NotificationsButton(): ReactNode {
   const client = useClient();
@@ -372,19 +384,19 @@ export function AppHeader(): ReactNode {
   const wordsLeft = wordsLeftToday(me);
   const soundSetting: SoundSetting = sound?.setting ?? "sounds";
 
-  /* The account-menu copy of the sound cycle: below `sm` the header
-     toggle steps aside and this item carries the control. */
-  const cycleSound = () => {
-    if (sound === null) {
+  /* The account-menu copy of the sound menu: below `sm` the header
+     bell steps aside and these radio items carry the same three
+     choices, with the same switch sounds. */
+  const chooseSound = (next: SoundSetting) => {
+    if (sound === null || next === soundSetting) {
       return;
     }
-    const next = nextSoundSetting(soundSetting);
     if (next === "off") {
-      sound.play("sound.off", { force: true });
+      sound.play("sound.off");
       sound.setSetting("off");
     } else {
       sound.setSetting(next);
-      sound.play("sound.on", { force: true });
+      sound.play("sound.on");
     }
   };
 
@@ -439,9 +451,6 @@ export function AppHeader(): ReactNode {
                         toast("something went wrong. try again.");
                       });
                   }
-                  if (value === "sound-cycle") {
-                    cycleSound();
-                  }
                 }}
               >
                 <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-11 shrink-0 px-1 sm:px-2">
@@ -451,7 +460,16 @@ export function AppHeader(): ReactNode {
                 <MenuContent align="end" sideOffset={8}>
                   <MenuItem render={<Link href="/me" />}>your page</MenuItem>
                   <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
-                  <MenuItem value="sound-cycle">{`sound: ${SOUND_STATE_WORDS[soundSetting]}`}</MenuItem>
+                  <MenuRadioGroup value={soundSetting} onValueChange={(next) => chooseSound(next as SoundSetting)}>
+                    {(["off", "sounds", "music"] as SoundSetting[]).map((choice) => (
+                      <MenuRadioItem key={choice} value={choice}>
+                        <MenuItemIndicator>
+                          <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                        </MenuItemIndicator>
+                        {SOUND_CHOICE_LABELS[choice]}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
                   <MenuSeparator />
                   <MenuItem value="sign-out">sign out</MenuItem>
                 </MenuContent>

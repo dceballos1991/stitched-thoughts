@@ -61,7 +61,7 @@ export function Providers({ mode, children }: { mode: ClientMode; children: Reac
   // The HTTP client is the instant shell (not ready, nothing fired);
   // it starts only in http mode. In sim mode it is disposed as soon
   // as the simulator chunk lands.
-  const [httpClient] = useState(() => makeHttpClient({ autoStart: false }));
+  const [httpClient] = useState(() => makeHttpClient({ autoStart: false, gateUntilStart: true }));
   const [client, setClient] = useState<StitchedClient>(httpClient);
   const [simMode, setSimMode] = useState(false);
   const [demoMode, setDemoMode] = useState(DEMO_FLAG);

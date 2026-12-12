@@ -1,30 +1,37 @@
 "use client";
 
 /*
-  The header sound control: one IconButton cycling
-  off -> sounds -> sounds + music. The name and tooltip state both the
-  current setting and the next one a press reaches, so the cycle is
-  legible before it is pressed. Turning off plays its click before the
-  engine mutes, so the last thing heard is the switch itself.
-*/
-import { Music2, Volume1, VolumeX } from "lucide-react";
-import { nextSoundSetting, type SoundSetting } from "@/styles/sound-tokens";
+ * The header sound control (ui1): a bell button opening a small menu
+ * of the three sound settings, the current one checked. Choosing
+ * "no sound." plays its click first, so the last thing heard is the
+ * switch itself; choosing a sound on sets it, then confirms. The
+ * setting persists per account through the sound provider (default
+ * off, D-18); the menu is the UI SDK menu, keyboard and screen-reader
+ * correct (arrows, typeahead, Escape, focus returns to the bell).
+ */
+import { Check } from "lucide-react";
+import type { SoundSetting } from "@/styles/sound-tokens";
 import { IconButton } from "../button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
+import { SoundBellIcon } from "../icons/sound-bell";
+import { Menu, MenuContent, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../menu";
 import { useSound } from "./provider";
 
-const STATE_LABELS: Record<SoundSetting, string> = {
-  off: "sound off",
-  sounds: "sounds on",
-  music: "sounds and music on",
+export const SOUND_CHOICE_LABELS: Record<SoundSetting, string> = {
+  off: "no sound.",
+  sounds: "sound effects.",
+  music: "sound and music.",
 };
+
+const SOUND_CHOICES: SoundSetting[] = ["off", "sounds", "music"];
 
 export function SoundToggle({ className }: { className?: string }) {
   const { play, setting, setSetting } = useSound();
 
-  const cycle = () => {
-    const next = nextSoundSetting(setting);
-    /* No force (sound#13): rapid cycling coalesces like any other event
+  const choose = (next: SoundSetting) => {
+    if (next === setting) {
+      return;
+    }
+    /* No force (sound#13): choosing coalesces like any other event
        instead of churning toggle bursts and music engines. */
     if (next === "off") {
       play("sound.off");
@@ -35,24 +42,27 @@ export function SoundToggle({ className }: { className?: string }) {
     }
   };
 
-  const label = `sound: ${STATE_LABELS[setting]}. press for ${STATE_LABELS[nextSoundSetting(setting)]}.`;
-
   return (
-    <Tooltip>
-      <TooltipTrigger
+    <Menu>
+      <MenuTrigger
         render={
-          <IconButton variant="quiet" className={className} aria-label={label} onClick={cycle}>
-            {setting === "off" ? (
-              <VolumeX className="size-4" aria-hidden="true" />
-            ) : setting === "sounds" ? (
-              <Volume1 className="size-4" aria-hidden="true" />
-            ) : (
-              <Music2 className="size-4" aria-hidden="true" />
-            )}
+          <IconButton variant="quiet" className={className} aria-label={`sound: ${SOUND_CHOICE_LABELS[setting]}`}>
+            <SoundBellIcon muted={setting === "off"} music={setting === "music"} aria-hidden="true" />
           </IconButton>
         }
       />
-      <TooltipContent sideOffset={6}>{label}</TooltipContent>
-    </Tooltip>
+      <MenuContent align="end" sideOffset={8} aria-label="sound">
+        <MenuRadioGroup value={setting} onValueChange={(next) => choose(next as SoundSetting)}>
+          {SOUND_CHOICES.map((choice) => (
+            <MenuRadioItem key={choice} value={choice}>
+              <MenuItemIndicator>
+                <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
+              </MenuItemIndicator>
+              {SOUND_CHOICE_LABELS[choice]}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
   );
 }

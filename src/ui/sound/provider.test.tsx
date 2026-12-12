@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOUND_STORAGE_KEY } from "@/styles/sound-tokens";
 import { SoundProvider, soundStorageKeyForAccount, useSound, type SoundApi } from "./provider";
@@ -171,7 +172,8 @@ describe("SoundProvider", () => {
     expect(sounded).toBe(false);
   });
 
-  it("coalesces rapid sound-toggle clicks instead of forcing every burst (sound#13)", async () => {
+  it("the bell menu checks the current setting and choices coalesce switch sounds (sound#13)", async () => {
+    const user = userEvent.setup();
     render(
       <SoundProvider>
         <SoundToggle />
@@ -182,19 +184,48 @@ describe("SoundProvider", () => {
     act(() => {
       document.dispatchEvent(new window.Event("pointerdown"));
     });
-    /* Fresh mounts start off (D-18): the first click turns sounds on. */
-    const button = screen.getByRole("button", { name: /^sound: sound off\./ });
-    act(() => {
-      button.click();
-    });
-    act(() => {
-      button.click();
-    });
-    act(() => {
-      button.click();
-    });
+    /* Fresh mounts start off (D-18): the bell names the current choice.
+       The SDK menu content stays accessibility-hidden under jsdom (no
+       layout to position it), so its items are read and pressed by
+       role attribute + text rather than by role query. */
+    const radio = (label: string) =>
+      [...document.querySelectorAll('[role="menuitemradio"]')].find(
+        (el) => el.textContent?.trim() === label,
+      );
+    const openRadio = async (label: string) => {
+      if (radio(label) === undefined) {
+        await user.click(screen.getByRole("button", { name: /^sound:/ }));
+      }
+      await screen.findByText(label);
+      const found = radio(label);
+      if (found === undefined) throw new Error(`no radio item ${label}`);
+      return found as HTMLElement;
+    };
+
+    const button = screen.getByRole("button", { name: "sound: no sound." });
+    expect(button.getAttribute("aria-haspopup")).toBe("menu");
+    await user.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect((await openRadio("no sound.")).getAttribute("aria-checked")).toBe("true");
+    expect(radio("sound effects.")?.getAttribute("aria-checked")).toBe("false");
+    expect(radio("sound and music.")?.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(radio("sound effects.") as HTMLElement);
+    expect(await screen.findByRole("button", { name: "sound: sound effects." })).toBeTruthy();
+
+    fireEvent.click(await openRadio("sound and music."));
+    expect(await screen.findByRole("button", { name: "sound: sound and music." })).toBeTruthy();
+
+    /* Rapid choosing still coalesces into one switch burst (sound#13). */
     const toggleBursts = (win.__soundLog ?? []).filter((entry) => entry.startsWith("sound."));
     expect(toggleBursts.length).toBe(1);
+
+    fireEvent.click(await openRadio("no sound."));
+    expect(await screen.findByRole("button", { name: "sound: no sound." })).toBeTruthy();
+    /* Choosing off inside the same burst window is coalesced too: the
+       whole rapid sequence is one audible switch, never three. */
+    const burstsAfterOff = (win.__soundLog ?? []).filter((entry) => entry.startsWith("sound."));
+    expect(burstsAfterOff.length).toBe(1);
   });
 
   it("exposes the reduced-motion flag and gates hover plays to keyboard focus", () => {

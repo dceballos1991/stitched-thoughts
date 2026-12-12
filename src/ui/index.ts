@@ -288,7 +288,8 @@ export {
 } from "./thread-diagram/index";
 
 export { SoundProvider, useSound, useSoundOptional, type SoundApi } from "./sound/provider";
-export { SoundToggle } from "./sound/sound-toggle";
+export { SoundToggle, SOUND_CHOICE_LABELS } from "./sound/sound-toggle";
+export { SoundBellIcon } from "./icons/sound-bell";
 export {
   renderSoundOffline,
   renderBrushOffline,

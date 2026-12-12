@@ -193,3 +193,110 @@ describe("FeedCardView (D-51 colophon marks)", () => {
     expect(screen.queryByRole("img", { name: "heron's hand mark" })).toBeNull();
   });
 });
+
+describe("FeedCardView card hierarchy (ui1)", () => {
+  const AT = "2026-12-11T11:34:00.000Z";
+  const uiThread: Thread = {
+    id: "ui1-1",
+    form: "lyric",
+    title: "Night shift at the harbour",
+    seed: "glove",
+    tags: ["night shift", "harbour"],
+    lang: "en",
+    dailyLineId: null,
+    dailyLineHead: null,
+    createdAt: AT,
+    knottedAt: null,
+    keptByMe: false,
+    stitches: [
+      stitch({ id: "u1", threadId: "ui1-1", text: "The harbour lights hum low tonight.", createdAt: AT }),
+      stitch({ id: "u2", threadId: "ui1-1", parentStitchId: "u1", hand: "hand-2", text: "A second hand answers quietly.", createdAt: AT }),
+      stitch({ id: "u3", threadId: "ui1-1", parentStitchId: "u2", hand: "hand-3", text: "And a third joins the song.", createdAt: AT }),
+    ],
+    strands: [{ endStitchId: "u3", length: 3, knotted: false }],
+  };
+
+  function renderCard(thread: Thread) {
+    const client = makeFakeStitchedClient(state());
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <FeedCardView card={feedCardForThread(thread, thread.stitches)} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+  }
+
+  it("reads title, body, one footer row, then the faint tags row", () => {
+    renderCard(uiThread);
+
+    expect(screen.getByRole("heading", { level: 2, name: "Night shift at the harbour" })).toBeTruthy();
+    expect(screen.getByText("The harbour lights hum low tonight.")).toBeTruthy();
+
+    /* The one footer row: form, hands, seed when used, time. */
+    expect(screen.getByText("lyric")).toBeTruthy();
+    expect(screen.getByText("3 hands")).toBeTruthy();
+    expect(screen.getByText("seed: glove")).toBeTruthy();
+    expect(screen.getByText("26m ago")).toBeTruthy();
+
+    const whole = screen.getByRole("link", { name: "read the whole thread" });
+    expect(whole.getAttribute("href")).toBe("/t/ui1-1");
+    expect(screen.getByRole("link", { name: /add a stitch to Night shift/ })).toBeTruthy();
+
+    const nightShift = screen.getByRole("link", { name: "search #night shift" });
+    expect(nightShift.getAttribute("href")).toBe("/search?q=%23night%20shift");
+    expect(screen.getByRole("link", { name: "search #harbour" })).toBeTruthy();
+  });
+
+  it("says nothing about strands on an unsplit card", () => {
+    renderCard(uiThread);
+    expect(screen.queryByText(/strands?\./)).toBeNull();
+  });
+
+  it("joins the footer meta when split: '2 strands.' after the hands (ST3)", () => {
+    const splitThread: Thread = {
+      ...uiThread,
+      id: "ui1-split",
+      stitches: [
+        /* A long opening saturates the slice budget, so the slice shows
+           the opening alone — the footer hands must still be the whole
+           thread's (ST0 handCount), not the slice's one hand. */
+        stitch({ id: "u1", threadId: "ui1-split", text: "The harbour lights hum low tonight over the water. ".repeat(6).trim(), createdAt: AT }),
+        stitch({ id: "u2", threadId: "ui1-split", parentStitchId: "u1", hand: "hand-2", text: "A second hand answers quietly.", createdAt: AT }),
+        stitch({ id: "u3", threadId: "ui1-split", parentStitchId: "u1", hand: "hand-3", text: "And a third joins the song.", createdAt: AT }),
+        stitch({ id: "u4", threadId: "ui1-split", parentStitchId: "u3", hand: "hand-2", text: "The second hand returns on this strand.", createdAt: AT }),
+      ],
+      strands: [
+        { endStitchId: "u2", length: 2, knotted: false },
+        { endStitchId: "u4", length: 3, knotted: false },
+      ],
+    };
+    renderCard(splitThread);
+    expect(screen.getByText("2 strands.")).toBeTruthy();
+    expect(screen.getByText("3 hands")).toBeTruthy();
+    expect(screen.queryByText("1 hand")).toBeNull();
+    const footer = screen.getByText("lyric").closest("p");
+    expect(footer?.textContent).toContain("lyric");
+    expect(footer?.textContent).toContain("3 hands");
+    expect(footer?.textContent).toContain("2 strands.");
+    expect(footer?.textContent?.indexOf("2 strands.")).toBeGreaterThan(
+      footer?.textContent?.indexOf("3 hands") ?? -1,
+    );
+  });
+
+  it("folds the cut count into the read action", () => {
+    const client = makeFakeStitchedClient(state());
+    const full = feedCardForThread(uiThread, uiThread.stitches);
+    const cut = { ...full, visibleStitches: full.visibleStitches.slice(0, 1), stitchCount: 4 };
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <FeedCardView card={cut} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+
+    const whole = screen.getByRole("link", { name: "read all 4 stitches." });
+    expect(whole.getAttribute("href")).toBe("/t/ui1-1");
+  });
+});

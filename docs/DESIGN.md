@@ -52,7 +52,8 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Wash**: soft, not a slab — `bg-thread/8`, `rounded-xs`, no negative margins beyond `-mx-1 px-1`.
 - **Seam ending**: a knotted thread's seam ends in a small closing knot (filled ink dot) under its last line; an open thread's seam ends in a short dashed tail that fades — it invites the next stitch.
 - **Your own stitch** byline: "you, as anonymous" / "you, as <pen name>".
-- **Feed cards** never fade text: show whole stitches up to ~90 words, then a quiet line "+ 4 more stitches · read the whole thread".
+- **Feed cards** never fade text: show whole stitches up to ~90 words. The card hierarchy is
+  title, body, one footer row, then the tags row (see the ui1 section below).
 - **Knot focus ring** hugs the dot, not the 44px hit area.
 - **Knot it** lives right under the thread (opener only): "you opened this thread. knot it when it feels complete." + secondary "knot it".
 
@@ -105,9 +106,10 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   quiet "discard" button — above the textarea. No colour, no count, no warning anywhere else;
   closing a composer never explains itself. The feed's resting line is mono `text-ui` ink-soft,
   a quiet link to the thread, present only while a draft exists.
-- **Words first**: the new-thread sheet opens focused on the textarea, seed row above it. The
-  summary line is a quiet full-width button ("fragment · no title · anonymous · no tags — change.") that
-  expands in place to form, title, tags, language and signing; expanded it reads "— hide." Signing is also stated
+- **Words first**: the new-thread sheet opens focused on the textarea, seed row above it. Under
+  the textarea, a chips row (`OptionChip` in the compose feature: secondary small buttons, filled
+  values in the sunken well, the open chip washed) names form, title, tags, language and signing
+  from the start; each chip opens only its field in place and lands focus there. Signing is also stated
   in words beside its control in both composers (see CONCEPT.md for the exact sentences).
 - **Read back**: a "read it back" toggle (pressed = ink-filled) in the composer footer area swaps
   the textarea for the thread typeset by the same ThreadBody readers get, draft in place, headed
@@ -148,12 +150,11 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   well and gains combobox duties (`role="combobox"`, `aria-expanded`/`aria-controls`/
   `aria-activedescendant`). Suggestions open as a quiet `bg-paper-raised shadow-float` listbox directly
   under the field; the active option takes `bg-ink-wash`. No new tokens.
-- **Language line**: the same quiet disclosure pattern as the summary line — "in english — change." /
-  "— hide." — opening a labelled `Field` whose control is the new kit `Select`
+- **Language line**: the language chip (ui1) opens a labelled `Field` whose control is the kit `Select`
   (`src/ui/select.tsx`, a themed wrapper over the UI SDK select; trigger in the sunken well, popup
   `bg-paper-raised shadow-float`, highlighted/selected items `bg-ink-wash`; demo in the kit Fields
-  section). Options are lowercase language names; an undetected language reads "language — change."
-  with an "undetermined" placeholder.
+  section). Options are lowercase language names; an undetected language's chip reads "language"
+  with an "undetermined" placeholder in the select.
 - **Meta line** (`MetaLine` in thread-view): tags join the existing mono `text-meta text-ink-faint`
   parts after the hands count, each a quiet link in the time link's style (underline on hover,
   coarse pointers get the tall target) to `/search?q=%23tag`. The lowercase language name is one more
@@ -307,12 +308,13 @@ changed there either. What is pinned here for them:
 
 - **Vocabulary.** "strand" and "split" only, in code and copy — never branch, fork or
   tree (binding rules; the git-graph look is explicitly refused). UI copy stays
-  lowercase with terminal periods. Shipped copy so far, in
+  lowercase with terminal periods. Shipped copy, in
   `src/features/compose/controls.tsx`: "this thread already has three strands." and
-  "that stitch already continues two ways." for the two split-limit gates, and the
-  `thread-moved` fallback "someone stitched while you wrote. your words are kept."
-  (ST3's collision sheet owns the real choice copy: "add mine after theirs." /
-  "start a strand from where i was." per the binding plan.)
+  "that stitch already continues two ways." for the two split-limit gates, the
+  `thread-moved` fallback "someone stitched while you wrote. your words are kept.",
+  and the collision panel's own lines (ST3): "someone stitched while you wrote." /
+  "your words are kept below." / "add mine after theirs." /
+  "start a strand from where i was."
 - **Feed card contract.** A card shows the default strand (most recent stitch's
   strand): slice, stitch/word/char counts and snippets are that path's; `handCount`
   stays whole-thread. The card carries `strands`, `strandCount` and
@@ -374,3 +376,62 @@ changed there either. What is pinned here for them:
   thread colour; nothing else. Unsplit/empty models render nothing.
   Captures: `docs/shots/strands-diagram-*.png` (full, lit, strip, dark,
   reduced motion; 2- and 3-strand; 390 and 1280).
+
+## Strands — composer, card and bell (ST3)
+
+- **Collision panel** (`CollisionPanel` in `src/features/compose/controls.tsx`): a
+  quiet sheet in the composer (`bg-paper-raised`, hairline `border-rule`,
+  `rounded-xs`, `shadow-sheet`, `p-4`) above the still-editable draft — never a
+  modal. Heading mono `text-ui` with `role="status"` ("someone stitched while
+  you wrote."); each unseen stitch stands with its hand-colour knot
+  (`KnotMark` revealed inside `data-thread`, from `threadColors`), its words in
+  serif `text-piece text-ink-soft`, and a mono `text-meta` byline ("joost v. ·
+  5 words" / "anonymous · 13 words"). "your words are kept below." in mono
+  `text-meta`, then the two choices stacked full-width at equal weight (both
+  secondary, `gap-2`). Disabled while publishing or the draft is empty. No
+  sound/token: the panel explains in words, so no `error` token plays.
+- **Aim and strand-aware limit** (`StitchComposer`): the captured aim
+  (`afterStitchId`, default strand end at open, re-aimed only by the writer's
+  own publish or a collision choice) feeds `canAddStitch(thread, me, "word",
+  aim)` and the limit — aim-path room under `LIMITS.word.thread` via
+  `threadWords({ stitches: strandOf(...) })`. `stitchLimitReason` gained a
+  `roomLabel` ("thread" default, "strand" on a split thread):
+  "this strand has room for 10 more words." An open collision keeps the
+  composer standing even if the aim strand closed meanwhile.
+- **Card footer meta** (`CardFooter` in thread-view, label from
+  `strandsLabel` in format.ts): "3 strands." joins the one footer row after
+  the hands part, only when the thread has split; unsplit cards unchanged.
+  The body slice and "read all N stitches." stay the default strand's (ST0),
+  and the hands part takes the card's whole-thread `handCount`
+  (`handCountOverride` from `FeedCardView`) rather than the slice's hands.
+- **Bell rows** (`NotificationRow` in app-header; helpers in format.ts):
+  path-only verb — "continued:" for a parent's first continuation,
+  "started a strand:" for a sibling — with actor/quote/colour rules unchanged,
+  and the landing gains `?s=<strand end>#new` (`strandEndForStitch`: the
+  strand ending at the stitch, else the first-created strand through it) so
+  ST2's reader arrives on the notice's own path. No new tokens, no new
+  `src/ui` primitives; every part is existing kit over tokens. Captures:
+  `docs/shots/st3-*.png`.
+
+## Founder feedback round — chips, cards, the bell (ui1)
+
+- **Option chips**: one quiet row under the new-thread textarea (`flex flex-wrap gap-2`), five
+  secondary small chips whose labels are the values ("fragment", the title once set, "#casa,
+  #noche", the detected language's name, "signed as moth light" / "anonymous"). An open chip
+  takes `border-ink bg-ink-wash`; a filled one sits in `bg-paper-sunken`. No new tokens.
+- **Card hierarchy** (`CardTitle`/`CardFooter` in thread-view, shared by `FeedCardView` and the
+  snapshot card): serif title first; the excerpt; one footer row — mono `text-meta`
+  `text-ink-faint` meta left ("lyric · 3 hands · seed: glove · 26m ago", knotted / outside
+  language / "began with today's line." appended when they apply), actions right ("read all
+  4 stitches." / "read the whole thread", then fainter "add a stitch" or the reason in words,
+  then keep/share); then tags in one faint row (`flex-nowrap`, `overflow-hidden`,
+  `mask-fade-r` — the globals utility beside `mask-fade-b`) with each tag linking to its
+  search. The full thread page's `MetaLine` is unchanged. No new tokens besides the mask utility.
+- **Sound menu**: the header bell (`SoundBellIcon`, `src/ui/icons/sound-bell.tsx` — muted stroke
+  off, plain bell on, bell plus arc with music; demoed in the kit Sound section) opens the kit
+  `Menu` with three radio items ("no sound." / "sound effects." / "sound and music."), the
+  current one checked. The account menu carries the same three radio choices below `sm`.
+  No new tokens and no new sounds; switching reuses `sound.on`/`sound.off`.
+- **Sheet triggers**: a controlled `ResponsiveDialog`'s trigger is a plain themed button that
+  calls the root's `onOpenChange(true)` (ui1 bug 4a); uncontrolled sheets keep the SDK trigger.
+  Captures: `docs/shots/ui1-*.png`.
