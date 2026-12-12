@@ -824,10 +824,12 @@ never failing the committed write. Verification on throwaway
 Postgres port 54105: `TEST_DB_PORT=54105 npm run test:db` green
 twice (9 files, 125 tests, incl. 34 new integration cases in
 `src/lib/writes/writes.integration.test.ts`, plus 16 unit cases in
-`errors-map.test.ts` under `npm test`); `npm run check` green except the pre-existing
-sim `caps notifications at MAX_NOTIFICATIONS` timeout failure,
-reproduced identically on the clean tree with this plan's files
-stashed (parallel-wave load; no plan-05 file was involved). No dev
+`errors-map.test.ts` under `npm test`); final `npm run check`
+exit 0 (typecheck + lint zero warnings + tokens + 1088 unit tests
+passed) once parallel-wave load eased — the sim
+`caps notifications at MAX_NOTIFICATIONS` 5s-timeout flake seen
+under load reproduces identically on the clean tree and passes
+isolated and in the quiet-machine full run. No dev
 server started; no Postgres left running (harness-managed, port
 free after). Simulator untouched and still the default provider.
 
