@@ -2316,3 +2316,88 @@ ST2 — `thread-body` cache shape changed (parent + knot ends);
 ST3 — the collision payload arrives exactly as the sim's
 `thread-moved` (descendants, publish order, mine relative to the
 caller); nothing in `src/sim` changed.
+
+## strands integration
+
+Merged on `st/all` in the briefed order — `st/1` (diagram primitive,
+fast-forward), `st/4` (plan 19 backend), `st/3` (composer/card/bell;
+its branch already carried main's ui1 round), `st/2` (thread page) —
+then `git merge main` reported already-up-to-date (main `9b916f3`
+arrived via ST3's merge). Docs conflicts (CONCEPT/DESIGN) union-merged
+keeping every package's section; the one code conflict
+(`thread-view.tsx` imports: ST3's card footer vs ST2's strand page)
+resolved as the union, both behaviours intact. `http-client.ts`
+auto-merged clean and carries both ST4's transport-ready
+`thread-moved` conversion and ST3's card/bell changes (verified by
+grep + the http-client and conformance suites).
+
+Integrator wiring (the packages were built against stand-ins):
+
+- **ST2 stub deleted**: `strands/thread-diagram.d.ts`, the fixture
+  stub, and the vitest alias are gone; tests run against the real
+  diagram. `diagramModel` now returns ST1's shapes — `DiagramStrand[]`
+  and the `hands` colour `Map` (`threadColors`). When nothing is
+  filtered for the reader it goes through ST1's
+  `diagramStrandsFromThread(thread)`; with blocked hands it builds
+  the same shape from the visible strand views instead, so a blocked
+  stitch (words and hand) never draws — the whole-thread adapter
+  cannot express that. The page's duplicate header row is deleted
+  (ST1's full variant renders its own), and the strip uses ST1's
+  `onUnfold` button instead of ST2's wrapper button.
+- **ST3 targeting connected to ST2 state**: `StitchComposer` takes
+  `strandTargetId` + `onStrandPublished`. While armed (and the
+  target stands in the strand being read) the aim is that stitch and
+  publishing carries `afterStitchId` + `startStrand: true`; the page
+  releases the target after the split publishes. The collision
+  choices, bell `?s=` landings (verified against ST2's `?s=`
+  resolver) and the card's "N strands." footer needed no changes —
+  they were already on the merged contract. One new end-to-end test
+  publishes through the armed door and asserts the seam call.
+- **Pick beat**: picking an ending froze nothing, so the `?s=`
+  arrival folded the diagram instantly and the lit-path draw-on was
+  never seen. `pickFromDiagram` now freezes the diagram open before
+  replacing the URL (mirroring `pickFromChooser`); the existing
+  650ms timer folds it. Reduced motion still folds at once.
+- **Strip size**: ST1 kept the plan's ~40px but the 360-wide frame
+  letterboxed to a ~110px scribble. `STRIP_METRICS` is now 480 wide
+  with lanes at margin 0.18 and slightly larger dots — still 40px
+  tall, now knot/parting/fringe legible at 390 and 1280. ST1's own
+  trim note stands: it remains a slim miniature by design.
+
+Sim/server parity (ST4 semantics vs `src/sim`, both arms green):
+publish order, per-strand caps (8/500), whole-thread bounds
+(24/1500/4500), split limits, collision payload, per-strand knots
+and path-only fan-out all match — the conformance suite (61 tests,
+both arms) and the 05/19 DB suites pin them. One divergence fixed:
+the server answered word-room overflow `too-long`; the ST0 contract
+and the sim answer `thread-full`. The server now throws
+`thread-full` at that site. The path is unreachable today (8
+stitches x 50 words < 500; 8 x 120 chars < 1500; the
+`stitches_unit_bounds` CHECK caps stored rows the same way, so no
+DB fixture can seed it either — a first test attempt failed on
+exactly that CHECK and was removed).
+
+Verification (port 4490, Postgres 54490): `npm run check` exit 0
+(1484 passed; one mid-run load flake in two 5s-waitFor language
+tests, green alone and on the final full rerun), zero lint
+warnings; `TEST_DB_PORT=54490 npm run test:db` 273 passed;
+`next build` exit 0 (no dev server up). Playwright (simulator, one
+dev server): the 3-strand loom thread at 390/1280 light/dark —
+full diagram, pick -> lit beat -> folded strip -> unfold, one
+strand in the column; card meta on the feed; continue a strand;
+collision via the panel ("someone stitches while i write") resolved
+with "add mine after theirs."; split at a stitch on the 2-strand
+seed ("start a strand from here." -> armed -> published, diagram
+grows its third ending). 27/27 checks passed; shots in
+`docs/shots/strands-int-*.png`, every one inspected (diagram, lit,
+strip, unfolded, card, collision, split note/armed/published,
+continued, dark variants) — the only ugliness is sim chrome (the
+panel toggle), which is deleted with `src/sim`. No new tokens.
+Dev server and test Postgres stopped (ports 4490/54490 free).
+
+Open: the composer still receives the active strand's path as its
+thread (ST2's shipped seam), so its pre-publish gate counts
+max-per-hand along the path rather than the whole thread; the
+server/sim enforce the whole-thread rule at publish and refuse in
+words. ST3's note stands that your-move keeps whole-thread
+published-order semantics (ST2 aligned reading to it).
