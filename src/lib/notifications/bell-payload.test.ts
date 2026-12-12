@@ -12,6 +12,7 @@ import {
   handColorMap,
   openingWords,
   quoteLead,
+  moderationCategorySentence,
   threadLabel,
   toBellRow,
   type StoredNotificationRow,
@@ -140,6 +141,7 @@ describe("toBellRow pass-through rules", () => {
       stitchLead: "from the doorway",
       threadLabel: "the doorway thread",
       colorSeq: 2,
+      moderationCategory: null,
       createdAt: "2026-06-10T10:00:00.000Z",
       read: false,
     });
@@ -187,6 +189,31 @@ describe("toBellRow pass-through rules", () => {
     expect(row.actorPenName).toBeNull();
     expect(row.stitchLead).toBeNull();
     expect(row.colorSeq).toBeNull();
+  });
+
+  it("moderation carries its AI category through; other kinds force null", () => {
+    const row = toBellRow(
+      storedRow({
+        kind: "moderation",
+        moderation_category: "spam-repeat",
+      }),
+    );
+    expect(row.moderationCategory).toBe("spam-repeat");
+    expect(
+      toBellRow(storedRow({ moderation_category: "spam-repeat" }))
+        .moderationCategory,
+    ).toBeNull();
+  });
+
+  it("category sentences render in house voice with the second-read route", () => {
+    expect(moderationCategorySentence("spam-repeat")).toBe(
+      "hidden as advertising or repeated posting. a steward reads every hidden stitch again on request — report the stitch to ask.",
+    );
+    expect(moderationCategorySentence("second-read-kept")).toBe(
+      "a second read kept your words. publish them when ready.",
+    );
+    expect(moderationCategorySentence(null)).toBeNull();
+    expect(moderationCategorySentence("bogus")).toBeNull();
   });
 
   it("moderation never quotes a stitch and carries null actor/colour", () => {

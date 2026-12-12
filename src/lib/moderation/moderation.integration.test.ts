@@ -418,6 +418,12 @@ describeDb("moderation queue (plan 10)", () => {
         "weightTier",
         "reporterAgeBucket",
         "oldestAt",
+        "tier1",
+        "tier2",
+        "reviewState",
+        "reversed",
+        "aiHidden",
+        "mode",
       ].sort(),
     );
     const json = JSON.stringify([rowA, rowB]);

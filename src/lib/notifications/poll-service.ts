@@ -123,7 +123,7 @@ export async function getPoll(
       cursor === null
         ? await tx`
             select id, kind, actor_pen_name, stitch_id, thread_id,
-                   stitch_lead, thread_label, color_seq, read_at, created_at
+                   stitch_lead, thread_label, color_seq, moderation_category, read_at, created_at
             from notifications
             where recipient_id = ${req.userId}
               and created_at < ${bucketIso}::timestamptz
@@ -131,7 +131,7 @@ export async function getPoll(
             limit ${limit + 1}`
         : await tx`
             select id, kind, actor_pen_name, stitch_id, thread_id,
-                   stitch_lead, thread_label, color_seq, read_at, created_at
+                   stitch_lead, thread_label, color_seq, moderation_category, read_at, created_at
             from notifications
             where recipient_id = ${req.userId}
               and created_at < ${bucketIso}::timestamptz

@@ -21,10 +21,12 @@ import {
 } from "./suppression";
 import {
   MAGIC_LINK_TEMPLATE_KEY,
+  MODERATION_BUDGET_ALERT_TEMPLATE_KEY,
   OWNER_REVEAL_ALERT_TEMPLATE_KEY,
   PASSKEY_ADDED_TEMPLATE_KEY,
   PASSKEY_REMOVED_TEMPLATE_KEY,
   renderMagicLink,
+  renderModerationBudgetAlert,
   renderOwnerRevealAlert,
   renderPasskeyNotice,
   type RenderedEmail,
@@ -276,6 +278,28 @@ export function createResendMailer(deps: ResendMailerDeps = {}): Mailer {
         to: canonical,
         rendered: renderPasskeyNotice({ kind, at }),
         createdAt: at,
+      });
+    },
+
+    async sendModerationBudgetAlert(input) {
+      const { canonical, emailHmac } = recipient(input.to);
+      const eventHash = sha256Hex(
+        `moderation-budget:${input.kind}:${input.dedupeScope}`,
+      );
+      await deliver({
+        templateKey: MODERATION_BUDGET_ALERT_TEMPLATE_KEY,
+        dedupeKey: `${MODERATION_BUDGET_ALERT_TEMPLATE_KEY}:${emailHmac}:${eventHash}`,
+        emailHmac,
+        domain: domainOf(canonical),
+        to: canonical,
+        rendered: renderModerationBudgetAlert({
+          kind: input.kind,
+          spendUsd: input.spendUsd,
+          budgetUsd: input.budgetUsd,
+          month: input.month,
+          at: input.at,
+        }),
+        createdAt: input.at,
       });
     },
 

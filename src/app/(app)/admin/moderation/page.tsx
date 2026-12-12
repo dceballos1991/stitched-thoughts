@@ -7,9 +7,16 @@ import {
   dismissReports as dismissReportsCore,
   getReportReporters,
   hideStitch as hideStitchCore,
+  unhideStitch as unhideStitchCore,
   type ModerationDeps,
 } from "@/lib/moderation/actions";
-import { loadQueue } from "@/lib/moderation/queue";
+import {
+  loadAiReviewQueue,
+  loadAttemptsView,
+  loadQueue,
+  type AiQueueRow,
+  type AttemptViewRow,
+} from "@/lib/moderation/queue";
 import { getModerationPool } from "@/lib/moderation/reveal-client";
 import { STEWARDS_CANNOT_REVEAL_SENTENCE } from "@/lib/moderation/safety-content";
 import { QueueClient } from "./queue-client";
@@ -87,7 +94,31 @@ async function ModerationContent() {
     );
   }
 
-  const rows = await loadQueue({ sql: authSql, role: writer.role });
+  let moderatorSql: ReturnType<typeof getModerationPool> | null = null;
+  try {
+    moderatorSql = getModerationPool();
+  } catch {
+    moderatorSql = null;
+  }
+  const rows = await loadQueue({
+    sql: authSql,
+    role: writer.role,
+    moderatorSql: moderatorSql ?? undefined,
+  });
+  let aiRows: AiQueueRow[] = [];
+  let attempts: AttemptViewRow[] = [];
+  if (moderatorSql !== null) {
+    try {
+      aiRows = await loadAiReviewQueue({ sql: moderatorSql, role: writer.role });
+    } catch {
+      aiRows = [];
+    }
+    try {
+      attempts = await loadAttemptsView({ sql: moderatorSql, role: writer.role });
+    } catch {
+      attempts = [];
+    }
+  }
 
   async function hideStitchAction(stitchId: string, reason: string) {
     "use server";
@@ -97,6 +128,11 @@ async function ModerationContent() {
   async function dismissReportsAction(stitchId: string, reason: string) {
     "use server";
     await dismissReportsCore(await moderationDeps(), stitchId, reason);
+  }
+
+  async function unhideStitchAction(stitchId: string, reason: string) {
+    "use server";
+    await unhideStitchCore(await moderationDeps(), stitchId, reason);
   }
 
   async function getReportersAction(stitchId: string) {
@@ -109,10 +145,13 @@ async function ModerationContent() {
       <h1 className="font-serif text-title">moderation queue.</h1>
       <QueueClient
         rows={rows}
+        aiRows={aiRows}
+        attempts={attempts}
         isOwner={writer.role === "owner"}
         actions={{
           hideStitch: hideStitchAction,
           dismissReports: dismissReportsAction,
+          unhideStitch: unhideStitchAction,
           getReporters: getReportersAction,
         }}
       />

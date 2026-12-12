@@ -2552,3 +2552,107 @@ cap / failure under suspicion — verdict NULL); tier-2 keep must
 stamp quarantined fan-out and clear both columns; observe-mode
 jobs carry verdicts for suggestion only. WP-E sim fake should
 mirror `WriteModerationResult` dispositions as wired here.
+## mod WP-D
+
+Shipped: tier-2 worker + plan-10 integration (`src/lib/moderation/review-worker.ts`,
+`src/app/api/cron/ai-review/route.ts`, one `vercel.json` cron entry
+`* * * * *`), system-actor cores in `src/lib/moderation/actions.ts`
+(`aiHideStitch`/`aiDismissReports`/`aiPublishQuarantined`, AI-hide
+reversal arm in `unhideStitch`, `submitSecondRead` intake), queue AI
+fields + three views in `src/lib/moderation/queue.ts` with the admin
+page/client rebuilt stitch-first, bell `moderation_category` chain
+(bell-payload sentences, poll select, domain type, http mapping,
+header render), budget alarm template + optional mailer method,
+plan-09 cleanup purges, and 21 worker integration tests + unit/UI
+tests (fakes only, no live API). First step verified `after()` in
+the installed Next 16 docs (`node_modules/next/dist/docs/app/api-reference/functions/after.md`):
+stable since 15.1, best-effort same-process, not retried — sound as
+the kick optimisation over the durable queue; exported as
+`kickAiReview` from review-worker.ts for WP-C to wire as the
+`WriteDeps` default.
+
+Verified here: `npm run check` exit 0 (1411 passed, 216 skipped;
+the only warning is the pre-existing Vite configLoader notice on
+base files; compose tests flaked under full-suite load twice as
+WP-A recorded on base and passed alone 109/109 and in the final
+full run), `TEST_DB_PORT=54504 npm run test:db` exit 0 (24 files,
+270 tests, incl. worker priority/CAS/deadline/intake/budget/
+second-read/reversal/double-run cases), `npm run check:migrations`
+ok on the one WP-A baseline. No dev server started; test Postgres
+instances stopped (harness + manual clusters removed).
+
+Deviations and integrator notes (smallest sound choices):
+
+- **Quarantine-keep fan-out is skipped.** `fanout_stitch_notifications`
+  derives the caller via `app.session_writer_id()` (D-04) and raises
+  without a live session; the worker holds no writer session and
+  must not acquire one. `aiPublishQuarantined` clears the pair and
+  invalidates, but recipients get no bell row for that stitch.
+  Integrator/WP-A follow-up: a moderator fanout arm (actor derived
+  from the stitch row in SQL). Held (non-quarantined) keeps still
+  stamp quoteless rows.
+- **Usage/model/note transport.** Frozen `Tier2Result` carries no
+  usage/model and `moderation_verdicts` has no note column. The
+  worker reads optional `usage`/`model`/`promptVersion` fields off
+  WP-B's result defensively (fallback: env `MODERATION_MODEL_T2`,
+  then `"unknown"`), prices spend via `resolveModelEntry` (stub:
+  $0 until WP-B's registry lands; injectable `priceForModel`), and
+  stores the steward note as the suffix of `reason_internal`
+  (`ai:<reason> <note>`, ≤500) — the queue reads it back from there.
+  WP-B/integrator: attach the rich fields or point `tier2Call` at
+  the richer client; budget gates activate once prices exist.
+- **Second-read job↔text linkage.** The jobs table has no text FK
+  (WP-A-owned schema, untouched). Intake stores the thread context
+  in the attempt screens (`secondReadThreadId`); the worker matches
+  pending second-read jobs to unprocessed texts oldest-first under
+  the drain lock and marks completion in screens
+  (`secondReadDone`/`secondReadOutcome`). Bell notices go through
+  `ai_notify_second_read`, which resolves only when the attempt
+  names the thread's opening stitch; thread-less second reads write
+  the writer cache (keep) but no bell row (notifications require a
+  thread). Clean fix when convenient: `moderation_review_jobs.review_text_id`
+  via baseline regeneration.
+- **`textCacheHash` is local to review-worker.ts** (SHA-256 over
+  NFC/whitespace-normalised text + form, per §Deterministic screens).
+  WP-B's `deterministic.ts` must become the single source and
+  WP-C's publish lookup converge at merge, or hashes disagree.
+- **Retention grants added as `drizzle-custom/0007_ai_moderation_retention_grants.sql`**
+  (new file; 0006 untouched). Probed: app_runtime DELETE on
+  attempts/jobs/texts is denied for any WHERE on
+  created_at/status without SELECT, so plan 09 cleanup could never
+  purge them. 0007 grants narrow column SELECTs (id + predicate
+  columns) only. Stale-cache purge takes the current prompt version
+  via a new optional `runCleanupAuthJob` opts param — the
+  cleanup-auth route does not pass it yet (integrator: pass WP-B's
+  `PROMPT_VERSION`); absent, cache rows purge at 90 days instead.
+- **Mailer contract grew an optional method**
+  (`sendModerationBudgetAlert`, dedupe-scoped by month/hour) in
+  plan 03/12 files + fake, with the template in plan 12's
+  templates.ts per WP-D owns. Optional, so existing fakes compile.
+- **Bell chain edits beyond bell-payload.ts:** poll-service select,
+  `Notification.moderationCategory?` (domain, additive), http-client
+  mapping, app-header category rendering. Human-hide rows (category
+  null) render exactly as before. QueueRow also gained `aiHidden`
+  (beyond the plan DTO list) to drive the reversal button;
+  `loadQueue` enrichment runs only when a moderator client is
+  supplied (the admin page passes one; bare runtime callers get
+  the AI defaults).
+- **Cron route** uses `runJob` on a dedicated moderator-login
+  client rather than `handleCronJob` (which is bound to the
+  runtime URL; the worker must write `hidden_at`). With
+  `MODERATION_MODEL_T2` unset it returns a recorded no-op 200
+  (preview shape). `unhideThread` stays owner-only: AI opening
+  hides reverse through `unhideStitch` on the opening stitch.
+  Legal-floor bell category is derived from the tier-2 note's
+  keywords (default `legal-dox`) since the reason enum does not
+  distinguish the four legal categories. Priority order puts
+  `second-read` between `fail-open` and `hold`/`report` (the plan
+  lists only the other four tiers).
+
+Later packages must know: moderation off (no T1) stays WP-C's gate;
+the worker keys every decision read off `MODERATION_MODE` dep
+(default observe) at drain time; `submitSecondRead` needs binding
+as a Server Action wherever WP-C puts the composer second-read
+offer (core is exported from actions.ts, cap = ai-write bucket);
+reply-aware proposed hides and quantised pending verdicts are
+derived queue states, not stored statuses.
