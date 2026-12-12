@@ -808,3 +808,82 @@ Later plans must know: 05 imports `setWriterGuc`/`requireWriter` from
 headers entry + unfixme of the two e2e specs; anyone starting a
 manual Postgres for e2e copies test-db.sh's `app_runtime LOGIN` step
 and uses the localhost origin for passkey specs.
+
+## 08 notifications-realtime
+
+Shipped: `GET /api/poll` (the only poll route) with 30s-client-cadence
+bounds only (no rate bucket, S19 limit clamp 1..100, NaN->50);
+`poll-service.ts` (`getPoll` in one GUC-first transaction importing
+`setWriterGuc` from `@/lib/auth/require-writer` per wave-2a
+integration, `parsePollLimit`, `encodePollCursor`/`decodePollCursor`,
+`pollOnce(cursor, limit = 50)` same-origin fetch throwing
+`StitchedError("offline")` on non-2xx/network/malformed so 14a backs
+off); `bell-payload.ts` (ports `quoteLead`/`truncateWords`,
+`openingWords(text)`, `threadLabel(title, openingText)`,
+`colorSeqForHand`/`handColorMap`, `toBellRow`); `your-move.ts`
+(`deriveYourMoveHeads` pure, `loadYourMoveHeads(exec, …)` inside the
+poll tx, `getYourMoveHeads` standalone). Minute-bucket predicate
+`created_at < bucketStart` gates all four kinds, your-move heads, and
+`unreadCount`; cursor is the last delivered row's (created_at, id)
+tuple, tamper -> first page, held rows never skipped past. Headers
+exact: `Cache-Control: private, no-cache, no-store`, `Vary: Cookie`;
+signed-out -> generic 401 `{error:"signed-out"}`. Verification on
+throwaway Postgres port 54108: `TEST_DB_PORT=54108 npm run test:db`
+green (9 files, 101 tests, incl. 10 new poll integration cases);
+`npm run check` exit 0 (1098 unit tests; Vite-config/jsdom notices
+are the pre-existing plan-01 ones). No Postgres or dev server left
+running; simulator untouched and still the default provider.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Response carries both `cursor` and `nextCursor`.** The plan text
+  names the field `cursor` ("last delivered row") and separately says
+  "`nextCursor` present iff a further visible row exists". Both keys
+  ship: `cursor` = last delivered row (null on an empty page),
+  `nextCursor` = same value iff more rows exist beyond the page,
+  else null. History walking uses `nextCursor`; a fresh poll uses a
+  null cursor and held rows arrive at its head.
+- **Colour numbering is threadColors 1..6, not FeedCard 0..5.**
+  Your-move/bell colours feed the current bell's `data-thread`
+  threadColors rendering, so `colorSeqForHand` returns
+  `(first-appearance index % 6) + 1`. Plan 05 stamps `color_seq` from
+  this port; FeedCard remains 0..5 in plan 06's projection.
+- **Hidden/blocked stitched rows lose colour too.** The plan pins
+  actor+lead nulling; colour is also nulled so a blocked/gone stitch
+  renders the plain rule exactly like the current bell (no colour
+  leak for a blocked hand's stitch).
+- **Your-move own-hand resolution uses `restricted.my_hand()`.** The
+  plan names `my_active_threads()`; excluding own stitches (domain
+  `unseenStitches` semantics, incl. the no-marker fallback to my last
+  stitch) also needs my hand per thread. Same tx, GUC first, definer
+  only — no direct restricted join, no app-asserted writer id stands.
+  Opening-hidden threads (seq-1 stitch hidden) drop out of your-move
+  per plan 06's predicate, beyond the definer's thread-level check.
+- **Auth reads a fresh session, not the 5-minute cookie cache**, so
+  the stored token hash handed to the definers is exact (same choice
+  as 06's `resolveViewer` post-integration). Cookie-only as specified;
+  no query-string secret is accepted anywhere.
+- **Unstamped `thread_label` (null) falls back at poll** to
+  title ?? opening words (ports) via one batched fetch; committed
+  05-stamped rows never take this path. `pollOnce` lives in
+  `poll-service.ts` per the plan despite its server imports.
+
+Later plans must know: 05 stamps `stitch_lead`/`thread_label` with
+`quoteLead`/`threadLabel` and `color_seq` with `colorSeqForHand` from
+`@/lib/notifications/bell-payload` (single source; verified end-to-end
+by the 05-style fan-out dedupe case — double `fanout_stitch_notifications`
+inserts one row per kind and poll returns each once). 10: moderation
+rows pass through with actor/lead/colour forced null whatever is
+stored, and are bucket-held like every kind. 14a: `pollOnce` throws
+`StitchedError("offline")` (never retries for you); walk bell history
+with `nextCursor`, poll fresh with a null cursor; map `BellRow` ->
+domain `Notification` (`penName=actorPenName`, threadLabel/lead/
+colour pass through; moderation stitchLead stays null); wipe
+poll/facade caches on sign-out per S17/F22 remains your wiring.
+15/17: quantisation is proven per kind incl. your-move fallback and
+unread exclusion. Test-suite note for anyone adding DB suites: the
+harness DB is shared — poll fixtures clean up after each test (plan
+06's golden feed is polluted by leftover June threads), use distinct
+hands per stitch (insert guard: never twice in a row, max 2 per
+hand), and suffix profile pen names (skeletons collide across
+suites, e.g. invariants' "Marrow").
