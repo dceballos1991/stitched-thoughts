@@ -90,7 +90,7 @@ export function ToastProgress({ className, ...props }: ToastProgressProps) {
   );
 }
 
-export function ToastRegion({ className, side = "bottom", children, ...props }: ToastRegionProps) {
+export function ToastRegion({ className, side = "top", children, ...props }: ToastRegionProps) {
   return (
     <SdkToastRegion
       {...props}
@@ -117,7 +117,9 @@ export function ToastRegion({ className, side = "bottom", children, ...props }: 
 
 const ToastContext = createContext<ToasterApi | null>(null);
 
-export function Toaster({ toaster: toasterProp, className, side = "bottom", align = "center", children, ...props }: ToasterProps) {
+/* Toasts sit at the top so they never cover the composer, its status
+   line, or the hand-mark offer at the foot of a thread (a11y#24). */
+export function Toaster({ toaster: toasterProp, className, side = "top", align = "center", children, ...props }: ToasterProps) {
   const [queue] = useState<ToasterApi>(() => toasterProp ?? createToaster());
   return (
     <ToastContext.Provider value={queue}>

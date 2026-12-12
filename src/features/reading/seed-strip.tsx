@@ -2,12 +2,13 @@
 
 // Today's seed strip at the top of the Open tab: the seed word, a one-line
 // explanation, compact rows for seed threads, and a quiet start link that
-// opens the new-thread sheet with "use today's seed" on. Collapsible; the
-// collapsed choice is remembered for the session (sessionStorage).
+// opens the new-thread sheet with the seed word inserted. At zero words
+// left (signed in) the start door is hidden rather than offered. Collapsible;
+// the collapsed choice is remembered for the session (sessionStorage).
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
-import { localDate, seedFeed, visibleStitches } from "@/domain/rules";
+import { localDate, seedFeed, visibleStitches, wordsLeftToday } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { Button, cx, useSoundOptional } from "@/ui";
@@ -84,6 +85,10 @@ export function SeedStrip(): React.ReactNode {
   );
 
   const threads = useMemo(() => seedFeed(state), [state]);
+  /* The seed door hides at zero words left (signed in): a door that only
+     apologises is a false door (council-final #8). Signed out it still
+     offers sign-in, like the feed prompt. */
+  const spoolSpent = state.me !== null && wordsLeftToday(state.me) === 0;
 
   /* seed.reveal the first time the strip shows on a local day; the date
      is remembered in localStorage so remounts stay silent that day. The
@@ -178,9 +183,11 @@ export function SeedStrip(): React.ReactNode {
               ))}
             </div>
           ) : null}
-          <div>
-            <NewThreadButton variant="seed" startWithSeed />
-          </div>
+          {spoolSpent ? null : (
+            <div>
+              <NewThreadButton variant="seed" startWithSeed />
+            </div>
+          )}
         </div>
       )}
     </section>

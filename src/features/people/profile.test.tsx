@@ -157,7 +157,7 @@ function renderPage(client: StitchedClient, penName: string) {
 }
 
 describe("ProfilePage", () => {
-  it("shows the pen name in display serif, quiet counts, follow, and named threads newest first", async () => {
+  it("shows the pen name in display serif, no public counts, follow, and named threads newest first", async () => {
     const older = makeThread("t1", {
       title: "Older thread",
       stitches: [
@@ -187,7 +187,8 @@ describe("ProfilePage", () => {
     expect(heading.className).toContain("font-serif");
     expect(heading.className).toContain("text-display");
 
-    expect(screen.getByText("3 named stitches · 2 threads")).toBeTruthy();
+    expect(screen.queryByText(/named stitches ·/)).toBeNull();
+    expect(screen.queryByText(/\d+ named stitch/)).toBeNull();
 
     const threadHeadings = screen
       .getAllByRole("heading")
@@ -201,7 +202,7 @@ describe("ProfilePage", () => {
     expect(await screen.findByRole("button", { name: "following" })).toBeTruthy();
   });
 
-  it("never shows anonymous-only work or counts anonymous stitches", () => {
+  it("never shows anonymous-only work, and shows no counts at all", () => {
     const named = makeThread("t1", {
       title: "Named thread",
       stitches: [
@@ -234,7 +235,7 @@ describe("ProfilePage", () => {
     const { client } = makeClient(makeState({ threads: [named, anonymousOnly] }));
     renderPage(client, "moth");
 
-    expect(screen.getByText("1 named stitch · 1 thread")).toBeTruthy();
+    expect(screen.queryByText(/named stitch/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Named thread" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Anonymous only thread" })).toBeNull();
     expect(screen.queryByText(/This anonymous stitch stays off the profile/)).toBeNull();
@@ -277,7 +278,7 @@ describe("ProfilePage", () => {
     renderPage(client, "moth");
 
     expect(screen.getByRole("heading", { name: "moth" })).toBeTruthy();
-    expect(screen.getByText("0 named stitches · 0 threads")).toBeTruthy();
+    expect(screen.queryByText(/0 named stitches · 0 threads/)).toBeNull();
     expect(screen.getByText(/this is how others see your named work/)).toBeTruthy();
     expect(screen.getByText("no named stitches yet.")).toBeTruthy();
   });
@@ -287,7 +288,7 @@ describe("ProfilePage", () => {
     renderPage(client, "moth");
 
     expect(screen.getByRole("heading", { name: "moth" })).toBeTruthy();
-    expect(screen.getByText("1 named stitch · 1 thread")).toBeTruthy();
+    expect(screen.queryByText(/1 named stitch · 1 thread/)).toBeNull();
     expect(screen.queryByRole("button", { name: /follow/i })).toBeNull();
   });
 

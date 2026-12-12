@@ -281,6 +281,11 @@ function renderWith(client: StitchedClient, ui: ReactNode) {
   );
 }
 
+/** Let the insert-seed frame callback restore focus and selection. */
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
 describe("StitchComposer blocked reasons", () => {
   it("signed-out shows the reason and a button that opens the sign-in dialog", async () => {
     const user = userEvent.setup();
@@ -309,7 +314,7 @@ describe("StitchComposer blocked reasons", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("your stitch is the latest. wait for another hand.")).toBeTruthy();
+    expect(screen.getByText("you wrote last — wait for another hand.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
   });
 
@@ -325,7 +330,7 @@ describe("StitchComposer blocked reasons", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("you've added your two stitches here.")).toBeTruthy();
+    expect(screen.getByText("your two stitches are in.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
   });
 
@@ -336,7 +341,7 @@ describe("StitchComposer blocked reasons", () => {
     );
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("no words left today. your spool refills at midnight.")).toBeTruthy();
+    expect(screen.getByText("no words left today — back tomorrow.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
   });
 });
@@ -356,6 +361,27 @@ describe("StitchComposer", () => {
 
     expect(screen.getByText("3 / 50 words")).toBeTruthy();
     expect(screen.getByText("97 words left today")).toBeTruthy();
+  });
+
+  it("use seed inserts the word at the cursor in the stitch composer, deleting nothing", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
+    await user.type(box, "the wall");
+    box.setSelectionRange(4, 4);
+
+    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await nextFrame();
+    expect(box.value).toBe(`the ${SEED} wall`);
+    expect(screen.getByText("3 / 50 words")).toBeTruthy();
+
+    /* A second press inserts again; the word is never removed for you. */
+    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await nextFrame();
+    expect(box.value).toBe(`the ${SEED} ${SEED} wall`);
   });
 
   it("marks the next stitch with a hollow paper-filled knot ring", () => {
@@ -643,10 +669,8 @@ describe("NewThreadButton", () => {
     expect(document.querySelector('[data-slot="dialog-content"]')).not.toBeNull();
     expect(screen.getByRole("radio", { name: "fragment" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("radio", { name: "anonymous" }).getAttribute("aria-checked")).toBe("true");
-    expect(
-      screen.getByRole("button", { name: "use today's seed" }).getAttribute("aria-pressed"),
-    ).toBe("false");
-    expect(screen.queryByText(SEED)).toBeNull();
+    expect(screen.getByRole("button", { name: "use seed" })).toBeTruthy();
+    expect(screen.getByText(SEED)).toBeTruthy();
     expect(mediaQueries).toContain("(max-width: 639px), (pointer: coarse)");
   });
 
@@ -667,7 +691,7 @@ describe("NewThreadButton", () => {
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
 
-    expect(await screen.findByText("no words left today. your spool refills at midnight.")).toBeTruthy();
+    expect(await screen.findByText("no words left today — back tomorrow.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("begin the thread...")).toBeNull();
     expect(document.querySelector('[data-slot="dialog-content"]')).toBeNull();
     expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
@@ -707,54 +731,79 @@ describe("NewThreadButton", () => {
     expect(nav.push).toHaveBeenCalledWith("/t/t-new");
   });
 
-  it("shows the seed word above the textarea only while the seed toggle is on", async () => {
+  it("use seed inserts the word at the cursor, never replaces, and never removes", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await screen.findByPlaceholderText("begin the thread...");
-    expect(screen.queryByText(SEED)).toBeNull();
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    await user.type(box, "the wall waits");
+    box.setSelectionRange(4, 4);
 
-    const toggle = screen.getByRole("button", { name: "use today's seed" });
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText(SEED)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await nextFrame();
+    expect(box.value).toBe(`the ${SEED} wall waits`);
 
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByText(SEED)).toBeNull();
+    /* Pressing again inserts again; it never takes the word away. */
+    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await nextFrame();
+    expect(box.value).toBe(`the ${SEED} ${SEED} wall waits`);
   });
 
-  it("publishes with the seed when the toggle is on", async () => {
+  it("tags the thread with the seed only when the word stands in the opening", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
-    await user.click(await screen.findByRole("button", { name: "use today's seed" }));
-    await user.type(screen.getByPlaceholderText("begin the thread..."), "a harbour opening");
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await nextFrame();
+    expect(box.value).toBe(SEED);
+    await user.type(box, " opening");
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
     expect(client.openThread).toHaveBeenCalledWith({
       form: "fragment",
       title: null,
-      text: "a harbour opening",
+      text: `${SEED} opening`,
       signature: "anonymous",
       useSeed: true,
     });
   });
 
-  it("the seed variant opens the sheet with the seed toggle on", async () => {
+  it("does not tag the thread when the inserted seed is taken back out", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await user.clear(box);
+    await user.type(box, "a plain opening");
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+
+    expect(client.openThread).toHaveBeenCalledWith({
+      form: "fragment",
+      title: null,
+      text: "a plain opening",
+      signature: "anonymous",
+      useSeed: false,
+    });
+  });
+
+  it("the seed variant opens the sheet with the seed word inserted", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="seed" startWithSeed />);
 
     await user.click(screen.getByRole("button", { name: `start a thread on ${SEED}` }));
 
-    const toggle = await screen.findByRole("button", { name: "use today's seed" });
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText(SEED)).toBeTruthy();
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    expect(box.value).toBe(SEED);
+    expect(screen.getByRole("button", { name: "use seed" })).toBeTruthy();
   });
 
   it("sends a null title and the fragment default when neither is chosen", async () => {
@@ -875,7 +924,7 @@ describe("NewThreadButton", () => {
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "an opening");
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
-    expect(await screen.findByText("no words left today. your spool refills at midnight.")).toBeTruthy();
+    expect(await screen.findByText("no words left today — back tomorrow.")).toBeTruthy();
     expect(screen.queryByText("raw client words")).toBeNull();
     expect(screen.getByPlaceholderText("begin the thread...")).toBeTruthy();
     expect(nav.push).not.toHaveBeenCalled();

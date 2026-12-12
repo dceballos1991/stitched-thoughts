@@ -21,9 +21,10 @@ import { Button, Textarea, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
   composeErrorCopy,
-  NO_WORDS_COPY,
-  SeedHint,
+  insertSeedAt,
+  SeedInsert,
   SignatureControl,
+  STITCH_BLOCK_COPY,
   stitchLimitReason,
   ThresholdAnnouncer,
   WordCounts,
@@ -53,13 +54,7 @@ function rememberHandOfferDismissed(): void {
   }
 }
 
-const BLOCKED_COPY: Record<StitchBlock, string> = {
-  "signed-out": "sign in to add a stitch.",
-  knotted: "this thread is knotted.",
-  "twice-in-row": "your stitch is the latest. wait for another hand.",
-  "max-per-hand": "you've added your two stitches here.",
-  "no-words": NO_WORDS_COPY,
-};
+const BLOCKED_COPY: Record<StitchBlock, string> = STITCH_BLOCK_COPY;
 
 /** Inline composer at the end of a full thread view. Renders the reason instead when canAddStitch is not ok. */
 export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode {
@@ -80,6 +75,8 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const [handDialogOpen, setHandDialogOpen] = useState(false);
   const statusRef = useRef<HTMLParagraphElement | null>(null);
   const composerRootRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const cursorRef = useRef<number | null>(null);
   /* Publish-sound and focus-landing timers, cancelled on unmount so a
      settled publish can never reach into a later screen. */
   const pendingTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -182,6 +179,24 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const describedBy = [countsId, punctuationOnly ? zeroHintId : null, reason !== null ? reasonId : null]
     .filter((id) => id !== null)
     .join(" ");
+
+  /* "use seed" inserts the word at the cursor, deleting nothing. */
+  const insertSeed = () => {
+    if (seed === "") {
+      return;
+    }
+    const start = textareaRef.current?.selectionStart ?? cursorRef.current ?? text.length;
+    const result = insertSeedAt(text, seed, start);
+    setText(result.text);
+    cursorRef.current = result.cursor;
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (node !== null) {
+        node.focus();
+        node.setSelectionRange(result.cursor, result.cursor);
+      }
+    });
+  };
 
   async function publish() {
     if (!canPublish || me === null) {
@@ -290,6 +305,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           <KnotMark variant="next" />
         </span>
         <Textarea
+          ref={textareaRef}
           aria-label="add a stitch"
           placeholder="continue the thread..."
           autosize
@@ -297,12 +313,15 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           onValueChange={setText}
           onKeyDown={typing.onKeyDown}
           onInput={typing.onInput}
+          onSelect={(event) => {
+            cursorRef.current = event.currentTarget.selectionStart;
+          }}
           aria-describedby={describedBy}
         />
       </div>
       {punctuationOnly ? <ZeroWordsHint id={zeroHintId} /> : null}
       <ThresholdAnnouncer count={count} limit={limit} wordsLeft={left} />
-      <SeedHint seed={seed} />
+      {seed !== "" && left > 0 ? <SeedInsert seed={seed} onUseSeed={insertSeed} /> : null}
       {/* Footer: above 1024px one row (signature left; counts then the
           button right). At 1024px and below it stacks: the signature row
           full width, then counts left and the button right. */}
