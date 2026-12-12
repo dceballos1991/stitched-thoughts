@@ -56,6 +56,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     id: "t1",
     form: "story",
     title: "Harbour lights",
+    seed: null,
     createdAt: "2026-12-10T09:00:00",
     knottedAt: null,
     stitches: [
@@ -103,6 +104,7 @@ function makeClient(initial: ClientState) {
       throw new Error("not used");
     }),
     knot: vi.fn(async () => {}),
+    invite: vi.fn(async () => {}),
     toggleKeep: vi.fn(async () => {}),
     toggleFollow: vi.fn(async () => {}),
     block: vi.fn(async () => {}),

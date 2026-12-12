@@ -66,6 +66,7 @@ export function NewThreadButton({ variant = "header" }: { variant?: "header" | "
         title: trimmedTitle === "" ? null : trimmedTitle,
         text: text.trim(),
         signature,
+        useSeed: false,
       });
       setSheetOpen(false);
       setText("");

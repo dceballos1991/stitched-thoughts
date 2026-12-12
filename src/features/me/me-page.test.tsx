@@ -78,6 +78,7 @@ function makeClient(initial: ClientState) {
       throw new Error("not used");
     }),
     knot: vi.fn(async () => {}),
+    invite: vi.fn(async () => {}),
     toggleKeep: vi.fn(async () => {}),
     toggleFollow,
     block: vi.fn(async () => {}),
@@ -106,6 +107,7 @@ function makeThread(id: string, mine: boolean): Thread {
     id,
     form: "story",
     title: `Thread ${id}`,
+    seed: null,
     createdAt: "2026-12-10T09:00:00",
     knottedAt: null,
     stitches: [

@@ -9,9 +9,11 @@ export type StitchedClient = {
   signIn(input: { penName: string }): Promise<void>;
   signOut(): Promise<void>;
 
-  openThread(input: { form: Form; title: string | null; text: string; signature: Signature }): Promise<Thread>;
+  openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean }): Promise<Thread>;
   addStitch(input: { threadId: string; text: string; signature: Signature }): Promise<Stitch>;
   knot(threadId: string): Promise<void>;
+  /** invite a pen name to continue a thread you're in; they get an "invited" notification */
+  invite(input: { threadId: string; penName: string }): Promise<void>;
 
   toggleKeep(threadId: string): Promise<void>;
   toggleFollow(penName: string): Promise<void>;

@@ -100,6 +100,7 @@ function makeClient() {
       throw new Error("not used");
     }),
     knot: vi.fn(async () => {}),
+    invite: vi.fn(async () => {}),
     toggleKeep: vi.fn(async () => {}),
     toggleFollow: vi.fn(async () => {}),
     block: vi.fn(async () => {}),

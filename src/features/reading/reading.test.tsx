@@ -32,6 +32,7 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
   return {
     form: "story",
     title: null,
+    seed: null,
     createdAt: hoursAgo(30),
     knottedAt: null,
     stitches: [],
@@ -182,6 +183,7 @@ function makeFakeClient(initial: ClientState) {
       emit();
     }),
     report: vi.fn(async () => {}),
+    invite: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
   };
   return client;

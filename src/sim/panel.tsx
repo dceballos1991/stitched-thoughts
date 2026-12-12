@@ -127,6 +127,13 @@ export function SimPanel() {
                 onClick={() => client.stitchLatestMineNow()}
               />
               <PanelButton
+                label="someone invites me to a thread"
+                shortLabel="someone invites me"
+                disabled={me === null}
+                hint={signInHint}
+                onClick={() => client.inviteMeNow()}
+              />
+              <PanelButton
                 label="a new thread arrives"
                 onClick={() => client.newThreadArrivesNow()}
               />

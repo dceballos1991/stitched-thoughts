@@ -4,9 +4,11 @@ import { describe, expect, it } from "vitest";
 import type { ClientState, Me, Stitch, Thread } from "./types";
 import {
   canAddStitch,
+  canInvite,
   canKnot,
   countWords,
   followingFeed,
+  inviteCandidates,
   isFull,
   isHandBlocked,
   keptDays,
@@ -14,12 +16,14 @@ import {
   localDate,
   myHand,
   openFeed,
+  seedFeed,
   stitchWordLimit,
   threadColors,
   threadWords,
   validatePenName,
   visibleStitches,
   wordsLeftToday,
+  writerProfile,
 } from "./rules";
 
 let stitchSeq = 0;
@@ -44,6 +48,7 @@ function makeThread(id: string, stitches: Stitch[], overrides: Partial<Thread> =
     id,
     form: "fragment",
     title: null,
+    seed: null,
     createdAt: "2026-06-01T12:00:00Z",
     knottedAt: null,
     stitches,
@@ -851,5 +856,390 @@ describe("isHandBlocked and visibleStitches", () => {
       "keep-b",
     ]);
     expect(visibleStitches(thread, null)).toHaveLength(4);
+  });
+});
+
+describe("writerProfile", () => {
+  const namedBy = (penName: string, createdAt: string, hand = `hand-${penName}`) =>
+    makeStitch({ signature: "named", penName, hand, createdAt });
+
+  it("lists only threads with a named stitch by that pen name, newest named stitch first", () => {
+    const state = makeState({
+      threads: [
+        makeThread("older", [
+          namedBy("alice", "2026-06-05T12:00:00Z"),
+          makeStitch({ hand: "other", createdAt: "2026-06-09T12:00:00Z" }),
+        ]),
+        makeThread("newest", [
+          makeStitch({ hand: "other", createdAt: "2026-06-01T12:00:00Z" }),
+          namedBy("alice", "2026-06-08T12:00:00Z"),
+        ]),
+        makeThread("bob-only", [namedBy("bob", "2026-06-10T12:00:00Z")]),
+      ],
+    });
+    const profile = writerProfile(state, "alice");
+    expect(profile).not.toBeNull();
+    expect(profile?.penName).toBe("alice");
+    expect(profile?.isMe).toBe(false);
+    expect(profile?.isFollowing).toBe(false);
+    // Ordered by alice's latest named stitch in each thread, not the thread's last stitch.
+    expect(profile?.threads.map((thread) => thread.id)).toEqual(["newest", "older"]);
+    expect(profile?.namedStitchCount).toBe(2);
+  });
+
+  it("never exposes anonymous stitches, even ones carrying a pen name field", () => {
+    const state = makeState({
+      threads: [
+        makeThread("anon-only", [
+          makeStitch({
+            signature: "anonymous",
+            penName: "alice",
+            hand: "anon-hand",
+            createdAt: "2026-06-10T12:00:00Z",
+          }),
+        ]),
+        makeThread("mixed", [
+          namedBy("alice", "2026-06-06T12:00:00Z"),
+          makeStitch({
+            signature: "anonymous",
+            penName: "alice",
+            hand: "anon-hand",
+            createdAt: "2026-06-09T12:00:00Z",
+          }),
+          namedBy("alice", "2026-06-07T12:00:00Z"),
+        ]),
+      ],
+    });
+    const profile = writerProfile(state, "alice");
+    expect(profile?.threads.map((thread) => thread.id)).toEqual(["mixed"]);
+    // Only the two named stitches count; the anonymous ones never do.
+    expect(profile?.namedStitchCount).toBe(2);
+    expect(writerProfile(makeState({ threads: [state.threads[0] as Thread] }), "alice")).toBeNull();
+  });
+
+  it("counts every named stitch by that writer across threads", () => {
+    const state = makeState({
+      threads: [
+        makeThread("a", [namedBy("alice", "2026-06-05T12:00:00Z"), namedBy("bob", "2026-06-06T12:00:00Z")]),
+        makeThread("b", [
+          namedBy("alice", "2026-06-07T12:00:00Z"),
+          makeStitch({ hand: "other" }),
+          namedBy("alice", "2026-06-08T12:00:00Z"),
+        ]),
+      ],
+    });
+    const profile = writerProfile(state, "alice");
+    expect(profile?.namedStitchCount).toBe(3);
+    expect(profile?.threads.map((thread) => thread.id)).toEqual(["b", "a"]);
+  });
+
+  it("is null for a pen name with no named stitches, and for an empty timeline", () => {
+    expect(writerProfile(makeState({ threads: [] }), "nobody")).toBeNull();
+    const state = makeState({ threads: [makeThread("t", [namedBy("bob", "2026-06-05T12:00:00Z")])] });
+    expect(writerProfile(state, "alice")).toBeNull();
+  });
+
+  it("returns a profile for me even with no named stitches yet", () => {
+    const state = makeState({
+      me: makeMe({
+        penName: "me",
+        following: ["alice"],
+      }),
+      threads: [
+        makeThread("mine-anon", [
+          makeStitch({ isMine: true, signature: "anonymous", penName: null, hand: "mine" }),
+        ]),
+      ],
+    });
+    const profile = writerProfile(state, "me");
+    expect(profile).toEqual({
+      penName: "me",
+      isMe: true,
+      isFollowing: false,
+      threads: [],
+      namedStitchCount: 0,
+    });
+  });
+
+  it("marks isMe and isFollowing from the signed-in identity, and works signed out", () => {
+    const threads = [
+      makeThread("t", [
+        namedBy("alice", "2026-06-05T12:00:00Z"),
+        namedBy("me", "2026-06-06T12:00:00Z"),
+      ]),
+    ];
+    const signedIn = makeState({ me: makeMe({ penName: "me", following: ["alice"] }), threads });
+    expect(writerProfile(signedIn, "alice")?.isFollowing).toBe(true);
+    expect(writerProfile(signedIn, "alice")?.isMe).toBe(false);
+    expect(writerProfile(signedIn, "me")?.isMe).toBe(true);
+    const signedOut = makeState({ me: null, threads });
+    const viewed = writerProfile(signedOut, "alice");
+    expect(viewed?.isMe).toBe(false);
+    expect(viewed?.isFollowing).toBe(false);
+    expect(viewed?.threads.map((thread) => thread.id)).toEqual(["t"]);
+    expect(writerProfile(signedOut, "me")?.isMe).toBe(false);
+  });
+
+  it("excludes a thread only when its opening hand is blocked", () => {
+    const state = makeState({
+      me: makeMe({
+        penName: "me",
+        blockedHands: [
+          { threadId: "blocked-opening", hand: "hand-alice" },
+          { threadId: "blocked-later", hand: "hand-alice" },
+        ],
+      }),
+      threads: [
+        makeThread("blocked-opening", [
+          namedBy("alice", "2026-06-09T12:00:00Z"),
+          makeStitch({ hand: "other" }),
+        ]),
+        makeThread("blocked-later", [
+          makeStitch({ hand: "opener" }),
+          namedBy("alice", "2026-06-10T12:00:00Z"),
+        ]),
+      ],
+    });
+    const profile = writerProfile(state, "alice");
+    expect(profile?.threads.map((thread) => thread.id)).toEqual(["blocked-later"]);
+    expect(profile?.namedStitchCount).toBe(1);
+  });
+
+  it("does not mutate the timeline order", () => {
+    const state = makeState({
+      threads: [
+        makeThread("older", [namedBy("alice", "2026-06-05T12:00:00Z")]),
+        makeThread("newest", [namedBy("alice", "2026-06-08T12:00:00Z")]),
+      ],
+    });
+    writerProfile(state, "alice");
+    expect(state.threads.map((thread) => thread.id)).toEqual(["older", "newest"]);
+  });
+});
+
+describe("canInvite", () => {
+  const mine = () =>
+    makeThread("t", [
+      makeStitch({ hand: "mine", isMine: true }),
+      makeStitch({ hand: "other" }),
+    ]);
+
+  it("is true for a participant in an open thread", () => {
+    expect(canInvite(mine(), makeMe())).toBe(true);
+    // Also when I joined later rather than opened.
+    const joined = makeThread("t", [
+      makeStitch({ hand: "other" }),
+      makeStitch({ hand: "mine", isMine: true }),
+    ]);
+    expect(canInvite(joined, makeMe())).toBe(true);
+  });
+
+  it("is false when signed out, even with my stitches in the thread", () => {
+    expect(canInvite(mine(), null)).toBe(false);
+  });
+
+  it("is false when I have no stitch in the thread", () => {
+    const thread = makeThread("t", [makeStitch({ hand: "a" }), makeStitch({ hand: "b" })]);
+    expect(canInvite(thread, makeMe())).toBe(false);
+    expect(canInvite(makeThread("t", []), makeMe())).toBe(false);
+  });
+
+  it("is false for a knotted or full thread", () => {
+    expect(
+      canInvite(makeThread("t", mine().stitches, { knottedAt: "2026-06-09T12:00:00Z" }), makeMe()),
+    ).toBe(false);
+    expect(canInvite(makeThread("t", otherStitches(10)), makeMe())).toBe(false);
+    const wordFullMine = makeThread("t", [
+      makeStitch({ hand: "mine", isMine: true, text: words(500) }),
+    ]);
+    expect(canInvite(wordFullMine, makeMe())).toBe(false);
+  });
+});
+
+describe("inviteCandidates", () => {
+  const namedBy = (penName: string, hand = `hand-${penName}`, createdAt = "2026-06-05T12:00:00Z") =>
+    makeStitch({ signature: "named", penName, hand, createdAt });
+
+  it("puts followed writers first, then other named writers seen in threads, alphabetical within groups", () => {
+    const target = makeThread("target", [makeStitch({ hand: "opener" })]);
+    const state = makeState({
+      me: makeMe({ penName: "me", following: ["zoe", "alice"] }),
+      threads: [
+        target,
+        makeThread("seen", [
+          namedBy("bob"),
+          namedBy("alice"),
+          namedBy("me", "hand-me"),
+          namedBy("carol"),
+        ]),
+      ],
+    });
+    // zoe is followed but unseen in threads; she still leads. Me is excluded.
+    expect(inviteCandidates(state, target)).toEqual(["alice", "zoe", "bob", "carol"]);
+  });
+
+  it("excludes me even when I follow others and appear as a named writer", () => {
+    const target = makeThread("target", [makeStitch({ hand: "opener" })]);
+    const state = makeState({
+      me: makeMe({ penName: "me", following: ["me", "alice"] }),
+      threads: [target, makeThread("seen", [namedBy("me", "hand-me"), namedBy("alice")])],
+    });
+    expect(inviteCandidates(state, target)).not.toContain("me");
+    expect(inviteCandidates(state, target)).toEqual(["alice"]);
+  });
+
+  it("excludes the latest hand in the thread", () => {
+    const target = makeThread("target", [
+      makeStitch({ hand: "opener" }),
+      namedBy("alice", "hand-alice", "2026-06-06T12:00:00Z"),
+    ]);
+    const state = makeState({
+      me: makeMe({ penName: "me", following: [] }),
+      threads: [target, makeThread("seen", [namedBy("bob")])],
+    });
+    expect(inviteCandidates(state, target)).toEqual(["bob"]);
+  });
+
+  it("excludes a writer who already has two stitches in the thread", () => {
+    const target = makeThread("target", [
+      namedBy("alice", "hand-alice", "2026-06-05T12:00:00Z"),
+      makeStitch({ hand: "other" }),
+      namedBy("alice", "hand-alice", "2026-06-07T12:00:00Z"),
+      makeStitch({ hand: "other-2", createdAt: "2026-06-08T12:00:00Z" }),
+    ]);
+    const state = makeState({
+      me: makeMe({ penName: "me", following: ["alice"] }),
+      threads: [target, makeThread("seen", [namedBy("bob")])],
+    });
+    expect(inviteCandidates(state, target)).toEqual(["bob"]);
+  });
+
+  it("keeps a writer with one earlier stitch in the thread, if they are not latest", () => {
+    const target = makeThread("target", [
+      namedBy("alice", "hand-alice"),
+      makeStitch({ hand: "other" }),
+    ]);
+    const state = makeState({
+      me: makeMe({ penName: "me", following: [] }),
+      threads: [target],
+    });
+    expect(inviteCandidates(state, target)).toEqual(["alice"]);
+  });
+
+  it("is empty when signed out", () => {
+    const target = makeThread("target", [makeStitch({ hand: "opener" })]);
+    const state = makeState({
+      me: null,
+      threads: [target, makeThread("seen", [namedBy("alice")])],
+    });
+    expect(inviteCandidates(state, target)).toEqual([]);
+  });
+
+  it("ignores anonymous names and writers never seen named anywhere unless followed", () => {
+    const target = makeThread("target", [
+      makeStitch({ signature: "anonymous", penName: "ghost", hand: "anon" }),
+    ]);
+    const state = makeState({
+      me: makeMe({ penName: "me", following: [] }),
+      threads: [target, makeThread("seen", [makeStitch({ hand: "a" })])],
+    });
+    expect(inviteCandidates(state, target)).toEqual([]);
+  });
+});
+
+describe("seedFeed", () => {
+  it("lists today's seed threads open first by fewest stitches, then knotted newest first", () => {
+    const state = makeState({
+      seed: "ferry",
+      threads: [
+        makeThread("knotted-old", otherStitches(3), {
+          seed: "ferry",
+          knottedAt: "2026-06-05T12:00:00Z",
+        }),
+        makeThread("open-three", otherStitches(3), { seed: "ferry" }),
+        makeThread("open-one", otherStitches(1), { seed: "ferry" }),
+        makeThread("knotted-new", otherStitches(4), {
+          seed: "ferry",
+          knottedAt: "2026-06-09T12:00:00Z",
+        }),
+        makeThread("open-two", otherStitches(2), { seed: "ferry" }),
+      ],
+    });
+    expect(seedFeed(state).map((thread) => thread.id)).toEqual([
+      "open-one",
+      "open-two",
+      "open-three",
+      "knotted-new",
+      "knotted-old",
+    ]);
+  });
+
+  it("matches only today's seed word, never null or another day's seed", () => {
+    const state = makeState({
+      seed: "ferry",
+      threads: [
+        makeThread("today", otherStitches(1), { seed: "ferry" }),
+        makeThread("yesterday", otherStitches(1), { seed: "kettle" }),
+        makeThread("no-seed", otherStitches(1), { seed: null }),
+      ],
+    });
+    expect(seedFeed(state).map((thread) => thread.id)).toEqual(["today"]);
+  });
+
+  it("is empty when no thread carries today's seed, and when there is no seed word", () => {
+    expect(seedFeed(makeState({ seed: "ferry", threads: [makeThread("t", otherStitches(1))] }))).toEqual(
+      [],
+    );
+    expect(
+      seedFeed(
+        makeState({
+          seed: "",
+          threads: [
+            makeThread("empty-seed", otherStitches(1), { seed: "" }),
+            makeThread("null-seed", otherStitches(1)),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("puts a full but unknotted seed thread with the finished group, not the open group", () => {
+    const state = makeState({
+      seed: "ferry",
+      threads: [
+        makeThread("full", otherStitches(10), { seed: "ferry", knottedAt: "2026-06-09T12:00:00Z" }),
+        makeThread("open", otherStitches(2), { seed: "ferry" }),
+      ],
+    });
+    expect(seedFeed(state).map((thread) => thread.id)).toEqual(["open", "full"]);
+  });
+
+  it("works signed out and excludes a thread only when its opening hand is blocked", () => {
+    const blockedThread = makeThread(
+      "blocked",
+      [makeStitch({ hand: "someone", threadId: "blocked" }), makeStitch({ hand: "other" })],
+      { seed: "ferry" },
+    );
+    const kept = makeThread("kept", otherStitches(1), { seed: "ferry" });
+    const signedIn = makeState({
+      seed: "ferry",
+      me: makeMe({ blockedHands: [{ threadId: "blocked", hand: "someone" }] }),
+      threads: [blockedThread, kept],
+    });
+    expect(seedFeed(signedIn).map((thread) => thread.id)).toEqual(["kept"]);
+    const signedOut = makeState({ seed: "ferry", me: null, threads: [blockedThread, kept] });
+    expect(seedFeed(signedOut).map((thread) => thread.id)).toEqual(["kept", "blocked"]);
+  });
+
+  it("does not mutate the timeline order", () => {
+    const state = makeState({
+      seed: "ferry",
+      threads: [
+        makeThread("three", otherStitches(3), { seed: "ferry" }),
+        makeThread("one", otherStitches(1), { seed: "ferry" }),
+      ],
+    });
+    seedFeed(state);
+    expect(state.threads.map((thread) => thread.id)).toEqual(["three", "one"]);
   });
 });

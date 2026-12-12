@@ -18,6 +18,7 @@ const thread: Thread = {
   id: "t-1",
   form: "fragment",
   title: "A ready thread",
+  seed: null,
   createdAt: NOW,
   knottedAt: null,
   stitches: [
@@ -67,6 +68,7 @@ function renderPage(state: ClientState, id: string) {
     openThread: vi.fn(),
     addStitch: vi.fn(),
     knot: vi.fn(async () => {}),
+    invite: vi.fn(async () => {}),
     toggleKeep: vi.fn(async () => {}),
     toggleFollow: vi.fn(async () => {}),
     block: vi.fn(async () => {}),

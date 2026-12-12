@@ -165,6 +165,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     id: "t1",
     form: "fragment",
     title: null,
+    seed: null,
     createdAt: NOW,
     knottedAt: null,
     stitches: [makeStitch({})],
@@ -222,6 +223,7 @@ function makeFakeClient(initial: ClientState) {
         id: "t-new",
         form: input.form,
         title: input.title,
+        seed: input.useSeed ? state.seed : null,
         createdAt: state.now,
         knottedAt: null,
         stitches: [opening],
@@ -259,6 +261,7 @@ function makeFakeClient(initial: ClientState) {
       return stitch;
     }),
     knot: vi.fn<StitchedClient["knot"]>(async () => {}),
+    invite: vi.fn<StitchedClient["invite"]>(async () => {}),
     toggleKeep: vi.fn<StitchedClient["toggleKeep"]>(async () => {}),
     toggleFollow: vi.fn<StitchedClient["toggleFollow"]>(async () => {}),
     block: vi.fn<StitchedClient["block"]>(async () => {}),
@@ -640,6 +643,7 @@ describe("NewThreadButton", () => {
       title: "last train north",
       text: "the signal failed north of the river",
       signature: "named",
+      useSeed: false,
     });
     expect(await screen.findByText("thread opened. others can stitch to it now.")).toBeTruthy();
     expect(nav.push).toHaveBeenCalledWith("/t/t-new");
@@ -659,6 +663,7 @@ describe("NewThreadButton", () => {
       title: null,
       text: "a short opening",
       signature: "anonymous",
+      useSeed: false,
     });
   });
 

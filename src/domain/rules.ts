@@ -1,5 +1,5 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
-import type { ClientState, Me, Thread, HandId } from "./types";
+import type { ClientState, Me, Thread, HandId, WriterProfile } from "./types";
 
 export const SPOOL_WORDS = 100;
 export const STITCH_MAX_WORDS = 50;
@@ -335,4 +335,172 @@ export function followingFeed(state: ClientState): Thread[] {
     return 0;
   });
   return matched;
+}
+
+// --- social ---
+
+/** A stitch counts toward a writer's public profile only when it is named and carries that pen name. */
+function isNamedBy(stitch: Thread["stitches"][number], penName: string): boolean {
+  return stitch.signature === "named" && stitch.penName === penName;
+}
+
+/** null if the pen name has no named stitches and isn't me */
+export function writerProfile(state: ClientState, penName: string): WriterProfile | null {
+  const isMe = state.me !== null && state.me.penName === penName;
+  let namedStitchCount = 0;
+  const matched: { thread: Thread; latestNamedAt: number }[] = [];
+  for (const thread of state.threads) {
+    let latestNamedAt: number | null = null;
+    let threadNamedCount = 0;
+    for (const stitch of thread.stitches) {
+      if (!isNamedBy(stitch, penName)) {
+        continue;
+      }
+      threadNamedCount += 1;
+      const at = Date.parse(stitch.createdAt);
+      if (latestNamedAt === null || at > latestNamedAt) {
+        latestNamedAt = at;
+      }
+    }
+    if (latestNamedAt !== null && !openingBlocked(thread, state.me)) {
+      namedStitchCount += threadNamedCount;
+      matched.push({ thread, latestNamedAt });
+    }
+  }
+  if (!isMe && namedStitchCount === 0) {
+    return null;
+  }
+  matched.sort((a, b) => {
+    if (a.latestNamedAt !== b.latestNamedAt) {
+      return b.latestNamedAt - a.latestNamedAt;
+    }
+    if (a.thread.id < b.thread.id) {
+      return -1;
+    }
+    if (a.thread.id > b.thread.id) {
+      return 1;
+    }
+    return 0;
+  });
+  return {
+    penName,
+    isMe,
+    isFollowing: state.me !== null && state.me.following.includes(penName),
+    threads: matched.map((entry) => entry.thread),
+    namedStitchCount,
+  };
+}
+
+/** any participant (signed in, has a stitch in it) may invite while the thread is open */
+export function canInvite(thread: Thread, me: Me | null): boolean {
+  if (me === null) {
+    return false;
+  }
+  if (thread.knottedAt !== null || isFull(thread)) {
+    return false;
+  }
+  return thread.stitches.some((stitch) => stitch.isMine);
+}
+
+/**
+ * Pen names to suggest for an invite: followed first, then other named writers
+ * seen in threads; excludes me and anyone who couldn't stitch next (latest
+ * hand, or already 2 stitches). Alphabetical within each group.
+ */
+export function inviteCandidates(state: ClientState, thread: Thread): string[] {
+  if (state.me === null) {
+    return [];
+  }
+  const me = state.me;
+  const seenNamed = new Set<string>();
+  for (const entry of state.threads) {
+    for (const stitch of entry.stitches) {
+      if (stitch.signature === "named" && stitch.penName !== null) {
+        seenNamed.add(stitch.penName);
+      }
+    }
+  }
+  const pool = new Set<string>([...me.following, ...seenNamed]);
+  pool.delete(me.penName);
+  const last = thread.stitches[thread.stitches.length - 1];
+  const handsByPenName = new Map<string, Set<HandId>>();
+  const countByHand = new Map<HandId, number>();
+  const countByPenName = new Map<string, number>();
+  for (const stitch of thread.stitches) {
+    countByHand.set(stitch.hand, (countByHand.get(stitch.hand) ?? 0) + 1);
+    if (stitch.signature === "named" && stitch.penName !== null) {
+      countByPenName.set(stitch.penName, (countByPenName.get(stitch.penName) ?? 0) + 1);
+      const hands = handsByPenName.get(stitch.penName) ?? new Set<HandId>();
+      hands.add(stitch.hand);
+      handsByPenName.set(stitch.penName, hands);
+    }
+  }
+  const eligible = [...pool].filter((penName) => {
+    if ((countByPenName.get(penName) ?? 0) >= MAX_STITCHES_PER_HAND) {
+      return false;
+    }
+    const hands = handsByPenName.get(penName);
+    if (hands === undefined) {
+      return true;
+    }
+    for (const hand of hands) {
+      if (last !== undefined && hand === last.hand) {
+        return false;
+      }
+      if ((countByHand.get(hand) ?? 0) >= MAX_STITCHES_PER_HAND) {
+        return false;
+      }
+    }
+    return true;
+  });
+  const followed = new Set(me.following);
+  const followedNames = eligible.filter((penName) => followed.has(penName)).sort();
+  const otherNames = eligible.filter((penName) => !followed.has(penName)).sort();
+  return [...followedNames, ...otherNames];
+}
+
+/** today's seed threads (thread.seed === state.seed): open ones first (fewest stitches), then knotted */
+export function seedFeed(state: ClientState): Thread[] {
+  if (state.seed === "") {
+    return [];
+  }
+  const matched = state.threads.filter(
+    (thread) => thread.seed === state.seed && !openingBlocked(thread, state.me),
+  );
+  const open: Thread[] = [];
+  const knotted: Thread[] = [];
+  for (const thread of matched) {
+    if (thread.knottedAt === null && !isFull(thread)) {
+      open.push(thread);
+    } else {
+      knotted.push(thread);
+    }
+  }
+  open.sort((a, b) => {
+    if (a.stitches.length !== b.stitches.length) {
+      return a.stitches.length - b.stitches.length;
+    }
+    if (a.id < b.id) {
+      return -1;
+    }
+    if (a.id > b.id) {
+      return 1;
+    }
+    return 0;
+  });
+  knotted.sort((a, b) => {
+    const timeA = Date.parse(a.knottedAt ?? a.createdAt);
+    const timeB = Date.parse(b.knottedAt ?? b.createdAt);
+    if (timeA !== timeB) {
+      return timeB - timeA;
+    }
+    if (a.id < b.id) {
+      return -1;
+    }
+    if (a.id > b.id) {
+      return 1;
+    }
+    return 0;
+  });
+  return [...open, ...knotted];
 }
