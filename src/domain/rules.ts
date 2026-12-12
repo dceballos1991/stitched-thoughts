@@ -1028,12 +1028,76 @@ export function normalizeReadLanguages(langs: readonly string[]): string[] {
   return out;
 }
 
-/** A thread shows in a reader's feeds when their list is empty (all) or holds the thread's language. */
+/**
+ * The common languages a reader can pick from, by BCP-47 primary subtag
+ * (code#10): one shared list for the /me control and the composer's
+ * language picker, union of both earlier lists so nothing either surface
+ * offered is lost.
+ */
+export const COMMON_LANGUAGES: readonly string[] = [
+  "en",
+  "es",
+  "fr",
+  "pt",
+  "de",
+  "it",
+  "nl",
+  "ca",
+  "zh",
+  "ja",
+  "ko",
+  "ru",
+  "el",
+  "ar",
+  "he",
+  "hi",
+  "th",
+  "pl",
+  "tr",
+  "uk",
+  "vi",
+  "id",
+  "sv",
+  "cs",
+];
+
+/**
+ * The browser's languages as primary subtags: a fresh reader's default
+ * list (decision 3) and the /me preselection while "all languages" holds.
+ * Pass a navigator-like object to read from somewhere else; with none,
+ * the global navigator answers. Empty only when the browser offers none.
+ */
+export function browserReadLanguages(
+  nav?: { languages?: readonly string[] | null; language?: string | null } | null,
+): string[] {
+  try {
+    const source = nav ?? globalThis.navigator;
+    const list =
+      source?.languages && source.languages.length > 0
+        ? source.languages
+        : source?.language
+          ? [source.language]
+          : [];
+    return normalizeReadLanguages(list);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A thread shows in a reader's feeds when their list is empty (all) or
+ * holds the thread's language. An undetermined language ("und", or "")
+ * shows for every reader (code#4): it is no evidence of a mismatch, and
+ * hiding it would strand short openings ("harbour", a name, two kana)
+ * where the opener alone can see them on /me.
+ */
 export function inReaderLanguages(thread: Thread, langs: readonly string[]): boolean {
   if (langs === undefined || langs === null || langs.length === 0) return true;
   const wanted = new Set(normalizeReadLanguages(langs));
   if (wanted.size === 0) return true;
-  return wanted.has(primaryLanguageSubtag(thread.lang));
+  const primary = primaryLanguageSubtag(thread.lang);
+  if (primary === "" || primary === "und") return true;
+  return wanted.has(primary);
 }
 
 const SCRIPT_RES = {
@@ -1051,7 +1115,9 @@ const SCRIPT_RES = {
 
 // Function-word lists for the Latin-script languages detection can tell apart
 // on a short stitch. Accented forms are listed as written; matching is on
-// lowercased NFC tokens, accents kept, so "más" and "mas" stay distinct.
+// lowercased NFC tokens, exact and accent-folded both counting (code#9),
+// so accented writing keeps its distinctions and unaccented writing
+// ("ja nao") still meets the lists.
 const STOPWORDS: Record<string, readonly string[]> = {
   en: [
     "the", "a", "an", "and", "or", "but", "if", "then", "when", "where", "which",
@@ -1160,6 +1226,34 @@ for (const [lang, words] of Object.entries(STOPWORDS)) {
   }
 }
 
+/** Lowercase with accents stripped ("más" -> "mas"), for matching unaccented text. */
+function foldAccents(word: string): string {
+  let folded = "";
+  for (const ch of word.toLowerCase().normalize("NFD")) {
+    if (/\p{M}/u.test(ch)) continue;
+    folded += ch === "ß" ? "ss" : ch;
+  }
+  return folded;
+}
+
+/**
+ * Folded stopword -> languages (code#9): unaccented writing ("ja nao sei"
+ * for "já não sei") meets the same lists with the accents removed, so a
+ * token scores for the union of its exact and folded readings.
+ */
+const FOLDED_STOPWORD_LANGS = new Map<string, string[]>();
+for (const [lang, words] of Object.entries(STOPWORDS)) {
+  for (const word of new Set(words)) {
+    const folded = foldAccents(word);
+    const list = FOLDED_STOPWORD_LANGS.get(folded);
+    if (list) {
+      if (!list.includes(lang)) list.push(lang);
+    } else {
+      FOLDED_STOPWORD_LANGS.set(folded, [lang]);
+    }
+  }
+}
+
 // Deterministic tie-break when two languages score alike on a short stitch.
 const STOPWORD_PRIORITY = ["en", "de", "fr", "es", "pt", "it", "ca", "nl"] as const;
 
@@ -1169,14 +1263,101 @@ function countChar(text: string, ch: string): number {
   return count;
 }
 
+// Cyrillic serves more than Russian (code#9): Ukrainian carries letters
+// Russian never uses (і ї є ґ) and spells its common words differently
+// (що, це, як, ми, він), while Russian keeps ы э ъ ё and its own words
+// (что, это, как, мы, он). Letter cues weigh double; a tie stays Russian,
+// the plan's default for the script.
+const UKRAINIAN_LETTERS = new Set([..."іїєґІЇЄҐ"]);
+const RUSSIAN_LETTERS = new Set([..."ыэъёЫЭЪЁ"]);
+const UKRAINIAN_WORDS = new Set(
+  "і та що це але або ані отже тому вже ще ні також якщо щоб його її їх ми ви він вона вони як де чи бути".split(" "),
+);
+const RUSSIAN_WORDS = new Set(
+  "что это но или нет как когда где вот ещё еще он она они мы вы быть".split(" "),
+);
+
+function cyrillicLanguage(text: string): "ru" | "uk" {
+  let uk = 0;
+  let ru = 0;
+  for (const ch of text) {
+    if (UKRAINIAN_LETTERS.has(ch)) uk += 2;
+    else if (RUSSIAN_LETTERS.has(ch)) ru += 2;
+  }
+  for (const match of text.normalize("NFC").toLowerCase().matchAll(/[\p{L}]+/gu)) {
+    if (UKRAINIAN_WORDS.has(match[0])) uk += 1;
+    else if (RUSSIAN_WORDS.has(match[0])) ru += 1;
+  }
+  return uk > ru ? "uk" : "ru";
+}
+
+// The Arabic script serves Arabic, Persian and Urdu (code#9). Persian and
+// Urdu share letters Arabic never uses (گ چ پ ژ); Urdu adds ٹ ڈ ڑ ے and
+// its own spellings (ہے، میں، نہیں); the yeh and kaf forms split the
+// rest (Arabic ي ك against Persian ی ک). Stopwords are the distinctive
+// ones only, matched with ي/ك folded onto ی/ک so spelling variants meet.
+// A tie stays Arabic, the plan's default for the script.
+const PERSIAN_ONLY_LETTERS = "گچپژ";
+const URDU_ONLY_LETTERS = "ٹڈڑےںھ";
+/** Fold Arabic yeh/kaf spellings onto the Persian ones, for stopword matching. */
+function canonArabicWord(word: string): string {
+  return word.replace(/ي/gu, "ی").replace(/ك/gu, "ک");
+}
+
+const arabicWordSet = (words: string): ReadonlySet<string> =>
+  new Set(words.split(" ").map(canonArabicWord));
+
+const ARABIC_SCRIPT_WORDS: Record<"ar" | "fa" | "ur", ReadonlySet<string>> = {
+  ar: arabicWordSet(
+    "في من إلى على أن إن لا هو هي كان كانت هذا هذه مع عن بعد قبل عند بين غير كل جدا أيضا لم لن قد التي الذي أو لكن بل ثم لدى",
+  ),
+  fa: arabicWordSet(
+    "در به از که را با است بود این آن برای اما اگر چون تا شد شده می نمی نیست هست اینجا آنجا",
+  ),
+  ur: arabicWordSet(
+    "میں ہے ہیں کا کی کے کو سے اور بھی نہیں یہ وہ تھا تھی اپنا اپنی اسے انہیں کے لیے",
+  ),
+};
+
+function arabicScriptLanguage(text: string): "ar" | "fa" | "ur" {
+  const scores: Record<"ar" | "fa" | "ur", number> = { ar: 0, fa: 0, ur: 0 };
+  for (const ch of text) {
+    if (PERSIAN_ONLY_LETTERS.includes(ch)) scores.fa += 2;
+    if (URDU_ONLY_LETTERS.includes(ch)) scores.ur += 2;
+    if (ch === "ی") scores.fa += 1;
+    else if (ch === "ي") scores.ar += 1;
+    if (ch === "ک") scores.fa += 1;
+    else if (ch === "ك") scores.ar += 1;
+  }
+  for (const match of text.normalize("NFC").matchAll(/[\p{L}]+/gu)) {
+    const word = canonArabicWord(match[0]);
+    if (ARABIC_SCRIPT_WORDS.ar.has(word)) scores.ar += 1;
+    else if (ARABIC_SCRIPT_WORDS.fa.has(word)) scores.fa += 1;
+    else if (ARABIC_SCRIPT_WORDS.ur.has(word)) scores.ur += 1;
+  }
+  let best: "ar" | "fa" | "ur" = "ar";
+  if (scores.fa > scores[best]) best = "fa";
+  if (scores.ur > scores[best]) best = "ur";
+  return best;
+}
+
 /**
  * Detect a stitch's language as a BCP-47 primary subtag. Script first
  * (Han, Kana, Hangul, Cyrillic, Greek, Arabic, Hebrew, Devanagari, Thai):
  * a non-Latin script decides the answer when it holds at least half the
  * letters, so a quoted phrase in another script does not flip a stitch
- * written mostly in Latin letters. Otherwise stopword scores for en, es,
- * fr, pt, de, it, nl, ca decide, with a small nudge from characteristic
- * letters (ñ, ã/õ, ß/ä/ö/ü). Nothing to go on returns "und".
+ * written mostly in Latin letters; text in one script alone decides on
+ * as little as a letter or two (code#9). Scripts several languages share
+ * are split by their own cues: Kana anywhere means Japanese and Hangul
+ * Korean, Han alone Chinese; Cyrillic is told apart as Russian or
+ * Ukrainian by letter inventory and distinctive words, and the Arabic
+ * script as Arabic, Persian or Urdu the same way. Otherwise stopword
+ * scores for en, es, fr, pt, de, it, nl, ca decide — exact and
+ * accent-folded readings both count, so unaccented writing ("ja nao
+ * sei") still lands — with a small nudge from characteristic letters
+ * (ñ, ã/õ, ß/ä/ö/ü). A tie at low evidence (at most two points) returns
+ * "und" rather than guessing English; undetermined threads show for
+ * every reader (inReaderLanguages), so nothing is hidden by that.
  */
 export function detectLanguage(text: string): string {
   if (typeof text !== "string" || text.trim() === "") return "und";
@@ -1197,14 +1378,16 @@ export function detectLanguage(text: string): string {
     else if (SCRIPT_RES.latin.test(ch)) counts.latin += 1;
   }
   // Kana anywhere makes the Han letters Japanese; Han alone is Chinese.
+  // Cyrillic and the Arabic script are split between their languages by
+  // letter inventory and distinctive words before they compete (code#9).
   const jaScore = counts.kana + (counts.kana > 0 ? counts.han : 0);
   const scriptScores: readonly (readonly [string, number])[] = [
     ["ja", jaScore],
     ["ko", counts.hangul],
     ["zh", counts.kana > 0 ? 0 : counts.han],
-    ["ru", counts.cyrillic],
+    [counts.cyrillic > 0 ? cyrillicLanguage(text) : "ru", counts.cyrillic],
     ["el", counts.greek],
-    ["ar", counts.arabic],
+    [counts.arabic > 0 ? arabicScriptLanguage(text) : "ar", counts.arabic],
     ["he", counts.hebrew],
     ["hi", counts.devanagari],
     ["th", counts.thai],
@@ -1221,7 +1404,14 @@ export function detectLanguage(text: string): string {
     }
   }
   const letterTotal = scriptTotal + counts.latin;
-  if (bestScript >= 3 && letterTotal > 0 && bestScript * 2 >= letterTotal) {
+  if (
+    letterTotal > 0 &&
+    ((bestScript >= 3 && bestScript * 2 >= letterTotal) ||
+      // One script alone decides even when short ("あい", "港"): the pure
+      // script is the evidence, and a quoted phrase inside mostly Latin
+      // text still needs the three-letter, half-the-letters bar above.
+      (bestScript >= 1 && bestScript === letterTotal))
+  ) {
     return bestScriptLang;
   }
   if (counts.latin === 0) return "und";
@@ -1231,10 +1421,14 @@ export function detectLanguage(text: string): string {
   };
   const lowered = text.normalize("NFC").toLowerCase();
   for (const match of lowered.matchAll(/[\p{L}\p{N}]+/gu)) {
-    const langs = STOPWORD_LANGS.get(match[0]);
-    if (langs !== undefined) {
-      for (const lang of langs) bump(lang, 1);
-    }
+    // Exact and accent-folded readings both score, once per language per
+    // token: accented tokens keep their precision, unaccented ones still
+    // meet the lists ("nao" meets Portuguese "não").
+    const langs = new Set<string>([
+      ...(STOPWORD_LANGS.get(match[0]) ?? []),
+      ...(FOLDED_STOPWORD_LANGS.get(foldAccents(match[0])) ?? []),
+    ]);
+    for (const lang of langs) bump(lang, 1);
   }
   bump("es", countChar(text, "ñ") + countChar(text, "Ñ"));
   bump("pt", countChar(text, "ã") + countChar(text, "õ") + countChar(text, "Ã") + countChar(text, "Õ"));
@@ -1244,16 +1438,18 @@ export function detectLanguage(text: string): string {
     countChar(text, "ä") + countChar(text, "ö") + countChar(text, "ü") +
       countChar(text, "Ä") + countChar(text, "Ö") + countChar(text, "Ü"),
   );
-  let bestLang = "und";
   let bestScore = 0;
   for (const lang of STOPWORD_PRIORITY) {
     const score = scores.get(lang) ?? 0;
-    if (score > bestScore) {
-      bestScore = score;
-      bestLang = lang;
-    }
+    if (score > bestScore) bestScore = score;
   }
-  return bestLang;
+  if (bestScore === 0) return "und";
+  const tied = STOPWORD_PRIORITY.filter((lang) => (scores.get(lang) ?? 0) === bestScore);
+  // Tied at low evidence, guessing English only mislabels the thread:
+  // short shared-token openings ("a casa") read "und" until more words
+  // settle them, and undetermined threads show for every reader.
+  if (tied.length > 1 && bestScore <= 2) return "und";
+  return tied[0] ?? "und";
 }
 
 /** The reader-facing name of a language code ("es" -> "Spanish"); the code itself when unknown. */

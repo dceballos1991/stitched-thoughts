@@ -9,6 +9,7 @@ import {
   TAG_MAX,
   THREAD_MAX_WORDS,
   TITLE_MAX_WORDS,
+  browserReadLanguages,
   canAddStitch,
   canInvite,
   canKnot,
@@ -40,6 +41,21 @@ import { INCOMING, OPENINGS } from "./seed/incoming";
 export const SIM_STORAGE_KEY = "st-sim-v6";
 export const SIM_BACKUP_KEY = "st-sim-v6-backup";
 export const SIM_QUARANTINE_KEY = "st-sim-v6-quarantine";
+
+/**
+ * The keys v4/v5 payloads actually live under (code#3): a pre-upgrade
+ * browser holds `st-sim-v5`/`st-sim-v4` (+ backups), never the v6 keys,
+ * so the loader reads them as a fallback chain and clears them once a
+ * legacy payload has been re-persisted as v6.
+ */
+const LEGACY_STORAGE_KEYS = [
+  "st-sim-v5",
+  "st-sim-v5-backup",
+  "st-sim-v5-quarantine",
+  "st-sim-v4",
+  "st-sim-v4-backup",
+  "st-sim-v4-quarantine",
+] as const;
 
 /** Stored-list caps (perf#14/perf#15): nothing in the sim grows forever. */
 export const MAX_NOTIFICATIONS = 100;
@@ -447,16 +463,8 @@ function buildSeedState(now: Date): InternalState {
   };
 }
 
-/** The browser's languages as primary subtags: a fresh reader's default (decision 3). */
-function browserReadLanguages(): string[] {
-  try {
-    const nav = globalThis.navigator;
-    const list = nav?.languages ?? (nav?.language ? [nav.language] : []);
-    return normalizeReadLanguages(list);
-  } catch {
-    return [];
-  }
-}
+// The browser default (decision 3) comes from the domain helper (code#10):
+// one browserReadLanguages for the sim and the /me control alike.
 
 // Fixed epoch for the server snapshot, so server and first client render agree.
 const SERVER_EPOCH = new Date(2026, 0, 15, 12, 0, 0);
@@ -592,16 +600,29 @@ function migrateState(raw: unknown): InternalState | null {
     if (!isRecord(thread) || !Array.isArray(thread.stitches)) return thread;
     // Round 3 (v6): threads gain tags and a language. Older states open
     // untagged, in the language detected from their opening stitch.
+    // Whatever a stored payload carries is normalised like the open path
+    // (code#12): tags through normalizeTag, de-duplicated and capped;
+    // language reduced to its primary subtag, or re-detected when the
+    // stored value holds no usable primary. A corrupt payload therefore
+    // loads contract-shaped instead of leaking hostile values onward.
     const opening = thread.stitches[0];
     const openingText =
       isRecord(opening) && typeof opening.text === "string" ? opening.text : "";
-    const tags = Array.isArray(thread.tags)
-      ? thread.tags.filter((tag): tag is string => typeof tag === "string")
-      : [];
-    const lang =
-      typeof thread.lang === "string" && thread.lang !== ""
-        ? thread.lang
-        : detectLanguage(openingText);
+    const tags: string[] = [];
+    const seenTags = new Set<string>();
+    if (Array.isArray(thread.tags)) {
+      for (const rawTag of thread.tags) {
+        if (typeof rawTag !== "string") continue;
+        const tag = normalizeTag(rawTag);
+        if (tag === null || seenTags.has(tag)) continue;
+        if (tags.length >= TAG_MAX) break;
+        seenTags.add(tag);
+        tags.push(tag);
+      }
+    }
+    const langPrimary =
+      typeof thread.lang === "string" ? primaryLanguageSubtag(thread.lang) : "";
+    const lang = langPrimary !== "" ? langPrimary : detectLanguage(openingText);
     return {
       ...thread,
       tags,
@@ -624,9 +645,11 @@ function migrateState(raw: unknown): InternalState | null {
     me = {
       ...rest,
       // Round 3 (v6): older identities read every language until they choose.
-      readLanguages: Array.isArray(rest.readLanguages)
-        ? rest.readLanguages.filter((lang): lang is string => typeof lang === "string")
-        : [],
+      readLanguages: normalizeReadLanguages(
+        Array.isArray(rest.readLanguages)
+          ? rest.readLanguages.filter((lang): lang is string => typeof lang === "string")
+          : [],
+      ),
       handMarkRef: embedded ?? (typeof rest.handMarkRef === "string" ? rest.handMarkRef : null),
     };
   }
@@ -638,16 +661,32 @@ function migrateState(raw: unknown): InternalState | null {
   // Round 3 (v6): the effective reader list, keeps, and the stats snapshot.
   // Missing pieces start empty; the snapshot recomputes at the next snap
   // because its asOf no longer matches today.
-  const readLanguages = Array.isArray(raw.readLanguages)
-    ? raw.readLanguages.filter((lang): lang is string => typeof lang === "string")
-    : isRecord(me) && Array.isArray(me.readLanguages)
-      ? (me.readLanguages as string[])
-      : [];
+  const readLanguages = normalizeReadLanguages(
+    Array.isArray(raw.readLanguages)
+      ? raw.readLanguages.filter((lang): lang is string => typeof lang === "string")
+      : isRecord(me) && Array.isArray(me.readLanguages)
+        ? (me.readLanguages as string[])
+        : [],
+  );
   const keepsBy: Record<string, string[]> = {};
   if (isRecord(raw.keepsBy)) {
     for (const [threadId, keepers] of Object.entries(raw.keepsBy)) {
       if (Array.isArray(keepers)) {
         keepsBy[threadId] = keepers.filter((name): name is string => typeof name === "string");
+      }
+    }
+  }
+  // Code#11: pre-v6 payloads never stored who kept what, only my own
+  // keeps. Reconstruct that recoverable subset (my pen name on every
+  // thread I kept) so my keeps still count toward the writers I kept
+  // and this thread's rank at the snapshot boundary; other writers'
+  // kept counts genuinely restart at the upgrade (CONCEPT.md says so).
+  if (isRecord(me) && typeof me.penName === "string" && Array.isArray(me.keeps)) {
+    for (const threadId of me.keeps) {
+      if (typeof threadId !== "string" || threadId === "") continue;
+      const keepers = keepsBy[threadId] ?? [];
+      if (!keepers.includes(me.penName)) {
+        keepsBy[threadId] = [...keepers, me.penName];
       }
     }
   }
@@ -840,13 +879,22 @@ function isValidState(value: unknown): value is InternalState {
   for (const thread of value.threads) {
     if (!isRecord(thread) || !Array.isArray(thread.stitches)) return false;
     if (thread.seed !== null && typeof thread.seed !== "string") return false;
+    if (thread.tags !== undefined) {
+      if (!Array.isArray(thread.tags) || thread.tags.some((entry) => typeof entry !== "string")) {
+        return false;
+      }
+      // Migrated state is normalised before validation (code#12), so a
+      // payload that still fails the strict tag contract goes the
+      // backup/reseed way rather than into the snapshot.
+      if (!validateTags(thread.tags).ok) return false;
+    }
     if (
-      thread.tags !== undefined &&
-      (!Array.isArray(thread.tags) || thread.tags.some((entry) => typeof entry !== "string"))
+      thread.lang !== undefined &&
+      (typeof thread.lang !== "string" ||
+        (thread.lang !== "" && primaryLanguageSubtag(thread.lang) !== thread.lang))
     ) {
       return false;
     }
-    if (thread.lang !== undefined && typeof thread.lang !== "string") return false;
     for (const stitch of thread.stitches) {
       if (!isRecord(stitch)) return false;
       if (typeof stitch.id !== "string" || typeof stitch.hand !== "string") return false;
@@ -1110,30 +1158,56 @@ export function createSimClient(): SimClient {
   }
 
   /*
-   * Load with a safety net (perf#3): a valid main payload rotates into the
-   * backup key; an unreadable main is quarantined verbatim, the backup is
-   * tried next, and only then is a fresh seed started — each step reported
-   * through the persistence handler, never silently reseeded.
+   * Load with a safety net (perf#3, code#3): a valid main payload rotates
+   * into the backup key; an unreadable main is quarantined verbatim. The
+   * fallback chain then runs v6 backup, v5 main and backup, v4 main and
+   * backup — the keys those versions actually live under — and only when
+   * nothing anywhere parses is a fresh seed started, each recovery step
+   * reported through the persistence handler, never silently reseeded.
+   * A legacy winner rides back clean (no notice when no v6 key existed at
+   * all: that is an ordinary upgrade); hydrate clears the legacy keys
+   * once the migrated state is persisted as v6.
    */
-  function loadPersisted(): { stored: StoredSim | null; notice: SimPersistenceNotice | null } {
+  function loadPersisted(): {
+    stored: StoredSim | null;
+    notice: SimPersistenceNotice | null;
+    legacy: boolean;
+  } {
     const mainRaw = storageGet(SIM_STORAGE_KEY);
-    const backupRaw = storageGet(SIM_BACKUP_KEY);
     const main = parseStored(mainRaw);
     if (main !== null) {
       rotateBackup();
-      return { stored: main, notice: null };
+      return { stored: main, notice: null, legacy: false };
     }
     if (mainRaw !== null) {
       storageSet(SIM_QUARANTINE_KEY, mainRaw);
     }
-    const backup = parseStored(backupRaw);
-    if (backup !== null) {
-      return { stored: backup, notice: "recovered-backup" };
+    const hadV6 = mainRaw !== null || storageGet(SIM_BACKUP_KEY) !== null;
+    const candidates: readonly { key: string; legacy: boolean }[] = [
+      { key: SIM_BACKUP_KEY, legacy: false },
+      { key: "st-sim-v5", legacy: true },
+      { key: "st-sim-v5-backup", legacy: true },
+      { key: "st-sim-v4", legacy: true },
+      { key: "st-sim-v4-backup", legacy: true },
+    ];
+    let sawAnyRaw = hadV6;
+    for (const { key, legacy } of candidates) {
+      const raw = storageGet(key);
+      if (raw === null) continue;
+      sawAnyRaw = true;
+      const parsed = parseStored(raw);
+      if (parsed !== null) {
+        return {
+          stored: parsed,
+          notice: !legacy || hadV6 ? "recovered-backup" : null,
+          legacy,
+        };
+      }
     }
-    if (mainRaw !== null || backupRaw !== null) {
-      return { stored: null, notice: "reseeded" };
+    if (sawAnyRaw) {
+      return { stored: null, notice: "reseeded", legacy: false };
     }
-    return { stored: null, notice: null };
+    return { stored: null, notice: null, legacy: false };
   }
 
   function commit(next: InternalState): void {
@@ -2052,7 +2126,7 @@ export function createSimClient(): SimClient {
     hydrate() {
       if (hydrated) return;
       hydrated = true;
-      const { stored: loaded, notice } = loadPersisted();
+      const { stored: loaded, notice, legacy } = loadPersisted();
       if (notice !== null) {
         persistenceHandler?.(notice);
       }
@@ -2091,6 +2165,17 @@ export function createSimClient(): SimClient {
       scheduleAmbient();
       scheduleInviteTimer();
       persist();
+      if (legacy) {
+        // The migrated state now lives under the v6 keys (code#3); the
+        // legacy copies must not resurrect as a second, older world.
+        for (const key of LEGACY_STORAGE_KEYS) {
+          try {
+            globalThis.localStorage?.removeItem(key);
+          } catch {
+            // ignore unavailable storage
+          }
+        }
+      }
       emit();
     },
 

@@ -5,48 +5,22 @@
 // languages; while it is empty the boxes show the browser's languages as
 // the preselection, standing ready the moment "all languages" is unticked.
 import { useMemo, type ReactNode } from "react";
-import { languageName, normalizeReadLanguages } from "@/domain/rules";
+import {
+  COMMON_LANGUAGES,
+  browserReadLanguages,
+  languageName,
+  normalizeReadLanguages,
+} from "@/domain/rules";
 import { Checkbox, CheckboxIndicator, Text } from "@/ui";
 
-/** Twenty common reading languages, by BCP-47 primary subtag. */
-export const COMMON_READ_LANGUAGES: readonly string[] = [
-  "en",
-  "es",
-  "fr",
-  "de",
-  "it",
-  "pt",
-  "nl",
-  "ca",
-  "ru",
-  "ja",
-  "ko",
-  "zh",
-  "ar",
-  "hi",
-  "el",
-  "he",
-  "th",
-  "pl",
-  "sv",
-  "tr",
-];
+/**
+ * The common reading languages (code#10): the one shared domain list,
+ * union of the /me twenty and the composer picker's twenty-four, so a
+ * language either surface can store is a box here too.
+ */
+export const COMMON_READ_LANGUAGES: readonly string[] = COMMON_LANGUAGES;
 
-/** The browser's languages as primary subtags, for the preselection. */
-export function browserReadLanguages(): string[] {
-  try {
-    const nav = globalThis.navigator;
-    const list =
-      nav?.languages && nav.languages.length > 0
-        ? nav.languages
-        : nav?.language
-          ? [nav.language]
-          : [];
-    return normalizeReadLanguages(list);
-  } catch {
-    return [];
-  }
-}
+export { browserReadLanguages };
 
 type LanguageOption = { code: string; name: string };
 
@@ -59,7 +33,7 @@ function languageOptions(): LanguageOption[] {
 
 /**
  * The quiet multi-select. `value` is the stored list ([] = all languages);
- * `onChange` persists a new one. Codes outside the common twenty are kept
+ * `onChange` persists a new one. Codes outside the common list are kept
  * untouched when individual boxes toggle.
  */
 export function ReadLanguagesControl({
@@ -78,8 +52,16 @@ export function ReadLanguagesControl({
   );
   const extras = stored.filter((code) => !COMMON_READ_LANGUAGES.includes(code));
 
-  const materialized = (): string[] =>
-    options.filter((option) => browser.includes(option.code)).map((option) => option.code);
+  // Unticking "all languages" stores the browser preselection. When none
+  // of it is on the common list (code#10: a browser outside the twenty-four),
+  // the browser primaries stand verbatim instead of materializing to [],
+  // which would mean all languages again and leave "all" untickable.
+  const materialized = (): string[] => {
+    const inCommon = options
+      .filter((option) => browser.includes(option.code))
+      .map((option) => option.code);
+    return inCommon.length > 0 ? inCommon : [...browser];
+  };
 
   const handleAll = (next: boolean): void => {
     if (next) {
