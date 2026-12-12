@@ -549,6 +549,22 @@ CREATE TABLE "email_suppressions" (
 	CONSTRAINT "email_suppressions_created_at_minute" CHECK ("email_suppressions"."created_at" = date_trunc('minute', "email_suppressions"."created_at"))
 );
 --> statement-breakpoint
+CREATE TABLE "email_webhook_events" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"provider_event_id" text NOT NULL,
+	"provider_id" text,
+	"email_hmac" text,
+	"template_key" text,
+	"stream" text,
+	"kind" text NOT NULL,
+	"bounce_subtype" text,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "email_webhook_events_provider_event_id_unique" UNIQUE("provider_event_id"),
+	CONSTRAINT "email_webhook_events_kind_shape" CHECK ("email_webhook_events"."kind" IN ('hard_bounce', 'soft_bounce', 'undetermined_bounce', 'complaint', 'provider_failed', 'provider_suppressed')),
+	CONSTRAINT "email_webhook_events_stream_shape" CHECK ("email_webhook_events"."stream" IS NULL OR "email_webhook_events"."stream" IN ('line', 'digest', 'invites', 'bound-month', 'product-notes')),
+	CONSTRAINT "email_webhook_events_created_at_minute" CHECK ("email_webhook_events"."created_at" = date_trunc('minute', "email_webhook_events"."created_at"))
+);
+--> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "passkey" ADD CONSTRAINT "passkey_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -644,4 +660,7 @@ CREATE INDEX "email_consents_hmac_idx" ON "email_consents" USING btree ("email_h
 CREATE INDEX "email_consents_user_idx" ON "email_consents" USING btree ("user_id","stream");--> statement-breakpoint
 CREATE INDEX "email_log_hmac_created_idx" ON "email_log" USING btree ("email_hmac","created_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "email_send_queue_due_idx" ON "email_send_queue" USING btree ("status","scheduled_for","id");--> statement-breakpoint
-CREATE INDEX "email_send_queue_user_idx" ON "email_send_queue" USING btree ("user_id","created_at" DESC NULLS LAST);
+CREATE INDEX "email_send_queue_user_idx" ON "email_send_queue" USING btree ("user_id","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "email_webhook_events_hmac_created_idx" ON "email_webhook_events" USING btree ("email_hmac","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "email_webhook_events_stream_kind_created_idx" ON "email_webhook_events" USING btree ("stream","kind","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "email_webhook_events_provider_idx" ON "email_webhook_events" USING btree ("provider_id");

@@ -66,6 +66,8 @@ const EXPECTED_TABLES = [
   "email_consents",
   "email_preferences",
   "email_send_queue",
+  // Lifecycle webhook outcomes (plan 21, WP-H): one table — 38 total.
+  "email_webhook_events",
   // AI moderation (plan 20, WP-A): five tables; strands (plan 19)
   // added strand_knots above.
   "moderation_verdicts",
@@ -111,6 +113,7 @@ const MINUTE_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["email_log", "sent_at"],
   ["email_log", "created_at"],
   ["email_suppressions", "created_at"],
+  ["email_webhook_events", "created_at"],
   ["passkey", "created_at"],
   ["passkey", "last_used_at"],
   ["user", "created_at"],

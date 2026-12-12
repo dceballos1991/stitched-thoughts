@@ -4247,3 +4247,60 @@ List-Unsubscribe=One-Click` on every send); WP-D's centre keeps
 working off `getPreferences` because WP-F syncs the prefs row.
 No sends exist in this package and nothing here reads the master
 switch — withdrawal must work whether or not sends are enabled.
+## lifecycle WP-H
+
+Plan 21 WP-H shipped (webhook hardening), on top of WP-A. The Resend
+webhook now classifies every bounce Permanent/Transient/Undetermined
+(Resend's SES-style values; `hard`/`soft`/`temporary` accepted too),
+records one append-only `email_webhook_events` row per delivery
+(svix id dedupes provider retries; HMAC + template/stream only, the
+provider bounce message is never stored), suppresses permanently on
+hard bounce and complaint across all streams through plan 12's global
+HMAC list, and never suppresses on a first soft/undetermined bounce —
+the fourth transient bounce for one HMAC within 30 days does (the
+webhook backstop for the +1h/+6h/+24h retry ladder; send-side retries
+are WP-B/C's). `email.failed`/`email.suppressed` record without
+suppressing; `suppression.added` mirrors into the local list;
+`suppression.removed` never unsuppresses (F-2); opens/clicks are
+never recorded (D-54). `readStreamPauseTriggers` in
+`src/lib/email/webhook-health.ts` returns all five streams' 7-day
+complaint (>0.1%), hard-bounce (>2%) and unsubscribe (>0.5%, numerator
+from `email_consents.withdrawn_at`) rates against `email_log` sends;
+WP-C must skip paused streams when draining (never transactional).
+
+Deviations/refinements (route-only Owns could neither persist
+per-delivery outcomes nor export counters — route files cannot carry
+helper exports):
+
+- New `email_webhook_events` table: `src/db/schema/email.ts` +
+  baseline regeneration (pg_trgm line re-prepended, WP-A pattern) +
+  `drizzle-custom/0008_email_webhook_events.sql` (SELECT/INSERT/
+  DELETE-for-retention, no UPDATE) + smoke list 37 -> 38.
+- New `src/lib/email/webhook-health.ts` (classifier, frozen
+  template->stream map, recorder, pause-trigger reader);
+  `findLogRowByProviderId` lives there, not in WP-B's `log.ts`.
+- Unknown/missing bounce types classify undetermined: no
+  first-sight suppression, but they count toward the repeat rule.
+- Brakes need `PAUSE_MIN_SENDS` (20 sends in-window per stream)
+  before any rate can pause; below that, rates still report.
+- `email_log` rows are not flipped on bounce/complaint (status
+  stays `sent`; the outcome lives in the events table, keeping
+  WP-C/WP-G denominators stable). Plan 12 step 4 said "mark log
+  row"; the shipped plan-12 route never did, and WP-H keeps that
+  shape deliberately — integrator please confirm.
+- Events retention purge (>90d suggested) is not wired; plan 09's
+  cleanup owns the DELETE when it lands.
+
+For the integrator: WP-C imports `readStreamPauseTriggers` and the
+threshold constants from `webhook-health.ts`; reconcile
+`TEMPLATE_STREAMS` against WP-B's final template keys at merge.
+WP-B's send-side bounce-class split (mailer errors) is separate
+from this webhook classifier. No lifecycle send path exists in
+WP-H and no switch changed: master switch stays off by default.
+
+Verification (no dev server started; Postgres 54578 via
+TEST_DB_PORT=54578, harness-stopped, listener confirmed gone):
+
+- `npm run check` exit 0, zero warnings (1774 passed, 304 skipped).
+- `TEST_DB_PORT=54578 npm run test:db` exit 0 (363 passed).
+- `npm run check:migrations` exit 0 (one baseline matches schema).

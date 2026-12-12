@@ -234,3 +234,52 @@ export const emailSendQueue = pgTable(
     ),
   ],
 );
+
+// Resend webhook outcomes (plan 21 WP-H). Append-only per delivery:
+// the svix id is the dedupe key, rows carry the email HMAC and the
+// resolved template/stream only — never a raw address, never the
+// provider bounce message (it can embed the recipient address).
+// Permanent bounces and complaints also insert email_suppressions;
+// transient outcomes live here alone until the repeat threshold the
+// webhook applies. Pause-trigger rates (WP-C brakes) read this table
+// against email_log sends; opens/clicks are never recorded (D-54).
+export const emailWebhookEvents = pgTable(
+  "email_webhook_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    providerEventId: text("provider_event_id").notNull().unique(),
+    providerId: text("provider_id"),
+    emailHmac: text("email_hmac"),
+    templateKey: text("template_key"),
+    stream: text("stream"),
+    kind: text("kind").notNull(),
+    bounceSubtype: text("bounce_subtype"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .default(minuteNow),
+  },
+  (table) => [
+    index("email_webhook_events_hmac_created_idx").on(
+      table.emailHmac,
+      table.createdAt.desc(),
+    ),
+    index("email_webhook_events_stream_kind_created_idx").on(
+      table.stream,
+      table.kind,
+      table.createdAt.desc(),
+    ),
+    index("email_webhook_events_provider_idx").on(table.providerId),
+    check(
+      "email_webhook_events_kind_shape",
+      sql`${table.kind} IN ('hard_bounce', 'soft_bounce', 'undetermined_bounce', 'complaint', 'provider_failed', 'provider_suppressed')`,
+    ),
+    check(
+      "email_webhook_events_stream_shape",
+      sql`${table.stream} IS NULL OR ${table.stream} IN ${sql.raw(LIFECYCLE_STREAMS_SQL)}`,
+    ),
+    check(
+      "email_webhook_events_created_at_minute",
+      sql`${table.createdAt} = date_trunc('minute', ${table.createdAt})`,
+    ),
+  ],
+);
