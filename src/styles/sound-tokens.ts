@@ -20,7 +20,8 @@ export function nextSoundSetting(setting: SoundSetting): SoundSetting {
   return setting === "off" ? "sounds" : setting === "sounds" ? "music" : "off";
 }
 
-/* Buses (dBFS). The UI bus sits at -18; music rests 10 dB under it (spec: 8-12). */
+/* Bus gains (dB). Recipes already peak ~-18..-48 dBFS on their own, so the UI bus is unity:
+   seal ≈ -12 dBFS, typing ≈ -26, hover ≈ -37. Music rests ~10 dB under the UI peaks. */
 /* Per-play randomization bounds: no take repeats (docs/SOUND.md principle 3). */
 export const RANDOMIZATION = {
   /* overall gain jitter, +/- dB, drawn fresh on every play */
@@ -31,8 +32,8 @@ export const RANDOMIZATION = {
 
 export const BUS_DB = {
   master: 0,
-  ui: -18,
-  music: -28,
+  ui: 0,
+  music: -10,
 } as const;
 
 /* The limiter ceiling: DynamicsCompressor used as a brick-wall limiter. */
