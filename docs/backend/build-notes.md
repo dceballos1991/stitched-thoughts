@@ -642,3 +642,83 @@ no plan-12 test flaked. Final quiet-machine run after siblings drained:
 notices in output are the pre-existing plan-01 ones 02a/02b recorded,
 none from plan-12 files) and `TEST_DB_PORT=54012 npm run test:db` exit 0
 (5 files, 48 tests).
+## 13 observability-analytics
+
+Shipped: `src/lib/sentry-scrub.ts` (wholesale drop on compose/search/
+sign-in prefixes, sensitive-key recursion, exception values reduced to
+type only, frame locals dropped), `src/lib/observability.ts`
+(`captureServerError` sends name/code/tags only and never reads the
+thrown text), `src/lib/analytics.ts` (`trackAggregate` allowlist throw,
+`countBucket` edges, hour-bucket timestamp override, cookieless PostHog
+singleton with captureImmediate + flush, Sec-GPC no-op, missing-key
+no-op), `src/lib/audit.ts` (`audit` append-only insert through the
+caller's postgres.js client/tx or drizzle executor; pairing guard throws
+in dev/test and drops silently with `observabilityCounters.auditDropped`
+in production), root `sentry.server/edge/client.config.ts` +
+`instrumentation.ts` (register + `captureRequestError` re-exported as
+`onRequestError`), and `src/app/api/health/route.ts` (public `{ok, db}`;
+detail adds `jobs.lastOkByJob` only for `?detail=jobs` plus a valid
+`CRON_SECRET` bearer, timing-safe compared). Verification: 27 new unit
+tests green; `TEST_DB_PORT=54013 npm run test:db` green (4 files, 42
+tests, incl. health up/down/detail shapes and audit INSERT-only grants
+as `app_runtime`); dev-server smoke on port 31013 against Postgres
+54013: public/detail/no-secret/wrong-secret shapes exact, home 200.
+Acceptance greps clean (no capture call outside analytics, no thrown-text
+read in observability). Simulator untouched and still the default
+provider; no tokens added.
+
+Deviations and interpretations (smallest sound choices):
+
+- **`instrumentation-client.ts` added at root (outside Owns).** Next 16
+  loads the client config only through that file; the plan's
+  `sentry.client.config.ts` alone would never execute. It is a one-line
+  import of the owned config (verified in
+  `node_modules/next/dist/build/create-compiler-aliases.js`: src/ then
+  root resolution, so root instrumentation files work despite `src/`).
+- **`sendDefaultPii` dropped from all three Sentry configs.** Pinned
+  `@sentry/nextjs@11.8.0` removed the option (typecheck TS2353); PII
+  sending defaults off there, and the scrubber deletes user/request
+  data regardless.
+- **Health route carries no segment config exports.** Cache Components
+  (`cacheComponents: true`) rejects both `dynamic` and `runtime` exports
+  (dev-server compile error, caught in smoke). Node is the default
+  runtime and reading the request makes the handler per-request dynamic.
+- **DB-down health returns 503** with the same `{ok: false, db: false}`
+  body; the plan pins the shape but not the status.
+- **`trackAggregate` details for plan 05:** async (awaits
+  captureImmediate + flush, transport errors swallowed so a committed
+  publish never fails on analytics); third options argument carries
+  `{secGpc, now, client}` — producers pass `secGpcFromHeaders(headers)`
+  from the request; `digest_sent` is rejected at runtime in v1;
+  `countBucket` throws RangeError outside positive integers.
+- **`audit` entry defaults:** `actorType` defaults to `writer` when
+  `actorUserId` is present else `system`; `entityType` defaults likewise.
+  Plan 03's `{actorUserId, action}` shorthand and plan 10's explicit
+  entity fields both fit. Pairing scan is recursive and case-insensitive
+  over `data` keys only (columns are plan 10's to fill, per the plan).
+- **No `withSentryConfig` wrap of `next.config.ts`** (plan 16's file):
+  manual instrumentation init works without it; source-map/debug-id
+  upload arrives with 16 if it wraps the config.
+
+`npm run check` state: typecheck, lint, and tokens green; the unit
+suite is green except load-sensitive timeouts in untouched files
+(`src/sim/client.test.ts` perf#14, plus compose tests at peak load)
+while the parallel wave-2a workers saturate this machine (load average
+5-8). Proof it is not this plan: the same sim test fails identically on
+a clean worktree of base HEAD 87bc6e3 with no plan-13 files, passes
+there and here with a 120 s timeout, and no failing file imports any
+plan-13 module. Re-run `npm run check` on a quiet machine before merge.
+
+Later plans must know: 05 imports `trackAggregate` and `countBucket`
+from `@/lib/analytics` (no local bucket mapping) and calls
+`captureServerError` from `@/lib/observability` with
+`{route|job, code}` context only; 03 calls `audit(sqlOrTx, {actorUserId,
+action: "set_timezone"})` inside its transaction (pass the postgres.js
+client/tx, not the drizzle object, unless executor duck-typing is
+wanted); 10 calls `audit` inside every hide/unhide/ban/unban/role
+transaction and never `trackAggregate`; 16's promotion gates read
+`/api/health` (503 + `{ok:false, db:false}` when down, detail only with
+`?detail=jobs` + bearer). Env vars are read directly
+(`SENTRY_DSN`, `POSTHOG_API_KEY`, `POSTHOG_HOST` default from
+`src/lib/env.ts`, `CRON_SECRET`) so helpers stay safe outside request
+scope; absent DSN/key means silent no-init/no-send.
