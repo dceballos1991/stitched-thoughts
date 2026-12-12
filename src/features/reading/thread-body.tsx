@@ -214,9 +214,17 @@ export function ThreadBody({
   const togglePin = (index: number) => {
     if (active === index && pinned === index) {
       settle();
-    } else {
-      setActive(index);
-      setPinned(index);
+      return;
+    }
+    setActive(index);
+    setPinned(index);
+    /* Narrow screens mount the note in-flow below the stitch: centre the
+       stitch on pin (as keyboard focus already does) so the note opens
+       in view instead of below the fold or under the sticky header. */
+    if (!sideNote) {
+      containerRef.current
+        ?.querySelector(`[data-stitch-index="${index}"]`)
+        ?.scrollIntoView?.({ block: "center" });
     }
   };
 
@@ -503,9 +511,11 @@ export function ThreadBody({
                   });
                 }}
               >
+                {/* Focus ring hugs the disc: -4px pulls the 20px box outline
+                    in to the knot's edge (the button's own outline is off). */}
                 <KnotMark
                   revealed={seamLit}
-                  className="rounded-full group-focus-visible:outline-2 group-focus-visible:outline-ink group-focus-visible:outline-offset-2"
+                  className="rounded-full group-focus-visible:outline-2 group-focus-visible:outline-ink group-focus-visible:-outline-offset-4"
                 />
               </button>
               <span

@@ -11,8 +11,8 @@
 // thin paper spiral wound inside it, like thread coiled into a French knot,
 // ringed by a 2px paper halo. The caller reveals it with `revealed`, which
 // recolours it to the thread and scales it 1 -> 1.15.
-// "closing": a tiny tied bow — two stroked elliptical loops and a centre
-// dot — ending a knotted thread.
+// "closing": a filled ink dot on a short tie — the seam's end knot,
+// ending a knotted thread (it must not read as a glyph at text size).
 // "next": the composer's hollow ring, paper-filled inside a paper halo.
 
 import { cx } from "@/ui";
@@ -67,31 +67,17 @@ function ClosingKnot({ className }: { className?: string }) {
     <svg
       aria-hidden="true"
       data-knot-mark="closing"
-      viewBox="0 0 32 20"
-      className={cx("block w-5 shrink-0 text-ink", className)}
+      viewBox="0 0 20 20"
+      className={cx("block size-5 shrink-0 text-ink", className)}
     >
-      <circle cx="16" cy="10" r="7.5" className="fill-paper" />
-      <ellipse
-        cx="9.8"
-        cy="10"
-        rx="6.2"
-        ry="4.6"
+      <path
+        d="M10 1.5 V6.5"
         fill="none"
         className="stroke-current"
-        strokeWidth="2.2"
-        transform="rotate(-28 9.8 10)"
+        strokeWidth="2"
+        strokeLinecap="round"
       />
-      <ellipse
-        cx="22.2"
-        cy="10"
-        rx="6.2"
-        ry="4.6"
-        fill="none"
-        className="stroke-current"
-        strokeWidth="2.2"
-        transform="rotate(28 22.2 10)"
-      />
-      <circle cx="16" cy="10" r="2.6" className="fill-current" />
+      <circle cx="10" cy="12.5" r="4.5" className="fill-current" />
     </svg>
   );
 }
