@@ -78,6 +78,7 @@ function rankedThread(id: string, stitches: Thread["stitches"]): Thread {
     seed: null,
     tags: ["harbour"],
     lang: "en",
+    dailyLineId: null,
     createdAt: "2026-12-10T09:00:00",
     knottedAt: null,
     stitches,

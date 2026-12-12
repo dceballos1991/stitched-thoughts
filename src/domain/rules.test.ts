@@ -14,6 +14,9 @@ import {
   colophon,
   countGraphemes,
   countWords,
+  dailyDoors,
+  dailyLineIndex,
+  dailyLineShard,
   detectLanguage,
   followingFeed,
   firstUnseenStitchIndex,
@@ -42,6 +45,7 @@ import {
   publicStats,
   recentLineByWriter,
   seedFeed,
+  seedPlacement,
   stitchWordLimit,
   threadColors,
   threadWords,
@@ -80,6 +84,7 @@ function makeThread(id: string, stitches: Stitch[], overrides: Partial<Thread> =
     seed: null,
     tags: [],
     lang: "en",
+    dailyLineId: null,
     createdAt: "2026-06-01T12:00:00Z",
     knottedAt: null,
     stitches,
@@ -2355,5 +2360,174 @@ describe("search helpers", () => {
     // Extending a token by a character or two still counts as prefix.
     expect(tokenMatchScore("ferryx", "ferry")).toBe(0.8);
     expect(tokenMatchScore("harbourmaster", "cat")).toBe(0);
+  });
+});
+
+describe("daily line shard and index (daily line round, WP0)", () => {
+  function addDays(dateStr: string, days: number): string {
+    const date = new Date(`${dateStr}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  }
+
+  it("takes the first language read, else the browser's, else English", () => {
+    expect(dailyLineShard(["es", "en"])).toBe("es");
+    expect(dailyLineShard(["en-US", "es"])).toBe("en");
+    expect(dailyLineShard([], ["ja-JP"])).toBe("ja");
+    expect(dailyLineShard([])).toBe("en");
+    expect(dailyLineShard(["", "fr-FR"])).toBe("fr");
+    expect(dailyLineShard(["not a code!", "de"])).toBe("de");
+  });
+
+  it("is deterministic for a date and shard, and in range", () => {
+    for (const count of [28, 42]) {
+      for (let day = 0; day < 60; day += 1) {
+        const date = addDays("2026-01-01", day);
+        const index = dailyLineIndex(date, "en", count);
+        expect(index, `${date} en/${count}`).toBeGreaterThanOrEqual(0);
+        expect(index, `${date} en/${count}`).toBeLessThan(count);
+        expect(dailyLineIndex(date, "en", count)).toBe(index);
+      }
+    }
+    expect(dailyLineIndex("2026-06-10", "en", 42)).toBe(
+      dailyLineIndex("2026-06-10", "en", 42),
+    );
+    expect(dailyLineIndex("not-a-date", "en", 42)).toBeGreaterThanOrEqual(0);
+    expect(dailyLineIndex("2026-06-10", "en", 0)).toBe(0);
+  });
+
+  it("never repeats a line within fourteen days, for either table size", () => {
+    for (const count of [28, 42]) {
+      for (const shard of ["en", "es", "ja"]) {
+        const picks: number[] = [];
+        for (let day = 0; day < 400; day += 1) {
+          picks.push(dailyLineIndex(addDays("2025-03-01", day), shard, count));
+        }
+        for (let day = 14; day < picks.length; day += 1) {
+          const window = picks.slice(day - 14, day);
+          expect(window, `${shard}/${count} day ${day}`).not.toContain(picks[day]);
+        }
+      }
+    }
+  });
+
+  it("walks a different rotation per shard", () => {
+    const en: number[] = [];
+    const es: number[] = [];
+    for (let day = 0; day < 60; day += 1) {
+      const date = addDays("2026-01-01", day);
+      en.push(dailyLineIndex(date, "en", 28));
+      es.push(dailyLineIndex(date, "es", 28));
+    }
+    expect(en).not.toEqual(es);
+  });
+});
+
+describe("dailyDoors (daily line round, WP0)", () => {
+  function doorStitches(n: number, lastAt: string, mineLast = false): Stitch[] {
+    return Array.from({ length: n }, (_, index) =>
+      makeStitch({
+        hand: index % 2 === 0 ? "hand-a" : "hand-b",
+        createdAt: index === n - 1 ? lastAt : "2026-06-01T09:00:00Z",
+        isMine: mineLast && index === n - 1,
+      }),
+    );
+  }
+
+  function doorThread(
+    id: string,
+    n: number,
+    lastAt: string,
+    overrides: Partial<Thread> = {},
+  ): Thread {
+    return makeThread(id, doorStitches(n, lastAt), overrides);
+  }
+
+  const doorState = (threads: Thread[], overrides: Partial<ClientState> = {}) =>
+    makeState({ threads, now: "2026-06-10T12:00:00", readLanguages: [], ...overrides });
+
+  it("picks one thread per stretch, longest-waiting first within a stretch", () => {
+    const state = doorState([
+      doorThread("fresh-new", 1, "2026-06-09T09:00:00Z"),
+      doorThread("fresh-old", 2, "2026-06-02T09:00:00Z"),
+      doorThread("mid-new", 3, "2026-06-09T09:00:00Z"),
+      doorThread("mid-old", 4, "2026-06-03T09:00:00Z"),
+      doorThread("near-new", 5, "2026-06-09T09:00:00Z"),
+      doorThread("near-old", 6, "2026-06-04T09:00:00Z"),
+    ]);
+    const doors = dailyDoors(state);
+    expect(doors.map((thread) => thread.id)).toEqual(["fresh-old", "mid-old", "near-old"]);
+    // Stable per date and shard: the same state picks the same doors.
+    expect(dailyDoors(state).map((thread) => thread.id)).toEqual(
+      doors.map((thread) => thread.id),
+    );
+  });
+
+  it("passes over an empty stretch and returns fewer than three", () => {
+    const state = doorState([doorThread("only-fresh", 1, "2026-06-09T09:00:00Z")]);
+    expect(dailyDoors(state).map((thread) => thread.id)).toEqual(["only-fresh"]);
+    expect(dailyDoors(doorState([]))).toEqual([]);
+  });
+
+  it("skips knotted, full, out-of-language, blocked-opening, and mine-last threads", () => {
+    const me = makeMe({ blockedHands: [{ threadId: "blocked", hand: "hand-a" }] });
+    const state = doorState(
+      [
+        doorThread("knotted", 1, "2026-06-01T09:00:00Z", { knottedAt: "2026-06-09T09:00:00Z" }),
+        doorThread("full", 8, "2026-06-01T09:00:00Z"),
+        doorThread("spanish", 1, "2026-06-01T09:00:00Z", { lang: "es" }),
+        doorThread("blocked", 1, "2026-06-01T09:00:00Z"),
+        makeThread("mine-last", doorStitches(1, "2026-06-01T09:00:00Z", true)),
+        doorThread("eligible", 1, "2026-06-09T09:00:00Z"),
+      ],
+      { me, readLanguages: ["en"] },
+    );
+    expect(dailyDoors(state).map((thread) => thread.id)).toEqual(["eligible"]);
+    // With every language read, the Spanish thread waits longest instead.
+    const allLangs = doorState(state.threads, { me, readLanguages: [] });
+    expect(dailyDoors(allLangs)[0]?.id).toBe("spanish");
+  });
+
+  it("refills a used slot with the next waiting thread when excluded", () => {
+    const state = doorState([
+      doorThread("fresh-old", 1, "2026-06-02T09:00:00Z"),
+      doorThread("fresh-next", 1, "2026-06-05T09:00:00Z"),
+    ]);
+    expect(dailyDoors(state).map((thread) => thread.id)).toEqual(["fresh-old"]);
+    expect(dailyDoors(state, ["fresh-old"]).map((thread) => thread.id)).toEqual([
+      "fresh-next",
+    ]);
+  });
+
+  it("never counts the head: words and colophon come from stitches only", () => {
+    const thread = makeThread(
+      "line-thread",
+      [
+        makeStitch({
+          hand: "hand-a",
+          signature: "named",
+          penName: "moth light",
+          text: "one two three",
+        }),
+      ],
+      { dailyLineId: "en-000" },
+    );
+    expect(threadWords(thread)).toBe(3);
+    expect(colophon(thread)).toEqual([{ penName: "moth light", handMark: null }]);
+  });
+});
+
+describe("seedPlacement (daily line round, WP0)", () => {
+  it("buckets a placed seed, case and accents aside", () => {
+    expect(seedPlacement("the Mending fell near the close", "mending")).toBe("found");
+    expect(seedPlacement("un café con leche", "cafe")).toBe("found");
+    expect(seedPlacement("港の外で待った", "港")).toBe("found");
+  });
+
+  it("buckets an absent seed without inventing a verdict", () => {
+    expect(seedPlacement("the ferry was late again", "mending")).toBe("not-found");
+    expect(seedPlacement("mendings and endings", "mending")).toBe("not-found");
+    expect(seedPlacement("some words here", "")).toBe("not-found");
+    expect(seedPlacement("", "mending")).toBe("not-found");
   });
 });

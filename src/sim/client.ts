@@ -1,8 +1,9 @@
 // Fake in-memory StitchedClient for local testing. Deleted with src/sim one day.
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
-import type { ClientState, Draft, DraftKey, Form, HandId, HandMark, Me, Notification, PublicStats, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, DailyLine, DailyWallCard, Draft, DraftKey, Form, HandId, HandMark, Me, Notification, PublicStats, Signature, Stitch, Thread } from "@/domain/types";
 import {
+  DAILY_WALL_MAX,
   MAX_STITCHES_PER_HAND,
   STITCH_MAX_GRAPHEMES,
   STITCH_MAX_WORDS,
@@ -15,6 +16,7 @@ import {
   canKnot,
   countGraphemes,
   countWords,
+  dailyLineShard,
   detectLanguage,
   isFull,
   localDate,
@@ -37,18 +39,22 @@ import { WRITERS } from "./seed/writers";
 import { SEED_WORDS } from "./seed/seeds";
 import { SEED_GLOSSES } from "./seed/glosses";
 import { INCOMING, OPENINGS } from "./seed/incoming";
+import { dailyLineForDate, resolveDailyLine } from "./seed/daily-lines";
 
-export const SIM_STORAGE_KEY = "st-sim-v6";
-export const SIM_BACKUP_KEY = "st-sim-v6-backup";
-export const SIM_QUARANTINE_KEY = "st-sim-v6-quarantine";
+export const SIM_STORAGE_KEY = "st-sim-v7";
+export const SIM_BACKUP_KEY = "st-sim-v7-backup";
+export const SIM_QUARANTINE_KEY = "st-sim-v7-quarantine";
 
 /**
- * The keys v4/v5 payloads actually live under (code#3): a pre-upgrade
- * browser holds `st-sim-v5`/`st-sim-v4` (+ backups), never the v6 keys,
- * so the loader reads them as a fallback chain and clears them once a
- * legacy payload has been re-persisted as v6.
+ * The keys v4/v5/v6 payloads actually live under (code#3): a pre-upgrade
+ * browser holds `st-sim-v6`/`st-sim-v5`/`st-sim-v4` (+ backups), never
+ * the v7 keys, so the loader reads them as a fallback chain and clears
+ * them once a legacy payload has been re-persisted as v7.
  */
 const LEGACY_STORAGE_KEYS = [
+  "st-sim-v6",
+  "st-sim-v6-backup",
+  "st-sim-v6-quarantine",
   "st-sim-v5",
   "st-sim-v5-backup",
   "st-sim-v5-quarantine",
@@ -73,6 +79,8 @@ export type SimClient = Omit<StitchedClient, "saveDraft" | "discardDraft"> & {
   discardDraft(key: DraftKey): Promise<void>;
   /** The simulator implements the per-profile public-stats fetch (privacy F7). */
   getPublicStats(penName: string): Promise<PublicStats | null>;
+  /** The simulator implements the reveal wall (daily line round, WP0): words-only cards, stable per-viewer-per-day shuffle. */
+  getDailyWall(lineId: string): Promise<DailyWallCard[]>;
   hydrate(): void;
   dispose(): void;
   reset(): void;
@@ -180,7 +188,7 @@ type Identity = { me: Me; notifications: Notification[]; day: string };
 type SentInvite = { threadId: string; penName: string; invitedBy: string; at: string };
 
 type StoredSim = {
-  version: 6;
+  version: 7;
   state: InternalState;
   seq: number;
   dayOffsetDays: number;
@@ -220,6 +228,16 @@ function shiftLocalDate(dateStr: string, deltaDays: number): string {
   const month = Number(dateStr.slice(5, 7));
   const day = Number(dateStr.slice(8, 10));
   return formatLocalDate(new Date(year, month - 1, day + deltaDays));
+}
+
+/** FNV-1a hash, for the wall's stable per-viewer-per-day shuffle (ruling T3). */
+function hashString(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 function seedForDate(date: Date): string {
@@ -383,6 +401,17 @@ function computeFrozenRanks(
   return ranks;
 }
 
+/**
+ * Today's line for this reader's shard (daily line round, WP0): first
+ * language read, else the browser's, else English — resolved fresh from
+ * the internal clock on every snapshot, never stored on the state, so
+ * the line turns over silently at local midnight like the seed.
+ */
+function dailyLineForInternal(internal: InternalState): DailyLine | null {
+  const shard = dailyLineShard(internal.readLanguages ?? [], browserReadLanguages());
+  return dailyLineForDate(localDate(internal.now), shard);
+}
+
 function toSnapshot(
   internal: InternalState,
   sentInvites: ClientState["sentInvites"] = [],
@@ -402,6 +431,7 @@ function toSnapshot(
       seed: thread.seed,
       tags: [...(thread.tags ?? [])],
       lang: thread.lang ?? "und",
+      dailyLineId: thread.dailyLineId ?? null,
       // No rank on snapshot threads (code#14): the opaque ordering
       // signal stays inside the client; search reads its own rank map.
       createdAt: thread.createdAt,
@@ -430,6 +460,7 @@ function toSnapshot(
     sentInvites: clone(sentInvites ?? []),
     seed: internal.seed,
     seedGloss: SEED_GLOSSES[internal.seed] ?? null,
+    dailyLine: dailyLineForInternal(internal),
     drafts: clone(ownerDrafts(internal)),
     now: internal.now,
   };
@@ -452,6 +483,7 @@ function searchThreads(internal: InternalState): Thread[] {
     seed: thread.seed,
     tags: [...(thread.tags ?? [])],
     lang: thread.lang ?? "und",
+    dailyLineId: thread.dailyLineId ?? null,
     createdAt: thread.createdAt,
     knottedAt: thread.knottedAt,
     stitches: thread.stitches.map((stitch) => {
@@ -516,6 +548,7 @@ function buildSeedState(now: Date): InternalState {
       seed: null,
       tags: [...seedThread.tags],
       lang: seedThread.lang ?? detectLanguage(stitches[0]?.text ?? ""),
+      dailyLineId: null,
       createdAt: stitches[0]?.createdAt ?? now.toISOString(),
       knottedAt: null,
       stitches,
@@ -537,6 +570,21 @@ function buildSeedState(now: Date): InternalState {
     } else if (thread.knottedAt !== null && !knottedSeedAssigned) {
       thread.seed = todaySeed;
       knottedSeedAssigned = true;
+    }
+  }
+  // The wall is never empty on day one (daily line round, WP0): the
+  // first four open English seed threads stand as continuations of
+  // today's line, their opening stitches reading as stitch one under
+  // the head. Ambient arrivals add more through the day.
+  const seedLine = dailyLineForDate(formatLocalDate(now), "en");
+  if (seedLine !== null) {
+    let lineAssigned = 0;
+    for (const thread of threads) {
+      if (lineAssigned >= 4) break;
+      if (thread.knottedAt === null && !isFull(thread) && thread.lang === "en") {
+        thread.dailyLineId = seedLine.id;
+        lineAssigned += 1;
+      }
     }
   }
   // Seeded keeps (round 3): a few fellow writers have kept each thread,
@@ -734,10 +782,16 @@ function migrateState(raw: unknown): InternalState | null {
     const langPrimary =
       typeof thread.lang === "string" ? primaryLanguageSubtag(thread.lang) : "";
     const lang = langPrimary !== "" ? langPrimary : detectLanguage(openingText);
+    // Daily line round (v7): threads gain the id of the line they were
+    // opened on. Older states open headless; a stored id that no longer
+    // resolves against the shard tables is dropped to null, never kept
+    // as a dangling reference.
+    const resolvedLine = resolveDailyLine(thread.dailyLineId);
     return {
       ...thread,
       tags,
       lang,
+      dailyLineId: resolvedLine !== null ? resolvedLine.id : null,
       stitches: thread.stitches.map((stitch) => {
         if (!isRecord(stitch)) return stitch;
         const { handMark, ...rest } = stitch;
@@ -931,6 +985,7 @@ function sameDraftContent(a: Draft, b: Draft): boolean {
       aTags.length === bTags.length &&
       aTags.every((tag, index) => tag === bTags[index]) &&
       (a.lang ?? null) === (b.lang ?? null) &&
+      (a.dailyLineId ?? null) === (b.dailyLineId ?? null) &&
       (a.tagInput ?? "") === (b.tagInput ?? "")
     );
   }
@@ -1004,6 +1059,24 @@ function isValidState(value: unknown): value is InternalState {
       if (!isRecord(draft) || typeof draft.text !== "string") return false;
       if (draft.kind === "stitch" && typeof draft.threadId !== "string") return false;
       if (draft.kind !== "stitch" && draft.kind !== "new-thread") return false;
+      if (
+        draft.dailyLineId !== undefined &&
+        draft.dailyLineId !== null &&
+        typeof draft.dailyLineId !== "string"
+      ) {
+        return false;
+      }
+    }
+  }
+  if (value.dailyLine !== undefined && value.dailyLine !== null) {
+    if (!isRecord(value.dailyLine)) return false;
+    if (
+      typeof value.dailyLine.id !== "string" ||
+      typeof value.dailyLine.text !== "string" ||
+      typeof value.dailyLine.date !== "string" ||
+      typeof value.dailyLine.lang !== "string"
+    ) {
+      return false;
     }
   }
   if (value.draftsByOwner !== undefined) {
@@ -1014,6 +1087,13 @@ function isValidState(value: unknown): value is InternalState {
         if (!isRecord(draft) || typeof draft.text !== "string") return false;
         if (draft.kind === "stitch" && typeof draft.threadId !== "string") return false;
         if (draft.kind !== "stitch" && draft.kind !== "new-thread") return false;
+        if (
+          draft.dailyLineId !== undefined &&
+          draft.dailyLineId !== null &&
+          typeof draft.dailyLineId !== "string"
+        ) {
+          return false;
+        }
       }
     }
   }
@@ -1055,6 +1135,13 @@ function isValidState(value: unknown): value is InternalState {
       thread.lang !== undefined &&
       (typeof thread.lang !== "string" ||
         (thread.lang !== "" && primaryLanguageSubtag(thread.lang) !== thread.lang))
+    ) {
+      return false;
+    }
+    if (
+      thread.dailyLineId !== undefined &&
+      thread.dailyLineId !== null &&
+      typeof thread.dailyLineId !== "string"
     ) {
       return false;
     }
@@ -1243,7 +1330,7 @@ export function createSimClient(): SimClient {
       let payload: string;
       try {
         const stored: StoredSim = {
-          version: 6,
+          version: 7,
           state,
           seq,
           dayOffsetDays,
@@ -1306,7 +1393,14 @@ export function createSimClient(): SimClient {
         identities?: unknown;
         openingsIndex?: unknown;
       };
-      if (parsed.version !== 4 && parsed.version !== 5 && parsed.version !== 6) return null;
+      if (
+        parsed.version !== 4 &&
+        parsed.version !== 5 &&
+        parsed.version !== 6 &&
+        parsed.version !== 7
+      ) {
+        return null;
+      }
       const migrated = migrateState(parsed.state);
       if (migrated === null || !isValidState(migrated)) return null;
       const invites = Array.isArray(parsed.invites)
@@ -1330,7 +1424,7 @@ export function createSimClient(): SimClient {
         }
       }
       return {
-        version: 6,
+        version: 7,
         state: migrated,
         seq: typeof parsed.seq === "number" ? parsed.seq : 10_000,
         dayOffsetDays: typeof parsed.dayOffsetDays === "number" ? parsed.dayOffsetDays : 0,
@@ -1347,13 +1441,13 @@ export function createSimClient(): SimClient {
   /*
    * Load with a safety net (perf#3, code#3): a valid main payload rotates
    * into the backup key; an unreadable main is quarantined verbatim. The
-   * fallback chain then runs v6 backup, v5 main and backup, v4 main and
-   * backup — the keys those versions actually live under — and only when
+   * fallback chain then runs v7 backup, v6 main and backup, v5 and v4 —
+   * the keys those versions actually live under — and only when
    * nothing anywhere parses is a fresh seed started, each recovery step
    * reported through the persistence handler, never silently reseeded.
-   * A legacy winner rides back clean (no notice when no v6 key existed at
+   * A legacy winner rides back clean (no notice when no v7 key existed at
    * all: that is an ordinary upgrade); hydrate clears the legacy keys
-   * once the migrated state is persisted as v6.
+   * once the migrated state is persisted as v7.
    */
   function loadPersisted(): {
     stored: StoredSim | null;
@@ -1369,15 +1463,17 @@ export function createSimClient(): SimClient {
     if (mainRaw !== null) {
       storageSet(SIM_QUARANTINE_KEY, mainRaw);
     }
-    const hadV6 = mainRaw !== null || storageGet(SIM_BACKUP_KEY) !== null;
+    const hadCurrent = mainRaw !== null || storageGet(SIM_BACKUP_KEY) !== null;
     const candidates: readonly { key: string; legacy: boolean }[] = [
       { key: SIM_BACKUP_KEY, legacy: false },
+      { key: "st-sim-v6", legacy: true },
+      { key: "st-sim-v6-backup", legacy: true },
       { key: "st-sim-v5", legacy: true },
       { key: "st-sim-v5-backup", legacy: true },
       { key: "st-sim-v4", legacy: true },
       { key: "st-sim-v4-backup", legacy: true },
     ];
-    let sawAnyRaw = hadV6;
+    let sawAnyRaw = hadCurrent;
     for (const { key, legacy } of candidates) {
       const raw = storageGet(key);
       if (raw === null) continue;
@@ -1386,7 +1482,7 @@ export function createSimClient(): SimClient {
       if (parsed !== null) {
         return {
           stored: parsed,
-          notice: !legacy || hadV6 ? "recovered-backup" : null,
+          notice: !legacy || hadCurrent ? "recovered-backup" : null,
           legacy,
         };
       }
@@ -1643,13 +1739,23 @@ export function createSimClient(): SimClient {
     const threadId = randomId("thread");
     const hand = randomId("hand");
     const signature: Signature = Math.random() < 0.6 ? "named" : "anonymous";
+    const threadLang = opening.lang ?? detectLanguage(opening.text);
+    // Ambient stitchers also continue the day's line (daily line round,
+    // WP0): some arrivals open on today's head for their shard, so the
+    // wall grows through the simulated day like the real one would.
+    let ambientLineId: string | null = null;
+    if (Math.random() < 0.4) {
+      const line = dailyLineForDate(localDate(target.now), threadLang);
+      if (line !== null) ambientLineId = line.id;
+    }
     target.threads.push({
       id: threadId,
       form: opening.form,
       title: opening.title,
       seed: null,
       tags: [...(opening.tags ?? [])],
-      lang: opening.lang ?? detectLanguage(opening.text),
+      lang: threadLang,
+      dailyLineId: ambientLineId,
       createdAt: target.now,
       knottedAt: null,
       stitches: [
@@ -1947,7 +2053,7 @@ export function createSimClient(): SimClient {
       commit(draft);
     },
 
-    async openThread({ form, title, text, signature, useSeed, tags, lang }) {
+    async openThread({ form, title, text, signature, useSeed, tags, lang, dailyLineId }) {
       const draft = freshDraft();
       const me = requireMe(draft);
       if (!FORMS.includes(form)) throw new StitchedError("unknown", "unknown form");
@@ -1975,6 +2081,18 @@ export function createSimClient(): SimClient {
       }
       const langPrimary = lang !== undefined ? primaryLanguageSubtag(lang) : "";
       const threadLang = langPrimary !== "" ? langPrimary : detectLanguage(text);
+      // The line id is checked against today's line for the opener's
+      // shard (daily line round, WP0): a stale or wrong-shard id opens
+      // an ordinary headless thread and never blocks publishing.
+      const todayLine = dailyLineForDate(
+        localDate(draft.now),
+        dailyLineShard(draft.readLanguages ?? [], browserReadLanguages()),
+      );
+      const offeredLine = resolveDailyLine(dailyLineId);
+      const acceptedLineId =
+        offeredLine !== null && todayLine !== null && offeredLine.id === todayLine.id
+          ? offeredLine.id
+          : null;
       const trimmedTitle = title === null ? null : title.trim();
       let finalTitle: string | null = null;
       if (trimmedTitle !== null && trimmedTitle !== "") {
@@ -2012,6 +2130,7 @@ export function createSimClient(): SimClient {
         seed: useSeed ? draft.seed : null,
         tags: normalizedTags,
         lang: threadLang,
+        dailyLineId: acceptedLineId,
         createdAt: draft.now,
         knottedAt: null,
         stitches: [stitch],
@@ -2168,6 +2287,42 @@ export function createSimClient(): SimClient {
       ensureDailySnapshot(state);
       const stats = state.publicStatsSnapshot?.[penName];
       return stats === undefined ? null : clone(stats);
+    },
+
+    async getDailyWall(lineId) {
+      // The reveal wall (daily line round, WP0): words-only cards over
+      // the internal threads — the projection is built here, inside
+      // the sim boundary, so no owner, hand, time, or count can cross
+      // it. My own continuations and threads opened by a blocked hand
+      // never appear. The sample is shuffled by a stable hash of the
+      // local day, the viewer, the line, and the thread (ruling T3):
+      // reopening the sheet shows the same cards in the same order.
+      const resolved = resolveDailyLine(lineId);
+      if (resolved === null) return [];
+      const myName = state.me?.penName ?? null;
+      const blocked = new Set(
+        (state.me?.blockedHands ?? []).map((entry) => `${entry.threadId}:${entry.hand}`),
+      );
+      const viewer = myName ?? "signed-out";
+      const date = localDate(state.now);
+      const cards: DailyWallCard[] = [];
+      for (const thread of state.threads) {
+        if (thread.dailyLineId !== resolved.id) continue;
+        if (myName !== null && thread.stitches.some((stitch) => stitch.ownerPenName === myName)) {
+          continue;
+        }
+        const opening = thread.stitches[0];
+        if (opening === undefined) continue;
+        if (blocked.has(`${thread.id}:${opening.hand}`)) continue;
+        cards.push({ threadId: thread.id, text: opening.text });
+      }
+      cards.sort(
+        (a, b) =>
+          hashString(`${date}:${viewer}:${resolved.id}:${a.threadId}`) -
+            hashString(`${date}:${viewer}:${resolved.id}:${b.threadId}`) ||
+          (a.threadId < b.threadId ? -1 : a.threadId > b.threadId ? 1 : 0),
+      );
+      return cards.slice(0, DAILY_WALL_MAX);
     },
 
     async suggestTags(prefix) {
@@ -2386,7 +2541,7 @@ export function createSimClient(): SimClient {
       scheduleInviteTimer();
       persist();
       if (legacy) {
-        // The migrated state now lives under the v6 keys (code#3); the
+        // The migrated state now lives under the v7 keys (code#3); the
         // legacy copies must not resurrect as a second, older world.
         for (const key of LEGACY_STORAGE_KEYS) {
           try {
@@ -2421,6 +2576,9 @@ export function createSimClient(): SimClient {
         globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
         globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
         globalThis.localStorage?.removeItem(SIM_QUARANTINE_KEY);
+        globalThis.localStorage?.removeItem("st-sim-v6");
+        globalThis.localStorage?.removeItem("st-sim-v6-backup");
+        globalThis.localStorage?.removeItem("st-sim-v6-quarantine");
         globalThis.localStorage?.removeItem("st-sim-v5");
         globalThis.localStorage?.removeItem("st-sim-v5-backup");
         globalThis.localStorage?.removeItem("st-sim-v5-quarantine");

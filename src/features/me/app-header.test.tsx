@@ -60,6 +60,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     seed: null,
     tags: [],
     lang: "en",
+    dailyLineId: null,
     createdAt: "2026-12-10T09:00:00",
     knottedAt: null,
     stitches: [

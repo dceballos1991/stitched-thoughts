@@ -209,6 +209,7 @@ export function NewThreadForm({
     seed: textUsesSeed(text, seed) ? seed : null,
     tags: [...tags],
     lang,
+    dailyLineId: null,
     createdAt: now,
     knottedAt: null,
     stitches: count > 0 ? [openingStitch] : [],

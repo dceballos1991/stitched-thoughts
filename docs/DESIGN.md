@@ -197,3 +197,14 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   ("languages i read" → `/me#languages`); the editing lives on `/me`, signed in or out.
 - No new tokens, no new `src/ui` primitives (the existing `Checkbox` is reused), and no new
   sounds — language toggles are silent, like the share sheet's checkbox.
+
+## Daily line contract (daily line round, WP0)
+
+- WP0 is contract, domain and simulator only: no new tokens, no new `src/ui` components, and no
+  new sounds. The one "today." block (ruling T1), the light doors strip (ruling T2) and the wall
+  sheet are WP1–WP3 work on the existing kit.
+- Search: a daily-line head scores like a title, so a head-only match renders exactly like a
+  title-only match — heading, no snippet, no byline — with no search-sheet change.
+- Wall cards arrive from the client as words only (`{ threadId; text }`), already shuffled with a
+  stable per-viewer-per-day order and capped at six (ruling T3); the sheet renders them as
+  received and never re-sorts, counts, times or colours them.

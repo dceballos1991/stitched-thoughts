@@ -1540,6 +1540,151 @@ export function myStats(
   return { threadsStitched, keptCount, anonymousStitches, namedStitches };
 }
 
+// --- daily line (daily line round, WP0) ---
+
+/**
+ * The most cards the reveal wall ever shows for one line (ruling T3).
+ * The sample is shuffled with a stable per-viewer-per-day order, so
+ * reopening the sheet never reshuffles it.
+ */
+export const DAILY_WALL_MAX = 6;
+
+/**
+ * The language shard a reader's daily line comes from (plan rule 6): the
+ * first language they read, else the browser's first language, else
+ * English. Reduced to its primary subtag; "en" when nothing usable is
+ * offered. Which table a shard reads (every shard without its own table
+ * falls back to English, ruling T4) is the line table's business, not
+ * the reader's.
+ */
+export function dailyLineShard(
+  langs: readonly string[],
+  browserLangs?: readonly string[],
+): string {
+  for (const list of [langs, browserLangs]) {
+    if (list === undefined || list === null) continue;
+    for (const lang of list) {
+      const primary = primaryLanguageSubtag(lang);
+      if (primary !== "") return primary;
+    }
+  }
+  return "en";
+}
+
+/**
+ * Which line of a shard table is today's (plan rule 1): one line per
+ * local spool day per shard, the same for every reader of the shard.
+ * The table is walked in a per-shard permutation (hash of shard and
+ * index) starting at a per-shard offset (hash of shard), advancing one
+ * step per local day — so with a table of 28 or more lines no line can
+ * repeat within fourteen days, on any run of days, for any shard.
+ * An unparsable date falls back to a plain hash of the raw string.
+ */
+export function dailyLineIndex(date: string, shard: string, count: number): number {
+  if (!Number.isFinite(count) || count <= 0) return 0;
+  const n = Math.floor(count);
+  const table = primaryLanguageSubtag(shard) || "en";
+  const dayNumber = (value: string): number | null => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const year = Number(value.slice(0, 4));
+    const month = Number(value.slice(5, 7));
+    const day = Number(value.slice(8, 10));
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+  };
+  const days = dayNumber(typeof date === "string" ? date : "");
+  if (days === null) {
+    return hashSeed(`${typeof date === "string" ? date : ""}:${table}`) % n;
+  }
+  const permutation = Array.from({ length: n }, (_, index) => index).sort(
+    (a, b) =>
+      hashSeed(`${table}:${a}`) - hashSeed(`${table}:${b}`) || a - b,
+  );
+  const offset = hashSeed(`offset:${table}`) % n;
+  const step = (((days + offset) % n) + n) % n;
+  return permutation[step] ?? 0;
+}
+
+/**
+ * Three doors (plan rule 5): one standing thread per stretch of a
+ * thread's life — just opened, moving, nearly knotted, in the Open
+ * feed's rotation order — offered to every reader of the shard that
+ * day. Eligible threads are open, not full, in the reader's languages,
+ * not opened by a blocked hand, and not ending with the reader's own
+ * stitch. Within a stretch the longest-waiting thread (its last stitch
+ * is oldest) goes first, ties broken by a hash of the local date, the
+ * shard, and the thread id, so the same date and shard always pick the
+ * same threads in the same order. A stretch with no eligible thread is
+ * passed over, so fewer than three doors may come back; stitching a
+ * door ends it with the reader's stitch and so drops it from the next
+ * pick, and `excludeThreadIds` lets the caller refill a used slot with
+ * the next waiting thread explicitly. No counts, names, or reasons for
+ * a door's place ever reach the reader (ruling T2).
+ */
+export function dailyDoors(
+  state: ClientState,
+  excludeThreadIds: readonly string[] = [],
+): Thread[] {
+  const excluded = new Set(excludeThreadIds);
+  const date = localDate(state.now);
+  const shard = dailyLineShard(state.readLanguages);
+  const lastStitchAt = (thread: Thread): number => {
+    const last = thread.stitches[thread.stitches.length - 1];
+    if (last === undefined) return Number.POSITIVE_INFINITY;
+    const at = Date.parse(last.createdAt);
+    return Number.isFinite(at) ? at : Number.POSITIVE_INFINITY;
+  };
+  const eligible = state.threads.filter((thread) => {
+    if (thread.knottedAt !== null || isFull(thread)) return false;
+    if (openingBlocked(thread, state.me)) return false;
+    if (!inReaderLanguages(thread, state.readLanguages)) return false;
+    if (excluded.has(thread.id)) return false;
+    const last = thread.stitches[thread.stitches.length - 1];
+    return last !== undefined && !last.isMine;
+  });
+  const byWaiting = (a: Thread, b: Thread): number => {
+    const waitA = lastStitchAt(a);
+    const waitB = lastStitchAt(b);
+    if (waitA !== waitB) return waitA - waitB;
+    const hashA = hashSeed(`${date}:${shard}:${a.id}`);
+    const hashB = hashSeed(`${date}:${shard}:${b.id}`);
+    if (hashA !== hashB) return hashA - hashB;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  };
+  const doors: Thread[] = [];
+  for (const bucket of OPEN_BUCKET_ROTATION) {
+    const pick = eligible
+      .filter((thread) => openBucket(thread) === bucket)
+      .sort(byWaiting)[0];
+    if (pick !== undefined) doors.push(pick);
+  }
+  return doors;
+}
+
+/**
+ * Whether a stitch places today's seed (plan data section): a whole-word
+ * match on the folded forms — case and accents aside, and a Han, Kana or
+ * Hangul seed found inside a longer token — bucketed "found" or
+ * "not-found" for the share clause only. It fails open (never throws,
+ * never blocks) and may never surface in the interface as a verdict on
+ * the writing: ignoring the seed completes the day exactly as using it
+ * does (ruling T7).
+ */
+export function seedPlacement(text: string, seed: string): "found" | "not-found" {
+  if (typeof text !== "string" || typeof seed !== "string") return "not-found";
+  const seedTokens = searchTokens(foldForSearch(seed)).map((entry) => entry.token);
+  if (seedTokens.length === 0) return "not-found";
+  const tokens = searchTokens(foldForSearch(text)).map((entry) => entry.token);
+  const found = seedTokens.every((seedToken) =>
+    tokens.some(
+      (token) =>
+        token === seedToken ||
+        (isCjkToken(seedToken) && token.includes(seedToken)),
+    ),
+  );
+  return found ? "found" : "not-found";
+}
+
 // --- search helpers (round 3, decision 4) ---
 
 /**

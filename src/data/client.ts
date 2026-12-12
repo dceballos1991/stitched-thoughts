@@ -4,7 +4,7 @@
 // period — the UI appends it when it shows the gloss
 // ("hoarfrost — white frost on grass."). A gloss that already ends with
 // a period would read with a double stop; strip it client-side.
-import type { ClientState, Draft, DraftKey, Form, HandMark, MyStats, PublicStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { ClientState, DailyWallCard, Draft, DraftKey, Form, HandMark, MyStats, PublicStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
 
 export type StitchedClient = {
   subscribe(listener: () => void): () => void;
@@ -21,8 +21,27 @@ export type StitchedClient = {
    * invalid after normalisation, a duplicate, or more than 3 rejects
    * with `invalid-tags`. `lang` is a BCP-47 primary subtag; omitted or
    * unusable, it is auto-detected from the opening.
+   *
+   * `dailyLineId` (daily line round, WP0) names today's line this
+   * opening continues. It is checked against today's line for the
+   * opener's shard: a stale or wrong-shard id opens an ordinary
+   * headless thread instead (`dailyLineId: null` on the result) and
+   * never blocks publishing. Head words never spend spool and never
+   * count toward either thread cap.
    */
-  openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean; tags: string[]; lang?: string }): Promise<Thread>;
+  openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean; tags: string[]; lang?: string; dailyLineId?: string }): Promise<Thread>;
+  /**
+   * The reveal wall for one line (daily line round, WP0): at most six
+   * other continuations of that line as words-only cards — thread id
+   * and the continuation's opening words, nothing else. No bylines,
+   * times, counts, colours, or owner fields cross this seam, and the
+   * order is shuffled with a stable per-viewer-per-day seed (ruling
+   * T3), so reopening the sheet never reshuffles the sample. Gating
+   * (only after a publish today) is the caller's; an unknown line id
+   * returns no cards. Optional while clients grow into it: a client
+   * without it has no wall.
+   */
+  getDailyWall?(lineId: string): Promise<DailyWallCard[]>;
   /**
    * Universal search (round 3, code#13; privacy F3/F4/F8/F9 — this
    * docblock is the full contract a backend must implement): the
@@ -71,6 +90,9 @@ export type StitchedClient = {
    * the UTC day. No full thread, no matched-stitch id, no hands, no
    * rank, no exact timestamps. `snippet` and `byline` are both null
    * when no stitch matched (title- or tag-only match, or tags scope).
+   * A daily-line head scores like a title (daily line round, WP0): a
+   * match found only in the head carries no snippet and no byline —
+   * the head is a given of the day and has no hand to name.
    */
   search(query: SearchQuery): Promise<SearchResults>;
   /**

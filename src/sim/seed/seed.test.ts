@@ -5,6 +5,7 @@ import { SEED_THREADS } from "./threads";
 import { SEED_WORDS } from "./seeds";
 import { SEED_GLOSSES } from "./glosses";
 import { INCOMING, OPENINGS } from "./incoming";
+import { DAILY_LINE_TABLES, dailyLineForDate, resolveDailyLine } from "./daily-lines";
 
 const FORMS = ["story", "poem", "lyric", "fragment"] as const;
 type Form = (typeof FORMS)[number];
@@ -364,6 +365,117 @@ describe("banned words and tone", () => {
   it("uses no exclamation marks anywhere in the seed content", () => {
     for (const text of allProse) {
       expect(text.includes("!"), `exclamation mark in: "${text}"`).toBe(false);
+    }
+  });
+});
+
+describe("daily lines (daily line round, WP0, ruling T4)", () => {
+  const EN_ENDINGS = new Set([
+    "a", "across", "after", "against", "and", "as", "at", "because", "before", "between",
+    "by", "for", "from", "in", "into", "near", "of", "on", "over", "since",
+    "the", "through", "to", "toward", "under", "until", "we", "when", "whenever",
+    "while", "with", "without",
+  ]);
+  const ES_ENDINGS = new Set([
+    "a", "al", "bajo", "con", "contra", "cuando", "de", "desde", "el", "en", "entre",
+    "hasta", "hacia", "junto", "la", "las", "los", "mientras", "para", "pero",
+    "porque", "sin", "sobre", "un", "una", "y",
+  ]);
+  const JA_ENDINGS = ["ながら", "のに", "けど", "たら", "ても", "て", "が", "は", "を", "に", "へ", "で", "と", "し", "も", "か"];
+
+  function shiftedDays(dateStr: string, days: number): string {
+    const date = new Date(`${dateStr}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  }
+
+  it("carries 42 English lines and 28 Spanish and 28 Japanese, in those shards only", () => {
+    expect(Object.keys(DAILY_LINE_TABLES).sort()).toEqual(["en", "es", "ja"]);
+    expect(DAILY_LINE_TABLES.en).toHaveLength(42);
+    expect(DAILY_LINE_TABLES.es).toHaveLength(28);
+    expect(DAILY_LINE_TABLES.ja).toHaveLength(28);
+  });
+
+  it("keeps every line unique within its shard, and in the no-banned-words tone", () => {
+    for (const [shard, lines] of Object.entries(DAILY_LINE_TABLES)) {
+      expect(new Set(lines).size, `${shard} lines are unique`).toBe(lines.length);
+      for (const line of lines) {
+        for (const banned of BANNED) {
+          expect(line.toLowerCase().includes(banned), `"${banned}" in: "${line}"`).toBe(false);
+        }
+        expect(line.includes("!"), `no exclamation in: "${line}"`).toBe(false);
+      }
+    }
+  });
+
+  it("keeps every line at most twelve words, concrete and unfinished", () => {
+    for (const line of DAILY_LINE_TABLES.en ?? []) {
+      const tokens = line.split(/\s+/u).filter(Boolean);
+      expect(tokens.length, `"${line}" word count`).toBeLessThanOrEqual(12);
+      expect(tokens.length, `"${line}" is more than a fragment`).toBeGreaterThanOrEqual(3);
+      expect(EN_ENDINGS.has(tokens[tokens.length - 1] ?? ""), `"${line}" ends mid-sentence`).toBe(true);
+    }
+    for (const line of DAILY_LINE_TABLES.es ?? []) {
+      const tokens = line.split(/\s+/u).filter(Boolean);
+      expect(tokens.length, `"${line}" word count`).toBeLessThanOrEqual(12);
+      expect(tokens.length, `"${line}" is more than a fragment`).toBeGreaterThanOrEqual(3);
+      expect(ES_ENDINGS.has(tokens[tokens.length - 1] ?? ""), `"${line}" ends mid-sentence`).toBe(true);
+    }
+    for (const line of DAILY_LINE_TABLES.ja ?? []) {
+      expect(countWords(line), `"${line}" word count`).toBeLessThanOrEqual(12);
+      expect(countWords(line), `"${line}" is more than a fragment`).toBeGreaterThanOrEqual(3);
+      expect(JA_ENDINGS.some((ending) => line.endsWith(ending)), `"${line}" ends mid-sentence`).toBe(true);
+      expect(detectLanguage(line), `"${line}" reads as Japanese`).toBe("ja");
+    }
+    for (const lines of Object.values(DAILY_LINE_TABLES)) {
+      for (const line of lines) {
+        expect(line, `"${line}" carries no terminal stop`).not.toMatch(/[.!?…。]$/u);
+      }
+    }
+  });
+
+  it("resolves every line by id and nothing else", () => {
+    for (const [shard, lines] of Object.entries(DAILY_LINE_TABLES)) {
+      lines.forEach((line, index) => {
+        const id = `${shard}-${String(index).padStart(3, "0")}`;
+        expect(resolveDailyLine(id)).toEqual({ id, text: line, lang: shard });
+      });
+    }
+    expect(resolveDailyLine("fr-000")).toBeNull();
+    expect(resolveDailyLine("en-999")).toBeNull();
+    expect(resolveDailyLine("en-42")).toBeNull();
+    expect(resolveDailyLine("bogus")).toBeNull();
+    expect(resolveDailyLine(null)).toBeNull();
+    expect(resolveDailyLine(undefined)).toBeNull();
+  });
+
+  it("serves one stable line per shard per day, English for every other shard", () => {
+    const today = dailyLineForDate("2026-06-10", "en");
+    expect(today).not.toBeNull();
+    expect(today?.date).toBe("2026-06-10");
+    expect(today?.lang).toBe("en");
+    expect(resolveDailyLine(today?.id)?.text).toBe(today?.text);
+    expect(dailyLineForDate("2026-06-10", "en")).toEqual(today);
+    // Shards without a table read the English line, same entry that day.
+    expect(dailyLineForDate("2026-06-10", "fr")).toEqual(today);
+    expect(dailyLineForDate("2026-06-10", "de")).toEqual(today);
+    expect(dailyLineForDate("2026-06-10", "es")?.lang).toBe("es");
+    expect(dailyLineForDate("2026-06-10", "ja")?.lang).toBe("ja");
+    expect(dailyLineForDate("not-a-date", "en")).toBeNull();
+    expect(dailyLineForDate("", "en")).toBeNull();
+  });
+
+  it("never repeats a shard's line within fourteen days", () => {
+    for (const shard of ["en", "es", "ja"]) {
+      const seen: string[] = [];
+      for (let day = 0; day < 150; day += 1) {
+        const line = dailyLineForDate(shiftedDays("2026-01-01", day), shard);
+        expect(line?.text, `${shard} day ${day}`).toBeDefined();
+        seen.push(line?.id ?? "");
+      }
+      for (let day = 14; day < seen.length; day += 1) {
+        expect(seen.slice(day - 14, day), `${shard} day ${day}`).not.toContain(seen[day]);
+      }
     }
   });
 });

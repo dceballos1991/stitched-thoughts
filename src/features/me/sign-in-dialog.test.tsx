@@ -270,6 +270,7 @@ describe("SignInDialog", () => {
         seed: null,
         tags: [],
         lang: "en",
+        dailyLineId: null,
         createdAt: "2026-12-11T10:00:00",
         knottedAt: null,
         stitches: [

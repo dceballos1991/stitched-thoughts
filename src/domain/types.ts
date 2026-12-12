@@ -39,6 +39,15 @@ export type Thread = {
   /** BCP-47 primary subtag of the thread's language, auto-detected from the opening stitch */
   lang: string;
   /**
+   * The id of today's-line entry this thread was opened on, or null for an
+   * ordinary thread (daily line round, WP0). The head text itself is never
+   * stored on the thread: it is resolved from the shard line table by id,
+   * so copies cannot drift. The head is a given of the day — never a hand,
+   * never counted in the eight-stitch cap, and carrying no byline, hand
+   * mark, or thread colour.
+   */
+  dailyLineId: string | null;
+  /**
    * No `rank` field (privacy F4): the opaque ordering signal never
    * leaves the server/sim boundary. Clients receive already-ordered
    * projections only; nothing in a snapshot or search payload carries it.
@@ -110,6 +119,12 @@ export type NewThreadDraft = {
   lang?: string | null;
   /** Uncommitted tag text kept aside as typed (code#2); absent or empty when nothing is pending. */
   tagInput?: string;
+  /**
+   * The daily line this resting draft was started from, if any (WP0): a
+   * line draft is the new-thread draft plus this id. Restore revalidates
+   * it against today's line like any opening id. Absent on older drafts.
+   */
+  dailyLineId?: string | null;
   updatedAt: string;
 };
 
@@ -129,6 +144,13 @@ export type ClientState = {
   seed: string;
   /** One-line meaning of today's seed (idea 6), or null when the client has none. Optional while clients grow into it. */
   seedGloss?: string | null;
+  /**
+   * Today's line for this reader's language shard (daily line round, WP0):
+   * the unfinished opening every reader of the shard shares for one local
+   * spool day. Null (or absent, on clients that grow into it) hides the
+   * line card. `date` is the local spool day the line belongs to.
+   */
+  dailyLine?: DailyLine | null;
   /** Drafts resting on this device, newest last. Optional while clients grow into it. */
   drafts?: Draft[];
   /** ISO time of the last state update from the source of truth. Don't tick it locally; format relative times from it. */
@@ -156,6 +178,30 @@ export type ClientState = {
    * shipping the key (see docs/PRIVACY.md).
    */
   feedRotationKey?: string;
+};
+
+/**
+ * One shard's line for one local spool day (daily line round, WP0). The
+ * text is resolved from the shard's line table by `id`; threads store the
+ * id only, never a copy of the words.
+ */
+export type DailyLine = {
+  id: string;
+  text: string;
+  /** local spool day (YYYY-MM-DD) this line is today's line for */
+  date: string;
+  /** BCP-47 primary subtag of the shard table the line came from */
+  lang: string;
+};
+
+/**
+ * One reveal-wall card (daily line round, WP0): words only. No byline,
+ * time, count, colour, or owner ever crosses this projection — the wall
+ * must not be usable to correlate a continuation with its writer.
+ */
+export type DailyWallCard = {
+  threadId: string;
+  text: string;
 };
 
 /** Quiet public counts for one writer: named work only, frozen at `asOf` (a UTC date). */

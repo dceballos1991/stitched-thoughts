@@ -20,6 +20,7 @@ import {
   searchTokens,
 } from "@/domain/rules";
 import type { HandId, HandMark, SearchQuery, SearchResults, SearchThreadResult, Thread } from "@/domain/types";
+import { resolveDailyLine } from "./seed/daily-lines";
 
 const DEFAULT_LIMIT = 20;
 const SUGGEST_TAG_LIMIT = 10;
@@ -318,6 +319,7 @@ export function runSearch(
       score: number;
       bestStitch: Thread["stitches"][number] | null;
       bestStitchScore: number;
+      headScore: number;
     };
     const scored: Scored[] = [];
     for (const thread of visible) {
@@ -328,13 +330,18 @@ export function runSearch(
       }
       if (scope === "tags") {
         if (tagScore <= 0) continue;
-        scored.push({ thread, score: tagScore, bestStitch: null, bestStitchScore: 0 });
+        scored.push({ thread, score: tagScore, bestStitch: null, bestStitchScore: 0, headScore: 0 });
         continue;
       }
       let titleScore = 0;
       if (thread.title !== null && thread.title !== "") {
         titleScore = scoreText(foldForSearch(thread.title));
       }
+      // The daily-line head is searchable as title-like text (daily line
+      // round, WP0): resolved by id, never stored on the thread. It has
+      // no hand, so a head-only match below carries no byline.
+      const headText = resolveDailyLine(thread.dailyLineId)?.text ?? "";
+      const headScore = headText === "" ? 0 : scoreText(foldForSearch(headText));
       let bestStitchScore = 0;
       let bestStitch: Thread["stitches"][number] | null = null;
       for (const stitch of visibleStitches(thread, blocked)) {
@@ -344,9 +351,9 @@ export function runSearch(
           bestStitch = stitch;
         }
       }
-      const score = Math.max(titleScore, tagScore, bestStitchScore);
+      const score = Math.max(titleScore, tagScore, headScore, bestStitchScore);
       if (score <= 0) continue;
-      scored.push({ thread, score, bestStitch, bestStitchScore });
+      scored.push({ thread, score, bestStitch, bestStitchScore, headScore });
     }
     const rankBucketOf = (threadId: string): number =>
       Math.floor((ranks?.get(threadId) ?? 0) / RANK_BUCKET_SIZE);
@@ -366,9 +373,15 @@ export function runSearch(
       // Minimal projection (F3): only what the row renders. A byline
       // appears only when the matched stitch itself was signed named
       // (and, having scored, it is visible to this reader). No matched
-      // stitch id, no hands, no rank, no exact times.
+      // stitch id, no hands, no rank, no exact times. A head that
+      // outscored every stitch matches title-like: no snippet, no
+      // byline (WP0 gate) — the head has no hand to name.
       const matched =
-        entry.bestStitch !== null && entry.bestStitchScore > 0 ? entry.bestStitch : null;
+        entry.bestStitch !== null &&
+        entry.bestStitchScore > 0 &&
+        entry.bestStitchScore >= entry.headScore
+          ? entry.bestStitch
+          : null;
       threadResults.push({
         threadId: entry.thread.id,
         heading: headingOf(entry.thread),

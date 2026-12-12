@@ -339,5 +339,69 @@ happens server-side over the frozen, bucketed signal, and clients receive alread
 test renders the writer profile and `/me` and asserts no rank value or `data-rank` attribute appears —
 not as text, not as an attribute.
 
+## Daily line — the core contract (WP0, landed)
+
+Binding decisions live in `docs/plans/daily-line.md`; the Opus rulings at its top (T1–T7) win on
+any conflict with the chair text. WP0 landed the contract, domain rules and simulator below;
+WP1–WP3 build the daily block, the line composer and the wall on top.
+
+**Types (`src/domain/types.ts`).** `Thread.dailyLineId: string | null` is required: the id of the
+line the thread was opened on, or null for an ordinary thread. The head words are never stored on
+the thread — they resolve from the shard line table by id, so copies cannot drift — and the head
+is never a hand among the stitches: no colour, no colophon place, no word or stitch count.
+`ClientState.dailyLine?: DailyLine | null` (`{ id; text; date; lang }`, date the local spool day)
+carries today's line for the reader's shard; null hides the card. `DailyWallCard = { threadId;
+text }` is the wall's whole projection. `NewThreadDraft.dailyLineId?: string | null` makes a
+resting line draft the new-thread draft plus this id (restore revalidates it like any opening id;
+the simulator's draft comparison carries it, and a draft holding only the id still rests nothing).
+
+**Shard and picking (`src/domain/rules.ts`, `src/sim/seed/daily-lines.ts`).** The shard is the
+first language read, else the browser's first, else English (`dailyLineShard`). Tables live with
+the seed words: English 42 lines, Spanish and Japanese 28 each, authored natively (ruling T4);
+every other shard falls back to the English table, sharing that day's English entry. Each line is
+concrete, plain, mid-sentence and at most twelve words, with no dates or news. `dailyLineIndex`
+walks a per-shard permutation of the table one step per local day, so for either table size no
+line repeats within fourteen days (tested over 400 days). Line ids read `en-017`-style;
+`dailyLineForDate(date, shard)` and `resolveDailyLine(id)` (null for anything unrecognised) live
+in the sim's seed module beside the tables. One line per local spool day per shard, the same for
+every reader of the shard, turning over at local midnight like the spool.
+
+**Domain rules (`src/domain/rules.ts`).** `DAILY_WALL_MAX = 6`. `dailyDoors(state,
+excludeThreadIds?)` returns at most one thread per stretch — just opened, moving, nearly
+knotted, in the Open rotation order — longest-waiting first within a stretch (oldest last
+stitch), ties by a hash of local date, shard and thread id, so the same date and shard always
+pick the same doors in the same order. Eligible means open, not full, in the reader's languages,
+not opened by a blocked hand, and not ending with the reader's own stitch; a stretch with none
+eligible is passed over (the strip hides under three, ruling T2). Stitching a door ends it with
+my stitch, so the next pick drops it and the next waiting thread stands in its stretch; the
+exclude list refills a used slot explicitly. Doors are plumbing: no name, count or reason for a
+door's place ever reaches the reader. `seedPlacement(text, seed)` buckets "found" | "not-found"
+by whole-word match on folded forms (a Han, Kana or Hangul seed may sit inside a longer token);
+it exists for the share clause only, fails open, and is never a verdict on the writing.
+
+**Client seam (`src/data/client.ts`).** `openThread` gains optional `dailyLineId`, checked
+against today's line for the opener's shard: a stale or wrong-shard id opens an ordinary headless
+thread (`dailyLineId: null`) and never blocks publishing; head words spend no spool and count
+toward neither cap. `getDailyWall(lineId)` is the one new method — optional in the seam (a client
+without it has no wall), required in the simulator: at most six words-only cards for that line,
+my own continuations and blocked openings excluded, ordered by a stable hash of local date,
+viewer, line and thread (ruling T3) so reopening the sheet never reshuffles. An unknown line id
+returns no cards. Gating the wall behind a publish today is the caller's (WP2/WP3), as the plan
+puts it; the seam only serves words. In search, the head scores as title-like text: a thread
+matched only by its head carries no snippet and no byline (the WP0 gate, tested), because the
+head is a given of the day with no hand to name.
+
+**Simulator (`src/sim/`).** Persisted state is v7 (`st-sim-v7` keys): the migrator accepts
+v4/v5/v6, reading the v7 keys first and then the legacy keys, clearing them once migrated state
+is persisted as v7. Stored line ids that no longer resolve against the tables drop to null;
+older threads open headless. The first four open English seed threads stand as continuations of
+today's line, and ambient arrivals (about four in ten) open on today's head for their shard on
+the simulated clock, so the wall grows through the day. Yesterday's line threads stay open with
+their old ids; missing a day misses one line, never standing.
+
+**Open item (ruling T5).** The backlog and idle-expiry gate is a backend concern: no idle expiry
+and no 10k-user backlog simulation ship in the prototype. If the modelled flood ever threatens
+knotting, expiry is decided in simulation before any feed treatment touches it.
+
 ## Out of scope (recorded, not built in v1)
-Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.
+Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).

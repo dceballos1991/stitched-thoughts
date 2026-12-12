@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canAddStitch,
+  dailyDoors,
   firstUnseenStitchIndex,
   localDate,
   openFeed,
@@ -30,6 +31,7 @@ import { SEED_THREADS } from "./seed/threads";
 import { SEED_WORDS } from "./seed/seeds";
 import { WRITERS } from "./seed/writers";
 import { SEED_GLOSSES } from "./seed/glosses";
+import { dailyLineForDate, resolveDailyLine } from "./seed/daily-lines";
 
 const clients: SimClient[] = [];
 
@@ -1308,11 +1310,16 @@ describe("invites", () => {
     expect(client.inviteMeNow()).toBe(true);
     const invited = client.getSnapshot().notifications.filter((entry) => entry.kind === "invited");
     expect(invited).toHaveLength(1);
-    expect(WRITERS.map((writer) => writer.penName)).toContain(invited[0]?.penName);
+    const inviter = invited[0]?.penName ?? null;
     const thread = threadById(client, invited[0]?.threadId ?? "");
+    // Privacy F12: an inviter whose stitches in the thread are all
+    // anonymous stays unnamed (null); a named inviter is a writer in it.
+    if (inviter !== null) {
+      expect(WRITERS.map((writer) => writer.penName)).toContain(inviter);
+      expect(thread.stitches.some((stitch) => stitch.penName === inviter)).toBe(true);
+    }
     expect(thread.knottedAt).toBeNull();
     expect(thread.stitches.some((stitch) => stitch.isMine)).toBe(false);
-    expect(thread.stitches.some((stitch) => stitch.penName === invited[0]?.penName)).toBe(true);
     expect(client.inviteMeNow()).toBe(true);
     expect(
       client.getSnapshot().notifications.filter((entry) => entry.kind === "invited"),
@@ -1328,7 +1335,11 @@ describe("invites", () => {
       .getSnapshot()
       .notifications.filter((entry) => entry.kind === "invited");
     expect(invited.length).toBeGreaterThanOrEqual(1);
-    expect(WRITERS.map((writer) => writer.penName)).toContain(invited[0]?.penName);
+    // Privacy F12: the inviter may stay anonymous (null pen name).
+    expect(
+      invited[0]?.penName === null ||
+        WRITERS.some((writer) => writer.penName === invited[0]?.penName),
+    ).toBe(true);
   });
 });
 
@@ -1631,7 +1642,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
 
     const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
     const payload = storedPayload();
-    expect(payload.version).toBe(6);
+    expect(payload.version).toBe(7);
     expect(Object.keys(payload.state.handMarks)).toContain(markId);
     expect(payload.state.me?.handMarkRef).toBe(markId);
     const mine = payload.state.threads.flatMap((thread) =>
@@ -1677,7 +1688,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     const second = makeClient();
     second.hydrate();
     expect(threadById(second, thread.id).stitches[0]?.handMark).toEqual(expected);
-    expect(storedPayload().version).toBe(6);
+    expect(storedPayload().version).toBe(7);
   });
 
   it("reports a refused save once instead of failing silently (perf#2)", async () => {
@@ -2566,7 +2577,7 @@ describe("v6 migration", () => {
     expect(migrated?.lang).toBe("es");
     expect(snapshot.readLanguages).toEqual([]);
     expect(snapshot.me?.readLanguages).toEqual([]);
-    expect(readPayload().version).toBe(6);
+    expect(readPayload().version).toBe(7);
   });
 
   type Payload = {
@@ -2627,7 +2638,7 @@ describe("v6 migration", () => {
       ),
     ).toBe(true);
     expect(notices).toEqual([]);
-    expect(readPayload().version).toBe(6);
+    expect(readPayload().version).toBe(7);
     expect(globalThis.localStorage?.getItem("st-sim-v5")).toBeNull();
     expect(globalThis.localStorage?.getItem("st-sim-v5-backup")).toBeNull();
   });
@@ -2659,7 +2670,7 @@ describe("v6 migration", () => {
     const upgraded = makeClient();
     upgraded.hydrate();
     expect(upgraded.getSnapshot().me?.penName).toBe("tester_one");
-    expect(readPayload().version).toBe(6);
+    expect(readPayload().version).toBe(7);
     expect(globalThis.localStorage?.getItem("st-sim-v4")).toBeNull();
   });
 
@@ -2724,5 +2735,246 @@ describe("v6 migration", () => {
     expect(threads[1]?.lang).toBe("es");
     expect(threads[2]?.tags).toEqual([]);
     expect(threads[2]?.lang).toBe("es");
+  });
+});
+
+describe("daily line contract (daily line round, WP0)", () => {
+  function shiftedLocalDate(iso: string, days: number): string {
+    const date = new Date(iso);
+    date.setDate(date.getDate() + days);
+    return localDate(date.toISOString());
+  }
+
+  function todayLineId(client: SimClient): string {
+    const line = client.getSnapshot().dailyLine;
+    if (line === null || line === undefined) throw new Error("snapshot carries no daily line");
+    return line.id;
+  }
+
+  it("carries today's line for the reader's shard in every snapshot", () => {
+    const client = makeClient();
+    client.hydrate();
+    const snapshot = client.getSnapshot();
+    const line = snapshot.dailyLine;
+    expect(line).not.toBeNull();
+    expect(line?.date).toBe(localDate(snapshot.now));
+    expect(line?.lang).toBe("en");
+    expect(resolveDailyLine(line?.id)).toEqual({
+      id: line?.id,
+      text: line?.text,
+      lang: line?.lang,
+    });
+    // The seed threads standing as continuations carry the same id.
+    const lineThreads = snapshot.threads.filter(
+      (thread) => thread.dailyLineId === line?.id,
+    );
+    expect(lineThreads.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("accepts today's line id on opening and treats every other id as headless", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const snapshot = client.getSnapshot();
+    const today = dailyLineForDate(localDate(snapshot.now), "en");
+    const yesterday = dailyLineForDate(shiftedLocalDate(snapshot.now, -1), "en");
+    const spanishToday = dailyLineForDate(localDate(snapshot.now), "es");
+    if (today === null || yesterday === null || spanishToday === null) {
+      throw new Error("daily lines missing");
+    }
+    const base = {
+      form: "fragment" as const,
+      title: null,
+      signature: "anonymous" as const,
+      useSeed: false,
+      tags: [],
+    };
+    const opened = await client.openThread({
+      ...base,
+      text: "a quiet continuation written here",
+      dailyLineId: today.id,
+    });
+    expect(opened.dailyLineId).toBe(today.id);
+    expect(threadById(client, opened.id).dailyLineId).toBe(today.id);
+
+    for (const stale of [yesterday.id, spanishToday.id, "en-999", "bogus", ""]) {
+      const thread = await client.openThread({
+        ...base,
+        text: "another quiet continuation here",
+        dailyLineId: stale,
+      });
+      expect(thread.dailyLineId, `id "${stale}" opens headless`).toBeNull();
+    }
+    const headless = await client.openThread({
+      ...base,
+      text: "a continuation with no line at all",
+    });
+    expect(headless.dailyLineId).toBeNull();
+  });
+
+  it("serves the wall as words-only cards, stable within the day, never mine", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    const lineId = todayLineId(client);
+    const wall = await client.getDailyWall(lineId);
+    expect(wall.length).toBeGreaterThanOrEqual(1);
+    expect(wall.length).toBeLessThanOrEqual(6);
+    const snapshot = client.getSnapshot();
+    for (const card of wall) {
+      // Words only (WP0 gate): no owner, hand, time, or count fields.
+      expect(Object.keys(card).sort()).toEqual(["text", "threadId"]);
+      const thread = snapshot.threads.find((entry) => entry.id === card.threadId);
+      expect(thread?.dailyLineId).toBe(lineId);
+      expect(card.text).toBe(thread?.stitches[0]?.text);
+    }
+    // Reopening the sheet does not reshuffle (ruling T3).
+    expect(await client.getDailyWall(lineId)).toEqual(wall);
+    expect(await client.getDailyWall("en-999")).toEqual([]);
+    expect(await client.getDailyWall("bogus")).toEqual([]);
+
+    await client.signIn({ penName: "tester_one" });
+    const mine = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: "my own continuation of the line",
+      signature: "anonymous",
+      useSeed: false,
+      tags: [],
+      dailyLineId: lineId,
+    });
+    const wallAfter = await client.getDailyWall(lineId);
+    expect(wallAfter.some((card) => card.threadId === mine.id)).toBe(false);
+    expect(JSON.stringify(wallAfter)).not.toContain("tester_one");
+    expect(wallAfter.length).toBeLessThanOrEqual(6);
+  });
+
+  it("finds a line thread by its head with no byline and no snippet", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const head = client.getSnapshot().dailyLine?.text ?? "";
+    const queryTokens = head
+      .split(/\s+/u)
+      .map((word) => word.replace(/[^\p{L}\p{N}]/gu, ""))
+      .filter((word) => word.length >= 4)
+      .slice(0, 2);
+    expect(queryTokens.length).toBeGreaterThanOrEqual(2);
+    const mine = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: "zzzqqq plugh xyzzy frobnicate wobble",
+      signature: "anonymous",
+      useSeed: false,
+      tags: [],
+      dailyLineId: todayLineId(client),
+    });
+    const results = await client.search({ q: queryTokens.join(" ") });
+    const row = results.threads.find((entry) => entry.threadId === mine.id);
+    expect(row, "the head match surfaces the thread").toBeDefined();
+    expect(row?.byline).toBeNull();
+    expect(row?.snippet).toBeNull();
+
+    // Signed out, the same head match still names nobody.
+    await client.signOut();
+    const signedOut = await client.search({ q: queryTokens.join(" ") });
+    const signedOutRow = signedOut.threads.find((entry) => entry.threadId === mine.id);
+    expect(signedOutRow?.byline ?? null).toBeNull();
+  });
+
+  it("drops a stitched door from the next pick, stably within the day", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const doors = dailyDoors(client.getSnapshot());
+    expect(doors.length).toBeGreaterThanOrEqual(1);
+    expect(doors.length).toBeLessThanOrEqual(3);
+    for (const door of doors) {
+      expect(door.knottedAt).toBeNull();
+      const last = door.stitches[door.stitches.length - 1];
+      expect(last?.isMine).toBe(false);
+    }
+    expect(dailyDoors(client.getSnapshot()).map((thread) => thread.id)).toEqual(
+      doors.map((thread) => thread.id),
+    );
+    const first = doors[0];
+    if (first === undefined) throw new Error("no door picked");
+    await client.addStitch({
+      threadId: first.id,
+      text: "continuing from the doorstep quietly",
+      signature: "anonymous",
+    });
+    const after = dailyDoors(client.getSnapshot());
+    expect(after.map((thread) => thread.id)).not.toContain(first.id);
+  });
+
+  it("runs ambient stitchers that continue the day's line through the day", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const initialIds = new Set(client.getSnapshot().threads.map((thread) => thread.id));
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      client.newThreadArrivesNow();
+    }
+    const snapshot = client.getSnapshot();
+    const arrived = snapshot.threads.filter((thread) => !initialIds.has(thread.id));
+    expect(arrived.length).toBeGreaterThan(0);
+    const lineArrivals = arrived.filter(
+      (thread) =>
+        thread.dailyLineId !== null &&
+        thread.dailyLineId ===
+          dailyLineForDate(localDate(snapshot.now), thread.lang)?.id,
+    );
+    expect(lineArrivals.length).toBeGreaterThanOrEqual(1);
+    const wall = await client.getDailyWall(todayLineId(client));
+    expect(wall.length).toBeLessThanOrEqual(6);
+    for (const card of wall) {
+      expect(Object.keys(card).sort()).toEqual(["text", "threadId"]);
+    }
+  });
+});
+
+describe("v7 migration (daily line round, WP0)", () => {
+  it("keeps a stored line id only when it still resolves, under the v7 keys", async () => {
+    expect(SIM_STORAGE_KEY).toBe("st-sim-v7");
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const payload = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as {
+      version: number;
+      state: {
+        now: string;
+        threads: Array<Record<string, unknown> & { id: string }>;
+      };
+    };
+    const todayId = dailyLineForDate(localDate(payload.state.now), "en")?.id;
+    expect(todayId).toBeDefined();
+    const [t0, t1, t2] = payload.state.threads;
+    if (t0 === undefined || t1 === undefined || t2 === undefined || todayId === undefined) {
+      throw new Error("seed threads missing");
+    }
+    payload.version = 6;
+    t0.dailyLineId = "en-999";
+    t1.dailyLineId = todayId;
+    delete t2.dailyLineId;
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const migrated = makeClient();
+    migrated.hydrate();
+    expect(threadById(migrated, t0.id).dailyLineId).toBeNull();
+    expect(threadById(migrated, t1.id).dailyLineId).toBe(todayId);
+    expect(threadById(migrated, t2.id).dailyLineId).toBeNull();
+    const stored = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as { version: number };
+    expect(stored.version).toBe(7);
+    expect(globalThis.localStorage?.getItem("st-sim-v6")).toBeNull();
   });
 });

@@ -144,6 +144,7 @@ function makeThread(id: string, mine: boolean): Thread {
     seed: null,
     tags: [],
     lang: "en",
+    dailyLineId: null,
     createdAt: "2026-12-10T09:00:00",
     knottedAt: null,
     stitches: [
