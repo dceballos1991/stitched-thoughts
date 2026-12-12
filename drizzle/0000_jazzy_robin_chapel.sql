@@ -467,6 +467,29 @@ CREATE TABLE "rate_limit_windows" (
 	CONSTRAINT "rate_limit_windows_window_order" CHECK ("rate_limit_windows"."expires_at" > "rate_limit_windows"."window_start")
 );
 --> statement-breakpoint
+CREATE TABLE "email_consents" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"stream" text NOT NULL,
+	"email_hmac" text NOT NULL,
+	"source" text NOT NULL,
+	"copy_version" text NOT NULL,
+	"locale" text NOT NULL,
+	"window" text,
+	"granted_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"withdrawn_at" timestamp with time zone,
+	"withdrawn_source" text,
+	CONSTRAINT "email_consents_stream_shape" CHECK ("email_consents"."stream" IN ('line', 'digest', 'invites', 'bound-month', 'product-notes')),
+	CONSTRAINT "email_consents_source_shape" CHECK ("email_consents"."source" IN ('claim', 'preference-centre', 'unsubscribe-link', 'one-click')),
+	CONSTRAINT "email_consents_window_shape" CHECK ("email_consents"."window" IS NULL OR "email_consents"."window" IN ('morning', 'evening')),
+	CONSTRAINT "email_consents_window_line_only" CHECK ("email_consents"."stream" = 'line' OR "email_consents"."window" IS NULL),
+	CONSTRAINT "email_consents_granted_at_minute" CHECK ("email_consents"."granted_at" = date_trunc('minute', "email_consents"."granted_at")),
+	CONSTRAINT "email_consents_withdrawn_at_minute" CHECK ("email_consents"."withdrawn_at" = date_trunc('minute', "email_consents"."withdrawn_at")),
+	CONSTRAINT "email_consents_withdrawn_after_granted" CHECK ("email_consents"."withdrawn_at" IS NULL OR "email_consents"."withdrawn_at" >= "email_consents"."granted_at"),
+	CONSTRAINT "email_consents_withdrawn_source_shape" CHECK ("email_consents"."withdrawn_source" IS NULL OR "email_consents"."withdrawn_source" IN ('unsubscribe-link', 'one-click', 'preference-centre')),
+	CONSTRAINT "email_consents_withdrawn_source_with_at" CHECK (("email_consents"."withdrawn_at" IS NULL) = ("email_consents"."withdrawn_source" IS NULL))
+);
+--> statement-breakpoint
 CREATE TABLE "email_log" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"template_key" text NOT NULL,
@@ -484,12 +507,65 @@ CREATE TABLE "email_log" (
 	CONSTRAINT "email_log_created_at_minute" CHECK ("email_log"."created_at" = date_trunc('minute', "email_log"."created_at"))
 );
 --> statement-breakpoint
+CREATE TABLE "email_preferences" (
+	"user_id" text PRIMARY KEY NOT NULL,
+	"line_cadence" text DEFAULT 'off' NOT NULL,
+	"line_window" text,
+	"digest" boolean DEFAULT false NOT NULL,
+	"invites" boolean DEFAULT false NOT NULL,
+	"bound_month" boolean DEFAULT false NOT NULL,
+	"product_notes" boolean DEFAULT false NOT NULL,
+	"paused_until" date,
+	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "email_preferences_cadence_shape" CHECK ("email_preferences"."line_cadence" IN ('off', 'weekly', 'daily')),
+	CONSTRAINT "email_preferences_window_shape" CHECK ("email_preferences"."line_window" IS NULL OR "email_preferences"."line_window" IN ('morning', 'evening')),
+	CONSTRAINT "email_preferences_window_only_when_on" CHECK ("email_preferences"."line_cadence" <> 'off' OR "email_preferences"."line_window" IS NULL),
+	CONSTRAINT "email_preferences_updated_at_minute" CHECK ("email_preferences"."updated_at" = date_trunc('minute', "email_preferences"."updated_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "email_send_queue" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"stream" text NOT NULL,
+	"template_key" text NOT NULL,
+	"dedupe_key" text NOT NULL,
+	"scheduled_for" timestamp with time zone NOT NULL,
+	"status" text DEFAULT 'queued' NOT NULL,
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"provider_id" text,
+	"sent_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "email_send_queue_dedupe_key_unique" UNIQUE("dedupe_key"),
+	CONSTRAINT "email_send_queue_stream_shape" CHECK ("email_send_queue"."stream" IN ('line', 'digest', 'invites', 'bound-month', 'product-notes')),
+	CONSTRAINT "email_send_queue_status_shape" CHECK ("email_send_queue"."status" IN ('queued', 'sent', 'failed', 'suppressed', 'skipped')),
+	CONSTRAINT "email_send_queue_attempts_nonnegative" CHECK ("email_send_queue"."attempts" >= 0),
+	CONSTRAINT "email_send_queue_scheduled_for_minute" CHECK ("email_send_queue"."scheduled_for" = date_trunc('minute', "email_send_queue"."scheduled_for")),
+	CONSTRAINT "email_send_queue_sent_at_minute" CHECK ("email_send_queue"."sent_at" = date_trunc('minute', "email_send_queue"."sent_at")),
+	CONSTRAINT "email_send_queue_created_at_minute" CHECK ("email_send_queue"."created_at" = date_trunc('minute', "email_send_queue"."created_at"))
+);
+--> statement-breakpoint
 CREATE TABLE "email_suppressions" (
 	"email_hmac" text PRIMARY KEY NOT NULL,
 	"reason" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
 	CONSTRAINT "email_suppressions_reason_shape" CHECK ("email_suppressions"."reason" IN ('bounce', 'complaint')),
 	CONSTRAINT "email_suppressions_created_at_minute" CHECK ("email_suppressions"."created_at" = date_trunc('minute', "email_suppressions"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "email_webhook_events" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"provider_event_id" text NOT NULL,
+	"provider_id" text,
+	"email_hmac" text,
+	"template_key" text,
+	"stream" text,
+	"kind" text NOT NULL,
+	"bounce_subtype" text,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "email_webhook_events_provider_event_id_unique" UNIQUE("provider_event_id"),
+	CONSTRAINT "email_webhook_events_kind_shape" CHECK ("email_webhook_events"."kind" IN ('hard_bounce', 'soft_bounce', 'undetermined_bounce', 'complaint', 'provider_failed', 'provider_suppressed')),
+	CONSTRAINT "email_webhook_events_stream_shape" CHECK ("email_webhook_events"."stream" IS NULL OR "email_webhook_events"."stream" IN ('line', 'digest', 'invites', 'bound-month', 'product-notes')),
+	CONSTRAINT "email_webhook_events_created_at_minute" CHECK ("email_webhook_events"."created_at" = date_trunc('minute', "email_webhook_events"."created_at"))
 );
 --> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -537,6 +613,9 @@ ALTER TABLE "daily_spool" ADD CONSTRAINT "daily_spool_user_id_user_id_fk" FOREIG
 ALTER TABLE "thread_tags" ADD CONSTRAINT "thread_tags_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "thread_tags" ADD CONSTRAINT "thread_tags_tag_id_tags_name_fk" FOREIGN KEY ("tag_id") REFERENCES "public"."tags"("name") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "public_stats_snapshots" ADD CONSTRAINT "public_stats_snapshots_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "email_consents" ADD CONSTRAINT "email_consents_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "email_preferences" ADD CONSTRAINT "email_preferences_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "email_send_queue" ADD CONSTRAINT "email_send_queue_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_user_id_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "account_user_id_provider_id_unique" ON "account" USING btree ("user_id","provider_id");--> statement-breakpoint
 CREATE INDEX "account_provider_id_account_id_idx" ON "account" USING btree ("provider_id","account_id");--> statement-breakpoint
@@ -579,4 +658,12 @@ CREATE INDEX "moderation_verdicts_created_model_idx" ON "moderation_verdicts" US
 CREATE INDEX "tags_name_trgm_idx" ON "tags" USING gin ("name" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "thread_tags_tag_thread_idx" ON "thread_tags" USING btree ("tag_id","thread_id");--> statement-breakpoint
 CREATE INDEX "rate_limit_windows_expires_at_idx" ON "rate_limit_windows" USING btree ("expires_at");--> statement-breakpoint
-CREATE INDEX "email_log_hmac_created_idx" ON "email_log" USING btree ("email_hmac","created_at" DESC NULLS LAST);
+CREATE UNIQUE INDEX "email_consents_open_unique" ON "email_consents" USING btree ("user_id","stream") WHERE "email_consents"."withdrawn_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "email_consents_hmac_idx" ON "email_consents" USING btree ("email_hmac","granted_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "email_consents_user_idx" ON "email_consents" USING btree ("user_id","stream");--> statement-breakpoint
+CREATE INDEX "email_log_hmac_created_idx" ON "email_log" USING btree ("email_hmac","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "email_send_queue_due_idx" ON "email_send_queue" USING btree ("status","scheduled_for","id");--> statement-breakpoint
+CREATE INDEX "email_send_queue_user_idx" ON "email_send_queue" USING btree ("user_id","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "email_webhook_events_hmac_created_idx" ON "email_webhook_events" USING btree ("email_hmac","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "email_webhook_events_stream_kind_created_idx" ON "email_webhook_events" USING btree ("stream","kind","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "email_webhook_events_provider_idx" ON "email_webhook_events" USING btree ("provider_id");

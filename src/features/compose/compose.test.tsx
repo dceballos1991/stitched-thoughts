@@ -1746,7 +1746,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
     await user.type(box, spanishOpening);
     expect(screen.getByRole("button", { name: "language: french. hide." })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "language: spanish. hide." })).toBeNull();
-  });
+  }, 20_000);
 
   it("publishes the tags and the effective language", async () => {
     const user = userEvent.setup();

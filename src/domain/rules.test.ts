@@ -77,6 +77,9 @@ import {
   visibleStitches,
   wordsLeftToday,
   writerProfile,
+  DEFAULT_EMAIL_PREFERENCES,
+  LIFECYCLE_STREAMS,
+  emailStreamGranted,
 } from "./rules";
 
 let stitchSeq = 0;
@@ -3027,5 +3030,52 @@ describe("strands: graph helpers", () => {
     // binds, where the whole-thread room would have allowed only 30.
     expect(threadWords(thread)).toBe(470);
     expect(stitchWordLimit(thread, spoolMe())).toBe(50);
+  });
+});
+
+// --- lifecycle email preferences (plan 21, D-54) ---
+
+describe("lifecycle email preferences", () => {
+  it("defaults every stream off with no window and no pause", () => {
+    expect(DEFAULT_EMAIL_PREFERENCES).toEqual({
+      lineCadence: "off",
+      lineWindow: null,
+      digest: false,
+      invites: false,
+      boundMonth: false,
+      productNotes: false,
+      pausedUntil: null,
+    });
+    for (const stream of LIFECYCLE_STREAMS) {
+      expect(emailStreamGranted(DEFAULT_EMAIL_PREFERENCES, stream)).toBe(false);
+    }
+  });
+
+  it("grants line exactly when cadence is not off", () => {
+    const weekly = { ...DEFAULT_EMAIL_PREFERENCES, lineCadence: "weekly" as const };
+    const daily = { ...DEFAULT_EMAIL_PREFERENCES, lineCadence: "daily" as const };
+    expect(emailStreamGranted(weekly, "line")).toBe(true);
+    expect(emailStreamGranted(daily, "line")).toBe(true);
+    expect(emailStreamGranted(weekly, "digest")).toBe(false);
+  });
+
+  it("pause is not consent state", () => {
+    const paused = {
+      ...DEFAULT_EMAIL_PREFERENCES,
+      digest: true,
+      pausedUntil: "2027-01-31",
+    };
+    expect(emailStreamGranted(paused, "digest")).toBe(true);
+    expect(emailStreamGranted(paused, "line")).toBe(false);
+  });
+
+  it("freezes the five streams in centre order", () => {
+    expect([...LIFECYCLE_STREAMS]).toEqual([
+      "line",
+      "digest",
+      "invites",
+      "bound-month",
+      "product-notes",
+    ]);
   });
 });

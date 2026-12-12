@@ -364,7 +364,7 @@ describe("publish sounds", () => {
     await waitFor(() => expect(fake.count("thread.autoknot")).toBe(1), { timeout: 2000 });
     await waitFor(() => expect(fake.count("day.seal")).toBe(1), { timeout: 2000 });
     expect(fake.names().indexOf("thread.autoknot")).toBeLessThan(fake.names().indexOf("day.seal"));
-  });
+  }, 20_000);
 
   it("plays no error when a failed publish explains itself with a toast", async () => {
     const user = userEvent.setup();

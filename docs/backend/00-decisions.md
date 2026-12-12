@@ -921,6 +921,44 @@ change what a stitch, a cap, a knot and a card mean, so the growth
 is deliberate, reviewed, and pinned by vectors before any surface
 draws it.
 
+**D-54 Lifecycle email program (amends D-41, D-45 narrowly; plan 21).**
+Opt-in lifecycle letters exist as their own program on plan 12's rails
+(own lifecycle From on an aligned subdomain, never `sign-in@`; HMAC
+suppression and the dedupe `email_log` reused; bell rows translated
+text-free by plan 21 WP-E). Amends D-41: a digest now exists — weekly
+by default, one coalesced lifecycle mail per writer per local spool
+day at most, quiet-hours deferred, `List-Unsubscribe` (RFC 8058) plus
+footer link plus postal address on every send — and it stays
+text-free at launch exactly as D-41 required of any future digest.
+The named-quote tier (body-only stitch leads behind a separate
+toggle) is **not** adopted: it needs its own D-41 amendment and
+founder sign-off before it may be built, and it never reaches
+anonymous strands under any tier. Amends D-45 narrowly: PostHog's
+allowlist gains exactly one event, `preference_changed {kind}`,
+hour-bucketed like every aggregate; email send/click counters stay
+in `email_log` and nightly SQL (WP-G), never duplicated into
+PostHog, and no per-writer mail behaviour is tracked anywhere.
+Consent is an append-only ledger (`email_consents`, partial-unique
+open row per stream) retained for account life plus counsel's tail
+(D-48) and deleted inside `tombstone_self()` (D-07); preferences
+mirror it row-for-row through one writer function so the two never
+diverge. Scheduling deviates from D-40's `*/15` sketch to the
+Hobby-safe shape (ruling G4): a daily cron enqueues per claimed
+timezone (D-16/D-26), normal traffic drains opportunistically, and
+hourly granularity arrives only with Vercel Pro behind
+`LIFECYCLE_CRON_GRANULARITY`. The master switch
+`LIFECYCLE_EMAIL_ENABLED` (unset = nothing sends; ledger and
+preference UI still work) and per-stream kill switches gate every
+lifecycle send; transactional mail is unaffected. Contract additions
+recorded here per the freeze rule (D-50/D-52 precedent):
+`ClientState.emailPreferences?` and the optional
+`getEmailPreferences`/`setEmailPreferences` seam methods, with the
+`EmailPreferences` shape frozen in plan 21. Reason: answering and
+the daily-line ritual are the retention levers, but a digest that
+quotes hands or a tracker that follows writers would spend the
+scoped anonymity promise (PRIVACY.md) for clicks — so mail carries
+the memory of the bell, never its words.
+
 ## Decision index
 
 | ADR | Subject | Plans |
@@ -940,6 +978,7 @@ draws it.
 | D-51 | Hand-mark lookup read (additive) | 06, 10, 11, 14a, 14b, 14c |
 | D-53 | AI moderation codes, system actor, observe/enforce | 05, 08, 09, 10, 20 |
 | D-52 | Strands contract additions | 04, 05, 06, 08, 19 |
+| D-54 | Lifecycle email program (amends D-41, D-45 narrowly) | 12, 13, 21 (WP-A–H, S) |
 
 
 

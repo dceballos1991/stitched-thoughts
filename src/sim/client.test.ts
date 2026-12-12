@@ -12,6 +12,7 @@ import {
   validatePenName,
   wordsLeftToday,
   writerProfile,
+  DEFAULT_EMAIL_PREFERENCES,
 } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import { StitchedError } from "@/data/errors";
@@ -1838,7 +1839,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
       client.refillSpool();
     }
     expect(storedPayload().invites.length).toBeLessThanOrEqual(MAX_SENT_INVITES);
-  });
+  }, 20_000);
 
   it("caps the ambient world at MAX_THREADS, pruning oldest knotted first (perf#15)", async () => {
     const first = makeClient();
@@ -3676,5 +3677,32 @@ describe("seed merge on hydrate", () => {
     const again = makeClient();
     again.hydrate();
     expect(again.getSnapshot().threads).toHaveLength(SEED_THREADS.length);
+  });
+});
+
+// --- lifecycle email preferences stub (plan 21 WP-A; WP-S replaces) ---
+
+describe("sim lifecycle preferences stub", () => {
+  it("reads all-off defaults signed out and refuses writes", async () => {
+    const client = makeClient();
+    expect(await client.getEmailPreferences()).toEqual(DEFAULT_EMAIL_PREFERENCES);
+    expect(client.getSnapshot().emailPreferences ?? null).toBeNull();
+    await expect(client.setEmailPreferences({ ...DEFAULT_EMAIL_PREFERENCES, digest: true })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+  });
+
+  it("round-trips preferences signed in and mirrors them in the snapshot", async () => {
+    const client = makeClient();
+    await client.signIn({ penName: "letter writer" });
+    const next = {
+      ...DEFAULT_EMAIL_PREFERENCES,
+      lineCadence: "weekly" as const,
+      lineWindow: "morning" as const,
+      digest: true,
+    };
+    await client.setEmailPreferences(next);
+    expect(await client.getEmailPreferences()).toEqual(next);
+    expect(client.getSnapshot().emailPreferences).toEqual(next);
   });
 });

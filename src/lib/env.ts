@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { LifecycleStream } from "@/domain/types";
 
 // Every variable name is forward-declared here (plan 01, E13). Later plans
 // consume these names; none edits this file or `.env.example`.
@@ -110,7 +111,74 @@ export const envSchema = z.object({
   MISTRAL_API_KEY: z.string().trim().min(1).optional(),
   META_API_KEY: z.string().trim().min(1).optional(),
   OPENROUTER_API_KEY: z.string().trim().min(1).optional(),
+  // Lifecycle email (plan 21, D-54, G2/G3/G5): every name optional and
+  // leniently parsed. Unset LIFECYCLE_EMAIL_ENABLED means no lifecycle
+  // mail sends anywhere; the consent ledger and preference centre
+  // still work. Transactional mail is unaffected by all of these.
+  LIFECYCLE_EMAIL_ENABLED: z.string().trim().optional(),
+  LIFECYCLE_LINE_ENABLED: z.string().trim().optional(),
+  LIFECYCLE_DIGEST_ENABLED: z.string().trim().optional(),
+  LIFECYCLE_INVITES_ENABLED: z.string().trim().optional(),
+  LIFECYCLE_BOUND_MONTH_ENABLED: z.string().trim().optional(),
+  LIFECYCLE_PRODUCT_NOTES_ENABLED: z.string().trim().optional(),
+  LIFECYCLE_FROM: z.string().trim().min(1).optional(),
+  LIFECYCLE_REPLY_TO: z.string().trim().min(1).optional(),
+  LIFECYCLE_POSTAL_ADDRESS: z.string().trim().optional(),
+  LIFECYCLE_LOCALES: z.string().trim().optional(),
+  LIFECYCLE_CRON_GRANULARITY: z.string().trim().optional(),
+  LIFECYCLE_TOKEN_SECRET: optionalSecretString("LIFECYCLE_TOKEN_SECRET"),
 });
+
+/** Placeholder lifecycle sender (G3): the founder's DNS step replaces it via env. */
+export const DEFAULT_LIFECYCLE_FROM =
+  "Stitched Thoughts <letters@mail.stitchedthoughts.com>";
+
+/** Master lifecycle switch (G2): enabled only on the exact value "1". */
+export function lifecycleEnabledOf(env: Env): boolean {
+  return env.LIFECYCLE_EMAIL_ENABLED === "1";
+}
+
+const LIFECYCLE_STREAM_ENV_KEYS: Record<LifecycleStream, string> = {
+  line: "LIFECYCLE_LINE_ENABLED",
+  digest: "LIFECYCLE_DIGEST_ENABLED",
+  invites: "LIFECYCLE_INVITES_ENABLED",
+  "bound-month": "LIFECYCLE_BOUND_MONTH_ENABLED",
+  "product-notes": "LIFECYCLE_PRODUCT_NOTES_ENABLED",
+};
+
+/**
+ * One stream's kill switch (G2): the master switch must be on and
+ * the stream's own switch must not be exactly "0" (unset = enabled).
+ */
+export function lifecycleStreamEnabledOf(
+  env: Env,
+  stream: LifecycleStream,
+): boolean {
+  if (!lifecycleEnabledOf(env)) return false;
+  const key = LIFECYCLE_STREAM_ENV_KEYS[stream] as keyof Env;
+  return env[key] !== "0";
+}
+
+/** Locales lifecycle templates may send in (G5): default English only. */
+export function lifecycleLocalesOf(env: Env): string[] {
+  const raw = env.LIFECYCLE_LOCALES;
+  if (!raw) return ["en"];
+  const locales = raw
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part !== "");
+  return locales.length > 0 ? locales : ["en"];
+}
+
+/** Scheduler granularity (G4): "hourly" only on the exact value (Vercel Pro). */
+export function lifecycleGranularityOf(env: Env): "daily" | "hourly" {
+  return env.LIFECYCLE_CRON_GRANULARITY === "hourly" ? "hourly" : "daily";
+}
+
+/** Lifecycle From address (G3): env value or the placeholder default. */
+export function lifecycleFromOf(env: Env): string {
+  return env.LIFECYCLE_FROM?.trim() || DEFAULT_LIFECYCLE_FROM;
+}
 
 /** `enforce` only on the exact value; absent/invalid ⇒ `observe` (M8). */
 export function moderationModeOf(env: Env): "observe" | "enforce" {

@@ -3847,6 +3847,725 @@ no live model API calls):
 - `npm run check:migrations` exit 0 (one baseline matches schema).
 - `next build` exit 0.
 
+## lifecycle WP-A
+
+Plan 21 WP-A shipped (consent ledger + schema + env + domain/client
+stubs), on top of WP-0's plan doc + D-54 commit.
+
+Schema (one baseline regen): `email_consents` (append-only ledger,
+partial-unique open row per (user, stream), minute CHECKs),
+`email_preferences` (PK user_id, all-off defaults), `email_send_queue`
+(WP-C's enqueue/drain table). Grants + tombstone amendment in
+`drizzle-custom/0007_lifecycle_email.sql` (0006 pattern): ledger has
+no DELETE grant and UPDATE(withdrawn_at) only; `tombstone_self()`
+gained deletes for consents/preferences/queued sends (body otherwise
+verbatim from 0002); `email_suppressions` persists (F-2). The
+regenerated baseline re-prepends the `CREATE EXTENSION pg_trgm`
+line. Smoke test's expected table list grew 34 -> 37.
+
+Deviations/refinements (plan doc's signature block updated in-tree):
+- `setPreferences` meta gained `emailHmac` (grants must stamp it);
+  WP-D's actions resolve it via my_email in-tx, falling back to any
+  HMAC already on the ledger, refusing a first-ever grant on a stale
+  session rather than storing a blank.
+- `withdrawConsent`'s source union excludes "claim" (a claim never
+  withdraws); setPreferences maps claim-source diffs to
+  preference-centre for withdrawals.
+- `DEFAULT_EMAIL_PREFERENCES` lives in domain/rules.ts (types.ts
+  stays types-only), with `LIFECYCLE_STREAMS` and
+  `emailStreamGranted` beside it.
+- actions.ts gained interim get/setEmailPreferences arms (plan 20
+  requestSecondRead precedent); WP-D owns the centre surface and may
+  re-home them. http-client caches prefs per identity (wiped in
+  wipeCaches) and mirrors them into ClientState.emailPreferences;
+  signed out it resolves defaults / rejects not-allowed.
+- `window` is a reserved word: raw SQL quotes it ("window"); the
+  Drizzle column name is unchanged.
+- Sim stub is in-memory only (no persisted-state change); WP-S
+  persists it behind the panel surface.
+
+For B-H/S: consent.ts is the only writer (ledger + prefs never
+diverge); tokens are mint/verify with LIFECYCLE_TOKEN_SECRET;
+env helpers lifecycleEnabledOf/lifecycleStreamEnabledOf/
+lifecycleLocalesOf/lifecycleGranularityOf/lifecycleFromOf in
+lib/env.ts. No sends exist yet: master switch off by default and
+WP-B/C not built.
+
+Verification (no dev server left running; Postgres 54540 via
+TEST_DB_PORT=54540, harness-stopped):
+
+- `npm run check` exit 0, zero warnings (1745 passed, 296 skipped).
+- `TEST_DB_PORT=54540 npm run test:db` exit 0 (355 passed).
+- `npm run check:migrations` exit 0 (one baseline matches schema).
+
+## lifecycle WP-B
+
+Plan 21 WP-B shipped (mailer + templates + headers + queue→log
+handoff), on WP-A's frozen contracts. Owns-only edits:
+`src/lib/email/templates.ts`, `src/lib/email/mailer.ts`,
+`src/lib/email/log.ts`, plus three new colocated test files. No
+schema, env, or other-package file touched; no real email can send
+(no keys; every test uses a stubbed transport).
+
+Templates (`templates.ts`, transactional renderers unchanged):
+catalogue of 8 base keys × en/es/ja = 24 (`LIFECYCLE_TEMPLATE_KEYS`),
+frozen stream map (`LIFECYCLE_TEMPLATE_STREAMS`, onboarding rides
+`line`, return-touch rides `digest`), `lifecycleStreamOf` /
+`lifecycleLocaleOf` / `lifecycleBaseOf`. Renderers return
+`{subject, preview, text, html}` (hidden preview div in the HTML
+twin; no pixel, no UTM): `renderLineLetter` (daily/weekly; the line
+head in the body only, `dailyLineId` deep link, weekly doors capped
+at 3 thread ids), `renderThreadDigest` (input is `{kind, threadId}`
+only — no lead/title/actor field exists to leak; ≤3 lines, empty
+throws), `renderInvitePrompt` (F12 `inviterPenName | null`),
+`renderOnboardingDoor` / `renderOnboardingRead` (text-free),
+`renderReturnTouch` (day14/day30), `renderBoundMonth` (`/me` link
+only), `renderProductNote`. EN subjects are the plan table's frozen
+strings. Every letter ends with the footer (sender line, postal
+address, preference link, unsubscribe link); renderers throw on a
+missing footer part. ES/JA copy is draft machine translation in the
+catalogue (G5) — native sign-off required before enabling; the
+mailer locale gate refuses es/ja sends while `LIFECYCLE_LOCALES`
+excludes them. `renderLifecycleContent` dispatches on
+`LifecycleContent` (discriminated by template base) — WP-C builds
+content, the mailer renders it with its own footer.
+
+Mailer (`mailer.ts`): `createLifecycleMailer(deps)` →
+`sendLifecycle({to, userId, stream, templateKey, dedupeKey,
+queueRowId?, content})` → outcome value (`sent` / `suppressed` /
+`duplicate` / `failed {bounceClass}` / `refused {reason}`:
+`master-off` | `stream-off` | `locale-off` | `missing-reply-to` |
+`missing-postal-address` | `missing-token-secret`). From =
+`lifecycleFromOf(env)` (never `sign-in@`); `replyTo` and
+`LIST-UNSUBSCRIBE` / `LIST-UNSUBSCRIBE-POST: List-Unsubscribe=One-Click`
+headers ride every send (transport seam gained optional
+`replyTo`/`headers`, passed through to Resend's `replyTo`/`headers`
+fields — verified against resend 6.34.1 types). Switch-off refusals
+return silently; G3 missing-config refusals log via
+`captureServerError` code-only (`lifecycle-missing-*`,
+route `lifecycle-send`) and never substitute defaults. Template/
+content/stream mismatch throws (caller bug). Footer omission is
+impossible by construction: the mailer mints WP-A's token
+(`buildUnsubscribeUrl` → `/api/email/unsubscribe?stream=…&token=…`,
+WP-F shape) and builds the footer itself. `appBaseUrl` dep defaults
+to `BETTER_AUTH_URL` (mirroring auth core) — WP-C should pass it
+explicitly. Suppressed/disposable addresses take plan 12's silent
+path (suppressed log row, no provider call). Dedupe shape frozen:
+`lifecycleDedupeKey(templateKey, emailHmac, slot)` =
+`<template>:<hmac>:<slot>`; WP-C owns the slot (spool day +
+discriminator). Rendering happens before the dedupe claim, so a
+content error writes no rows.
+
+Bounce split (frozen for WP-H/WP-C): `classifyBounce({type,
+subType})` → `permanent | transient | undetermined` (message never
+read); `classifySendError(err)` → `permanent | transient` (429/5xx
+transient, other 4xx permanent, unknown transient). The Resend
+transport now throws `ResendSendError {providerName, statusCode}`
+(name/status only, as before) so classification survives; lifetimes
+of existing transactional callers are unchanged (they catch all).
+
+Queue handoff (`log.ts`): `findLifecycleQueueRow`,
+`markQueueSent` / `markQueueFailed` / `markQueueSuppressed` /
+`markQueueSkipped` — each transitions `queued` → terminal exactly
+once (attempts +1, minute-truncated `sent_at` on sent) and returns
+whether it landed. The `email_log` insert on the queue row's dedupe
+key is the send claim: a losing duplicate drainer returns
+`duplicate` and never touches the queue row. WP-C must still claim
+rows race-safely at selection (SKIP LOCKED / its own transaction);
+WP-B markers only guard the terminal transition.
+
+Deviations (smallest sound choices):
+- `product-note` subject is "a note on changes here." (the plan
+  table cell is descriptive, not a frozen literal; all other seven
+  EN subjects are frozen verbatim).
+- Onboarding/return-touch copy is newly drafted quiet copy (the
+  growth plan samples only the door mail); return-touch day-30 says
+  "weekly is quieter" without naming day counts.
+- Preview is a rendered field + hidden div; Resend has no preview
+  parameter, so mail clients that ignore the hidden div derive
+  preview from the (content-free) opening lines instead.
+
+For C/E/F/H: WP-C passes `queueRowId` + the row's `dedupeKey` and
+renders content at drain time (queue schema has no payload column);
+WP-E's translator output must fit `DigestLineInput[]` ({kind,
+threadId}); WP-F owns `/api/email/unsubscribe` GET-confirm/POST-
+one-click and should accept `?stream=&token=` (tokens verify via
+WP-A); WP-H uses `classifyBounce` on `event.data.bounce` and
+`classifySendError` for send-time classes. Master switch stays off
+by default: no lifecycle path sends until the founder sets
+`LIFECYCLE_EMAIL_ENABLED=1` plus reply-to/postal/token env.
+
+Verification (no dev server started; Postgres 54572 via
+TEST_DB_PORT=54572, harness-stopped):
+
+- `npm run check` exit 0, zero warnings (1777 passed, 301 skipped).
+- `TEST_DB_PORT=54572 npm run test:db` exit 0 (360 passed).
+- `npm run check:migrations` exit 0 (one baseline matches schema).
+## lifecycle WP-C
+
+Plan 21 WP-C shipped (send jobs + cron), on top of WP-A. Owns-list
+only: `src/lib/email/send-jobs.ts` (new), the two cron routes,
+`vercel.json` daily schedules (`lifecycle-enqueue` 15 0 * * *,
+`lifecycle-send` 45 0 * * * — daily-frequency only per G4; the
+`functions` glob already covers the new routes). No schema change,
+no new definer (the 17-definer freeze holds), no real mail anywhere:
+the master switch is off by default and every test delivery is a stub.
+
+Mechanics in `send-jobs.ts`: claimed-timezone due-window selection
+(morning 08:00 / evening 20:00 bases, deterministic ±20-minute hash
+jitter per writer/stream/day, candidate local days yesterday/today/
+tomorrow so a missed cron day still enqueues dated streams), quiet
+hours 21:00–07:00 deferred to the next morning slot, DST-gap wall
+times skipped (never shifted), kept-today suppression for the line
+letter, pause deferral, 90-day daily→weekly and 180-day stop sunset
+(spool absence; claim date when never kept), one-per-day cap at drain
+with the line letter winning the slot and capped rows rolling to the
+next slot, +1h/+6h/+24h soft-failure retries then terminal failed,
+master + per-stream kill switches re-checked at enqueue and drain,
+G3 refusal (missing LIFECYCLE_REPLY_TO / LIFECYCLE_POSTAL_ADDRESS)
+logged code-only via captureServerError with rows left queued.
+Enqueued streams: line-letter (daily daily / Monday weekly),
+onboarding-door (claim+2) and onboarding-read (claim+7) unpublished
+only, return-touch d14/d30 on digest consent capacity-gated by an
+unseen stitched/knotted bell row, bound-month on local day 1 after a
+kept previous month, invite-prompt once per thread at ≥48h unread.
+Stats are counts-only keys safe for runJob's assertCountsOnly.
+
+Recipient/timezone resolution shape (plan 21 §Schema recording):
+app_runtime holds no SELECT on writer_profiles.timezone or
+users.email (S24) and daily_spool is RLS own-row. Both jobs therefore
+work one writer per transaction — set_config with the writer's latest
+live session token, then restricted.my_timezone() inside the tx
+(spool reads ride the same tx/RLS). The timezone never leaves the tx.
+Drain email uses the same tx + restricted.my_email() behind the
+`resolveRecipientEmail` deps seam.
+
+Dedupe keys (queue → email_log at send): `lifecycle:<template>:<hmac>:<spoolDay>`
+for line/onboarding; `lifecycle:return-touch:d14|d30:<hmac>:<spoolDay>`;
+`lifecycle:bound-month:<hmac>:<prevYYYY-MM>`;
+`lifecycle:invite-prompt:<hmac>:<threadId>`. WP-E digest rows carry
+WP-E's own keys.
+
+Deviations / integrator must-dos (WP-B and WP-E were parallel builds
+when WP-C landed; both seams are one-line wirings):
+- Delivery seam: deps.deliver (LifecycleDelivery in send-jobs.ts) is
+  the WP-B contract — rendering, lifecycle From/Reply-To/RFC 8058
+  headers, bounce-class split, and the email_log handoff for delivered
+  mail belong to WP-B's mailer. The cron route wires
+  `unwiredLifecycleDelivery`, which refuses loudly (rows stay queued,
+  counted as failed-retries — see below) so nothing can send until
+  WP-B is wired. Integrator: replace it in lifecycle-send/route.ts.
+  WP-C writes plan-12-shape suppressed email_log rows itself only for
+  the drain-side suppression short-circuit; a seam-returned
+  "suppressed" outcome updates the queue row only (WP-B owns its log
+  row) — reconcile at integration if WP-B's handoff differs.
+- Digest seam: deps.buildDigestRows (WP-E digest-build) is called
+  inside the per-writer tx when due (Sunday-evening weekly batch;
+  daily-morning batch for daily-line writers). The enqueue route does
+  not pass it yet (counts digestSeamMissing). Integrator: pass WP-E's
+  builder in lifecycle-enqueue/route.ts.
+- DORMANT-WRITER GAP (needs an ADR, founder/integrator): writers with
+  no live session are skipped at enqueue (`noSession`) because
+  my_timezone() is session-derived, and my_email()'s recent-auth rule
+  means dormant writers' rows stay queued at drain
+  (`resolveRecipientEmail` → null). Return-touch targets are exactly
+  dormant writers, so before first real send the program needs a
+  sanctioned resolution (e.g. a lifecycle-only definer or a narrow
+  column grant) — WP-C deliberately did not widen grants or add a
+  definer inside a WP-C-owned file set.
+- Sunset 90-day downgrade is an enqueue-time effective cadence only;
+  email_preferences is not mutated and the ledger is untouched.
+- product-notes is never auto-enqueued: no trigger or content source
+  exists in schema (founder-driven material change). Needs an
+  integrator/founder entry point (e.g. a steward action inserting
+  queue rows) before that stream can send.
+- Routes export POST (plan 21 frozen shape) and GET (Vercel cron
+  invokes GET); the wrapper is plan 09's handleCronJob either way.
+- kickLifecycleDrain (after() opportunistic drain, advisory-locked on
+  a dedicated connection, plan-20 kick precedent) is exported but has
+  no call site in WP-C files — normal-traffic routes belong to other
+  packages. Integrator: call from a traffic route (e.g. auth) once
+  WP-B delivery is wired.
+- Unwired-delivery rows burn soft-failure retries (+1h/+6h/+24h then
+  terminal failed) if the master switch is turned on before WP-B is
+  wired; keep the switch off until integration (default state).
+
+Verification (no dev server started; Postgres 54573 via
+TEST_DB_PORT=54573, harness-stopped):
+
+- `npm run check` exit 0, zero warnings outside the runs' own
+  banners (1761 passed, 312 skipped).
+- `TEST_DB_PORT=54573 npm run test:db` exit 0 (371 passed; 16 new
+  WP-C integration tests: weekly/kept-today/sunset/pause/no-session/
+  onboarding/bound-month/invite/digest-seam/kill-switch enqueue,
+  line-wins cap, suppression, G3 refusal, withdrawn-consent skip,
+  retry backoff, master-off drain).
+- `npm run check:migrations` exit 0 (one baseline, unchanged).
+## lifecycle WP-E
+
+Plan 21 WP-E shipped (digest translator + queue builder), on top of
+WP-A. Owns-list only, all new files: `src/lib/notifications/digest.ts`
+(translator), `src/lib/email/digest-build.ts` (queue builder), plus
+`digest.test.ts`, `digest-build.test.ts`, and
+`digest-build.integration.test.ts`. `bell-payload.ts` is read, never
+edited. No schema change, no new definer, no mailer import anywhere:
+nothing sends (master switch stays off by default; WP-C owns the
+switch checks before calling the builder).
+
+Translator API (`digest.ts`): `translateDigestRows(rows, options)`
+is pure over stored notification rows; `loadDigestLines(exec,
+{userId, now?, fetchLimit?})` derives the poll service's own
+re-validation (own-stitch hidden/missing lookup + recipient
+thread_blocks) on the caller's executor. Output `DigestLine =
+{kind: "moved"|"knotted", threadId, stitchId, at}` — structurally a
+WP-B `DigestLineInput` (extra fields never render). Rules: unread
+rows only (read = already seen in the bell, never mailed twice),
+current-minute bucket held (poll parity), optional exclusive
+`since`, newest move per thread with knot-wins ties, ≤3 lines
+newest first. `moderation` excluded always; `invited` excluded to
+WP-C's 48h prompt; unknown kinds fail closed; a stitched row with
+no stitch id, a hidden/missing stitch, or a blocked hand's stitch
+produces no line. Text-free by construction: lead/actor/label/colour
+have no output field; sentinel tests pin the drop, and production
+rows also pass through `toBellRow` as a second suppression check.
+
+Builder API (`digest-build.ts`): `buildDigestRows({sql, userId,
+spoolDay, scheduledFor, readLanguages}) -> Promise<0|1>` matches
+WP-C's frozen `LifecycleEnqueueDeps.buildDigestRows` seam exactly
+(read against the parallel WP-C build). It loads lines, requires an
+open digest consent and stamps its HMAC into the dedupe key
+`lifecycle:thread-digest:<hmac>:<spoolDay>` (WP-C's key convention;
+WP-C left digest keys to WP-E), then inserts one `email_send_queue`
+row (`stream=digest`, `template_key=thread-digest`, queued,
+minute-truncated schedule) `ON CONFLICT (dedupe_key) DO NOTHING`.
+Empty digest, absent/withdrawn consent, and same-day replay all
+insert 0. Pure `buildDigestQueueRow` + `digestDedupeKey` (+ frozen
+`DIGEST_STREAM`/`DIGEST_TEMPLATE_KEY`) are exported for tests and
+integrator flexibility. `readLanguages` is accepted for seam
+compatibility and deliberately not applied: bell rows are already
+per-writer participations (the bell does not language-filter).
+
+Integrator must-dos:
+- Wire `buildDigestRows` in `lifecycle-enqueue/route.ts` (WP-C
+  counts `digestSeamMissing` until then).
+- DRAIN GAP (needs an integrator decision): the queue has no
+  payload column and WP-C's `LifecycleDeliveryInput` carries no
+  lines, so WP-B's delivery must re-run `loadDigestLines` at drain
+  time (fresh ≤3 lines; `renderThreadDigest` accepts them directly).
+  If the writer read the bell between enqueue and drain the fresh
+  set is empty and delivery has no skip outcome — WP-C/WP-B must
+  decide the terminal handling (my recommendation: treat empty at
+  drain as suppressed queue-only, never retry-as-failure).
+- The builder never marks bell rows read and never checks the
+  master switch: a sent digest's rows stay unread until the writer
+  read-alls the bell, and WP-C's switch checks gate enqueue/drain.
+  If the program later wants mark-on-send, it belongs in WP-B's
+  delivery outcome path, not here.
+- Confirm the dedupe shape against WP-B's `email_log` handoff: the
+  queue key moves into `email_log` verbatim at send (HMAC form, no
+  writer id, matching plan 12's log shape).
+
+Verification (no dev server started; Postgres 54575 via
+TEST_DB_PORT=54575, harness-stopped, port free after):
+
+- `npm run check` exit 0 — typecheck, lint, tokens, and tests all
+  green (1767 passed, 302 skipped; 22 new WP-E unit tests).
+- `TEST_DB_PORT=54575 npm run test:db` exit 0 (31 files, 361
+  passed; 6 new WP-E integration cases: happy-path row + dedupe
+  replay, no/withdrawn consent, hidden stitch, blocked hand, read
+  rows).
+## lifecycle WP-F
+
+Shipped: `src/app/api/email/unsubscribe/route.ts` (GET confirm page
++ POST one-click/form, no login wall) and
+`route.integration.test.ts` (6 cases). No real mail exists anywhere
+in this package; the master switch is untouched and stays off by
+default.
+
+Link shape frozen here for WP-B (footer link and the
+`List-Unsubscribe` URL): `/api/email/unsubscribe?u=<userId>&s=<stream>&t=<token>`
+with WP-A's `mintUnsubscribeToken` hex. GET never writes (prefetch
+safety) and renders a confirm form naming the stream in plain words
+(`today's line letters`, `thread digest letters`, etc.). POST
+withdraws exactly the named stream through `withdrawConsent`:
+source `one-click` when the RFC 8058 `List-Unsubscribe-Post` header
+is present, else `unsubscribe-link` (the form). Already-withdrawn
+replays answer the identical 200 shape; every token failure (bad
+token, wrong stream, forged user, missing params) answers one
+identical 400, so a probe confirms nothing about accounts.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Preferences sync by targeted UPDATE, not `setPreferences`.**
+  `setPreferences` diffs prefs-against-next, so a ledger-only grant
+  (no prefs row yet) would read was=false and never withdraw; and a
+  bare `withdrawConsent` would leave the prefs row claiming a stream
+  the ledger closed. WP-F therefore calls `withdrawConsent` (the
+  legal truth, first) then updates only that stream's prefs column
+  (line: cadence off + window null), minute-truncated. A missing
+  prefs row needs nothing (all-off defaults). Sequential, like
+  WP-A's own multi-statement writer (no tx plumbing through
+  `ConsentDeps.sql` typing).
+- **Rate limiting via the store primitives, one IP bucket.**
+  `RATE_LIMITS` is plan 03's frozen table (its unit test pins the
+  key set) and outside this package's Owns, so the route records
+  hits directly with `tryRecordRateLimitHit` under limiter
+  `unsubscribe-ip` (30/60s per hashed IP, plan 03's `ipSubject`/
+  `getClientIp`), fail-closed: a store error is 503 with no write,
+  over-limit is 429 + `Retry-After`. No per-target bucket: a global
+  per-victim bucket would let anyone lock a writer's unsubscribe
+  out for an hour with 20 garbage requests, while the HMAC token
+  space already makes distributed guessing inert. Integrator may
+  promote the numbers into `RATE_LIMITS` later; the limiter name
+  and DB rows carry over unchanged.
+- **Withdrawal source is routed but not persisted.** WP-A's ledger
+  `source` column records the grant; `withdrawConsent` stamps only
+  `withdrawn_at`, so one-click vs unsubscribe-link is not stored
+  today. Recorded here for the integrator (schema is WP-A's; a
+  `withdrawn_source` column would be a baseline question, not WP-F).
+- **Pages are unstyled plain HTML.** `check:tokens` rejects raw CSS
+  in route strings; the confirm/done/invalid pages carry no style,
+  no pixel, and no credential — only the stream's plain words.
+  Responses are `private, no-store` + `no-referrer` + `noindex`.
+- **Missing `LIFECYCLE_TOKEN_SECRET` is 500, nothing written** (via
+  WP-A's `resolveLifecycleTokenSecret`); server errors go through
+  `captureServerError` code-and-name-only with the route label.
+
+Verification (no dev server started by this package; Postgres
+54576 via `TEST_DB_PORT=54576`, harness-stopped, port free after):
+
+- `npm run check` exit 0, zero warnings (1745 passed, 302 skipped;
+  skip count grew by this file's DB-gated cases under the unit run).
+- `TEST_DB_PORT=54576 npm run test:db` exit 0 (31 files, 361 tests =
+  WP-A's 355 + 6 WP-F cases: GET-no-write, one-click single-stream
+  withdrawal + prefs sync, replay no-op, form-confirm withdrawal,
+  uniform-400/no-write probes, 31st-hit 429).
+
+For the integrator / WP-B: build footer and `List-Unsubscribe`
+URLs exactly as the shape above (WP-B owns `List-Unsubscribe-Post:
+List-Unsubscribe=One-Click` on every send); WP-D's centre keeps
+working off `getPreferences` because WP-F syncs the prefs row.
+No sends exist in this package and nothing here reads the master
+switch — withdrawal must work whether or not sends are enabled.
+## lifecycle WP-H
+
+Plan 21 WP-H shipped (webhook hardening), on top of WP-A. The Resend
+webhook now classifies every bounce Permanent/Transient/Undetermined
+(Resend's SES-style values; `hard`/`soft`/`temporary` accepted too),
+records one append-only `email_webhook_events` row per delivery
+(svix id dedupes provider retries; HMAC + template/stream only, the
+provider bounce message is never stored), suppresses permanently on
+hard bounce and complaint across all streams through plan 12's global
+HMAC list, and never suppresses on a first soft/undetermined bounce —
+the fourth transient bounce for one HMAC within 30 days does (the
+webhook backstop for the +1h/+6h/+24h retry ladder; send-side retries
+are WP-B/C's). `email.failed`/`email.suppressed` record without
+suppressing; `suppression.added` mirrors into the local list;
+`suppression.removed` never unsuppresses (F-2); opens/clicks are
+never recorded (D-54). `readStreamPauseTriggers` in
+`src/lib/email/webhook-health.ts` returns all five streams' 7-day
+complaint (>0.1%), hard-bounce (>2%) and unsubscribe (>0.5%, numerator
+from `email_consents.withdrawn_at`) rates against `email_log` sends;
+WP-C must skip paused streams when draining (never transactional).
+
+Deviations/refinements (route-only Owns could neither persist
+per-delivery outcomes nor export counters — route files cannot carry
+helper exports):
+
+- New `email_webhook_events` table: `src/db/schema/email.ts` +
+  baseline regeneration (pg_trgm line re-prepended, WP-A pattern) +
+  `drizzle-custom/0008_email_webhook_events.sql` (SELECT/INSERT/
+  DELETE-for-retention, no UPDATE) + smoke list 37 -> 38.
+- New `src/lib/email/webhook-health.ts` (classifier, frozen
+  template->stream map, recorder, pause-trigger reader);
+  `findLogRowByProviderId` lives there, not in WP-B's `log.ts`.
+- Unknown/missing bounce types classify undetermined: no
+  first-sight suppression, but they count toward the repeat rule.
+- Brakes need `PAUSE_MIN_SENDS` (20 sends in-window per stream)
+  before any rate can pause; below that, rates still report.
+- `email_log` rows are not flipped on bounce/complaint (status
+  stays `sent`; the outcome lives in the events table, keeping
+  WP-C/WP-G denominators stable). Plan 12 step 4 said "mark log
+  row"; the shipped plan-12 route never did, and WP-H keeps that
+  shape deliberately — integrator please confirm.
+- Events retention purge (>90d suggested) is not wired; plan 09's
+  cleanup owns the DELETE when it lands.
+
+For the integrator: WP-C imports `readStreamPauseTriggers` and the
+threshold constants from `webhook-health.ts`; reconcile
+`TEMPLATE_STREAMS` against WP-B's final template keys at merge.
+WP-B's send-side bounce-class split (mailer errors) is separate
+from this webhook classifier. No lifecycle send path exists in
+WP-H and no switch changed: master switch stays off by default.
+
+Verification (no dev server started; Postgres 54578 via
+TEST_DB_PORT=54578, harness-stopped, listener confirmed gone):
+
+- `npm run check` exit 0, zero warnings (1774 passed, 304 skipped).
+- `TEST_DB_PORT=54578 npm run test:db` exit 0 (363 passed).
+## lifecycle WP-G
+
+Plan 21 WP-G shipped (metrics): `preference_changed {kind}` is the
+one PostHog addition (D-54), and `src/lib/metrics/cohorts.ts` computes
+the nightly SQL cohorts (A1/A2/A3, real-writer share, D1/D7/D30,
+send-to-kept <=48h by template and shard) with cells under 20
+suppressed. No schema, env, or cron-route change (none in Owns);
+`computeCohorts(sql, {now})` is read-only and persists nothing.
+
+Definitions pinned in the module header (growth plan section 3):
+cohort key = writer-local claim date derived in SQL; kept day =
+distinct `daily_spool.local_date` with units_used > 0; answered =
+visible direct continuation (`parent_stitch_id`) by another hand;
+A3 = kept on a later local day within 7d of claim; D1/D7/D30 =
+kept exactly at claimDate + offset; real writer = >=3 kept days in
+the first 30 local days from claim plus >=1 answered stitch.
+Per-metric denominators count only writers whose window had fully
+elapsed in their own local days at the run instant (A1/A2 use the
+whole cohort). Consent joins by email HMAC only (the row open at
+send time supplies recipient + shard locale); no writer id,
+timezone, address, or stitch text leaves SQL.
+
+Deviations (smallest sound choices):
+- **Owner connection required.** `app_runtime` cannot execute these
+  queries: `writer_profiles.timezone` has no general SELECT grant
+  (S24), `daily_spool` is RLS-scoped to own rows, and
+  `restricted.author_links` is owner-only. `computeCohorts` refuses
+  `app_runtime`/`app_moderator` loudly (current_user check) rather
+  than returning empty cohorts. The integrator's nightly cron must
+  run on `DATABASE_MIGRATION_URL`. WP-C will hit the same wall for
+  bulk timezone reads.
+- **`kind` vocabulary:** the five `LifecycleStream` values plus
+  `"pause"` for pause-only changes (pausedUntil touches no stream).
+  WP-D emits exactly these spellings; validation rejects all else.
+- **Send-to-kept, not click-to-kept.** No click store exists by
+  design (no pixel, no tokens in links); the send is the denominator
+  event and kept = a visible stitch by the recipient in
+  (sentAt, sentAt+48h]. Window is trailing 30 days because the
+  `email_log` retention purge bounds history anyway.
+- **Timezone changers:** claim dates re-derive against the current
+  timezone (no tz history stored); a monthly changer's claim date
+  can shift a day. Accepted for a Sunday diagnostic, documented in
+  the module header.
+- **Digest rejection test updated deliberately** (per Owns):
+  `digest_sent`/`email_sent`/`email_clicked` remain rejected as
+  unknown events; the test now says so explicitly beside the new
+  `preference_changed` coverage.
+
+For the integrator: wire a nightly cron route on the owner
+connection calling `computeCohorts` (no route ships in WP-G — none
+is in Owns) and decide where the report is recorded; WP-D calls
+`trackAggregate("preference_changed", {kind})` from the preference
+surface only. Master switch untouched: no lifecycle sends exist in
+this package and nothing here can send.
+
+Verification (no dev server started; Postgres 54577 via
+TEST_DB_PORT=54577, harness-stopped; one fixture-expectation fix
+during the run — five writers kept at +30, not three):
+
+- `npm run check` exit 0, zero warnings (1754 passed, 301 skipped).
+- `TEST_DB_PORT=54577 npm run test:db` exit 0 (360 passed).
+- `npm run check:migrations` exit 0 (one baseline matches schema).
+## lifecycle WP-D
+
+Plan 21 WP-D shipped (preference centre + claim offer + server
+surface), on top of WP-A's frozen ledger. No mail sends anywhere
+in this package; the master switch stays off by default and the
+centre works with it unset (G2). No tokens added, no env changes,
+no schema changes.
+
+Server (`src/app/api/me/preferences/`, WP-D owns): `core.ts` is the
+single implementation — strict zod validation
+(`parseEmailPreferences`), save-body parsing that accepts only
+`preference-centre`/`claim` sources (`unsubscribe-link`/`one-click`
+are refused; WP-F owns those), Accept-Language primary-subtag
+locale, grant-HMAC resolution through `my_email` in-tx with the
+WP-A ledger fallback, diffs routed only through WP-A
+`setPreferences`, and one `preference_changed` aggregate per
+changed stream (WP-G's event; emitted best-effort, never failing a
+committed save). `route.ts` serves the same core over HTTP:
+`GET` reads, `PUT` saves (canonical), `POST` is the same handler
+for the claim hook's plain fetch. Session-derived writer only via
+`requireWriter`; no writer id is accepted from a caller. Errors
+map to JSON like `/api/me/export`: 401 signed-out / 403
+not-allowed / 400 invalid-preferences / 500 unknown, always
+private + no-store.
+
+UI (`src/features/letters/`, NEW folder): `LetterPreferences`
+(the /me centre: line cadence + window, digest, invites, bound
+month, product notes, pause-for-a-month/resume; unticked defaults
+everywhere; weekly ticked default on opting into the line, no
+window preselected; travelling/timezone, quiet-hours, text-free,
+and no-login-withdrawal lines in copy) and `ClaimLettersOffer`
+(controlled claim-screen pair: line + digest, separate unticked
+checkboxes, never bundled with terms/age). Pure helpers in
+`prefs.ts` (`pauseForAMonth`, `claimPreferencesToSave`,
+`isDefaultEmailPreferences`, ...). Both ride `@/ui` primitives and
+the client seam only, so the simulator shows the same centre over
+WP-A's in-memory stub.
+
+INTEGRATOR — exact one-line /me mount (in
+`src/features/me/profile.tsx`, signed-in return; add the import
+with the other feature imports and the element directly before
+`<SafetyLinks />`):
+
+```tsx
+import { LetterPreferences } from "@/features/letters";
+…
+<LetterPreferences />
+```
+
+INTEGRATOR — claim-screen hook (the claim dialog is in
+`src/features/me/**`, deliberately untouched here; HttpSignInDialog
+in `sign-in-dialog.tsx`): add state with the other claim fields,
+`const [letters, setLetters] = useState<EmailPreferences>({ ...DEFAULT_EMAIL_PREFERENCES });`
+(import `DEFAULT_EMAIL_PREFERENCES` from `@/domain/rules`), render
+`<ClaimLettersOffer value={letters} onChange={setLetters} />`
+after the languages block and before `<TurnstileWidget />` (import
+from `@/features/letters`), then in `submitClaim`'s success path,
+after `claimPenName` resolves:
+
+```ts
+const toSave = claimPreferencesToSave(letters);
+if (!isDefaultEmailPreferences(toSave)) {
+  void client.setEmailPreferences(toSave).catch(() => undefined);
+}
+```
+
+That seam call works in both arms (sim stub included) and stamps
+source `preference-centre`. For a truthful ledger `claim` source
+on the http dialog only, swap the call for
+`fetch("/api/me/preferences", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ prefs: toSave, source: "claim" }) })`.
+Letters never block a claim; a ticked line with no chosen window
+saves as off (`claimPreferencesToSave`), never a guessed window.
+
+Deviations (smallest sound choices):
+
+- **Component lives in `src/features/letters/**`, not the plan's
+  `src/features/me/*`.** A parallel UX package is editing
+  `src/features/me/**` on this wave; WP-D touched nothing there
+  (including the claim dialog — hook above instead). The plan's
+  claim-screen exclusivity is preserved by the hook contract.
+- **WP-A interim actions re-homed.** `src/data/actions.ts`
+  `get/setEmailPreferences` now delegate to the shared core (the
+  route and the actions can never diverge); signatures unchanged,
+  and `http-client.ts` needs NO integrator rewiring — it still
+  binds `mutationActions`. One behaviour change: validation
+  failures on the action path map to `StitchedError("unknown")`
+  (the centre pre-validates; backstop only), and locale now comes
+  from Accept-Language instead of WP-A's hardcoded `en`.
+- **New server rule:** a line cadence on requires a chosen window
+  (400 invalid-preferences on the route). WP-A's `setPreferences`
+  still permits null-window grants for other callers; the centre
+  and claim offer simply never produce one.
+- **Analytics kinds for WP-G:** `preference_changed {kind}` with
+  kind = stream name (`line` including window-only changes),
+  plus `paused`/`resumed` for pause changes. Until WP-G's
+  allowlist merges, the emission is cast and the validation throw
+  is swallowed in the core, so saves never fail on it.
+- **Pause is +30 local days**, computed client-side as a
+  `YYYY-MM-DD` local spool day and validated as a real calendar
+  date server-side; an elapsed pause reads as not paused and
+  touches no ledger row.
+
+Verification (no dev server started; Postgres 54574 via
+TEST_DB_PORT, harness-stopped; nothing listening on 4574/54574
+after):
+
+- `npm ci` exit 0.
+- `npm run typecheck` exit 0; `npm run lint` exit 0, zero
+  warnings; `npm run check:tokens` ok.
+- `npm run check` exit 0, zero warnings (1766 passed, 301
+  skipped; +21 WP-D unit tests: centre, claim offer, prefs, core
+  validation).
+- `TEST_DB_PORT=54574 npm run test:db` exit 0 (31 files, 360
+  passed; +5 WP-D integration tests over the core: ledger
+  grant/withdraw sources, kinds, windowless-line refusal writes
+  nothing, pause-only save leaves the ledger untouched).
+- `npm run check:migrations` exit 0 (one baseline, untouched).
+## lifecycle WP-S
+
+Plan 21 WP-S shipped (simulator surface, G6): preferences toggles
+for the demo writer plus a fake "letters sent" outbox in the
+simulator panel. Nothing sends; the master switch stays off by
+default and no mailer is imported anywhere under this change.
+
+New files (the parallel UX package also touches src/sim, so all
+substance lives here for a clean integrator merge):
+
+- `src/sim/letters.ts` — pure helpers: `normalizeSimEmailPreferences`
+  (unknown cadence reads off, window never survives an off cadence,
+  strict booleans, only real spool days survive as `pausedUntil`),
+  `isSimPaused` / `simPauseUntilDate` (pause = today + 30 spool
+  days), and `simLettersFor`, which derives what WP-C would have
+  queued from the snapshot: daily line letter (skipped on a kept
+  day), weekly line letter for Mondays, one coalesced text-free
+  digest (unseen stitched/knotted rows only; moderation and
+  invited excluded; knotted noted once), one generic invite prompt
+  for unseen invitations, and the bound-month note at month end
+  after a kept day. Slots coalesce to one per spool day, line
+  first, later streams rolling to the next slot. Subjects are
+  copied from plan 21's frozen catalogue (WP-B's templates module
+  is not merged on this branch, so importing it would break the
+  standalone build).
+- `src/sim/outbox-panel.tsx` — the "letters" panel group: cadence
+  segmented control (off/weekly/daily), morning/evening window
+  shown only while cadence is on with neither preselected (G1),
+  toggles for digest/invites/bound month/product notes, pause and
+  resume, and the "letters sent" fake outbox. Deep-link words
+  ("continue it." and kin) are inert spans with `aria-disabled`,
+  never anchors. Signed out, every control is disabled.
+- `src/sim/letters.test.ts`, `src/sim/outbox-panel.test.tsx` — the
+  above plus per-writer persistence across clients and sign-out.
+
+Minimal wiring in shared sim files (integrator conflict zones):
+
+- `src/sim/client.ts` (+49/-6): `emailPreferencesByPenName` on
+  `StoredSim` (persisted via `persist`, parsed via `parseStored`'s
+  cast + normalisation, restored in `hydrate`/`signIn`, saved in
+  `signOut` and on the identity, cleared in `reset`);
+  `setEmailPreferences` now normalises, stores per pen name, and
+  persists. No new client method: the panel derives letters from
+  the snapshot it already renders.
+- `src/sim/panel.tsx` (+3): import and one `<SimLettersPanel />`
+  between strands and time.
+
+Deviations and readings:
+
+- The outbox is derived on read, not persisted as queued rows, so
+  toggles and world buttons update it immediately and a reload
+  reproduces it from persisted prefs + notifications. Preferences
+  themselves persist per writer (above).
+- Onboarding letters, return touches, and product notes are not
+  derived: the sim has no claim-age/capacity machinery and no
+  material-change trigger. Their toggles persist and simply queue
+  nothing yet; the product-note subject in the copied catalogue
+  ("a material change.") is a sim placeholder for WP-B's copy.
+- The demo invite prompt never names the inviter (stricter than
+  the bell's F12 rule, and always safe). The only quoted text in
+  any fake letter is the handless daily line head, line stream
+  only; leads, actor names, and thread ids are pinned out by test.
+
+For the integrator: if the deterministic-seed-ids package changes
+`StoredSim`, `parseStored`'s cast, or the random-id helpers, keep
+the `emailPreferencesByPenName` field and its hydrate/sign-in
+restore lines. Re-point `SIM_LETTER_SUBJECTS` at WP-B's catalogue
+when it lands. Legacy payloads without the new field read as {}
+(all-off) — WP-A's stub was in-memory, so there is nothing to
+migrate. No new design tokens; no `if simulated` branch anywhere
+outside `src/sim`.
+
+Verification (dev server on 4589 stopped; no DB/server code
+touched, so `test:db` was not run):
+
+- `npm run check` exit 0 with pipefail (typecheck, lint, tokens,
+  1766 passed / 296 skipped; no warnings from WP-S files).
+- Targeted: `src/sim/letters.test.ts` + `outbox-panel.test.tsx` +
+  `panel.test.tsx` + `client.test.ts` — 152 passed.
+- Browser probe (headless Chromium, localhost:4589): signed in,
+  picked daily + morning + digest in the panel; the outbox showed
+  the line letter with its head, "queued for today, morning ·
+  not sent", and zero anchors in the panel (shot in /tmp).
+
 ## ux apply — cross-package requests
 
 From ua-header (files outside its Owns list; exact changes):
@@ -4295,3 +5014,108 @@ Verification (one dev server, port 4580, sim mode; stopped after):
 Left: UXME-34 (audit http-mode /me sections before sign-off — no code, by
 design absent in sim); backend support for server-side first-page
 exclusion (seam + client filtering landed; plan-18-style server work).
+
+## lifecycle integration
+
+Branch `life/all` finished against the UX-pass main: `origin/main`
+merged (one append-vs-append conflict in this file, unioned — both
+tails kept; no package-lock change, so no `npm ci`). With the merge,
+every lifecycle surface (WP-A…WP-S + WP-D centre) now sits on the
+post-UX tree.
+
+Real sends now match the growth previews (`growth/letters/`):
+`src/lib/email/lifecycle-delivery.ts` builds the line letter fresh
+at drain with the spool day's seed entry — word plus one-line gloss
+from `seedEntryForDate` (src/jobs/seed-words.ts), reader languages
+by primary subtag with the English shelf as launch fallback — in
+place of the old `gloss: null`. Weekly (Monday spool day) letters
+add up to three described doors (`loadWeeklyDoors` + pure
+`pickWeeklyDoors`): open, visible threads in the reader's languages,
+one per life stretch in the dailyDoors rotation order,
+longest-waiting first; each descriptor carries only the allowlisted
+form (story/poem/lyric/fragment; anything else reads as no form),
+a distinct-hand count, and the still-open state — never a name,
+title, or stitch text. Daily letters carry no doors. The
+mine-last exclusion is not available in the drain context (shared
+pool client, no session GUC for the `my_hand` definer); the opener
+block exclusion rides public `thread_blocks`. Tests:
+`lifecycle-delivery.test.ts` (seed resolution, door pick, adapter
+wiring against a fake mailer) plus weekly/daily drain cases in
+`lifecycle-delivery.integration.test.ts` (seed word + gloss present,
+door descriptions present, sentinel stitch text and writer id
+absent; daily has no doors).
+
+Sim-mode browser check (dev server port 4620, `NEXT_PUBLIC_ENABLE_SIM=1`,
+headless Chromium, shots in `stitched-workers/growth/int2-shots/`):
+/me shows the letters preferences — cadence starts `off` per the
+frozen G1 rule (no stream is ever preselected; weekly is the
+presented gentle default in the centre copy and the claim offer),
+daily is one tap away with the morning/evening window picker
+appearing once a cadence is on (no window preselected), and saving
+works (toast "your letters are saved.", persists across reload).
+The simulator panel's "letters sent" outbox shows the queued daily
+line letter ("queued for today, morning · not sent", inert deep
+link). No page errors; the only console output was the repeated CSP
+report-only directive notice (pre-existing config). Note: use
+`localhost`, not 127.0.0.1 — Next blocks the dev HMR origin for
+127.0.0.1 and the app never hydrates.
+
+Env switches (all off by default; unset master = recorded no-ops,
+consent ledger and preference centre keep working, transactional
+mail unaffected):
+
+- `LIFECYCLE_EMAIL_ENABLED` — master switch; only `1` sends.
+- Per-stream: `LIFECYCLE_LINE_ENABLED`, `LIFECYCLE_DIGEST_ENABLED`,
+  `LIFECYCLE_INVITES_ENABLED`, `LIFECYCLE_BOUND_MONTH_ENABLED`,
+  `LIFECYCLE_PRODUCT_NOTES_ENABLED` — `0` disables one stream.
+- `LIFECYCLE_FROM` — defaults in code to the placeholder
+  `letters@mail.stitchedthoughts.com` (G3) until DNS alignment.
+- `LIFECYCLE_REPLY_TO`, `LIFECYCLE_POSTAL_ADDRESS` — required to
+  send; missing refuses loudly (WP-C retries, then parks).
+- `LIFECYCLE_LOCALES` — defaults `en` (G5); es/ja stay refused
+  until native sign-off.
+- `LIFECYCLE_CRON_GRANULARITY` — stays `daily` until Vercel Pro
+  funds hourly buckets (G4).
+- `LIFECYCLE_TOKEN_SECRET` — ≥32 random chars, distinct per
+  environment (unsubscribe/preference tokens).
+- Shared mail plumbing: `MAIL_TRANSPORT` (`fake` for previews;
+  unset + production Resend key in prod), `RESEND_API_KEY`,
+  `RESEND_WEBHOOK_SECRET`, `EMAIL_HMAC_KEY`; prod fail-closed set
+  already requires `DATABASE_URL`, `BETTER_AUTH_SECRET`,
+  `CRON_SECRET`. `DATABASE_MIGRATION_URL` enables the owner
+  fallback (dormant writers with no live session; cohorts report
+  refuses to run without it).
+
+Crons (all daily in `vercel.json`; no schedule may depend on the
+granularity env):
+
+- `/api/cron/lifecycle-enqueue` — `15 0 * * *`: selects due
+  per-timezone windows, inserts `email_send_queue` rows (digest
+  rows via WP-E's builder).
+- `/api/cron/lifecycle-send` — `45 0 * * *`: drains due rows under
+  the one-per-writer-per-day cap through WP-B's mailer via the
+  delivery adapter; also kicked opportunistically via `after()`.
+- `/api/cron/cohorts` — `30 1 * * *`: nightly cohorts report on
+  the owner connection (aggregates only, cell-suppressed <20).
+
+Founder steps before first real send:
+
+1. Align the sending domain in Resend + DNS (SPF/DKIM/DMARC for
+   the `LIFECYCLE_FROM` domain; verify the domain in Resend).
+2. Point the Resend webhook at `/api/webhooks/resend` and set
+   `RESEND_WEBHOOK_SECRET` (bounce/complaint classification feeds
+   the suppression list and the stream pause brakes).
+3. Set in the host env: `LIFECYCLE_EMAIL_ENABLED=1`,
+   `LIFECYCLE_FROM` (real aligned sender), `LIFECYCLE_REPLY_TO`,
+   `LIFECYCLE_POSTAL_ADDRESS`, `LIFECYCLE_TOKEN_SECRET` (fresh
+   random, per environment), and `DATABASE_MIGRATION_URL` for the
+   owner fallback; confirm `CRON_SECRET` is set (crons refuse
+   without it).
+4. Create the `app_moderator` LOGIN member and insert
+   `restricted.reveal_hmac_key` (README/02b steps — unrelated to
+   lifecycle mail but required for moderation reveal).
+5. Confirm the three lifecycle crons appear in the host's cron
+   list, run one enqueue + send cycle in staging against a test
+   writer with weekly + morning ticked, and check the queued
+   letter, `email_log` row, unsubscribe link, and suppression path
+   before enabling any per-stream switch beyond the master.

@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbClient, type StitchedDbClient } from "@/db/client";
 import { createResendMailer, type MailTransport } from "@/lib/email/mailer";
 import { emailHmacFor } from "@/lib/email/suppression";
+import { readStreamPauseTriggers } from "@/lib/email/webhook-health";
+import { truncateToMinute } from "@/lib/time";
 import { POST } from "./route";
 
 // Plan 12 webhook integration: local Postgres + locally signed Svix-style
@@ -51,10 +53,10 @@ function sign(id: string, timestamp: string, payload: string): string {
 
 async function postEvent(
   event: Record<string, unknown>,
-  options: { badSignature?: boolean } = {},
+  options: { badSignature?: boolean; svixId?: string } = {},
 ): Promise<Response> {
   const payload = JSON.stringify(event);
-  const id = `msg_test_${suffix()}`;
+  const id = options.svixId ?? `msg_test_${suffix()}`;
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = options.badSignature
     ? "v1,bogussignature"
@@ -110,10 +112,39 @@ describeDb("plan 12 resend webhook", () => {
     return rows[0];
   }
 
+  async function insertSentLog(args: {
+    templateKey: string;
+    hmac: string;
+    providerId: string;
+    at?: Date;
+  }): Promise<void> {
+    const at = truncateToMinute(args.at ?? new Date()).toISOString();
+    await app.sql`
+      INSERT INTO email_log (
+        template_key, dedupe_key, email_hmac, status, provider_id,
+        attempts, sent_at, created_at
+      ) VALUES (
+        ${args.templateKey},
+        ${`${args.templateKey}:${args.hmac}:${suffix()}`},
+        ${args.hmac}, 'sent', ${args.providerId}, 1, ${at}, ${at}
+      )
+    `;
+  }
+
+  async function eventsForProvider(providerId: string) {
+    return app.sql<
+      { kind: string; stream: string | null; template_key: string | null }[]
+    >`
+      SELECT kind, stream, template_key FROM email_webhook_events
+      WHERE provider_id = ${providerId} ORDER BY created_at ASC, id ASC
+    `;
+  }
+
   function emailEvent(
-    type: "email.bounced" | "email.complained" | "email.delivered",
+    type: "email.bounced" | "email.complained" | "email.delivered" | "email.failed",
     emailId: string,
     email: string,
+    bounceType = "hard",
   ) {
     const base = {
       created_at: new Date().toISOString(),
@@ -127,7 +158,7 @@ describeDb("plan 12 resend webhook", () => {
       return {
         type,
         created_at: base.created_at,
-        data: { ...base, bounce: { message: "mailbox unavailable", subType: "", type: "hard" } },
+        data: { ...base, bounce: { message: "mailbox unavailable", subType: "", type: bounceType } },
       };
     }
     return { type, created_at: base.created_at, data: base };
@@ -154,6 +185,9 @@ describeDb("plan 12 resend webhook", () => {
           `;
           await owner.sql`
             DELETE FROM email_suppressions WHERE email_hmac = ANY(${trackedHmacs})
+          `;
+          await owner.sql`
+            DELETE FROM email_webhook_events WHERE email_hmac = ANY(${trackedHmacs})
           `;
         } finally {
           await owner.sql.end();
@@ -251,5 +285,225 @@ describeDb("plan 12 resend webhook", () => {
     );
     expect(response.status).toBe(200);
     expect(await suppressionFor(hmac)).toBeUndefined();
+  });
+
+  it("soft bounce records without suppressing and the next send still goes out", async () => {
+    const fake = fakeTransport();
+    const mailer = makeMailer(fake);
+    const email = `soft-${suffix()}@example.com`;
+    const hmac = track(email);
+
+    await mailer.sendMagicLink({
+      to: email,
+      url: `https://stitchedthoughts.com/sign-in/continue?token=t1-${suffix()}`,
+    });
+    const providerId = await providerIdFor(hmac);
+
+    const response = await postEvent(
+      emailEvent("email.bounced", providerId, email, "Transient"),
+    );
+    expect(response.status).toBe(200);
+    expect(await suppressionFor(hmac)).toBeUndefined();
+
+    const events = await eventsForProvider(providerId);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.kind).toBe("soft_bounce");
+    expect(events[0]?.stream).toBeNull();
+
+    const second = await mailer.sendMagicLink({
+      to: email,
+      url: `https://stitchedthoughts.com/sign-in/continue?token=t2-${suffix()}`,
+    });
+    expect(second).toEqual({ sent: true });
+  });
+
+  it("undetermined bounce does not suppress on first sight", async () => {
+    const fake = fakeTransport();
+    const mailer = makeMailer(fake);
+    const email = `undet-${suffix()}@example.com`;
+    const hmac = track(email);
+
+    await mailer.sendMagicLink({
+      to: email,
+      url: `https://stitchedthoughts.com/sign-in/continue?token=t1-${suffix()}`,
+    });
+    const providerId = await providerIdFor(hmac);
+
+    const response = await postEvent(
+      emailEvent("email.bounced", providerId, email, "Undetermined"),
+    );
+    expect(response.status).toBe(200);
+    expect(await suppressionFor(hmac)).toBeUndefined();
+    const events = await eventsForProvider(providerId);
+    expect(events[0]?.kind).toBe("undetermined_bounce");
+  });
+
+  it("repeated soft bounces suppress on the fourth within the window", async () => {
+    const fake = fakeTransport();
+    const mailer = makeMailer(fake);
+    const email = `softx4-${suffix()}@example.com`;
+    const hmac = track(email);
+
+    await mailer.sendMagicLink({
+      to: email,
+      url: `https://stitchedthoughts.com/sign-in/continue?token=t1-${suffix()}`,
+    });
+    const providerId = await providerIdFor(hmac);
+
+    for (let i = 0; i < 3; i++) {
+      const response = await postEvent(
+        emailEvent("email.bounced", providerId, email, "Transient"),
+      );
+      expect(response.status).toBe(200);
+    }
+    expect(await suppressionFor(hmac)).toBeUndefined();
+
+    const fourth = await postEvent(
+      emailEvent("email.bounced", providerId, email, "Transient"),
+    );
+    expect(fourth.status).toBe(200);
+    expect((await suppressionFor(hmac))?.reason).toBe("bounce");
+    expect(await eventsForProvider(providerId)).toHaveLength(4);
+  });
+
+  it("a replayed delivery is recorded once and still answered 200", async () => {
+    const fake = fakeTransport();
+    const mailer = makeMailer(fake);
+    const email = `replay-${suffix()}@example.com`;
+    const hmac = track(email);
+
+    await mailer.sendMagicLink({
+      to: email,
+      url: `https://stitchedthoughts.com/sign-in/continue?token=t1-${suffix()}`,
+    });
+    const providerId = await providerIdFor(hmac);
+    const svixId = `msg_replay_${suffix()}`;
+
+    const first = await postEvent(
+      emailEvent("email.bounced", providerId, email, "Transient"),
+      { svixId },
+    );
+    const second = await postEvent(
+      emailEvent("email.bounced", providerId, email, "Transient"),
+      { svixId },
+    );
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(await eventsForProvider(providerId)).toHaveLength(1);
+    expect(await suppressionFor(hmac)).toBeUndefined();
+  });
+
+  it("hard bounce on a lifecycle send attributes the stream and suppresses", async () => {
+    const email = `lifecycle-${suffix()}@example.com`;
+    const hmac = track(email);
+    const providerId = `test-provider-${suffix()}`;
+    await insertSentLog({ templateKey: "thread-digest", hmac, providerId });
+
+    const response = await postEvent(
+      emailEvent("email.bounced", providerId, email, "Permanent"),
+    );
+    expect(response.status).toBe(200);
+    expect((await suppressionFor(hmac))?.reason).toBe("bounce");
+
+    const events = await eventsForProvider(providerId);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "hard_bounce",
+      stream: "digest",
+      template_key: "thread-digest",
+    });
+  });
+
+  it("complaint on a lifecycle send records the stream and suppresses as complaint", async () => {
+    const email = `lifecycle-complain-${suffix()}@example.com`;
+    const hmac = track(email);
+    const providerId = `test-provider-${suffix()}`;
+    await insertSentLog({ templateKey: "thread-digest", hmac, providerId });
+
+    const response = await postEvent(
+      emailEvent("email.complained", providerId, email),
+    );
+    expect(response.status).toBe(200);
+    expect((await suppressionFor(hmac))?.reason).toBe("complaint");
+
+    const events = await eventsForProvider(providerId);
+    expect(events[0]).toMatchObject({
+      kind: "complaint",
+      stream: "digest",
+      template_key: "thread-digest",
+    });
+  });
+
+  it("provider-failed records without suppressing", async () => {
+    const email = `profailed-${suffix()}@example.com`;
+    const hmac = track(email);
+    const providerId = `test-provider-${suffix()}`;
+    await insertSentLog({ templateKey: "line-letter", hmac, providerId });
+
+    const response = await postEvent(
+      emailEvent("email.failed", providerId, email),
+    );
+    expect(response.status).toBe(200);
+    expect(await suppressionFor(hmac)).toBeUndefined();
+    const events = await eventsForProvider(providerId);
+    expect(events[0]).toMatchObject({ kind: "provider_failed", stream: "line" });
+  });
+
+  it("pause triggers: complaint rate pauses its stream, tiny volume never pauses", async () => {
+    const nowIso = truncateToMinute(new Date()).toISOString();
+    const invitesHmac = track(`pause-invites-${suffix()}@example.com`);
+    const boundHmac = track(`pause-bound-${suffix()}@example.com`);
+
+    for (let i = 0; i < 25; i++) {
+      await insertSentLog({
+        templateKey: "invite-prompt",
+        hmac: invitesHmac,
+        providerId: `test-provider-${suffix()}`,
+      });
+    }
+    await app.sql`
+      INSERT INTO email_webhook_events (
+        provider_event_id, provider_id, email_hmac, template_key,
+        stream, kind, created_at
+      ) VALUES (
+        ${`evt_test_${suffix()}`}, NULL, ${invitesHmac}, 'invite-prompt',
+        'invites', 'complaint', ${nowIso}
+      )
+    `;
+
+    for (let i = 0; i < 3; i++) {
+      await insertSentLog({
+        templateKey: "bound-month",
+        hmac: boundHmac,
+        providerId: `test-provider-${suffix()}`,
+      });
+    }
+    await app.sql`
+      INSERT INTO email_webhook_events (
+        provider_event_id, provider_id, email_hmac, template_key,
+        stream, kind, created_at
+      ) VALUES (
+        ${`evt_test_${suffix()}`}, NULL, ${boundHmac}, 'bound-month',
+        'bound-month', 'hard_bounce', ${nowIso}
+      )
+    `;
+
+    const triggers = await readStreamPauseTriggers(app.sql);
+    expect(triggers).toHaveLength(5);
+
+    const invites = triggers.find((t) => t.stream === "invites");
+    expect(invites?.sends).toBe(25);
+    expect(invites?.complaints).toBe(1);
+    expect(invites?.paused).toBe(true);
+    expect(invites?.reasons).toContain("complaint-rate");
+
+    const boundMonth = triggers.find((t) => t.stream === "bound-month");
+    expect(boundMonth?.sends).toBe(3);
+    expect(boundMonth?.hardBounces).toBe(1);
+    expect(boundMonth?.hardBounceRate).toBeGreaterThan(0.02);
+    expect(boundMonth?.paused).toBe(false);
+
+    const line = triggers.find((t) => t.stream === "line");
+    expect(line?.paused).toBe(false);
   });
 });

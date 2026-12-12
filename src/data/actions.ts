@@ -7,7 +7,13 @@
 // the optional trailing headers parameter is the plan-03 harness
 // convention (clients call with the contract arguments only).
 import { getDbClientFromEnv } from "@/db/client";
-import type { HandId, Signature, Stitch, Thread } from "@/domain/types";
+import type {
+  EmailPreferences,
+  HandId,
+  Signature,
+  Stitch,
+  Thread,
+} from "@/domain/types";
 import { StitchedError } from "@/data/errors";
 import { requireRecentAuth } from "@/lib/auth/recent-auth";
 import { requireWriter } from "@/lib/auth/require-writer";
@@ -25,6 +31,12 @@ import {
   markThreadReadCore,
   setReadLanguagesCore,
 } from "@/lib/writes/read-markers";
+import {
+  PreferenceValidationError,
+  localeFromAcceptLanguage,
+  readPreferences,
+  writePreferences,
+} from "@/app/api/me/preferences/core";
 import { submitSecondRead } from "@/lib/moderation/actions";
 import { PROMPT_VERSION } from "@/lib/moderation/prompts";
 import { getEnv, moderationModeOf } from "@/lib/env";
@@ -207,6 +219,50 @@ export async function setReadLanguages(
   headers?: Headers,
 ): Promise<void> {
   await setReadLanguagesCore(langs, await writeDeps(headers));
+}
+
+/**
+ * Lifecycle email preferences (plan 21 WP-A interim arm, re-homed by
+ * WP-D onto the shared core in src/app/api/me/preferences/core.ts,
+ * which the /api/me/preferences route also serves). Reads are
+ * own-account rows filtered by the session-derived writer. Writes
+ * validate strictly, resolve the grant HMAC through the my_email
+ * definer inside the caller's transaction (D-04; a stale session
+ * falls back to any HMAC already on the ledger, and a first-ever
+ * grant on a stale session refuses rather than storing a blank),
+ * diff through WP-A setPreferences, and emit preference_changed.
+ * A wire-shape failure the centre cannot fix maps to `unknown`;
+ * the centre pre-validates, so this is a backstop, never a path.
+ */
+export async function getEmailPreferences(
+  headers?: Headers,
+): Promise<EmailPreferences> {
+  const deps = await writeDeps(headers);
+  return readPreferences({ sql: deps.sql }, deps.writer.userId);
+}
+
+export async function setEmailPreferences(
+  prefs: EmailPreferences,
+  headers?: Headers,
+): Promise<EmailPreferences> {
+  const resolved = await resolveHeaders(headers);
+  const deps = await writeDeps(resolved);
+  try {
+    return await writePreferences(
+      { sql: deps.sql, secGpc: secGpcFromHeaders(resolved) },
+      deps.writer,
+      prefs,
+      {
+        source: "preference-centre",
+        locale: localeFromAcceptLanguage(resolved.get("accept-language")),
+      },
+    );
+  } catch (error) {
+    if (error instanceof PreferenceValidationError) {
+      throw new StitchedError("unknown");
+    }
+    throw error;
+  }
 }
 
 /** Self-deletion gates on recent auth (plan 03), then runs the D-07 tx. */

@@ -62,8 +62,14 @@ const EXPECTED_TABLES = [
   "rate_limit_windows",
   "email_log",
   "email_suppressions",
+  // Lifecycle email (plan 21, WP-A): three tables — 37 total.
+  "email_consents",
+  "email_preferences",
+  "email_send_queue",
+  // Lifecycle webhook outcomes (plan 21, WP-H): one table — 38 total.
+  "email_webhook_events",
   // AI moderation (plan 20, WP-A): five tables; strands (plan 19)
-  // added strand_knots above — 34 total.
+  // added strand_knots above.
   "moderation_verdicts",
   "moderation_attempts",
   "moderation_review_jobs",
@@ -107,6 +113,7 @@ const MINUTE_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["email_log", "sent_at"],
   ["email_log", "created_at"],
   ["email_suppressions", "created_at"],
+  ["email_webhook_events", "created_at"],
   ["passkey", "created_at"],
   ["passkey", "last_used_at"],
   ["user", "created_at"],
@@ -188,7 +195,7 @@ describeDb("db smoke (plan 01 harness proof, kept)", () => {
 });
 
 describeDb("02a baseline schema (catalog acceptance)", () => {
-  it("creates exactly the 34 public tables", async () => {
+  it("creates exactly the 37 public tables", async () => {
     await withClient(ownerUrl(), async (client) => {
       const rows = await client.sql<{ table_name: string }[]>`
         select table_name from information_schema.tables
