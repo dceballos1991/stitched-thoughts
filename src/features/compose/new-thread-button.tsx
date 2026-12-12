@@ -28,6 +28,8 @@ import {
   useToast,
 } from "@/ui";
 import {
+  CLEARED_COPY,
+  CLEARED_UNDO_COPY,
   composeErrorCopy,
   DailyShareSheet,
   DRAFT_DISCARD_FAILED_COPY,
@@ -40,6 +42,7 @@ import {
   markHandOfferPending,
   NO_WORDS_COPY,
   rememberHandOfferDismissed,
+  resolveSignature,
   stitchLimitReason,
   textUsesSeed,
   wordsLabel,
@@ -185,7 +188,7 @@ function NewThreadEntry({
   const titleInputId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-title`;
   const textareaId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-opening`;
 
-  const signature: Signature = signatureChoice ?? me?.lastSignature ?? "anonymous";
+  const signature: Signature = resolveSignature(signatureChoice, me);
   const lang: string = langOverride ?? detectLanguage(text);
   /* The pinned head, when this opening continues today's line: entered
      from the line button, or restored from a resting line draft whose
@@ -328,7 +331,30 @@ function NewThreadEntry({
     return () => clearTimeout(timer);
   }, [client, form, langOverride, pinnedLineId, signatureChoice, tags, tagInput, text, title, toast]);
 
-  const discardRestored = () => {
+  /* Clear (wave 2, W6): empties the sheet in one tap beside the input,
+     never asking for confirmation. With anything written, an undo toast
+     restores the whole sheet (the pending discard lands first, so the
+     restored draft saves after it). Empty clears silently. */
+  const clearComposer = () => {
+    const prev = {
+      form,
+      title,
+      text,
+      signatureChoice,
+      tags: [...tags],
+      langOverride,
+      tagInput,
+      draftLineId,
+      tagReason,
+      openField,
+      restored,
+      adoptedAt: adoptedRef.current,
+    };
+    const hadContent =
+      prev.text.trim() !== "" ||
+      prev.title.trim() !== "" ||
+      prev.tags.length > 0 ||
+      prev.tagInput.trim() !== "";
     suppressSaveRef.current = true;
     typedRef.current = true;
     adoptedRef.current = null;
@@ -349,6 +375,29 @@ function NewThreadEntry({
         toast(DRAFT_DISCARD_FAILED_COPY);
       }
     })();
+    if (hadContent) {
+      toast(CLEARED_COPY, {
+        action: {
+          label: CLEARED_UNDO_COPY,
+          onAction: () => {
+            suppressSaveRef.current = false;
+            typedRef.current = true;
+            adoptedRef.current = prev.adoptedAt;
+            setRestored(prev.restored);
+            setForm(prev.form);
+            setTitle(prev.title);
+            setText(prev.text);
+            setSignatureChoice(prev.signatureChoice);
+            setTags(prev.tags);
+            setLangOverride(prev.langOverride);
+            setTagInput(prev.tagInput);
+            setDraftLineId(prev.draftLineId);
+            setTagReason(prev.tagReason);
+            setOpenField(prev.openField);
+          },
+        },
+      });
+    }
   };
 
   function openSheet() {
@@ -499,7 +548,7 @@ function NewThreadEntry({
         .then((stats) => stats.namedStitches)
         .catch(() => 0);
       const heldSignature: Signature =
-        held.draft.signature ?? currentMe.lastSignature ?? "anonymous";
+        held.draft.signature ?? resolveSignature(null, currentMe);
       const willOfferHand = handOfferDue({
         signature: heldSignature,
         namedMineBefore,
@@ -635,8 +684,7 @@ function NewThreadEntry({
       titleInputId={titleInputId}
       textareaId={textareaId}
       signatureCarriedOver={signatureChoice === null && me?.lastSignature != null}
-      restored={restored}
-      onDiscardDraft={discardRestored}
+      onClearDraft={clearComposer}
       dailyLine={pinnedLine}
     />
   );

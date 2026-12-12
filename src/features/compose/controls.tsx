@@ -25,9 +25,14 @@ import {
 /** Autosave pause for resting drafts (idea 2): typing settles before it rests. */
 export const DRAFT_SAVE_DEBOUNCE_MS = 400;
 
-/** Quiet toasts when a resting-draft write fails (code#10): silent data loss is not silence. */
-export const DRAFT_SAVE_FAILED_COPY = "your words could not be kept aside.";
+/** Quiet toasts when a draft write fails (code#10): silent data loss is not silence. */
+export const DRAFT_SAVE_FAILED_COPY = "your words could not be saved.";
 export const DRAFT_DISCARD_FAILED_COPY = "your draft could not be discarded.";
+
+/** The clear action and its undo toast (wave 2, W6). */
+export const CLEAR_COPY = "clear.";
+export const CLEARED_COPY = "cleared.";
+export const CLEARED_UNDO_COPY = "undo.";
 
 /** A draft resting on a thread that can take no more words (code#3). */
 export const STRANDED_DRAFT_COPY = "it can no longer be added.";
@@ -156,17 +161,38 @@ export function signingStatement({
 }
 
 /**
- * The quiet row shown when a composer reopens on resting writing (idea 2):
- * it was kept aside, and discarding is the one explicit way to let it go.
+ * The signature a composer starts with (wave 2, W3): the writer's last
+ * choice when they have made one, else their pen name when claimed —
+ * anonymous is the one-tap alternative. Writers without a claimed pen
+ * name keep the old flow and start anonymous.
  */
-export function DraftBanner({ onDiscard }: { onDiscard: () => void }) {
+export function defaultSignature(
+  me: { claimed?: boolean; lastSignature?: Signature | null } | null | undefined,
+): Signature {
+  if (me?.lastSignature != null) {
+    return me.lastSignature;
+  }
+  return me?.claimed ? "named" : "anonymous";
+}
+
+/** An explicit choice wins; otherwise the default above applies. */
+export function resolveSignature(
+  choice: Signature | null | undefined,
+  me: { claimed?: boolean; lastSignature?: Signature | null } | null | undefined,
+): Signature {
+  return choice ?? defaultSignature(me);
+}
+
+/**
+ * The clear action beside the input (wave 2, W6): one quiet text button
+ * that empties the composer. Clearing never asks for confirmation; with
+ * words in it, the caller offers an undo toast instead.
+ */
+export function ClearButton({ onClear }: { onClear: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <p className="font-mono text-meta text-ink-soft">kept aside ·</p>
-      <Button type="button" variant="quiet" size="sm" onClick={onDiscard}>
-        discard
-      </Button>
-    </div>
+    <Button type="button" variant="quiet" size="sm" onClick={onClear}>
+      {CLEAR_COPY}
+    </Button>
   );
 }
 
@@ -420,12 +446,29 @@ export function textUsesSeed(text: string, seed: string): boolean {
  * draft, never tags a thread wordlessly and never removes the word —
  * pressing it again inserts the word again.
  */
-export function SeedInsert({ seed, onUseSeed }: { seed: string; onUseSeed: () => void }) {
+export function SeedInsert({
+  seed,
+  onUseSeed,
+  highlight = false,
+}: {
+  seed: string;
+  onUseSeed: () => void;
+  /** Brief wash on the seed word right after an insert (wave 2, W8). */
+  highlight?: boolean;
+}) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className="font-mono text-meta text-ink-faint">{"today's seed: "}</span>
-      <SeedWord seed={seed} className="font-mono text-meta text-ink-soft" />
-      <Button type="button" variant="quiet" size="sm" onClick={onUseSeed}>
+      <span
+        data-seed-flash={highlight ? "" : undefined}
+        className={cx(
+          "-mx-1 rounded-xs px-1 transition-colors duration-calm ease-ink",
+          highlight ? "bg-ink-wash text-ink" : undefined,
+        )}
+      >
+        <SeedWord seed={seed} className="font-mono text-meta text-ink-soft" />
+      </span>
+      <Button type="button" variant="secondary" size="sm" onClick={onUseSeed}>
         use seed
       </Button>
     </div>
@@ -677,7 +720,12 @@ export function DailyShareSheet({
   );
 }
 
-/** Named (shown as the pen name, in its own casing — design#23) or anonymous, for this stitch. */
+/**
+ * Named (shown as the pen name, in its own casing — design#23) or
+ * anonymous, for this stitch. The wrapper hugs the control's content
+ * (wave 2, W4): in a stretched column the segmented control would
+ * otherwise span the full width on mobile.
+ */
 export function SignatureControl({
   value,
   onChange,
@@ -688,12 +736,19 @@ export function SignatureControl({
   penName: string;
 }) {
   return (
-    <SegmentedControl aria-label="sign as" value={value} onValueChange={(next) => onChange(next as Signature)}>
-      <SegmentedControlIndicator />
-      <SegmentedControlItem value="named" casing="none">
-        {penName}
-      </SegmentedControlItem>
-      <SegmentedControlItem value="anonymous" casing="none">anonymous</SegmentedControlItem>
-    </SegmentedControl>
+    <div className="inline-flex w-fit max-w-full shrink-0">
+      <SegmentedControl
+        aria-label="sign as"
+        value={value}
+        onValueChange={(next) => onChange(next as Signature)}
+        className="max-w-full"
+      >
+        <SegmentedControlIndicator />
+        <SegmentedControlItem value="named" casing="none">
+          <span className="max-w-44 truncate">{penName}</span>
+        </SegmentedControlItem>
+        <SegmentedControlItem value="anonymous" casing="none">anonymous</SegmentedControlItem>
+      </SegmentedControl>
+    </div>
   );
 }

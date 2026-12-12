@@ -3846,3 +3846,62 @@ no live model API calls):
 - `TEST_DB_PORT=54520 npm run test:db` exit 0 (348 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
 - `next build` exit 0.
+
+## wave 2 — cross-package requests
+
+### w2-compose (W3–W9, composer + new-thread sheet only)
+
+Shipped in `src/features/compose/**` only. No server or sim change was
+strictly needed for W3: `signature` is a required input end to end
+(`validateSignature` refuses anything but named/anonymous, the sim
+client takes it explicitly), and both composers now resolve the
+default in the UI — `resolveSignature(choice, me)` in
+`controls.tsx`: explicit choice, else last signature, else `named`
+when `me.claimed`, else `anonymous` (unclaimed flow unchanged). A
+server-side default would be dead code unless the API contract makes
+signature optional; flagged here only if the writes owner wants that
+belt-and-braces change in `src/lib/writes/stitch.ts` plus the sim
+sign-in default (`lastSignature: null` in `src/sim/client.ts`).
+
+W9 audit of compose status lines. Removed:
+- "kept aside ·" banner row (both composers; superseded by the W6
+  "clear." button) and its "discard" button.
+- "your words could not be kept aside." reworded to "your words could
+  not be saved." (the failure toast itself kept, below).
+- Edit-mode "today's line." label + quoted head block (W8 replaces it
+  with the inline head; the labelled block survives only inside
+  "preview in the thread.", typeset as readers will see it).
+
+Kept, each obviously helpful or whimsical:
+- signing statements ("signing as <pen name>." / "anonymous." /
+  "as last time" / "as this thread asks") — stated before sending.
+- limit reasons ("this thread has room for N more words." / "your
+  spool has N words left today.") and the zero-words hint.
+- blocked reasons (`STITCH_BLOCK_COPY`), the invited-knotted line,
+  and "reading needs no account. writing asks for a pen name at
+  publish." — why there is no composer, in words.
+- collision heading "someone stitched while you wrote." with "your
+  words are kept below." — reassurance at the failure moment.
+- preview header "once added, a stitch stays. short is fine."
+  (whimsical, and it teaches permanence gently).
+- second-read confirmation, draft save/discard failure toasts,
+  `COMPOSE_ERROR_COPY` toasts, title/tag refusal reasons.
+- seed gloss line; screen-reader-only threshold announcements; word
+  counts (ScriptMeter); the daily share sheet's privacy description.
+
+Cross-package request (reading/feed owner, outside w2-compose owns):
+`src/features/reading/feed.tsx` still carries the W9 example lines —
+"a draft is resting in <thread>.", "a draft is resting, not yet
+opened.", the stranded variant appending `STRANDED_DRAFT_COPY`
+("it can no longer be added.") — plus its own "discard" button for a
+stranded draft, which W6 renames everywhere else to "clear.". Please
+align those lines and the button, and update the matching assertions
+in `src/features/reading/reading.test.tsx`. No compose copy depends
+on the new feed wording.
+
+One deliberate exception to the owns boundary: w2-compose updated
+three assertions in `src/features/reading/daily-strip.test.tsx`
+("opens the line composer with today's line pinned…") from the old
+edit-mode label/quoted head to the W8 inline head, because that test
+renders this package's sheet and `npm run check` cannot pass
+otherwise. Reading owner: please review/reconcile on merge.

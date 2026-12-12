@@ -28,13 +28,15 @@ import { KnotMark } from "@/features/reading/knot-mark";
 import { Button, Textarea, Toggle, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
+  ClearButton,
+  CLEARED_COPY,
+  CLEARED_UNDO_COPY,
   CollisionPanel,
   composeErrorCopy,
   consumeHandOfferPending,
   DRAFT_DISCARD_FAILED_COPY,
   DRAFT_SAVE_DEBOUNCE_MS,
   DRAFT_SAVE_FAILED_COPY,
-  DraftBanner,
   handOfferDismissed,
   handOfferDue,
   handOfferPendingFor,
@@ -42,6 +44,7 @@ import {
   INVITED_KNOTTED_COPY,
   ReadBackPreview,
   rememberHandOfferDismissed,
+  resolveSignature,
   SECOND_READ_FAILED_COPY,
   SecondReadOffer,
   SeedInsert,
@@ -144,11 +147,20 @@ export function StitchComposer({
      alive (pageshow / popstate / cache restore all re-run the effect
      below). `adoptedAt` pins which rested words were adopted. */
   const [adoptedAt, setAdoptedAt] = useState<string | null>(initialDraft?.updatedAt ?? null);
-  const restored = adoptedAt !== null;
   const adoptedRef = useRef(adoptedAt);
   const draftsRef = useRef(drafts);
   const typedRef = useRef(false);
   const [readBack, setReadBack] = useState(false);
+  /* Brief wash on the seed word after an insert (wave 2, W8). */
+  const [seedFlash, setSeedFlash] = useState(false);
+  const seedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (seedFlashTimerRef.current !== null) {
+        clearTimeout(seedFlashTimerRef.current);
+      }
+    };
+  }, []);
   /* Autosave held off right after an explicit discard/publish, so a pending
      settle can never resurrect words just spent. */
   const suppressSaveRef = useRef(false);
@@ -455,7 +467,17 @@ export function StitchComposer({
     return () => clearTimeout(timer);
   }, [client, signatureChoice, text, thread.id, threadClosed, toast]);
 
-  const discardRestored = () => {
+  /* Clear (wave 2, W6): empties the composer in one tap beside the
+     input, never asking for confirmation. With words in it, an undo
+     toast restores them (the pending discard lands first, so the
+     restored words save after it, never under it). Empty clears the
+     resting draft silently. */
+  const clearComposer = () => {
+    const prevText = text;
+    const prevSignature = signatureChoice;
+    const prevAdoptedAt = adoptedAt;
+    const prevCollision = collision;
+    const hadWords = prevText.trim() !== "";
     suppressSaveRef.current = true;
     typedRef.current = true;
     adoptedRef.current = null;
@@ -463,6 +485,7 @@ export function StitchComposer({
     setText("");
     setSignatureChoice(null);
     setCollision(null);
+    setReadBack(false);
     discardPendingRef.current = (async () => {
       try {
         await client.discardDraft?.({ kind: "stitch", threadId: thread.id });
@@ -470,6 +493,24 @@ export function StitchComposer({
         toast(DRAFT_DISCARD_FAILED_COPY);
       }
     })();
+    if (hadWords) {
+      toast(CLEARED_COPY, {
+        action: {
+          label: CLEARED_UNDO_COPY,
+          onAction: () => {
+            suppressSaveRef.current = false;
+            typedRef.current = true;
+            adoptedRef.current = prevAdoptedAt;
+            setAdoptedAt(prevAdoptedAt);
+            setText(prevText);
+            setSignatureChoice(prevSignature);
+            setCollision(prevCollision);
+            requestAnimationFrame(() => textareaRef.current?.focus());
+          },
+        },
+      });
+    }
+    requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   /* Offered once, as a sheet (never a toast, so nothing can cover it),
@@ -498,7 +539,9 @@ export function StitchComposer({
     threadClosed && text.trim() !== "" ? (
       <div className="flex flex-col gap-2">
         <p className="font-serif text-piece wrap-anywhere text-ink">{collapseBlankLines(text)}</p>
-        <DraftBanner onDiscard={discardRestored} />
+        <div>
+          <ClearButton onClear={clearComposer} />
+        </div>
       </div>
     ) : null;
 
@@ -541,7 +584,7 @@ export function StitchComposer({
 
   const mine = thread.stitches.find((stitch) => stitch.isMine);
   const lockedSignature = mine?.signature;
-  const signature: Signature = lockedSignature ?? signatureChoice ?? me?.lastSignature ?? "anonymous";
+  const signature: Signature = lockedSignature ?? resolveSignature(signatureChoice, me);
   const count = countWords(text);
   const left = effectiveLeft;
   const limit = effectiveLimit;
@@ -575,7 +618,7 @@ export function StitchComposer({
   };
   const previewList = count > 0 ? [...visibleStitches(thread, me), draftStitch] : visibleStitches(thread, me);
 
-  /* "use seed" inserts the word at the cursor, deleting nothing. */
+  /* "use seed" inserts the word at the caret, deleting nothing (W8). */
   const insertSeed = () => {
     if (seed === "") {
       return;
@@ -584,6 +627,11 @@ export function StitchComposer({
     const result = insertSeedAt(text, seed, start);
     changeText(result.text);
     cursorRef.current = result.cursor;
+    setSeedFlash(true);
+    if (seedFlashTimerRef.current !== null) {
+      clearTimeout(seedFlashTimerRef.current);
+    }
+    seedFlashTimerRef.current = setTimeout(() => setSeedFlash(false), 1400);
     requestAnimationFrame(() => {
       const node = textareaRef.current;
       if (node !== null) {
@@ -760,7 +808,7 @@ export function StitchComposer({
     }
     await runPublish({
       text: held.draft.text,
-      signature: held.draft.signature ?? currentMe.lastSignature ?? "anonymous",
+      signature: held.draft.signature ?? resolveSignature(null, currentMe),
       afterStitchId: aimStitchId,
       /* A held split target (the page's "start a strand from here.")
          publishes as a deliberate sibling continuation, never a
@@ -800,7 +848,6 @@ export function StitchComposer({
           reading needs no account. writing asks for a pen name at publish.
         </p>
       ) : null}
-      {restored ? <DraftBanner onDiscard={discardRestored} /> : null}
       {collision !== null ? (
         <CollisionPanel
           thread={thread}
@@ -857,11 +904,16 @@ export function StitchComposer({
       )}
       <ThresholdAnnouncer count={count} limit={limit} wordsLeft={left} />
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {seed !== "" && left > 0 ? <SeedInsert seed={seed} onUseSeed={insertSeed} /> : <span aria-hidden="true" />}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {seed !== "" && left > 0 ? (
+            <SeedInsert seed={seed} onUseSeed={insertSeed} highlight={seedFlash} />
+          ) : null}
+          <ClearButton onClear={clearComposer} />
+        </div>
         <Toggle
           pressed={readBack}
-          disabled={count === 0}
-          className="shrink-0"
+          disabled={count === 0 && !readBack}
+          className="ml-auto shrink-0"
           onPressedChange={(next) => {
             setReadBack(next);
             if (next) {
@@ -871,7 +923,7 @@ export function StitchComposer({
             }
           }}
         >
-          read it back
+          preview in the thread.
         </Toggle>
       </div>
       {/* Footer (flows#8): the signing statement takes its own full-width
