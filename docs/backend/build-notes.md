@@ -4174,3 +4174,76 @@ TEST_DB_PORT=54575, harness-stopped, port free after):
   passed; 6 new WP-E integration cases: happy-path row + dedupe
   replay, no/withdrawn consent, hidden stitch, blocked hand, read
   rows).
+## lifecycle WP-F
+
+Shipped: `src/app/api/email/unsubscribe/route.ts` (GET confirm page
++ POST one-click/form, no login wall) and
+`route.integration.test.ts` (6 cases). No real mail exists anywhere
+in this package; the master switch is untouched and stays off by
+default.
+
+Link shape frozen here for WP-B (footer link and the
+`List-Unsubscribe` URL): `/api/email/unsubscribe?u=<userId>&s=<stream>&t=<token>`
+with WP-A's `mintUnsubscribeToken` hex. GET never writes (prefetch
+safety) and renders a confirm form naming the stream in plain words
+(`today's line letters`, `thread digest letters`, etc.). POST
+withdraws exactly the named stream through `withdrawConsent`:
+source `one-click` when the RFC 8058 `List-Unsubscribe-Post` header
+is present, else `unsubscribe-link` (the form). Already-withdrawn
+replays answer the identical 200 shape; every token failure (bad
+token, wrong stream, forged user, missing params) answers one
+identical 400, so a probe confirms nothing about accounts.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Preferences sync by targeted UPDATE, not `setPreferences`.**
+  `setPreferences` diffs prefs-against-next, so a ledger-only grant
+  (no prefs row yet) would read was=false and never withdraw; and a
+  bare `withdrawConsent` would leave the prefs row claiming a stream
+  the ledger closed. WP-F therefore calls `withdrawConsent` (the
+  legal truth, first) then updates only that stream's prefs column
+  (line: cadence off + window null), minute-truncated. A missing
+  prefs row needs nothing (all-off defaults). Sequential, like
+  WP-A's own multi-statement writer (no tx plumbing through
+  `ConsentDeps.sql` typing).
+- **Rate limiting via the store primitives, one IP bucket.**
+  `RATE_LIMITS` is plan 03's frozen table (its unit test pins the
+  key set) and outside this package's Owns, so the route records
+  hits directly with `tryRecordRateLimitHit` under limiter
+  `unsubscribe-ip` (30/60s per hashed IP, plan 03's `ipSubject`/
+  `getClientIp`), fail-closed: a store error is 503 with no write,
+  over-limit is 429 + `Retry-After`. No per-target bucket: a global
+  per-victim bucket would let anyone lock a writer's unsubscribe
+  out for an hour with 20 garbage requests, while the HMAC token
+  space already makes distributed guessing inert. Integrator may
+  promote the numbers into `RATE_LIMITS` later; the limiter name
+  and DB rows carry over unchanged.
+- **Withdrawal source is routed but not persisted.** WP-A's ledger
+  `source` column records the grant; `withdrawConsent` stamps only
+  `withdrawn_at`, so one-click vs unsubscribe-link is not stored
+  today. Recorded here for the integrator (schema is WP-A's; a
+  `withdrawn_source` column would be a baseline question, not WP-F).
+- **Pages are unstyled plain HTML.** `check:tokens` rejects raw CSS
+  in route strings; the confirm/done/invalid pages carry no style,
+  no pixel, and no credential — only the stream's plain words.
+  Responses are `private, no-store` + `no-referrer` + `noindex`.
+- **Missing `LIFECYCLE_TOKEN_SECRET` is 500, nothing written** (via
+  WP-A's `resolveLifecycleTokenSecret`); server errors go through
+  `captureServerError` code-and-name-only with the route label.
+
+Verification (no dev server started by this package; Postgres
+54576 via `TEST_DB_PORT=54576`, harness-stopped, port free after):
+
+- `npm run check` exit 0, zero warnings (1745 passed, 302 skipped;
+  skip count grew by this file's DB-gated cases under the unit run).
+- `TEST_DB_PORT=54576 npm run test:db` exit 0 (31 files, 361 tests =
+  WP-A's 355 + 6 WP-F cases: GET-no-write, one-click single-stream
+  withdrawal + prefs sync, replay no-op, form-confirm withdrawal,
+  uniform-400/no-write probes, 31st-hit 429).
+
+For the integrator / WP-B: build footer and `List-Unsubscribe`
+URLs exactly as the shape above (WP-B owns `List-Unsubscribe-Post:
+List-Unsubscribe=One-Click` on every send); WP-D's centre keeps
+working off `getPreferences` because WP-F syncs the prefs row.
+No sends exist in this package and nothing here reads the master
+switch — withdrawal must work whether or not sends are enabled.
