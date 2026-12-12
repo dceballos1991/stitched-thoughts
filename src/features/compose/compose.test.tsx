@@ -267,6 +267,7 @@ function makeFakeClient(initial: ClientState) {
     block: vi.fn<StitchedClient["block"]>(async () => {}),
     report: vi.fn<StitchedClient["report"]>(async () => {}),
     markNotificationsRead: vi.fn<StitchedClient["markNotificationsRead"]>(async () => {}),
+    setHandMark: vi.fn<StitchedClient["setHandMark"]>(async () => {}),
   };
 
   return { client, getState: () => state };

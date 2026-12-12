@@ -116,6 +116,12 @@ export function SimPanel() {
                 hint={signInHint}
                 onClick={() => client.refillSpool()}
               />
+              <PanelButton
+                label="clear my hand mark"
+                disabled={me === null}
+                hint={signInHint}
+                onClick={() => client.setHandMark(null)}
+              />
             </PanelGroup>
             <Separator />
             <PanelGroup title="world">

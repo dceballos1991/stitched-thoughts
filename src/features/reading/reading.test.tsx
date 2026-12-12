@@ -306,6 +306,7 @@ function makeFakeClient(initial: ClientState) {
     report: vi.fn(async () => {}),
     invite: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
+    setHandMark: vi.fn(async () => {}),
   };
   return client;
 }

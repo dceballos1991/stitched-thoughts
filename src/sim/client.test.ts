@@ -8,6 +8,7 @@ import {
   randomPenName,
   type SimClient,
 } from "./client";
+import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS } from "./seed/threads";
 import { SEED_WORDS } from "./seed/seeds";
 import { WRITERS } from "./seed/writers";
@@ -1114,5 +1115,271 @@ describe("invites", () => {
       .notifications.filter((entry) => entry.kind === "invited");
     expect(invited.length).toBeGreaterThanOrEqual(1);
     expect(WRITERS.map((writer) => writer.penName)).toContain(invited[0]?.penName);
+  });
+});
+
+describe("hand marks", () => {
+  function handMarkInput(overrides: {
+    width?: number;
+    height?: number;
+    strokes?: number[][];
+  } = {}): { width: number; height: number; strokes: number[][] } {
+    return {
+      width: overrides.width ?? 200,
+      height: overrides.height ?? 70,
+      strokes: overrides.strokes ?? [[10, 10, 60, 10, 60, 30, 10, 30]],
+    };
+  }
+
+  async function signedInClient(): Promise<SimClient> {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    return client;
+  }
+
+  it("rejects setting or clearing a hand mark while signed out", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await expect(client.setHandMark(handMarkInput())).rejects.toMatchObject({
+      code: "signed-out",
+    });
+    await expect(client.setHandMark(null)).rejects.toMatchObject({ code: "signed-out" });
+  });
+
+  it("rejects marks outside the limits with not-allowed and stores nothing", async () => {
+    const client = await signedInClient();
+    const good = handMarkInput();
+    const stroke = good.strokes[0] as number[];
+    const oversized: number[] = [];
+    for (let i = 0; i < 1600; i += 1) oversized.push(100.5, 35.5);
+    expect(JSON.stringify(handMarkInput({ strokes: [oversized] })).length).toBeGreaterThan(
+      12 * 1024,
+    );
+    const invalid: { width: number; height: number; strokes: number[][] }[] = [
+      // too many strokes, and none at all
+      handMarkInput({ strokes: [stroke, stroke, stroke, stroke, stroke, stroke, stroke] }),
+      handMarkInput({ strokes: [] }),
+      // box too small, negative, non-finite, huge, or absurdly shaped
+      handMarkInput({ width: 0 }),
+      handMarkInput({ width: -10 }),
+      handMarkInput({ width: Number.NaN }),
+      handMarkInput({ width: 5000 }),
+      handMarkInput({ height: 0 }),
+      handMarkInput({ height: 2 }),
+      handMarkInput({ width: 2000, height: 10 }),
+      // malformed strokes
+      handMarkInput({ strokes: [[1, 2]] }),
+      handMarkInput({ strokes: [[10, 10, 20]] }),
+      handMarkInput({ strokes: [[10, 10, Number.POSITIVE_INFINITY, 10, 20, 20]] }),
+      // points outside the box
+      handMarkInput({ strokes: [[10, 10, 201, 10, 20, 20]] }),
+      handMarkInput({ strokes: [[10, -1, 20, 10, 20, 20]] }),
+      handMarkInput({ strokes: [[10, 10, 20, 71, 20, 20]] }),
+      // serialised size over 12 KB
+      handMarkInput({ strokes: [oversized] }),
+    ];
+    for (const mark of invalid) {
+      await expect(client.setHandMark(mark)).rejects.toMatchObject({
+        code: "not-allowed",
+      });
+      expect(client.getSnapshot().me?.handMark ?? null).toBeNull();
+    }
+  });
+
+  it("stores a valid mark on me with a fresh id and timestamp, cloned from the input", async () => {
+    const client = await signedInClient();
+    expect(client.getSnapshot().me?.handMark ?? null).toBeNull();
+    const input = handMarkInput();
+    await client.setHandMark(input);
+    const stored = client.getSnapshot().me?.handMark;
+    expect(stored?.width).toBe(200);
+    expect(stored?.height).toBe(70);
+    expect(stored?.strokes).toEqual(input.strokes);
+    expect(stored?.id).toBeTruthy();
+    expect(stored?.createdAt).toBe(client.getSnapshot().now);
+    // Later mutation of the caller's copy must not reach the stored mark.
+    (input.strokes[0] as number[]).push(999);
+    expect(client.getSnapshot().me?.handMark?.strokes[0]).toHaveLength(8);
+  });
+
+  it("pins the current mark on future named stitches, and redo never changes old ones", async () => {
+    const client = await signedInClient();
+    // Before any mark exists a named stitch pins nothing.
+    const unmarked = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "named",
+      useSeed: false,
+    });
+    expect(threadById(client, unmarked.id).stitches[0]?.handMark).toBeNull();
+
+    await client.setHandMark(handMarkInput());
+    const firstMarkId = client.getSnapshot().me?.handMark?.id;
+    const first = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "named",
+      useSeed: false,
+    });
+    expect(threadById(client, first.id).stitches[0]?.handMark?.id).toBe(firstMarkId);
+
+    // Redo: a new version for future stitches only.
+    await client.setHandMark(handMarkInput({ strokes: [[5, 5, 90, 5, 90, 40, 5, 40]] }));
+    const secondMarkId = client.getSnapshot().me?.handMark?.id;
+    expect(secondMarkId).not.toBe(firstMarkId);
+    expect(threadById(client, first.id).stitches[0]?.handMark?.id).toBe(firstMarkId);
+
+    const second = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "named",
+      useSeed: false,
+    });
+    expect(threadById(client, second.id).stitches[0]?.handMark?.id).toBe(secondMarkId);
+
+    // addStitch pins the version current when it is written, too.
+    expect(client.stitchLatestMineNow()).toBe(true);
+    await client.addStitch({
+      threadId: second.id,
+      text: words(3),
+      signature: "named",
+    });
+    const mine = threadById(client, second.id).stitches.filter((s) => s.isMine);
+    expect(mine.map((s) => s.handMark?.id)).toEqual([secondMarkId, secondMarkId]);
+  });
+
+  it("never puts a hand mark on an anonymous stitch of mine", async () => {
+    const client = await signedInClient();
+    await client.setHandMark(handMarkInput());
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "anonymous",
+      useSeed: false,
+    });
+    const opening = threadById(client, thread.id).stitches[0];
+    expect(opening?.signature).toBe("anonymous");
+    expect(opening).not.toHaveProperty("handMark");
+    expect(client.stitchLatestMineNow()).toBe(true);
+    await client.addStitch({
+      threadId: thread.id,
+      text: words(3),
+      signature: "anonymous",
+    });
+    const mine = threadById(client, thread.id).stitches.filter((s) => s.isMine);
+    expect(mine).toHaveLength(2);
+    for (const stitch of mine) {
+      expect(stitch).not.toHaveProperty("handMark");
+    }
+  });
+
+  it("clearing my mark removes it from my profile and from my past stitches", async () => {
+    const client = await signedInClient();
+    await client.setHandMark(handMarkInput());
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "named",
+      useSeed: false,
+    });
+    expect(threadById(client, thread.id).stitches[0]?.handMark).not.toBeNull();
+    await client.setHandMark(null);
+    expect(client.getSnapshot().me?.handMark ?? null).toBeNull();
+    // Deletion is the one retroactive act: the pinned copy goes too.
+    expect(threadById(client, thread.id).stitches[0]?.handMark ?? null).toBeNull();
+    const later = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "named",
+      useSeed: false,
+    });
+    expect(threadById(client, later.id).stitches[0]?.handMark ?? null).toBeNull();
+  });
+
+  it("persists my hand mark across clients and keeps pinning it", async () => {
+    const first = await signedInClient();
+    await first.setHandMark(handMarkInput());
+    const markId = first.getSnapshot().me?.handMark?.id;
+    const second = makeClient();
+    second.hydrate();
+    second.setAutoActivity(false);
+    expect(second.getSnapshot().me?.handMark?.id).toBe(markId);
+    const thread = await second.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "named",
+      useSeed: false,
+    });
+    expect(threadById(second, thread.id).stitches[0]?.handMark?.id).toBe(markId);
+  });
+
+  it("strips hand marks from anonymous stitches in snapshots, even from crafted storage", async () => {
+    const client = await signedInClient();
+    await client.setHandMark(handMarkInput());
+    const storedMark = client.getSnapshot().me?.handMark;
+    expect(storedMark).toBeTruthy();
+    const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
+    const stored = JSON.parse(raw) as {
+      state: {
+        threads: {
+          stitches: { signature: string; by?: string; handMark?: unknown }[];
+        }[];
+      };
+    };
+    let crafted = false;
+    for (const thread of stored.state.threads) {
+      for (const stitch of thread.stitches) {
+        if (stitch.signature === "anonymous" && !crafted) {
+          stitch.handMark = storedMark;
+          crafted = true;
+        }
+      }
+    }
+    expect(crafted).toBe(true);
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(stored));
+    const reloaded = makeClient();
+    reloaded.hydrate();
+    for (const thread of reloaded.getSnapshot().threads) {
+      for (const stitch of thread.stitches) {
+        if (stitch.signature === "anonymous") {
+          expect(stitch).not.toHaveProperty("handMark");
+        }
+      }
+    }
+  });
+
+  it("pins each fake writer's mark on their named seed stitches only", () => {
+    const client = makeClient();
+    client.hydrate();
+    const writersWithMarks = new Set<string>();
+    client.getSnapshot().threads.forEach((thread, threadIndex) => {
+      const seedThread = SEED_THREADS[threadIndex];
+      thread.stitches.forEach((stitch, stitchIndex) => {
+        const seedStitch = seedThread?.stitches[stitchIndex];
+        if (seedStitch?.anonymous) {
+          expect(stitch).not.toHaveProperty("handMark");
+          return;
+        }
+        const expected = fakeHandMarkFor(seedStitch?.by ?? "");
+        if (expected === null) {
+          expect(stitch.handMark ?? null).toBeNull();
+        } else {
+          expect(stitch.handMark).toEqual(expected);
+          writersWithMarks.add(seedStitch?.by ?? "");
+        }
+      });
+    });
+    const share = writersWithMarks.size / WRITERS.length;
+    expect(share).toBeGreaterThanOrEqual(0.6);
+    expect(share).toBeLessThanOrEqual(0.8);
   });
 });
