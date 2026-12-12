@@ -50,6 +50,7 @@ function makeClient(initial: ClientState) {
     block: vi.fn(async () => {}),
     report: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
+    setHandMark: vi.fn(async () => {}),
   };
   const setState = (next: ClientState) => {
     state = next;
