@@ -14,7 +14,7 @@ import {
   TITLE_MAX_WORDS,
   wordsLeftToday,
 } from "@/domain/rules";
-import type { Draft, Form, NewThreadDraft, Signature } from "@/domain/types";
+import type { Draft, Form, NewThreadDraft, Signature, Thread } from "@/domain/types";
 import { HandMarkDialog } from "@/features/hand";
 import { SignInDialog } from "@/features/me";
 import {
@@ -28,6 +28,7 @@ import {
 } from "@/ui";
 import {
   composeErrorCopy,
+  DailyShareSheet,
   DRAFT_DISCARD_FAILED_COPY,
   DRAFT_SAVE_DEBOUNCE_MS,
   DRAFT_SAVE_FAILED_COPY,
@@ -71,7 +72,7 @@ import { usePublishSequelSounds } from "./sound-hooks";
 import { NewThreadForm } from "./new-thread-form";
 import { tryAddTag } from "./tag-field";
 
-type EntryVariant = "header" | "inline" | "seed" | "prompt";
+type EntryVariant = "header" | "inline" | "seed" | "prompt" | "line";
 
 /*
  * The quiet serif prompt line at the top of the feed's Open tab, set like
@@ -92,15 +93,24 @@ const PROMPT_LINE =
 function NewThreadEntry({
   variant = "header",
   startWithSeed = false,
+  continueDailyLine = false,
 }: {
   variant?: EntryVariant;
   startWithSeed?: boolean;
+  /**
+   * Open the sheet pinned to today's line (daily line round, WP2): the
+   * head typesets above the textarea and the opening carries the line
+   * id through draft saves and publish. A resting line draft pins any
+   * entry point the same way, once its id revalidates against today.
+   */
+  continueDailyLine?: boolean;
 }): React.ReactNode {
   const client = useClient();
   const toast = useToast();
   const router = useRouter();
   const me = useStitched((state) => state.me);
   const seed = useStitched((state) => state.seed);
+  const todayLine = useStitched((state) => state.dailyLine ?? null);
   const now = useStitched((state) => state.now);
   const drafts = useStitched((state) => state.drafts ?? EMPTY_DRAFTS);
   const allThreads = useStitched((state) => state.threads);
@@ -125,6 +135,23 @@ function NewThreadEntry({
   /* Pending tag text + its refusal reason live here (code#2) so publish
      and draft saves commit them with validation instead of dropping them. */
   const [tagInput, setTagInput] = useState(() => restoredTagInput(initialDraft));
+  /* The line id a resting draft was started from (WP0/WP2); revalidated
+     against today's line below, so a stale id pins nothing. */
+  const [draftLineId, setDraftLineId] = useState<string | null>(initialDraft?.dailyLineId ?? null);
+  /* The share-first published sheet for a line thread just opened (WP2):
+     its data rests while closed so the sheet can settle shut, and the
+     finish it owes (toast, navigation, hand offer) waits in the ref. */
+  const [publishedSheet, setPublishedSheet] = useState<{
+    open: boolean;
+    thread: Thread;
+    headText: string;
+  } | null>(null);
+  const pendingFinishRef = useRef<{
+    thread: Thread;
+    willOfferHand: boolean;
+    wordsLeftBefore: number;
+    publishedCount: number;
+  } | null>(null);
   const [tagReason, setTagReason] = useState<string | null>(null);
   const tagInputRef = useRef<HTMLInputElement | null>(null);
   /* Expanded summary controls, lifted so a refused publish can open them. */
@@ -152,6 +179,14 @@ function NewThreadEntry({
 
   const signature: Signature = signatureChoice ?? me?.lastSignature ?? "anonymous";
   const lang: string = langOverride ?? detectLanguage(text);
+  /* The pinned head, when this opening continues today's line: entered
+     from the line button, or restored from a resting line draft whose
+     id still matches today. A stale or absent id pins nothing, and the
+     opening publishes as an ordinary headless thread. */
+  const pinnedLine =
+    (continueDailyLine ? todayLine : null) ??
+    (draftLineId !== null && todayLine !== null && todayLine.id === draftLineId ? todayLine : null);
+  const pinnedLineId = pinnedLine?.id ?? null;
   const count = countWords(text);
   const left = wordsLeftToday(me);
   const limit = Math.min(STITCH_MAX_WORDS, left);
@@ -220,6 +255,7 @@ function NewThreadEntry({
       setTags(restoredTags(live));
       setLangOverride(restoredLang(live));
       setTagInput(restoredTagInput(live));
+      setDraftLineId(live.dailyLineId ?? null);
       setRestored(true);
     }
   }, [drafts]);
@@ -265,6 +301,7 @@ function NewThreadEntry({
             signature: signatureChoice,
             tags: [...saveTags],
             lang: langOverride,
+            dailyLineId: pinnedLineId,
             tagInput: saveTagInput === "" ? undefined : saveTagInput,
             updatedAt: new Date().toISOString(),
           });
@@ -278,7 +315,7 @@ function NewThreadEntry({
       })();
     }, DRAFT_SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [client, form, langOverride, signatureChoice, tags, tagInput, text, title, toast]);
+  }, [client, form, langOverride, pinnedLineId, signatureChoice, tags, tagInput, text, title, toast]);
 
   const discardRestored = () => {
     suppressSaveRef.current = true;
@@ -292,6 +329,7 @@ function NewThreadEntry({
     setTags([]);
     setLangOverride(null);
     setTagInput("");
+    setDraftLineId(null);
     setTagReason(null);
     discardPendingRef.current = (async () => {
       try {
@@ -325,6 +363,7 @@ function NewThreadEntry({
         setTags(restoredTags(resting));
         setLangOverride(restoredLang(resting));
         setTagInput(restoredTagInput(resting));
+        setDraftLineId(resting.dailyLineId ?? null);
         setTagReason(null);
         setRestored(true);
       }
@@ -333,6 +372,61 @@ function NewThreadEntry({
         changeText(insertSeedAt(baseText, seed, baseText.length).text);
       }
       setSheetOpen(true);
+    }
+  }
+
+  /* What a landed publish still owes once any published sheet settles:
+     the hand-mark offer (marked pending for the new thread, with this
+     entry point's timer as the no-composer fallback), the quiet toast,
+     the navigation, and focus on the first knot. Shared by the ordinary
+     path and the share-first line path (daily line round, WP2). */
+  function finishPublished({
+    thread,
+    willOfferHand,
+    wordsLeftBefore,
+    publishedCount,
+  }: {
+    thread: Thread;
+    willOfferHand: boolean;
+    wordsLeftBefore: number;
+    publishedCount: number;
+  }) {
+    if (willOfferHand) {
+      markHandOfferPending(thread.id);
+      handOfferTimerRef.current = setTimeout(() => {
+        if (consumeHandOfferPending(thread.id)) {
+          setHandOfferOpen(true);
+        }
+      }, 1500);
+    }
+    toast(
+      `thread opened. others can stitch to it now. ${wordsLabel(wordsLeftBefore - publishedCount)} left today.`,
+    );
+    router.push(`/t/${thread.id}`);
+    /* Land focus on the opened thread's first knot once it mounts,
+       instead of dropping it on <body> after navigation. Scoped to
+       the current page's <main> and this thread's path, so a late
+       timer can never focus a knot belonging to another screen. */
+    const threadPath = `/t/${thread.id}`;
+    setTimeout(() => {
+      if (!window.location.pathname.startsWith(threadPath)) {
+        return;
+      }
+      document.querySelector<HTMLElement>("main [data-knot]")?.focus();
+    }, 400);
+  }
+
+  /* Closing the share-first sheet lands the writer in their thread:
+     the owed finish runs once, however the sheet was dismissed. */
+  function closePublishedSheet(open: boolean) {
+    if (open) {
+      return;
+    }
+    setPublishedSheet((current) => (current === null ? null : { ...current, open: false }));
+    const pending = pendingFinishRef.current;
+    pendingFinishRef.current = null;
+    if (pending !== null) {
+      finishPublished(pending);
     }
   }
 
@@ -390,6 +484,10 @@ function NewThreadEntry({
         /* The detected language, or the writer's pick; undetected is
            left to the client, which detects from the opening itself. */
         lang: publishPrimary === "" || publishPrimary === "und" ? undefined : publishPrimary,
+        /* Today's line, when this opening continues it (WP2): the client
+           revalidates the id against the opener's shard and opens an
+           ordinary thread instead when it no longer matches. */
+        ...(pinnedLine !== null ? { dailyLineId: pinnedLine.id } : {}),
       });
       sound?.play("thread.open");
       publishSequel({
@@ -418,38 +516,33 @@ function NewThreadEntry({
       setTags([]);
       setLangOverride(null);
       setTagInput("");
+      setDraftLineId(null);
       setTagReason(null);
       setExpanded(false);
-      /* The offer is a sheet of its own after the publish settles
-         (code#2). This entry point may unmount on the navigation below,
-         so the offer is marked pending for the new thread and that
-         thread's composer — which mounts on arrival — is the opener.
-         This timer is only the fallback for a surface with no composer
-         to pick it up: it stands down once the pending mark is consumed,
-         so exactly one sheet ever opens. */
-      if (willOfferHand) {
-        markHandOfferPending(thread.id);
-        handOfferTimerRef.current = setTimeout(() => {
-          if (consumeHandOfferPending(thread.id)) {
-            setHandOfferOpen(true);
-          }
-        }, 1500);
+      /* Share first (daily line round, WP2): a thread opened on today's
+         line offers its plain-text share slip in a quiet sheet before
+         the writer lands in the thread. The owed finish — hand offer,
+         toast, navigation — waits until that sheet closes, so the copy
+         button is reachable before any reveal wall exists and exactly
+         one sheet ever covers the thread. An ordinary thread, or a
+         line id the client no longer accepts, finishes at once. */
+      const publishedHead =
+        thread.dailyLineId !== null && pinnedLine !== null && thread.dailyLineId === pinnedLine.id
+          ? pinnedLine.text
+          : thread.dailyLineId !== null && todayLine?.id === thread.dailyLineId
+            ? todayLine.text
+            : "";
+      if (thread.dailyLineId !== null && publishedHead.trim() !== "") {
+        pendingFinishRef.current = {
+          thread,
+          willOfferHand,
+          wordsLeftBefore,
+          publishedCount: count,
+        };
+        setPublishedSheet({ open: true, thread, headText: publishedHead });
+      } else {
+        finishPublished({ thread, willOfferHand, wordsLeftBefore, publishedCount: count });
       }
-      toast(
-        `thread opened. others can stitch to it now. ${wordsLabel(wordsLeftBefore - count)} left today.`,
-      );
-      router.push(`/t/${thread.id}`);
-      /* Land focus on the opened thread's first knot once it mounts,
-         instead of dropping it on <body> after navigation. Scoped to
-         the current page's <main> and this thread's path, so a late
-         timer can never focus a knot belonging to another screen. */
-      const threadPath = `/t/${thread.id}`;
-      setTimeout(() => {
-        if (!window.location.pathname.startsWith(threadPath)) {
-          return;
-        }
-        document.querySelector<HTMLElement>("main [data-knot]")?.focus();
-      }, 400);
     } catch (error) {
       /* The toast explains the failure on screen, so no error sound. */
       toast(composeErrorCopy(error));
@@ -491,6 +584,7 @@ function NewThreadEntry({
       signatureCarriedOver={signatureChoice === null && me?.lastSignature != null}
       restored={restored}
       onDiscardDraft={discardRestored}
+      dailyLine={pinnedLine}
     />
   );
 
@@ -514,6 +608,10 @@ function NewThreadEntry({
             </Button>
           </div>
         )
+      ) : variant === "line" ? (
+        <Button type="button" variant="primary" size="sm" aria-haspopup="dialog" onClick={openSheet}>
+          continue the line
+        </Button>
       ) : variant === "seed" ? (
         <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
           {seed !== "" ? `start a thread on ${seed}` : "start a thread on today's seed"}
@@ -533,6 +631,13 @@ function NewThreadEntry({
         open={handOfferOpen}
         onOpenChange={setHandOfferOpen}
         onDismiss={rememberHandOfferDismissed}
+      />
+      <DailyShareSheet
+        thread={publishedSheet?.thread ?? null}
+        headText={publishedSheet?.headText ?? ""}
+        seedWord={seed}
+        open={publishedSheet?.open ?? false}
+        onOpenChange={closePublishedSheet}
       />
       <ResponsiveDialog
         open={sheetOpen}
@@ -567,6 +672,20 @@ export function NewThreadButton({
   startWithSeed?: boolean;
 }): React.ReactNode {
   return <NewThreadEntry variant={variant} startWithSeed={startWithSeed} />;
+}
+
+/**
+ * The today-block's way into the line composer (daily line round, WP2):
+ * a primary "continue the line" that opens the new-thread sheet pinned
+ * to today's line. With no line for this reader it renders nothing —
+ * the block hides with it, and no dead door stands in its place.
+ */
+export function DailyLineButton(): React.ReactNode {
+  const dailyLine = useStitched((state) => state.dailyLine ?? null);
+  if (dailyLine === null || dailyLine.text.trim() === "") {
+    return null;
+  }
+  return <NewThreadEntry variant="line" continueDailyLine />;
 }
 
 /** The feed's quiet "start a thread..." prompt line (see PROMPT_LINE). */

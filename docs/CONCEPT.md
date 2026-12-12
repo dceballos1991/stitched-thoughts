@@ -403,5 +403,64 @@ their old ids; missing a day misses one line, never standing.
 and no 10k-user backlog simulation ship in the prototype. If the modelled flood ever threatens
 knotting, expiry is decided in simulation before any feed treatment touches it.
 
+## Daily line — the line composer and the published sheet (WP2, shipped)
+
+Binding decisions live in `docs/plans/daily-line.md`; the Opus rulings at its top (T1–T7) win on
+any conflict with the chair text. WP2 lands the line composer, the share artifact and the
+share-first published sheet; WP1 builds the today block that opens the composer, and WP3 the
+reveal wall and the thread's head presentation.
+
+**The line composer.** The today block's quiet primary button reads "continue the line"
+(`DailyLineButton`, exported from `@/features/compose`; it renders nothing while the client
+carries no line for this reader). It opens the ordinary new-thread sheet with one change:
+today's line pins above the textarea under the label "today's line.", typeset in serif
+italic and uneditable — the head is never part of the textarea, its words spend no spool and
+count toward neither cap, and it carries no hand, colour or byline. The seed row and its
+gloss sit between the head and the textarea, exactly as the seed sits in every composer;
+form, title, tags, language and signing wait behind the existing summary line, signing is
+stated in words before sending, and the footer states the word and spool counts as always.
+"Ignoring the line" is not a state the interface can notice: a four-word continuation that
+never touches the seed or the head's sense publishes identically and keeps the day (ruling
+T7). "Read it back" typesets the head above the draft under "once added, a stitch stays.
+short is fine.", as readers will see the thread begin.
+
+**The id through drafts and publishing.** A line opening carries `dailyLineId` (the unit the
+simulator validates, never the words) through the resting new-thread draft and into
+`openThread`. A draft started from the line pins the sheet from any entry point when it
+reopens, so the head the words were kept aside under is the head they publish under; a
+draft whose id no longer matches today's line revalidates to an ordinary opening — the
+words still rest, they open headless, and nothing warns. The ordinary sheet is untouched:
+no pin, no id, same form.
+
+**The published sheet, share first.** Publishing a thread the client accepted as a line
+thread (its `dailyLineId` came back set) does not navigate at once. A quiet sheet offers
+the share slip first — a preview of the plain-text artifact, labelled only by what it is,
+with copy as its primary act — and only closing that sheet lands the writer in their own
+thread, where the wall entry (WP3) then appears. The copy button is reachable before the
+wall exists and never depends on it. A confirmed copy plays the existing `share` sound;
+a failure is stated in words ("couldn't copy the text. try again.") and the sheet stays.
+The hand-mark offer, when one is due, is deferred until the sheet closes, so exactly one
+sheet ever covers the thread; the toast and the focus landing ride along with the delayed
+navigation. Ordinary publishes finish at once, as before.
+
+**The artifact (`src/features/share/daily-share.ts`).** Plain text, built on the device,
+copied only by the writer, quoting only the shared line — never any stitch, including the
+writer's own:
+
+```text
+stitched thoughts · 12 dec · today's line
+"the ferry was late again, and"
+you continued · fragment · still open
+read the whole thread · stitchedthoughts.com/t/<id>
+```
+
+Once knotted, the state reads "knotted · 5 hands" in place of "still open" (hands are
+already public on knotted threads, so nothing new is disclosed). A named opening reads
+"you continued as moth light."; an anonymous one adds nothing. When the opening places
+today's seed (the domain's whole-word `seedPlacement`, fail-open, never a verdict shown
+anywhere), one clause joins the state line: "seed mending fell near the close." The link
+names reading first (`/t/<id>`), never the composer. No dot row, no counts beyond the
+knotted hands the thread already shows, no times, no colours.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).

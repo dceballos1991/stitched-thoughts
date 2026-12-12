@@ -4,8 +4,22 @@ import { useEffect, useId, useRef, useState } from "react";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
 import { useStitched } from "@/data/provider";
 import { collapseBlankLines, STITCH_MAX_WORDS, type StitchBlock } from "@/domain/rules";
-import type { Form, Signature, Stitch } from "@/domain/types";
-import { Button, cx, SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@/ui";
+import type { Form, Signature, Stitch, Thread } from "@/domain/types";
+import { dailyShareText } from "@/features/share/daily-share";
+import {
+  Button,
+  cx,
+  ResponsiveDialog,
+  ResponsiveDialogClose,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogTitle,
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+  useSoundOptional,
+  useToast,
+} from "@/ui";
 
 /** Autosave pause for resting drafts (idea 2): typing settles before it rests. */
 export const DRAFT_SAVE_DEBOUNCE_MS = 400;
@@ -405,6 +419,108 @@ export function ThresholdAnnouncer({
     <p aria-live="polite" className="sr-only">
       {pending === null ? "" : message}
     </p>
+  );
+}
+
+/**
+ * Today's line pinned above the writing (daily line round, WP2): the
+ * shared head typeset under its quiet label, uneditable and never part
+ * of the textarea — its words spend no spool and count toward neither
+ * cap. The head has no hand, so no stitch number, colour or byline
+ * ever stands beside it.
+ */
+export function DailyLineHead({ text, id }: { text: string; id?: string }) {
+  const head = text.trim();
+  if (head === "") {
+    return null;
+  }
+  return (
+    <div id={id} data-daily-line-head="" className="flex flex-col gap-1">
+      <p className="font-mono text-meta text-ink-faint">today&apos;s line.</p>
+      <p className="font-serif text-piece italic text-ink">&quot;{head}&quot;</p>
+    </div>
+  );
+}
+
+/** Quiet copy for the published sheet's copy outcomes (daily line round). */
+export const DAILY_SHARE_COPIED_COPY = "copied.";
+export const DAILY_SHARE_COPY_FAILED_COPY = "couldn't copy the text. try again.";
+
+/**
+ * The share-first published sheet (daily line round, WP2): publishing a
+ * line thread lands the writer here before their own thread, offering
+ * the plain-text daily artifact for copying. Only the shared line
+ * travels — no stitch is quoted — and the copy button is reachable
+ * before any reveal wall exists. A confirmed copy plays `share`, like
+ * every share in the app; a failure is stated in words. Closing the
+ * sheet (the caller's onOpenChange) lands the writer in the thread.
+ */
+export function DailyShareSheet({
+  thread,
+  headText,
+  seedWord,
+  open,
+  onOpenChange,
+}: {
+  thread: Thread | null;
+  headText: string;
+  seedWord: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const toast = useToast();
+  const sound = useSoundOptional();
+  if (thread === null) {
+    return null;
+  }
+  const host = typeof window !== "undefined" && window.location.host !== "" ? window.location.host : undefined;
+  const text = dailyShareText(thread, { headText, seedWord, ...(host !== undefined ? { host } : {}) });
+  const lines = text.split("\n");
+
+  const copy = async () => {
+    try {
+      const clipboard = navigator.clipboard;
+      if (clipboard === undefined) {
+        throw new Error("clipboard unavailable");
+      }
+      await clipboard.writeText(text);
+      sound?.play("share");
+      toast(DAILY_SHARE_COPIED_COPY);
+    } catch {
+      sound?.play("error");
+      toast(DAILY_SHARE_COPY_FAILED_COPY);
+    }
+  };
+
+  return (
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
+      <ResponsiveDialogContent>
+        <ResponsiveDialogTitle>today&apos;s line</ResponsiveDialogTitle>
+        <ResponsiveDialogDescription>only the shared line travels. no stitch is quoted.</ResponsiveDialogDescription>
+        <div
+          data-daily-share-preview=""
+          className="flex flex-col gap-2 rounded-xs border border-rule bg-paper-raised bg-texture-paper p-4"
+        >
+          {lines.map((line, index) =>
+            index === 1 ? (
+              <p key={index} className="font-serif text-piece italic wrap-anywhere text-ink">
+                {line}
+              </p>
+            ) : (
+              <p key={index} className="font-mono text-meta wrap-anywhere text-ink-soft">
+                {line}
+              </p>
+            ),
+          )}
+        </div>
+        <div className="flex items-center justify-end gap-3">
+          <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
+          <Button type="button" variant="primary" onClick={() => void copy()}>
+            copy
+          </Button>
+        </div>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
   );
 }
 

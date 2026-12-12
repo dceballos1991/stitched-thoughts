@@ -208,3 +208,22 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - Wall cards arrive from the client as words only (`{ threadId; text }`), already shuffled with a
   stable per-viewer-per-day order and capped at six (ruling T3); the sheet renders them as
   received and never re-sorts, counts, times or colours them.
+
+## Daily line composer and published sheet (daily line round, WP2)
+
+- **Pinned head** (`DailyLineHead` in `src/features/compose/controls.tsx`): one quiet block —
+  mono `text-meta` "today's line." over the head in serif italic `text-piece`, quoted as it
+  stands in the artifact. In the composer it sits above the seed row, directly over the
+  textarea it opens onto; the textarea is described by it (`aria-describedby` beside the
+  counts). In read-back the same block typesets above the draft stitch, after any title.
+  No knot, number, colour or byline ever accompanies it — it is a given, not a stitch.
+- **Published sheet** (`DailyShareSheet`, same file): the shared `ResponsiveDialog` (centred
+  sheet wide, bottom drawer on phones), title "today's line", one meta description
+  ("only the shared line travels. no stitch is quoted."). The preview is a paper slip
+  (`bg-paper-raised`, hairline, `bg-texture-paper`, `data-daily-share-preview`) rendering
+  the artifact exactly as copied: the quoted line in serif italic, the day, state and link
+  lines in mono meta. Footer: quiet "close", primary "copy". A confirmed copy plays the
+  existing `share` sound; failure replaces nothing on screen but a toast in words.
+- No new tokens and no new `src/ui` primitives: the head, the sheet and the entry button
+  ("continue the line", primary small) are composed from the existing kit in the compose
+  feature; the artifact text itself is pure (`src/features/share/daily-share.ts`).
