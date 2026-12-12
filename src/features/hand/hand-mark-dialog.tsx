@@ -28,9 +28,15 @@ function errorCopy(code: StitchedErrorCode): string {
 export function HandMarkDialog({
   open,
   onOpenChange,
+  offer = false,
+  onDismiss,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** the one-time offer after a first named stitch: a sheet, never a toast */
+  offer?: boolean;
+  /** called when the offer closes without saving (or saves), so it is not offered again */
+  onDismiss?: () => void;
 }): ReactNode {
   const client = useClient();
   const toast = useToast();
@@ -40,7 +46,10 @@ export function HandMarkDialog({
   const [removing, setRemoving] = useState(false);
 
   const handleOpenChange = (next: boolean) => {
-    if (!next) setError(null);
+    if (!next) {
+      setError(null);
+      if (offer) onDismiss?.();
+    }
     onOpenChange(next);
   };
 
@@ -76,15 +85,16 @@ export function HandMarkDialog({
   return (
     <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
       <ResponsiveDialogContent>
-        <ResponsiveDialogTitle>your hand mark</ResponsiveDialogTitle>
+        <ResponsiveDialogTitle>{offer ? "a hand mark, if you like." : "your hand mark"}</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
-          draw your name, initials, or a small mark. hold still to let the ink pool. or focus the pad and use the
-          arrow keys to move the nib — space lays ink, enter lifts the stroke. or type your initials below and have a
-          mark made for you.
+          {offer
+            ? "draw your pen name, your initials, or a small mark — or type your initials below and have one made. it appears beside your named stitches, on your page, and in the colophon under the closing knot. hold still to let the ink pool."
+            : "draw your name, initials, or a small mark. hold still to let the ink pool. or focus the pad and use the arrow keys to move the nib — space lays ink, enter lifts the stroke. or type your initials below and have a mark made for you."}
         </ResponsiveDialogDescription>
         <HandMarkPad
           onSave={save}
           onCancel={() => handleOpenChange(false)}
+          cancelLabel={offer ? "not now" : "cancel"}
           initial={existing}
           penName={me?.penName ?? ""}
         />

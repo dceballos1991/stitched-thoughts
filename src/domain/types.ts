@@ -70,6 +70,8 @@ export type ClientState = {
   me: Me | null;
   threads: Thread[];
   notifications: Notification[];
+  /** invites I have sent, one per writer per thread; absent until the client reports them */
+  sentInvites?: { threadId: string; penName: string }[];
   seed: string;
   /** ISO time of the last state update from the source of truth. Don't tick it locally; format relative times from it. */
   now: string;

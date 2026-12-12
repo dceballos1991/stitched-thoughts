@@ -17,6 +17,8 @@ import type { StitchedClient } from "@/data/client";
 import { Button, useMediaQuery, useSoundOptional, useToast, type ThreadIndex } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { FollowButton, PenNameLink } from "@/features/people";
+import { ShareStitchButton } from "@/features/share";
+import { InviteAuthorButton } from "./invite-control";
 import { ago, errorToastCopy, wordsLabel, type DisplayStitch } from "./format";
 import { KnotMark } from "./knot-mark";
 
@@ -226,7 +228,7 @@ export function ThreadBody({
             }`}
           >
               <div className="flex flex-col gap-2">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                   {original.isMine ? (
                     <span className="min-w-0 font-mono text-ui text-ink-soft">{name}</span>
                   ) : original.signature === "named" && original.penName !== null ? (
@@ -237,9 +239,14 @@ export function ThreadBody({
                   ) : (
                     <span className="min-w-0 font-mono text-ui text-ink-soft">{name}</span>
                   )}
-                  {canAct && original.signature === "named" && original.penName !== null ? (
-                    <FollowButton penName={original.penName} />
-                  ) : null}
+                  <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-x-1">
+                    {canAct && original.signature === "named" && original.penName !== null ? (
+                      <FollowButton penName={original.penName} />
+                    ) : null}
+                    {original.signature === "named" && original.penName !== null ? (
+                      <InviteAuthorButton thread={thread} penName={original.penName} />
+                    ) : null}
+                  </div>
                 </div>
                 {original.signature === "named" && original.penName !== null && original.handMark ? (
                   <HandMarkView
@@ -261,8 +268,10 @@ export function ThreadBody({
                     </span>
                   ))}
                 </p>
-                {canAct ? (
-                  <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-x-4">
+                  <ShareStitchButton thread={thread} stitch={original} index={index} total={total} />
+                  {canAct ? (
+                    <>
                     <Button
                       variant="quiet"
                       size="sm"
@@ -303,8 +312,9 @@ export function ThreadBody({
                     >
                       block
                     </Button>
-                  </div>
-                ) : null}
+                    </>
+                  ) : null}
+                </div>
               </div>
           </div>
         ) : null;

@@ -191,7 +191,10 @@ function snapshotMe(internal: InternalState): Me | null {
   return { ...clone(rest), handMark: resolveMark(internal, handMarkRef) };
 }
 
-function toSnapshot(internal: InternalState): ClientState {
+function toSnapshot(
+  internal: InternalState,
+  sentInvites: ClientState["sentInvites"] = [],
+): ClientState {
   return {
     ready: internal.ready,
     me: snapshotMe(internal),
@@ -223,6 +226,7 @@ function toSnapshot(internal: InternalState): ClientState {
       }),
     })),
     notifications: clone(internal.notifications),
+    sentInvites: clone(sentInvites ?? []),
     seed: internal.seed,
     now: internal.now,
   };
@@ -555,6 +559,16 @@ export function createSimClient(): SimClient {
   let identities: Record<string, Identity> = {};
   let openingsIndex = 0;
   let sentInvites: SentInvite[] = [];
+  /** Snapshot with only my own sent invites (one per writer per thread). */
+  const snap = (target: InternalState): ClientState =>
+    toSnapshot(
+      target,
+      target.me === null
+        ? []
+        : sentInvites
+            .filter((entry) => entry.invitedBy === target.me?.penName)
+            .map(({ threadId, penName }) => ({ threadId, penName })),
+    );
   let persistenceHandler: ((notice: SimPersistenceNotice) => void) | null = null;
   let saveFailedNotified = false;
 
@@ -684,7 +698,7 @@ export function createSimClient(): SimClient {
     ];
     for (const prune of prunes) {
       if (!prune()) continue;
-      snapshot = toSnapshot(state);
+      snapshot = snap(state);
       if (write()) {
         saveFailedNotified = false;
         return;
@@ -763,7 +777,7 @@ export function createSimClient(): SimClient {
 
   function commit(next: InternalState): void {
     state = next;
-    snapshot = toSnapshot(state);
+    snapshot = snap(state);
     persist();
     for (const listener of [...listeners]) listener();
   }
@@ -784,7 +798,7 @@ export function createSimClient(): SimClient {
   }
 
   function snapshotThread(target: InternalState, thread: InternalThread): Thread {
-    return toSnapshot({ ...target, threads: [thread] }).threads[0] as Thread;
+    return snap({ ...target, threads: [thread] }).threads[0] as Thread;
   }
 
   function threadHasMine(thread: InternalThread, penName: string | null): boolean {
@@ -1417,6 +1431,14 @@ export function createSimClient(): SimClient {
       if (!known) {
         throw new StitchedError("not-allowed", "unknown pen name");
       }
+      if (
+        sentInvites.some(
+          (entry) =>
+            entry.threadId === thread.id && entry.penName === name && entry.invitedBy === me.penName,
+        )
+      ) {
+        throw new StitchedError("not-allowed", "already invited");
+      }
       sentInvites = [
         ...sentInvites,
         { threadId: thread.id, penName: name, invitedBy: me.penName, at: draft.now },
@@ -1552,13 +1574,13 @@ export function createSimClient(): SimClient {
         applyNow(draft);
         draft.ready = true;
         state = draft;
-        snapshot = toSnapshot(state);
+        snapshot = snap(state);
       } else {
         state = buildSeedState(nowDate());
         identities = {};
         sentInvites = [];
         state.ready = true;
-        snapshot = toSnapshot(state);
+        snapshot = snap(state);
       }
       startTick();
       scheduleAmbient();
@@ -1601,7 +1623,7 @@ export function createSimClient(): SimClient {
       sentInvites = [];
       state = buildSeedState(nowDate());
       state.ready = hydrated;
-      snapshot = toSnapshot(state);
+      snapshot = snap(state);
       persist();
       emit();
       if (hydrated) {

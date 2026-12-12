@@ -1114,6 +1114,21 @@ describe("invites", () => {
     expect(reloaded.getSnapshot().me?.penName).toBe("tester_one");
   });
 
+  it("refuses a second invite to the same writer in the same thread, and reports sent invites", async () => {
+    const { client, threadId } = await clientInOwnThread();
+    await client.invite({ threadId, penName: "sabel" });
+    expect(client.getSnapshot().sentInvites).toEqual([{ threadId, penName: "sabel" }]);
+    await expect(client.invite({ threadId, penName: "sabel" })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+    // A different writer in the same thread is still fine.
+    await client.invite({ threadId, penName: "marrow" });
+    expect(client.getSnapshot().sentInvites).toEqual([
+      { threadId, penName: "sabel" },
+      { threadId, penName: "marrow" },
+    ]);
+  });
+
   it("rejects invites to a missing thread with not-found", async () => {
     const { client } = await clientInOwnThread();
     await expect(client.invite({ threadId: "no-such-thread", penName: "sabel" })).rejects.toMatchObject({
@@ -1228,7 +1243,10 @@ describe("invites", () => {
       useSeed: false,
     });
     await client.invite({ threadId: thread.id, penName: "sabel" });
-    await client.invite({ threadId: thread.id, penName: "sabel" });
+    // A repeat invite to the same writer in the same thread is refused.
+    await expect(client.invite({ threadId: thread.id, penName: "sabel" })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
     vi.advanceTimersByTime(19_000);
     const after = threadById(client, thread.id);
     expect(after.stitches).toHaveLength(2);
@@ -1683,7 +1701,8 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
       form: "fragment", title: null, text: words(3), signature: "named", useSeed: false,
     });
     for (let i = 0; i < MAX_SENT_INVITES + 20; i++) {
-      await client.invite({ threadId: thread.id, penName: "sabel" });
+      await client.toggleFollow(`bulk writer ${i}`);
+      await client.invite({ threadId: thread.id, penName: `bulk writer ${i}` });
     }
     expect(storedPayload().invites.length).toBeLessThanOrEqual(MAX_SENT_INVITES);
   });

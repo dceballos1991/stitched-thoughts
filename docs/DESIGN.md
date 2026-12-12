@@ -71,6 +71,14 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - Dismiss: forms say "cancel", read-only sheets say "close", the knot confirm says "not yet". Sign-in submit says "sign in".
 - Never say "streak"; hide the "N days in a row" line when N < 2.
 
+## Share slips, invites and offers (playtest ideas 7–11)
+
+- **Slip preview**: a `bg-paper-raised` bordered slip (`data-share-preview`) with the seam dots in thread colours and bylines as authored; the stitch slip is the same sheet narrowed (`max-w-72`, centred) and captioned "stitch 3 of 7". Whole-thread shares are labelled "shows everyone's words." No counts on any slip.
+- **Colophon preview** (knot confirm): the closing knot + "hands" micro label, marks at `colophon` size in first-appearance order, then "anonymous hands leave no mark." — names only.
+- **Invite rows**: pen name with a quiet status ("following" / "invited", the invited row disabled), and one recent line beneath in serif italic `text-meta`.
+- **Outside invite**: the share sheet's invite block sits below a hairline; its line stays editable and its link read-only, like the thread link.
+- **Hand offer**: a sheet, never a toast; the pad keeps its colophon-size preview beneath, and its dismiss reads "not now".
+
 ## Ink tones after the contrast pass (a11y#13/#14)
 
 - `ink-faint` is strong enough for text (≥4.8:1 on paper, raised, and sunken, both themes).

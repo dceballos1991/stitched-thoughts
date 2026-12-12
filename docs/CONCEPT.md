@@ -59,5 +59,17 @@ plus the knot shows the stitch number so colour is never the only signal.
 
 **Signature moment:** tap a knot and one stranger's stitch quietly lifts out of the whole, then settles back into a single thread.
 
+## Playtest additions — ideas 7–11 (`docs/shots/` holds the captures)
+
+**7. Colophon before you knot.** The knot-confirm sheet previews the finished colophon: the closing knot, the named hands in order with their marks at colophon size, and "anonymous hands leave no mark." Names only — no hand or signed counts anywhere in the preview.
+
+**8. Share slips.** After knotting, the slip is offered at once in its own sheet. A thread's share sheet opens on a paper-slip preview labelled "shows everyone's words." and offers system share (with the slip image attached where the browser allows files), copy as text, copy link, and save as image. From a knot note, "share this stitch" makes a narrow slip — only those words, "stitch 3 of 7", the byline as authored — with the same three ways out. Nothing counts; a slip carries words and bylines, never tallies.
+
+**9. Invite a writer, with taster.** A stitch note gains "invite a writer" beside follow. The sheet's rows show one recent line by that writer; a writer already invited to the thread reads "invited" and its row is disabled (the client also refuses a second invite to the same writer in the same thread). Sending confirms quietly: "invited marrow."
+
+**10. Invite one hand from outside.** The share sheet on an open thread offers "ask someone for the next stitch": an editable line ("write a few words with me.") with a link to `/t/<id>?next`. Opening it lands on the composer; a signed-out reader reads freely and is asked to sign in only when writing starts.
+
+**11. Hand offered at the right moment.** After the first named stitch, a sheet (never a toast, so nothing can cover it) offers the hand pad — previewed at colophon size — with a line on where the mark appears (beside named stitches, on the page, in the colophon) and "not now" to leave it. The typed-initials way in stays inside the pad, reused as-is.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.

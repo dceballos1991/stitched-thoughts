@@ -1,11 +1,16 @@
 "use client";
 
-// ShareButton: a quiet share control for a thread. Opens the share sheet with
-// copy link, the native share sheet when the browser offers it, and a PNG
-// image card generated on the device (see render-card.ts).
+// Share slips. The thread sheet opens on a paper slip preview (seam, dyes,
+// bylines), labelled as showing everyone's words, and offers the system
+// share sheet (with the slip image when the browser allows files), copy as
+// text, copy link, and save as image. On an open thread it also offers an
+// outside invite: "ask someone for the next stitch" with an editable line
+// and a link that lands on the composer. A knot note can share one stitch
+// as a narrow slip: its words, its byline as authored, "stitch 3 of 7".
 import { useEffect, useRef, useState } from "react";
 import { Share2 } from "lucide-react";
-import type { Thread } from "@/domain/types";
+import { isFull, threadColors } from "@/domain/rules";
+import type { Stitch, Thread } from "@/domain/types";
 import {
   Button,
   IconButton,
@@ -15,14 +20,30 @@ import {
   ResponsiveDialogContent,
   ResponsiveDialogDescription,
   ResponsiveDialogTitle,
+  ResponsiveDialogTrigger,
   Text,
   useSoundOptional,
   useToast,
+  type SoundApi,
 } from "@/ui";
-import { cardFileName, cardHeading, renderCardBlob } from "./render-card";
+import {
+  cardByline,
+  cardFileName,
+  cardHeading,
+  renderCardBlob,
+  renderStitchCardBlob,
+  selectCardStitches,
+  stitchCardFileName,
+  stitchShareText,
+  threadShareText,
+} from "./render-card";
 
 function threadUrl(threadId: string): string {
   return `${window.location.origin}/t/${threadId}`;
+}
+
+function nextUrl(threadId: string): string {
+  return `${window.location.origin}/t/${threadId}?next`;
 }
 
 function downloadImage(url: string, fileName: string): void {
@@ -34,25 +55,157 @@ function downloadImage(url: string, fileName: string): void {
   anchor.remove();
 }
 
-export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+async function copyText(text: string, sound: SoundApi | null, toast: (msg: string) => void, failureCopy: string): Promise<boolean> {
+  try {
+    const clipboard = navigator.clipboard;
+    if (clipboard === undefined) {
+      throw new Error("clipboard unavailable");
+    }
+    await clipboard.writeText(text);
+    sound?.play("share");
+    return true;
+  } catch {
+    sound?.play("error");
+    toast(failureCopy);
+    return false;
+  }
+}
+
+/** The thread slip as it will travel: heading, whole stitches, bylines. */
+function ThreadSlipPreview({ thread }: { thread: Thread }): React.ReactNode {
+  const colors = threadColors(thread);
+  const heading = cardHeading(thread);
+  const { stitches, hasMore, moreCount } = selectCardStitches(thread);
+  return (
+    <div
+      data-share-preview="thread"
+      className="flex flex-col gap-3 rounded-xs border border-rule bg-paper-raised bg-texture-paper p-4"
+    >
+      {heading.text !== "" ? (
+        <p
+          className={
+            heading.isTitle
+              ? "font-serif text-title text-ink"
+              : "font-serif text-title text-ink italic"
+          }
+        >
+          {heading.text}
+        </p>
+      ) : null}
+      <div className="flex flex-col gap-3">
+        {stitches.map((stitch) => {
+          const byline = cardByline(stitch);
+          return (
+            <div key={stitch.id} data-thread={colors.get(stitch.hand) ?? 1} className="flex gap-3">
+              <span aria-hidden="true" className="mt-1.5 size-2.5 shrink-0 rounded-full bg-thread" />
+              <div className="min-w-0">
+                <p className="font-serif text-piece wrap-anywhere text-ink">{stitch.text}</p>
+                <p
+                  className={
+                    byline.anonymous
+                      ? "mt-1 font-mono text-meta text-ink-faint"
+                      : "mt-1 font-mono text-meta text-thread"
+                  }
+                >
+                  {byline.text}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {hasMore ? (
+        <p className="font-mono text-meta text-ink-faint">
+          {`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} · read the whole thread`}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The narrow stitch slip: only those words, its knot, its byline as authored. */
+function StitchSlipPreview({
+  thread,
+  stitch,
+  position,
+  total,
+}: {
+  thread: Thread;
+  stitch: Stitch;
+  position: number;
+  total: number;
+}): React.ReactNode {
+  const color = threadColors(thread).get(stitch.hand) ?? 1;
+  const byline = cardByline(stitch);
+  return (
+    <div
+      data-share-preview="stitch"
+      data-thread={color}
+      className="mx-auto flex w-full max-w-72 flex-col gap-3 rounded-xs border border-rule bg-paper-raised bg-texture-paper p-4"
+    >
+      <p className="font-mono text-meta text-ink-faint">{`stitch ${position} of ${total}`}</p>
+      <div className="flex gap-3">
+        <span aria-hidden="true" className="mt-1.5 size-2.5 shrink-0 rounded-full bg-thread" />
+        <p className="min-w-0 font-serif text-piece wrap-anywhere text-ink">{stitch.text}</p>
+      </div>
+      <p
+        className={
+          byline.anonymous
+            ? "pl-5 font-mono text-meta text-ink-faint"
+            : "pl-5 font-mono text-meta text-thread"
+        }
+      >
+        {byline.text}
+      </p>
+    </div>
+  );
+}
+
+export type ShareButtonProps = {
+  thread: Thread;
+  /** controlled open state (used to offer the slip right after knotting) */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** render the sheet without its trigger (controlled use) */
+  hideTrigger?: boolean;
+  /** opened because the thread was just knotted */
+  justKnotted?: boolean;
+};
+
+export function ShareButton({
+  thread,
+  open: openProp,
+  onOpenChange,
+  hideTrigger = false,
+  justKnotted = false,
+}: ShareButtonProps): React.ReactNode {
   const toast = useToast();
   const sound = useSoundOptional();
-  const [open, setOpen] = useState(false);
-  const [canNativeShare, setCanNativeShare] = useState(false);
-  const [linkUrl, setLinkUrl] = useState<string | null>(null);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = openProp ?? internalOpen;
+  const setOpen = onOpenChange ?? setInternalOpen;
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [includeHandMarks, setIncludeHandMarks] = useState(false);
+  const [inviteLine, setInviteLine] = useState("write a few words with me.");
   const previewUrlRef = useRef<string | null>(null);
 
-  const handleOpenChange = (next: boolean) => {
-    if (next) {
-      setCanNativeShare(typeof navigator !== "undefined" && "share" in navigator);
-      setLinkUrl(threadUrl(thread.id));
+  /* Opening (by trigger or by the parent, after knotting) resets the
+     marks choice and the invitation line; derived values need no effect. */
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
       setIncludeHandMarks(false);
+      setInviteLine("write a few words with me.");
     }
-    setOpen(next);
-  };
+  }
+  const canNativeShare = open && typeof navigator !== "undefined" && "share" in navigator;
+  const linkUrl = open ? threadUrl(thread.id) : null;
 
   useEffect(() => {
     return () => {
@@ -63,32 +216,45 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
   }, []);
 
   const heading = cardHeading(thread).text;
+  const offerInvite = thread.knottedAt === null && !isFull(thread);
 
   const handleCopyLink = async () => {
-    try {
-      const clipboard = navigator.clipboard;
-      if (clipboard === undefined) {
-        throw new Error("clipboard unavailable");
-      }
-      await clipboard.writeText(threadUrl(thread.id));
-      sound?.play("share");
+    if (await copyText(threadUrl(thread.id), sound, toast, "couldn't copy the link. try again.")) {
       toast("link copied.");
-    } catch {
-      sound?.play("error");
-      toast("couldn't copy the link. try again.");
+    }
+  };
+
+  const handleCopyText = async () => {
+    const text = threadShareText(thread, threadUrl(thread.id));
+    if (await copyText(text, sound, toast, "couldn't copy the text. try again.")) {
+      toast("copied as text.");
     }
   };
 
   const handleNativeShare = async () => {
     try {
-      const data: ShareData = { url: threadUrl(thread.id) };
-      if (heading !== "") {
-        data.title = heading;
+      const url = threadUrl(thread.id);
+      let file: File | null = null;
+      try {
+        const blob = await renderCardBlob(thread, { includeHandMarks });
+        file = new File([blob], cardFileName(thread), { type: "image/png" });
+      } catch {
+        file = null;
       }
+      const data: ShareData =
+        file !== null &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: [file] })
+          ? {
+              files: [file],
+              ...(heading !== "" ? { title: heading } : {}),
+              text: threadShareText(thread, url),
+            }
+          : { url, ...(heading !== "" ? { title: heading } : {}) };
       await navigator.share(data);
       sound?.play("share");
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
+      if (isAbort(error)) {
         return;
       }
       sound?.play("error");
@@ -117,16 +283,57 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
     }
   };
 
+  const inviteText = () => {
+    const line = inviteLine.trim();
+    return line === "" ? nextUrl(thread.id) : `${line} ${nextUrl(thread.id)}`;
+  };
+
+  const handleCopyInvite = async () => {
+    if (await copyText(inviteText(), sound, toast, "couldn't copy the invite. try again.")) {
+      toast("invite copied.");
+    }
+  };
+
+  const handleShareInvite = async () => {
+    try {
+      const line = inviteLine.trim();
+      await navigator.share({
+        url: nextUrl(thread.id),
+        ...(heading !== "" ? { title: heading } : {}),
+        ...(line === "" ? {} : { text: line }),
+      });
+      sound?.play("share");
+    } catch (error) {
+      if (isAbort(error)) {
+        return;
+      }
+      sound?.play("error");
+      toast("couldn't share. try again.");
+    }
+  };
+
   return (
-    <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
-      <IconButton aria-label="share this thread" onClick={() => handleOpenChange(true)}>
-        <Share2 className="size-4" strokeWidth={1.25} aria-hidden="true" />
-      </IconButton>
+    <ResponsiveDialog open={open} onOpenChange={setOpen}>
+      {hideTrigger ? null : (
+        <ResponsiveDialogTrigger
+          render={
+            <IconButton aria-label="share this thread">
+              <Share2 className="size-4" strokeWidth={1.25} aria-hidden="true" />
+            </IconButton>
+          }
+        />
+      )}
       <ResponsiveDialogContent>
         <ResponsiveDialogTitle>share</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
-          copy a link, share, or save an image of this thread.
+          {justKnotted
+            ? "knotted. here is the slip, if you would like to pass it on."
+            : "copy a link, share, or save an image of this thread."}
         </ResponsiveDialogDescription>
+        <ThreadSlipPreview thread={thread} />
+        <Text variant="meta" className="text-ink-faint">
+          {"shows everyone's words."}
+        </Text>
         {linkUrl !== null ? (
           <Input
             aria-label="thread link"
@@ -155,6 +362,9 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
               share...
             </Button>
           ) : null}
+          <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleCopyText}>
+            copy as text
+          </Button>
           <Button
             variant="secondary"
             className="w-full justify-start"
@@ -177,6 +387,42 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
             />
           </div>
         ) : null}
+        {offerInvite ? (
+          <div className="flex flex-col gap-2 border-t border-rule pt-4">
+            <label htmlFor="share-invite-line" className="font-mono text-meta text-ink-soft">
+              ask someone for the next stitch
+            </label>
+            <Input
+              id="share-invite-line"
+              aria-label="invitation line"
+              value={inviteLine}
+              onValueChange={setInviteLine}
+              placeholder="write a few words with me."
+              maxLength={120}
+            />
+            <Input
+              aria-label="invite link"
+              readOnly
+              value={linkUrl !== null ? `${linkUrl}?next` : ""}
+              onFocus={(event) => event.currentTarget.select()}
+              onClick={(event) => event.currentTarget.select()}
+              className="font-mono text-meta text-ink-soft"
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" className="justify-start" disabled={busy} onClick={handleCopyInvite}>
+                copy invite
+              </Button>
+              {canNativeShare ? (
+                <Button variant="secondary" className="justify-start" disabled={busy} onClick={handleShareInvite}>
+                  share invite...
+                </Button>
+              ) : null}
+            </div>
+            <Text variant="meta" className="text-ink-faint">
+              it lands on the composer. reading needs no account.
+            </Text>
+          </div>
+        ) : null}
         <div className="flex items-center justify-end">
           <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
         </div>
@@ -184,3 +430,135 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
     </ResponsiveDialog>
   );
 }
+
+export function ShareStitchButton({
+  thread,
+  stitch,
+  index,
+  total,
+}: {
+  thread: Thread;
+  stitch: Stitch;
+  /** 0-based position within the visible thread */
+  index: number;
+  total: number;
+}): React.ReactNode {
+  const toast = useToast();
+  const sound = useSoundOptional();
+  const [open, setOpen] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const previewUrlRef = useRef<string | null>(null);
+  const position = index + 1;
+  const canNativeShare = open && typeof navigator !== "undefined" && "share" in navigator;
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current !== null) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyText = async () => {
+    const text = stitchShareText(stitch, position, total, threadUrl(thread.id));
+    if (await copyText(text, sound, toast, "couldn't copy the text. try again.")) {
+      toast("copied as text.");
+    }
+  };
+
+  const handleNativeShare = async () => {
+    try {
+      await navigator.share({
+        title: `stitch ${position} of ${total}`,
+        text: stitchShareText(stitch, position, total, threadUrl(thread.id)),
+      });
+      sound?.play("share");
+    } catch (error) {
+      if (isAbort(error)) {
+        return;
+      }
+      sound?.play("error");
+      toast("couldn't share. try again.");
+    }
+  };
+
+  const handleSaveImage = async () => {
+    setBusy(true);
+    try {
+      const blob = await renderStitchCardBlob(thread, stitch, position, total);
+      const url = URL.createObjectURL(blob);
+      if (previewUrlRef.current !== null) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+      previewUrlRef.current = url;
+      setPreviewUrl(url);
+      downloadImage(url, stitchCardFileName(position, total));
+      sound?.play("share");
+      toast("image saved.");
+    } catch {
+      sound?.play("error");
+      toast("couldn't make the image. try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ResponsiveDialog open={open} onOpenChange={setOpen}>
+      <ResponsiveDialogTrigger
+        render={
+          <Button
+            type="button"
+            variant="quiet"
+            size="sm"
+            className="px-0 pointer-coarse:min-h-11"
+            aria-label={`share this stitch, stitch ${position} of ${total}`}
+          >
+            share this stitch
+          </Button>
+        }
+      />
+      <ResponsiveDialogContent>
+        <ResponsiveDialogTitle>share this stitch</ResponsiveDialogTitle>
+        <ResponsiveDialogDescription>a narrow slip, with only these words.</ResponsiveDialogDescription>
+        <StitchSlipPreview thread={thread} stitch={stitch} position={position} total={total} />
+        <div className="flex flex-col gap-2">
+          {canNativeShare ? (
+            <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleNativeShare}>
+              share...
+            </Button>
+          ) : null}
+          <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleCopyText}>
+            copy as text
+          </Button>
+          <Button
+            variant="secondary"
+            className="w-full justify-start"
+            disabled={busy}
+            aria-busy={busy}
+            onClick={handleSaveImage}
+          >
+            {busy ? "making the image..." : "save as image"}
+          </Button>
+        </div>
+        {previewUrl !== null ? (
+          <div className="flex flex-col gap-2">
+            <Text variant="micro">image</Text>
+            {/* blob preview of the generated slip; next/image cannot optimise it */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewUrl}
+              alt={`share image of stitch ${position} of ${total}`}
+              className="w-full rounded-xs border border-rule bg-paper"
+            />
+          </div>
+        ) : null}
+        <div className="flex items-center justify-end">
+          <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
+        </div>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
+  );
+}
+

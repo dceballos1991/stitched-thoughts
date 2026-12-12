@@ -48,13 +48,15 @@ export function ThreadPage({ id }: { id: string }) {
   // Landing on a thread with the add hash (an invite, or "add a stitch"
   // from a card) puts the writer in the composer ready to write. The
   // browser's own hash scroll still happens; focus does not scroll again.
+  // An outside invite (?next) lands the same way, scroll included.
   useEffect(() => {
     if (!ready || thread === null) {
       return;
     }
     let timer: ReturnType<typeof setTimeout> | null = null;
     const focusComposer = (attempt = 0) => {
-      if (window.location.hash !== ADD_HASH) {
+      const invited = new URLSearchParams(window.location.search).has("next");
+      if (window.location.hash !== ADD_HASH && !invited) {
         return;
       }
       const composer = [...(pageRef.current?.querySelectorAll<HTMLTextAreaElement>("textarea") ?? [])].find(
@@ -77,6 +79,9 @@ export function ThreadPage({ id }: { id: string }) {
           }, 50);
         }
         return;
+      }
+      if (invited) {
+        composer.scrollIntoView?.({ block: "center" });
       }
       composer.focus({ preventScroll: true });
     };

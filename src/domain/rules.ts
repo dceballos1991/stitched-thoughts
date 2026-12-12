@@ -686,6 +686,31 @@ export function inviteCandidates(state: ClientState, thread: Thread): string[] {
   return [...followedNames, ...otherNames];
 }
 
+/**
+ * One recent line by a writer, for invite rows: the first line of their
+ * newest named stitch, trimmed at a word boundary. Null when they have no
+ * named stitch outside threads opened by a blocked hand.
+ */
+export function recentLineByWriter(state: ClientState, penName: string): string | null {
+  let best: { at: number; text: string } | null = null;
+  for (const thread of state.threads) {
+    if (openingBlocked(thread, state.me)) continue;
+    for (const stitch of thread.stitches) {
+      if (!isNamedBy(stitch, penName)) continue;
+      const at = Date.parse(stitch.createdAt);
+      if (best === null || at >= best.at) best = { at, text: stitch.text };
+    }
+  }
+  if (best === null) return null;
+  const line = best.text.split("\n").map((part) => part.trim()).find((part) => part !== "") ?? "";
+  if (line === "") return null;
+  const max = 90;
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max);
+  const boundary = cut.lastIndexOf(" ");
+  return `${(boundary > 24 ? cut.slice(0, boundary) : cut).trimEnd()}...`;
+}
+
 /** today's seed threads (thread.seed === state.seed): open ones first (fewest stitches), then knotted */
 export function seedFeed(state: ClientState): Thread[] {
   if (state.seed === "") {
