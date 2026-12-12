@@ -350,7 +350,9 @@ this contract. What is pinned here for them:
 - **Card footer meta** (`CardFooter` in thread-view, label from
   `strandsLabel` in format.ts): "3 strands." joins the one footer row after
   the hands part, only when the thread has split; unsplit cards unchanged.
-  The body slice and "read all N stitches." stay the default strand's (ST0).
+  The body slice and "read all N stitches." stay the default strand's (ST0),
+  and the hands part takes the card's whole-thread `handCount`
+  (`handCountOverride` from `FeedCardView`) rather than the slice's hands.
 - **Bell rows** (`NotificationRow` in app-header; helpers in format.ts):
   path-only verb — "continued:" for a parent's first continuation,
   "started a strand:" for a sibling — with actor/quote/colour rules unchanged,

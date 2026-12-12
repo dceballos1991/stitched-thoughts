@@ -258,7 +258,10 @@ describe("FeedCardView card hierarchy (ui1)", () => {
       ...uiThread,
       id: "ui1-split",
       stitches: [
-        stitch({ id: "u1", threadId: "ui1-split", text: "The harbour lights hum low tonight.", createdAt: AT }),
+        /* A long opening saturates the slice budget, so the slice shows
+           the opening alone — the footer hands must still be the whole
+           thread's (ST0 handCount), not the slice's one hand. */
+        stitch({ id: "u1", threadId: "ui1-split", text: "The harbour lights hum low tonight over the water. ".repeat(6).trim(), createdAt: AT }),
         stitch({ id: "u2", threadId: "ui1-split", parentStitchId: "u1", hand: "hand-2", text: "A second hand answers quietly.", createdAt: AT }),
         stitch({ id: "u3", threadId: "ui1-split", parentStitchId: "u1", hand: "hand-3", text: "And a third joins the song.", createdAt: AT }),
         stitch({ id: "u4", threadId: "ui1-split", parentStitchId: "u3", hand: "hand-2", text: "The second hand returns on this strand.", createdAt: AT }),
@@ -271,6 +274,7 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     renderCard(splitThread);
     expect(screen.getByText("2 strands.")).toBeTruthy();
     expect(screen.getByText("3 hands")).toBeTruthy();
+    expect(screen.queryByText("1 hand")).toBeNull();
     const footer = screen.getByText("lyric").closest("p");
     expect(footer?.textContent).toContain("lyric");
     expect(footer?.textContent).toContain("3 hands");

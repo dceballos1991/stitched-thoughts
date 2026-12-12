@@ -176,6 +176,7 @@ export function CardFooter({
   hasMore,
   door,
   reason,
+  handCountOverride,
   children,
 }: {
   thread: Thread;
@@ -186,15 +187,27 @@ export function CardFooter({
   hasMore: boolean;
   door: boolean;
   reason: StitchBlock | null;
+  /**
+   * Whole-thread hands for a sliced card (ST0 card contract: `handCount`
+   * stays whole-thread even though the slice shows one strand). The
+   * snapshot card omits it and counts its whole visible thread instead.
+   */
+  handCountOverride?: number;
   children?: React.ReactNode;
 }) {
   const visible = visibleStitches(thread, me);
   const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
   const strands = strandsLabel(thread);
+  const hands =
+    handCountOverride !== undefined
+      ? handCountOverride === 1
+        ? "1 hand"
+        : `${handCountOverride} hands`
+      : handsLabel({ ...thread, stitches: visible });
   const parts: string[] = [
     FORM_LABELS[thread.form],
-    handsLabel({ ...thread, stitches: visible }),
+    hands,
     ...(strands !== null ? [strands] : []),
     ...(thread.seed !== null && thread.seed !== "" ? [`seed: ${thread.seed}`] : []),
     when,

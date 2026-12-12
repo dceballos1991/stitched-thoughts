@@ -655,9 +655,11 @@ quiet toast "someone stitched while you wrote. your words are kept." and the
 draft is kept either way.
 
 **The card footer.** A split thread's card footer meta gains its strand count
-after the hands — "story · 1 hand · 3 strands. · 1d ago" — in the founder's one
-footer row, while the card body and counts stay the default strand's (ST0):
-"read all 6 stitches." counts within the strand shown. An unsplit card says
+after the hands — "story · 12 hands · 3 strands. · 1d ago" on the loom seed —
+in the founder's one footer row, while the card body and stitch counts stay
+the default strand's (ST0): "read all 6 stitches." counts within the strand
+shown, and the hands part is the whole thread's (`FeedCard.handCount`,
+per-thread by rules §6), not the bounded slice's. An unsplit card says
 nothing about strands and reads exactly as before.
 
 **The bell speaks for the path.** Notifications already follow the strand at
