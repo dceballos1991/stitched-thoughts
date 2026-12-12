@@ -19,7 +19,7 @@ import { HandMarkView } from "@/features/hand";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { ShareStitchButton } from "@/features/share";
 import { InviteAuthorButton } from "./invite-control";
-import { ago, errorToastCopy, wordsLabel, type DisplayStitch } from "./format";
+import { ago, errorToastCopy, threadLangAttrs, wordsLabel, type DisplayStitch } from "./format";
 import { KnotMark } from "./knot-mark";
 
 const POEM_FORMS = new Set(["poem", "lyric"]);
@@ -368,6 +368,7 @@ export function ThreadBody({
           ) : null}
           <article
             key={original.id}
+            {...threadLangAttrs(thread)}
             data-thread={color}
             data-stitch-index={index}
             {...(isActive ? { "data-active": "true" } : {})}

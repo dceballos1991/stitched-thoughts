@@ -2441,3 +2441,110 @@ For the other packages (must know):
   notice, jsdom canvas/navigation notices, metadataBase warning
   until A lands) are base-tree noise; no new warnings from seo-B
   files. Simulator untouched.
+
+## seo-c quality
+
+Shipped: sitewide security headers + staged report-only CSP (SRI on,
+never nonces) in `next.config.ts` via `src/lib/security-headers.ts`
+(buildHeaders/contentSecurityPolicy/simModeNoindex, unit-tested):
+HSTS, nosniff, strict-origin-when-cross-origin referrer (search and
+/sign-in/continue keep no-referrer), Permissions-Policy,
+X-Frame-Options DENY, `poweredByHeader: false`, no enforcing CSP.
+Private routes (`/me`, `/search` incl. subpaths, `/sign-in*`,
+`/admin/:path*`, `/kit*`) carry X-Robots-Tag noindex; legal pages
+carry `Cache-Control: public, max-age=3600`; simulator serving
+(no DATABASE_URL or demo flag at build) stamps X-Robots-Tag
+sitewide. Fonts: latin-ext added, display swap explicit, fallback
+stacks documented. Theme-colour viewport now mirrors --st-paper
+exactly (#f5f2ea/#181612, computed). Lazy client Sentry behind
+NEXT_PUBLIC_SENTRY_DSN. A11y: `threadLangAttrs` (lang, rtl dir for
+ar/fa/ur/he, omitted for und) on card/full/feed-card articles and
+stitch containers; sr-only h2 on untitled cards in both card
+surfaces; MetaLine coarse targets now min-h-11; contrast guard
+extended (dyes/seal/danger/ink-soft AA) in the pre-existing
+tokens.test.ts; share preview imgs carry width/height (1080x1350).
+DEPLOY.md gained the search/archive/unfurler removal workflow +
+PITR close-out re-check, and `scripts/check-seo-privacy.sh`
+asserts headers/noindex/robots/sitemap/date-only lastmod.
+`e2e/seo-c/headers-perf.spec.ts` covers headers in both modes and
+the LCP/CLS/INP probe. Verification: `npm ci` 0; `npm run check`
+exit 0 (typecheck+lint zero warnings+tokens+tests; one
+intermediate run hit the known sim perf#14 load flake — passes
+isolated and in the final run, sim test imports no seo-c file);
+`TEST_DB_PORT=54484 npm run test:db` 0 (23 files, 249 tests);
+no-env production build 0 and env production build 0; sim server
+on 4484: all headers, sitewide noindex, theme-color, SRI
+integrity attrs, continue-script hash matches served HTML,
+Playwright 17 passed; http server on 4484 (same tree, local
+Postgres 54484): no sitewide stamp, private routes still fenced,
+`/api/health` db:true, Playwright headers 14 passed/1 skipped;
+checker script 0 failures in both modes (2 warnings: robots/
+sitemap routes are seo-a's, absent on this branch). All servers
+and the throwaway Postgres stopped and removed. No new tokens.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Q8 japanese subset does not exist for this font.** next/font
+  google's font data lists Shippori Mincho subsets as
+  latin/latin-ext only (type error verified at build), so
+  "japanese" cannot be added; latin-ext was added instead and
+  Japanese still falls back to the system serif. display is
+  swap, not optional (optional would skip the slice and defeat
+  the coverage goal). Closing Japanese coverage needs
+  self-hosted files via next/font/local — a founder asset task.
+- **Q7 grep acceptance not met as written.** Turbopack emits
+  the lazy Sentry chunks (~470 KB) even with the env guard
+  statically absent (both formulations probed); they are in no
+  page entry/rootMainFiles and are never fetched without a DSN,
+  so shipped bytes per page are zero as intended — the literal
+  `grep -ri sentry .next/static/chunks` is not empty. Also new:
+  `NEXT_PUBLIC_SENTRY_DSN` (env.ts + .env.example) because
+  browser bundles only inline NEXT_PUBLIC_*; the old client read
+  of SENTRY_DSN could never fire in a browser. Server/edge
+  configs unchanged. Founder sets the same value in both names.
+- **Sim sitewide stamp is build-env based.** next.config
+  headers bake at build: env-at-start flips the app mode but not
+  the stamp (fail-closed: still noindexed). Host-based fencing
+  for *.vercel.app/demo.* with env set cannot be expressed in
+  config — that half is proxy/metadata work (seo-a, privacy R5).
+- **Search nonce echo is flight bookkeeping only.** Title/meta
+  never echo ?q= (asserted in script + spec); Next serialises
+  the request URL in the flight payload. The strict whole-body
+  grep in privacy R1 would need the search feature off
+  useSearchParams — not a seo-c file.
+- **Soft-404 remains on this branch.** /t/<missing> is still 200
+  in both modes until seo-a's SSR leg lands; the seo-c spec
+  asserts headers on that path, not the status (tighten at
+  merge). Same for robots.txt/sitemap.xml (404 here) and the
+  not-found <p>-to-<h1> fix (Q3) — seo-a owns those files.
+- **RTL seam offsets stay physical-left.** lang/dir are set and
+  tested; mirroring seam/knot/number offsets needs an RTL seed
+  and a visual pass (no Arabic seed exists). Stitch <article>
+  demotion (Q10, optional) skipped: reading tests scope by
+  closest("article") and the reveal semantics use it. Q12
+  service worker not built (P2, unlisted).
+- **CSP observations:** `upgrade-insecure-requests` is ignored
+  in report-only (kept for enforcement); inline flight scripts
+  report as expected — enforcement needs the Q1 one-week soak
+  plus a decision on those. `connect-src` gains the Sentry
+  origin only when a DSN parses at build.
+- Self-review catch: my first contrast test overwrote the
+  pre-existing a11y#13/#14 guard; restored from HEAD and
+  appended the new cases using its helpers instead. One
+  pre-existing reading.test assertion (untitled card has no h2)
+  updated to the Q10 contract.
+
+Later packages must know:
+- seo-a: proxy host fencing (demo.*/*.vercel.app with env set)
+  is still owed for full S2; real-404 status + not-found h1s +
+  error boundaries are yours (Q3); DEPLOY checker's
+  REQUIRE_SEO_ROUTES=1 mode turns the two current warnings into
+  failures post-merge — run it in the staging drill.
+- seo-b: security headers apply to OG image routes too (fine);
+  CSP is report-only sitewide — no action needed unless you add
+  inline scripts (each needs a hash in security-headers.ts).
+- Integrator/founder: NEXT_PUBLIC_SENTRY_DSN is a new env name
+  (same value as SENTRY_DSN); CSP enforcement = rename the
+  report-only key in buildHeaders after the soak; the
+  japanese-font and RTL-seam items above are founder/visual
+  follow-ups, not blockers.

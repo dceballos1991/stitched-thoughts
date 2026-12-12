@@ -34,7 +34,7 @@ import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
 import { WallSheet } from "./wall-sheet";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel, threadLangAttrs } from "./format";
 
 export function MetaLine({
   thread,
@@ -86,7 +86,7 @@ export function MetaLine({
             <Link
               href={part.href}
               aria-label={part.ariaLabel}
-              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
+              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
             >
               {part.text}
             </Link>
@@ -243,7 +243,7 @@ export function CardFooter({
                 key={tag}
                 href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
                 aria-label={`search #${tag}`}
-                className="inline-flex items-center whitespace-nowrap font-mono text-meta text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
+                className="inline-flex items-center whitespace-nowrap font-mono text-meta text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
               >
                 {`#${tag}`}
               </Link>
@@ -468,8 +468,16 @@ function CardThread({ thread }: { thread: Thread }) {
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
      footer row (meta left, actions right), then the faint tags row. */
   return (
-    <article>
-      {titled ? <CardTitle threadId={thread.id} title={thread.title as string} /> : null}
+    <article {...threadLangAttrs(thread)}>
+      {titled ? (
+        <CardTitle threadId={thread.id} title={thread.title as string} />
+      ) : (
+        /* Untitled cards still carry a heading (seo-c, Q10): the
+           opening words, visually hidden — mirroring the full
+           thread page's sr-only h1 — so heading navigation does
+           not skip untitled threads. */
+        <h2 className="sr-only">{openingWords(thread)}</h2>
+      )}
 
       <div className={titled ? "mt-3" : undefined}>
         <DailyLineHead headText={thread.dailyLineHead} />
@@ -730,7 +738,7 @@ function FullThread({ thread }: { thread: Thread }) {
   }, [thread.id, pathname, showTick]);
 
   return (
-    <article ref={articleRef}>
+    <article ref={articleRef} {...threadLangAttrs(thread)}>
       <Link href="/" className={quietLink}>
         <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
         back to all threads

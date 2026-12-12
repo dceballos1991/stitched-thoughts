@@ -304,6 +304,15 @@ local host) rebuilds the deletion; assert passes every table.
 That preflight proves the tool, never the drill: only the real
 Neon PITR run in plan 17's window counts as the drill (S15).
 
+Close-out re-check (seo-c): before the restored branch is
+promoted or opened to traffic, run the search/archive removal
+re-check in "Search, archive and unfurler removal" below against
+it. Rows the replayed deletions hid or anonymised must serve the
+same fenced responses as production (noindex head, absent from
+the sitemap, generic social card); a restored copy that
+re-advertises a removed thread or writer blocks promotion until
+the replay is fixed.
+
 ## Credential rotation
 
 Same order for every credential: revoke or mint in the provider,
@@ -370,6 +379,57 @@ reporter unlink above are counsel-set founder values: record
 the chosen values in the settings log before launch. Changing
 them later is a code change in plan 09's cleanup job plus a
 baseline note, not an env tweak.
+
+## Search, archive and unfurler removal
+
+Hiding a thread, its opening stitch, or an account (ban or
+self-deletion) purges the app's own caches only. Search engines,
+web archives, and link unfurlers hold their own copies, and a
+hidden stitch's words can outlive the hide in a cached snippet
+or social card. This section is the manual half of removal; the
+app half (visibility-gated metadata, sitemap omission,
+content-versioned social images) is seo-a/seo-b's.
+
+Run this on: hide of an opening stitch, whole-thread hide,
+writer ban, and account deletion. Record each step's date,
+URL, service, and receipt in counsel's log (the same log as
+legal requests above).
+
+1. Verify the live URL is fenced. Fetch the thread or writer
+   URL and confirm the initial HTML carries `noindex` (a hidden
+   or missing thread/writer answers the generic not-found head,
+   never stitch text or the pen name) and that the URL is absent
+   from `/sitemap.xml`. Scripted form:
+   `BASE_URL=https://www.stitchedthoughts.com REQUIRE_SEO_ROUTES=1 bash scripts/check-seo-privacy.sh`
+   — it asserts the security/noindex headers, the robots and
+   sitemap contents when present, and date-only sitemap
+   timestamps. The hide itself is a steward action in the app;
+   the script never mutates anything.
+2. Search engines: submit a URL removal for the exact
+   `/t/<id>` or `/w/<penName>` URL in Google Search Console
+   (removals + cached-page refresh) and Bing Webmaster Tools
+   (URL removal). The pre-launch production host is the www
+   apex; preview hosts are noindexed and need no removal.
+3. Archives: file an exclusion request with archive.org for
+   the URL (and the host pattern if Console shows captures).
+   Existing snapshots are not deleted by robots.txt — the
+   exclusion request is the mechanism; keep the receipt.
+4. Unfurlers: rescrape through the Facebook and X/Twitter
+   debug tools and request a Slack unfurl refresh. Social
+   images are content-versioned by URL, so a hide yields a new
+   image URL; confirm the rescrape shows the generic card, not
+   the thread's words. Other unfurlers cache for days — note
+   their TTLs honestly in the run log rather than claiming the
+   copy is gone everywhere at once.
+5. `unavailable_after` is reserved for permanent legal
+   takedown of a whole thread, dated, on counsel's instruction
+   only. Never use it for ordinary reversible hides (stewards
+   can unhide; an expiry date cannot be un-expired).
+
+Simulator and preview hosts serve X-Robots-Tag noindex
+sitewide and an empty sitemap, so nothing there needs removal
+— but never submit their URLs to Search Console; indexing
+only ever happens on the production host in http mode.
 
 ## Cron schedule (vercel.json, UTC)
 

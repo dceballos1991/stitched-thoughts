@@ -5,8 +5,8 @@
 // reach the DOM. The boundary itself cannot export metadata;
 // the root layout's indexing decision still governs the head.
 //
-// global-error.tsx (root-layout failure) is SEO-C's Q3 item and
-// is intentionally not created here.
+// Root-layout failure is global-error.tsx's job (seo-c Q3,
+// landed by the integrator).
 import Link from "next/link";
 
 export default function RootError({}: {
