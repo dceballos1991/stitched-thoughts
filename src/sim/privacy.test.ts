@@ -522,7 +522,11 @@ describe("F12: invite notices never name an anonymous-only inviter", () => {
 
   it("an inviter whose only stitch here is anonymous stays unnamed: someone invited you", async () => {
     const client = await clientWithCraftedThread("anonymous");
+    // Seed-merge restores the seed threads this crafted state lacks, so
+    // pin the random thread pick to the first eligible thread (crafted).
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
     expect(client.inviteMeNow()).toBe(true);
+    random.mockRestore();
     const invited = client
       .getSnapshot()
       .notifications.filter((entry) => entry.kind === "invited");
@@ -532,7 +536,9 @@ describe("F12: invite notices never name an anonymous-only inviter", () => {
 
   it("a participant with a named stitch in the thread is named", async () => {
     const client = await clientWithCraftedThread("named");
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
     expect(client.inviteMeNow()).toBe(true);
+    random.mockRestore();
     const invited = client
       .getSnapshot()
       .notifications.filter((entry) => entry.kind === "invited");

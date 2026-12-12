@@ -1,4 +1,6 @@
 export type SeedThread = {
+  /** Stable identity for seed-merge on hydrate: stored threads carry it so a later seed is never duplicated (and a hidden one never resurrected). */
+  seedKey: string;
   form: "story" | "poem" | "lyric" | "fragment";
   title: string | null;
   /** 0–3 normalised tags the opener set (round 3); suggestions later converge on these spellings */
@@ -24,6 +26,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: "The Night Bus to Halloway",
     tags: ["night bus", "wedding", "rain"],
+    seedKey: "night-bus-to-halloway",
     openedHoursAgo: 96,
     knotted: true,
     stitches: [
@@ -41,6 +44,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "poem",
     title: "Instructions for the Flood Year",
     tags: ["river", "letters", "instructions"],
+    seedKey: "instructions-for-the-flood-year",
     openedHoursAgo: 120,
     knotted: true,
     stitches: [
@@ -56,6 +60,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "lyric",
     title: null,
     tags: ["radio", "kitchen", "song"],
+    seedKey: "she-peeled-potatoes",
     openedHoursAgo: 84,
     knotted: true,
     stitches: [
@@ -72,6 +77,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: "Vanishing Points",
     tags: ["house", "inventory", "kettle"],
+    seedKey: "vanishing-points",
     openedHoursAgo: 110,
     knotted: true,
     stitches: [
@@ -86,6 +92,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: null,
     tags: ["plum tree", "fence", "jam"],
+    seedKey: "plum-tree-fence",
     openedHoursAgo: 72,
     knotted: true,
     stitches: [
@@ -103,6 +110,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "poem",
     title: "What the Swallows Kept",
     tags: ["swallows", "barn", "spring"],
+    seedKey: "what-the-swallows-kept",
     openedHoursAgo: 100,
     knotted: true,
     stitches: [
@@ -120,6 +128,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "lyric",
     title: "Half Past March",
     tags: ["march", "lamp", "return"],
+    seedKey: "half-past-march",
     openedHoursAgo: 64,
     knotted: true,
     stitches: [
@@ -134,6 +143,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: "A Ledger of Small Repairs",
     tags: ["ledger", "watch", "repairs"],
+    seedKey: "ledger-of-small-repairs",
     openedHoursAgo: 50,
     knotted: true,
     stitches: [
@@ -150,6 +160,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: null,
     tags: ["moving house", "boxes"],
+    seedKey: "moving-house-boxes",
     openedHoursAgo: 90,
     knotted: true,
     stitches: [
@@ -165,6 +176,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "poem",
     title: null,
     tags: ["lighthouse", "logbook", "fog"],
+    seedKey: "lighthouse-logbook",
     openedHoursAgo: 115,
     knotted: true,
     stitches: [
@@ -182,6 +194,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: "Rent Due on the Ninth",
     tags: ["rent", "landlord", "envelope"],
+    seedKey: "rent-due-on-the-ninth",
     openedHoursAgo: 3.5,
     knotted: false,
     stitches: [
@@ -195,6 +208,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "lyric",
     title: null,
     tags: ["harbour", "brother", "phone"],
+    seedKey: "harbour-brother-phone",
     openedHoursAgo: 8,
     knotted: false,
     stitches: [
@@ -207,6 +221,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: "Last Train Weather",
     tags: ["train", "rain", "platform"],
+    seedKey: "last-train-weather",
     openedHoursAgo: 1.2,
     knotted: false,
     stitches: [
@@ -218,6 +233,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "poem",
     title: "For the Woman at Platform Four",
     tags: ["station", "tuesday", "coffee"],
+    seedKey: "woman-at-platform-four",
     openedHoursAgo: 26,
     knotted: false,
     stitches: [
@@ -232,6 +248,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: null,
     tags: ["bakery", "starter", "queue"],
+    seedKey: "bakery-starter",
     openedHoursAgo: 40,
     knotted: false,
     stitches: [
@@ -247,6 +264,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: null,
     tags: ["lost property", "coat"],
+    seedKey: "coat-lost-property",
     openedHoursAgo: 0.2,
     knotted: false,
     stitches: [
@@ -257,6 +275,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "lyric",
     title: "Soft Shoe, Hard Pavement",
     tags: ["dance", "kitchen", "letter"],
+    seedKey: "soft-shoe-hard-pavement",
     openedHoursAgo: 18,
     knotted: false,
     stitches: [
@@ -270,6 +289,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "poem",
     title: null,
     tags: ["tides", "grandmother", "harbour"],
+    seedKey: "grandmother-tide-tables",
     openedHoursAgo: 12,
     knotted: false,
     stitches: [
@@ -282,6 +302,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: "Where the Photographs Went",
     tags: ["photographs", "mother", "scissors"],
+    seedKey: "where-the-photographs-went",
     openedHoursAgo: 55,
     knotted: false,
     stitches: [
@@ -296,6 +317,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: null,
     tags: ["fridge", "night"],
+    seedKey: "fridge-at-3am",
     openedHoursAgo: 6,
     knotted: false,
     stitches: [
@@ -309,6 +331,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "lyric",
     title: null,
     tags: ["cleaners", "tower", "night shift"],
+    seedKey: "cleaners-empty-tower",
     openedHoursAgo: 0.8,
     knotted: false,
     stitches: [
@@ -320,6 +343,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "poem",
     title: "A List of Borrowed Things",
     tags: ["borrowed", "ladder", "lists"],
+    seedKey: "list-of-borrowed-things",
     openedHoursAgo: 90,
     knotted: false,
     stitches: [
@@ -336,6 +360,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: null,
     tags: ["post", "retirement", "letters"],
+    seedKey: "retired-letters",
     openedHoursAgo: 20,
     knotted: false,
     stitches: [
@@ -348,6 +373,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: null,
     tags: ["dog", "morning walk"],
+    seedKey: "dog-morning-walk",
     openedHoursAgo: 30,
     knotted: false,
     stitches: [
@@ -363,6 +389,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "lyric",
     title: "Bring the Good Chairs In",
     tags: ["storm", "chairs", "party"],
+    seedKey: "bring-the-good-chairs-in",
     openedHoursAgo: 15,
     knotted: false,
     stitches: [
@@ -377,6 +404,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: null,
     tags: ["aquarium", "octopus", "night shift"],
+    seedKey: "aquarium-night-shift",
     openedHoursAgo: 0.5,
     knotted: false,
     stitches: [
@@ -385,13 +413,14 @@ export const SEED_THREADS: SeedThread[] = [
     ],
   },
   {
-    // A resting mid-thread thread (idea 5): opened five days ago, last
-    // stitch four days ago, its gaps spanning only the first day. It is
-    // the seed the ageing promotion exists for.
+    // A mid-thread thread (idea 5): opened two days ago, last stitch a
+    // day ago, its gaps spanning only the first day. It rests too briefly
+    // for ageing promotion, which the two strand seeds below now carry.
     form: "story",
     title: "Kept in the Ferry Shed",
     tags: ["ferry shed", "leak", "key"],
-    openedHoursAgo: 120,
+    seedKey: "kept-in-the-ferry-shed",
+    openedHoursAgo: 48,
     knotted: false,
     stitches: [
       { by: "marrow", anonymous: false, minutesAfterPrevious: 0, text: "The ferry shed key hung by the door for thirty years, on a nail worn smooth, with a tag in pencil: tide times, 1987. This spring the roof began to leak exactly above it, drip by drip, onto the tag, until the year ran." },
@@ -405,6 +434,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "poem",
     title: "El faro apagado",
     tags: ["faros", "marea", "invierno"],
+    seedKey: "el-faro-apagado",
     lang: "es",
     openedHoursAgo: 70,
     knotted: true,
@@ -420,6 +450,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: "La panadería de la esquina",
     tags: ["pan", "barrio", "madrugada"],
+    seedKey: "la-panaderia-de-la-esquina",
     lang: "es",
     openedHoursAgo: 60,
     knotted: false,
@@ -434,6 +465,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "lyric",
     title: null,
     tags: ["mer", "retour", "novembre"],
+    seedKey: "le-ferry-part-novembre",
     lang: "fr",
     openedHoursAgo: 22,
     knotted: false,
@@ -447,6 +479,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: "Dernier train pour la côte",
     tags: ["train", "pluie", "quai"],
+    seedKey: "dernier-train-pour-la-cote",
     lang: "fr",
     openedHoursAgo: 5,
     knotted: false,
@@ -459,6 +492,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: "A carta sem selo",
     tags: ["cartas", "ilha", "ventania"],
+    seedKey: "a-carta-sem-selo",
     lang: "pt",
     openedHoursAgo: 88,
     knotted: true,
@@ -475,6 +509,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "poem",
     title: null,
     tags: ["灯台", "冬の海", "手紙"],
+    seedKey: "winter-lighthouse-ja",
     lang: "ja",
     openedHoursAgo: 44,
     knotted: false,
@@ -489,6 +524,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "lyric",
     title: "Nachtzug, Fensterbeschlag",
     tags: ["nachtzug", "regen", "fenster"],
+    seedKey: "nachtzug-fensterbeschlag",
     lang: "de",
     openedHoursAgo: 16,
     knotted: false,
@@ -502,6 +538,7 @@ export const SEED_THREADS: SeedThread[] = [
     form: "fragment",
     title: null,
     tags: ["새벽", "부엌", "빵"],
+    seedKey: "dawn-kitchen-ko",
     lang: "ko",
     openedHoursAgo: 2.5,
     knotted: false,
@@ -517,7 +554,10 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: "The Letter Box on Mill Lane",
     tags: ["letter box", "mill lane", "posted"],
-    openedHoursAgo: 30,
+    seedKey: "the-letter-box-on-mill-lane",
+    // Ageing promotion heads its nearly-knotted queue (3+ whole days
+    // idle), so it reaches an early rotation slot (see openFeed).
+    openedHoursAgo: 96,
     knotted: false,
     stitches: [
       { by: "milo finch", anonymous: false, minutesAfterPrevious: 0, text: "The letter box on Mill Lane has stood since before the mill closed, its mouth rusted to the width of a thumb. Everyone in the lane has a letter they meant to send and perfectly good reasons not to." },
@@ -535,7 +575,10 @@ export const SEED_THREADS: SeedThread[] = [
     form: "story",
     title: "What the Loom Kept",
     tags: ["loom", "weaving", "the shed"],
-    openedHoursAgo: 175,
+    seedKey: "what-the-loom-kept",
+    // Ageing promotion heads its nearly-knotted queue (3+ whole days
+    // idle), so it reaches an early rotation slot (see openFeed).
+    openedHoursAgo: 240,
     knotted: false,
     knottedStrandIndexes: [7],
     stitches: [

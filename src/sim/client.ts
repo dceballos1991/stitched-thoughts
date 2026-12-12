@@ -64,7 +64,7 @@ import {
 } from "./moderator";
 import { runSearch, suggestTagsFromThreads } from "./search";
 import { fakeHandMarkFor } from "./fake-marks";
-import { SEED_THREADS } from "./seed/threads";
+import { SEED_THREADS, type SeedThread } from "./seed/threads";
 import { WRITERS } from "./seed/writers";
 import { SEED_WORDS } from "./seed/seeds";
 import { SEED_GLOSSES } from "./seed/glosses";
@@ -196,6 +196,8 @@ type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
    value is never read. */
 type InternalThread = Omit<Thread, "stitches" | "dailyLineHead" | "strands"> & {
   stitches: InternalStitch[];
+  /** Stable seed identity (seedmerge): present on seed threads only, never served in a snapshot. */
+  seedKey?: string;
   knottedStrandEndIds?: string[];
   /** Quarantined opening: thread hidden with its stitch (plan 20). */
   hiddenAt?: string | null;
@@ -543,8 +545,9 @@ function markCapKnottedEnds(thread: InternalThread): void {
 
 /** A stored thread as the domain rules read it: head and strands derived, never stored. */
 function serveThread(thread: InternalThread): Thread {
-  const { knottedStrandEndIds, hiddenAt, ...rest } = thread;
+  const { knottedStrandEndIds, hiddenAt, seedKey, ...rest } = thread;
   void hiddenAt;
+  void seedKey;
   const served = thread.stitches.filter(isServedStitch);
   return {
     ...rest,
@@ -670,11 +673,17 @@ function searchThreads(internal: InternalState): Thread[] {
 
 // ---------- seed state ----------
 
-function buildSeedState(now: Date): InternalState {
-  const handMarks: Record<string, HandMark> = {};
-  // Seed ids are random like every other id (privacy F15): predictable
-  // seed ids would make every seed thread and hand enumerable.
-  const threads: InternalThread[] = SEED_THREADS.map((seedThread) => {
+/**
+ * One seed thread as a fresh world builds it: random ids (privacy F15),
+ * timestamps relative to `now`, cap-knotted strands recorded. Shared by
+ * the fresh seed and by seed-merge on hydrate, so a merged seed is
+ * indistinguishable in shape from one the visitor started with.
+ */
+function buildSeedThread(
+  seedThread: SeedThread,
+  now: Date,
+  handMarks: Record<string, HandMark>,
+): InternalThread {
     const threadId = randomId("thread");
     const handByWriter = new Map<string, HandId>();
     let cursor = now.getTime() - seedThread.openedHoursAgo * 3_600_000;
@@ -715,6 +724,7 @@ function buildSeedState(now: Date): InternalState {
     });
     const thread: InternalThread = {
       id: threadId,
+      seedKey: seedThread.seedKey,
       form: seedThread.form,
       title: seedThread.title,
       seed: null,
@@ -737,7 +747,13 @@ function buildSeedState(now: Date): InternalState {
       thread.knottedAt = stitches[stitches.length - 1]?.createdAt ?? thread.createdAt;
     }
     return thread;
-  });
+}
+
+function buildSeedState(now: Date): InternalState {
+  const handMarks: Record<string, HandMark> = {};
+  const threads: InternalThread[] = SEED_THREADS.map((seedThread) =>
+    buildSeedThread(seedThread, now, handMarks),
+  );
   // Today's seed strip is never empty: the first three open seed threads and
   // the first knotted one belong to today's seed word at build time.
   const todaySeed = seedForDate(now);
@@ -911,6 +927,72 @@ function validateHandMarkInput(mark: Omit<HandMark, "id" | "createdAt">): void {
 }
 
 /**
+ * The seed a stored thread is (seedmerge): by its stable `seedKey` when
+ * the stored state carries one, else by title — the fallback for states
+ * saved before the key existed. Untitled seeds have no title to fall
+ * back on, so they match on their opening words, which never change.
+ */
+function seedForStoredThread(thread: {
+  seedKey?: unknown;
+  title?: unknown;
+  stitches?: unknown;
+}): SeedThread | undefined {
+  if (typeof thread.seedKey === "string" && thread.seedKey !== "") {
+    const byKey = SEED_THREADS.find((seed) => seed.seedKey === thread.seedKey);
+    if (byKey !== undefined) return byKey;
+  }
+  if (typeof thread.title === "string" && thread.title !== "") {
+    const byTitle = SEED_THREADS.find((seed) => seed.title === thread.title);
+    if (byTitle !== undefined) return byTitle;
+  }
+  const first = Array.isArray(thread.stitches) ? thread.stitches[0] : undefined;
+  const openingText =
+    isRecord(first) && typeof first.text === "string" ? first.text : null;
+  if (openingText !== null) {
+    return SEED_THREADS.find(
+      (seed) => seed.title === null && seed.stitches[0]?.text === openingText,
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Seed-merge on hydrate (seedmerge): a returning browser whose stored
+ * world predates a seed thread never gained it — migration upgrades the
+ * threads it has, it does not add new ones. Every seed the stored state
+ * lacks is built exactly as a fresh world builds it (timestamps relative
+ * to `now`) and appended; threads already present are untouched apart
+ * from a backfilled `seedKey`. Hidden threads count as present, so a
+ * seed the visitor's state hides is never resurrected. Returns whether
+ * anything was added. The caller persists afterwards.
+ */
+function mergeMissingSeedThreads(target: InternalState, now: Date): boolean {
+  let added = false;
+  SEED_THREADS.forEach((seedThread, seedIndex) => {
+    const existing = target.threads.find(
+      (thread) => seedForStoredThread(thread) === seedThread,
+    );
+    if (existing !== undefined) {
+      if (existing.seedKey === undefined) existing.seedKey = seedThread.seedKey;
+      return;
+    }
+    const built = buildSeedThread(seedThread, now, target.handMarks);
+    target.threads.push(built);
+    if (target.keepsBy !== undefined && target.keepsBy[built.id] === undefined) {
+      const keepers: string[] = [];
+      const count = (seedIndex * 7) % 5;
+      for (let k = 0; k < count; k += 1) {
+        const name = WRITERS[(seedIndex * 5 + k * 3 + 1) % WRITERS.length]?.penName;
+        if (name !== undefined && !keepers.includes(name)) keepers.push(name);
+      }
+      target.keepsBy[built.id] = keepers;
+    }
+    added = true;
+  });
+  return added;
+}
+
+/**
  * Normalise a stored state (v5 by-reference, or v4 with a full mark copy
  * embedded in every stitch) to the v5 internal shape: embedded marks are
  * registered once in the store and stitches keep only the reference.
@@ -1026,6 +1108,13 @@ function migrateState(raw: unknown): InternalState | null {
     });
     return {
       ...storedThread,
+      // Seed-merge (seedmerge): a seed thread recognised by key, title
+      // or opening words carries its stable key from now on, so the
+      // next hydrate matches it by key alone. Other threads keep
+      // whatever (if anything) they arrived with.
+      seedKey:
+        seedForStoredThread(thread)?.seedKey ??
+        (typeof thread.seedKey === "string" ? thread.seedKey : undefined),
       tags,
       lang,
       dailyLineId: resolvedLine !== null ? resolvedLine.id : null,
@@ -1380,6 +1469,7 @@ function isValidState(value: unknown): value is InternalState {
   for (const thread of value.threads) {
     if (!isRecord(thread) || !Array.isArray(thread.stitches)) return false;
     if (thread.seed !== null && typeof thread.seed !== "string") return false;
+    if (thread.seedKey !== undefined && typeof thread.seedKey !== "string") return false;
     if (thread.tags !== undefined) {
       if (!Array.isArray(thread.tags) || thread.tags.some((entry) => typeof entry !== "string")) {
         return false;
@@ -3641,6 +3731,11 @@ export function createSimClient(): SimClient {
         applyNow(draft);
         draft.ready = true;
         state = draft;
+        // Seed-merge (seedmerge): legacy migrations and existing v8
+        // worlds alike gain any seed thread they lack, timestamped
+        // relative to now exactly as a fresh world builds them. The
+        // persist below writes the merged world back under the v8 keys.
+        mergeMissingSeedThreads(state, new Date(state.now));
         snapshot = snap(state);
       } else {
         state = buildSeedState(nowDate());

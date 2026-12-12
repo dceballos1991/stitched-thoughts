@@ -97,6 +97,14 @@ describe("seed threads", () => {
     }
   });
 
+  it("gives every seed thread a unique stable seedKey", () => {
+    const keys = SEED_THREADS.map((thread) => thread.seedKey);
+    for (const key of keys) {
+      expect(key, "seedKey shape").toMatch(/^[a-z0-9-]+$/);
+    }
+    expect(new Set(keys).size, "seedKeys must be unique").toBe(keys.length);
+  });
+
   // Strands (ST0): seed stitch paths via parentIndex (absent = the
   // previous stitch, the linear chain every older seed means).
   function seedPaths(thread: (typeof SEED_THREADS)[number]): number[][] {
@@ -251,12 +259,12 @@ describe("seed threads", () => {
     }
   });
 
-  it("spreads openedHoursAgo from about 0.2 to 175 hours", () => {
+  it("spreads openedHoursAgo from about 0.2 to 240 hours", () => {
     for (const thread of SEED_THREADS) {
       expect(thread.openedHoursAgo, "openedHoursAgo range").toBeGreaterThanOrEqual(0.2);
-      // 175 is the maximal strand seed's runway (ST0): its stitches
-      // span about a week before the present.
-      expect(thread.openedHoursAgo, "openedHoursAgo range").toBeLessThanOrEqual(175);
+      // 240 is the maximal strand seed's runway (ST0): its stitches
+      // span about six days, then it rests 3+ days for ageing promotion.
+      expect(thread.openedHoursAgo, "openedHoursAgo range").toBeLessThanOrEqual(240);
     }
     expect(Math.min(...SEED_THREADS.map((thread) => thread.openedHoursAgo))).toBeLessThanOrEqual(1);
     expect(Math.max(...SEED_THREADS.map((thread) => thread.openedHoursAgo))).toBeGreaterThanOrEqual(100);

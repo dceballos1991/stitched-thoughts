@@ -505,12 +505,15 @@ describe("client.search performance (code#8)", () => {
         })),
       });
     }
+    // The needle word stays out of the seed corpus: hydrate seed-merges
+    // every seed this crafted state lacks, and a seeded "harbour" would
+    // outscore a "harbourmaster" typo query.
     crafted.push({
       id: "needle",
       form: "fragment",
       title: null,
       seed: null,
-      tags: ["harbourmaster"],
+      tags: ["quokka"],
       lang: "en",
       createdAt: "2026-06-01T12:00:00Z",
       knottedAt: null,
@@ -525,7 +528,7 @@ describe("client.search performance (code#8)", () => {
           isMine: false,
           handMarkRef: null,
           ownerPenName: "someone",
-          text: "the harbourmaster counts the crates at dawn",
+          text: "the quokka counts the crates at dawn",
           createdAt: "2026-06-01T12:00:00Z",
         },
       ],
@@ -538,7 +541,7 @@ describe("client.search performance (code#8)", () => {
     client.setAutoActivity(false);
     try {
       const started = performance.now();
-      const results = await client.search({ q: "harbourmst" });
+      const results = await client.search({ q: "quokkw" });
       const elapsedMs = performance.now() - started;
       expect(results.threads[0]?.card.id).toBe("needle");
       expect(elapsedMs).toBeLessThan(1000);

@@ -3,6 +3,7 @@ import {
   canAddStitch,
   dailyDoors,
   firstUnseenStitchIndex,
+  isAgeingPromoted,
   localDate,
   openFeed,
   penNameSkeleton,
@@ -3421,5 +3422,226 @@ describe("strands (ST0)", () => {
       globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
     ) as { version: number };
     expect(stored.version).toBe(8);
+  });
+});
+
+/**
+ * Seed-merge (seedmerge): a returning browser holds a stored world from
+ * before a seed existed. Migration upgrades the threads it has but must
+ * also merge in the missing seeds — once, without touching the
+ * visitor's own threads or edits, and without resurrecting a hidden seed.
+ */
+describe("seed merge on hydrate", () => {
+  type StoredThread = Record<string, unknown> & {
+    id: string;
+    title: string | null;
+    seedKey?: string;
+    hiddenAt?: string;
+    stitches: Array<Record<string, unknown> & { id: string; text: string }>;
+  };
+  type StoredPayload = {
+    version: number;
+    state: Record<string, unknown> & { threads: StoredThread[] };
+  };
+
+  const readStored = (): StoredPayload =>
+    JSON.parse(globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}") as StoredPayload;
+
+  const pick = (thread: Thread) => ({
+    id: thread.id,
+    title: thread.title,
+    knottedAt: thread.knottedAt,
+    stitches: thread.stitches.map((stitch) => ({
+      id: stitch.id,
+      text: stitch.text,
+      parentStitchId: stitch.parentStitchId,
+    })),
+  });
+
+  it("gains both strands seeds from a legacy v7 payload, leaving existing threads untouched", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const rentId =
+      first.getSnapshot().threads.find((thread) => thread.title === "Rent Due on the Ninth")?.id ??
+      "";
+    await first.addStitch({
+      threadId: rentId,
+      text: words(5),
+      signature: "named",
+      clientMutationId: nextMutationId(),
+    });
+    const own = await first.openThread({
+      clientMutationId: nextMutationId(),
+      form: "fragment",
+      title: "A Visitor Thread",
+      text: "a visitor opening under the pier",
+      signature: "named",
+      useSeed: false,
+      tags: ["pier"],
+    });
+    const beforeRent = pick(threadById(first, rentId));
+    const beforeOwn = pick(threadById(first, own.id));
+    const totalBefore = first.getSnapshot().threads.length;
+
+    // As a pre-strands, pre-seedKey browser held it: v7 keys, no keys on
+    // the threads it does hold, and neither strands seed at all.
+    const payload = readStored();
+    payload.version = 7;
+    payload.state.threads = payload.state.threads.filter(
+      (thread) =>
+        thread.title !== "What the Loom Kept" &&
+        thread.title !== "The Letter Box on Mill Lane",
+    );
+    for (const thread of payload.state.threads) delete thread.seedKey;
+    globalThis.localStorage?.setItem("st-sim-v7", JSON.stringify(payload));
+    globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
+
+    const migrated = makeClient();
+    migrated.hydrate();
+    const snapshot = migrated.getSnapshot();
+    expect(snapshot.threads).toHaveLength(totalBefore);
+
+    const loom = snapshot.threads.filter((thread) => thread.title === "What the Loom Kept");
+    expect(loom).toHaveLength(1);
+    expect(loom[0]?.stitches).toHaveLength(13);
+    expect(loom[0]?.strands.map((strand) => strand.length)).toEqual([8, 6, 6]);
+    const letterBox = snapshot.threads.filter(
+      (thread) => thread.title === "The Letter Box on Mill Lane",
+    );
+    expect(letterBox).toHaveLength(1);
+    expect(letterBox[0]?.stitches).toHaveLength(5);
+    expect(letterBox[0]?.strands.map((strand) => strand.length)).toEqual([4, 4]);
+
+    // The visitor's stitch and their own thread survive byte-for-byte
+    // (in snapshot terms); nothing they held was rewritten or dropped.
+    expect(pick(threadById(migrated, rentId))).toEqual(beforeRent);
+    expect(pick(threadById(migrated, own.id))).toEqual(beforeOwn);
+
+    // Merged seeds are timestamped relative to now, as a fresh world
+    // builds them: nothing in the future, the opening a full runway back.
+    const nowMs = Date.parse(snapshot.now);
+    for (const thread of [loom[0], letterBox[0]]) {
+      if (thread === undefined) throw new Error("merged seed missing");
+      for (const stitch of thread.stitches) {
+        expect(Date.parse(stitch.createdAt)).toBeLessThanOrEqual(nowMs);
+      }
+    }
+    if (loom[0] === undefined) throw new Error("loom seed missing");
+    const loomOpening = Date.parse(loom[0].stitches[0]?.createdAt ?? "");
+    expect(Math.abs(loomOpening - (nowMs - 240 * 3_600_000))).toBeLessThan(120_000);
+
+    // Persisted back as v8, merged seeds carrying their stable keys, and
+    // the legacy v7 keys cleared.
+    const stored = readStored();
+    expect(stored.version).toBe(8);
+    const storedLoom = stored.state.threads.filter(
+      (thread) => thread.title === "What the Loom Kept",
+    );
+    expect(storedLoom).toHaveLength(1);
+    expect(storedLoom[0]?.seedKey).toBe("what-the-loom-kept");
+    expect(globalThis.localStorage?.getItem("st-sim-v7")).toBeNull();
+
+    // A second hydrate of the merged world adds nothing.
+    const again = makeClient();
+    again.hydrate();
+    expect(again.getSnapshot().threads).toHaveLength(totalBefore);
+    expect(
+      again.getSnapshot().threads.filter((thread) => thread.title === "What the Loom Kept"),
+    ).toHaveLength(1);
+  });
+
+  it("gains a missing seed from an existing v8 payload, keeping the rest", () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    const loomId =
+      first.getSnapshot().threads.find((thread) => thread.title === "What the Loom Kept")?.id ??
+      "";
+    const payload = readStored();
+    payload.state.threads = payload.state.threads.filter(
+      (thread) => thread.title !== "The Letter Box on Mill Lane",
+    );
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const merged = makeClient();
+    merged.hydrate();
+    const snapshot = merged.getSnapshot();
+    expect(snapshot.threads).toHaveLength(SEED_THREADS.length);
+    expect(
+      snapshot.threads.filter((thread) => thread.title === "The Letter Box on Mill Lane"),
+    ).toHaveLength(1);
+    // The seed that was already there kept its identity and content.
+    expect(threadById(merged, loomId).title).toBe("What the Loom Kept");
+    expect(
+      snapshot.threads.filter((thread) => thread.title === "What the Loom Kept"),
+    ).toHaveLength(1);
+  });
+
+  it("never resurrects a seed the stored state hides", () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    const payload = readStored();
+    const loom = payload.state.threads.find(
+      (thread) => thread.title === "What the Loom Kept",
+    );
+    if (loom === undefined) throw new Error("loom seed missing from payload");
+    loom.hiddenAt = "2026-06-10T12:00:00.000Z";
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const loaded = makeClient();
+    loaded.hydrate();
+    const snapshot = loaded.getSnapshot();
+    expect(
+      snapshot.threads.filter((thread) => thread.title === "What the Loom Kept"),
+    ).toHaveLength(0);
+    expect(snapshot.threads).toHaveLength(SEED_THREADS.length - 1);
+    // The hidden copy is still the only one stored, still hidden.
+    const stored = readStored();
+    const storedLoom = stored.state.threads.filter(
+      (thread) => thread.title === "What the Loom Kept",
+    );
+    expect(storedLoom).toHaveLength(1);
+    expect(storedLoom[0]?.hiddenAt).toBeTruthy();
+  });
+
+  it("leaves a fresh world at the seed count and puts both strands near the top of the Open feed", () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    const snapshot = client.getSnapshot();
+    expect(snapshot.threads).toHaveLength(SEED_THREADS.length);
+
+    // Both strand seeds rest 3+ whole days past their last stitch, so
+    // ageing promotion heads the nearly-knotted queue with exactly them:
+    // the first two nearly-knotted slots of the rotation (cards 3 and 6).
+    const feed = openFeed(snapshot);
+    const loomAt = feed.findIndex((thread) => thread.title === "What the Loom Kept");
+    const letterAt = feed.findIndex(
+      (thread) => thread.title === "The Letter Box on Mill Lane",
+    );
+    expect(loomAt).toBeGreaterThanOrEqual(0);
+    expect(loomAt).toBeLessThan(6);
+    expect(letterAt).toBeGreaterThanOrEqual(0);
+    expect(letterAt).toBeLessThan(10);
+    for (const title of ["What the Loom Kept", "The Letter Box on Mill Lane"]) {
+      const thread = snapshot.threads.find((entry) => entry.title === title);
+      expect(thread, `${title} present`).toBeDefined();
+      if (thread !== undefined) {
+        expect(isAgeingPromoted(thread, snapshot.now), `${title} promoted`).toBe(true);
+      }
+    }
+    const ferry = snapshot.threads.find((thread) => thread.title === "Kept in the Ferry Shed");
+    if (ferry !== undefined) {
+      expect(isAgeingPromoted(ferry, snapshot.now)).toBe(false);
+    }
+
+    // Rehydrating the persisted fresh world merges nothing in.
+    const again = makeClient();
+    again.hydrate();
+    expect(again.getSnapshot().threads).toHaveLength(SEED_THREADS.length);
   });
 });
