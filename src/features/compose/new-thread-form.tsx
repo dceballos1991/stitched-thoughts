@@ -1,8 +1,10 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
+import { useClient, useStitched } from "@/data/provider";
 import { TITLE_MAX_WORDS } from "@/domain/rules";
-import type { Form, Signature } from "@/domain/types";
+import type { Form, Signature, Stitch, Thread } from "@/domain/types";
+import { ThreadBody } from "@/features/reading/thread-body";
 import {
   Button,
   cx,
@@ -13,11 +15,28 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
   Textarea,
+  Toggle,
 } from "@/ui";
-import { insertSeedAt, SignatureControl, ThresholdAnnouncer, WordCounts, ZeroWordsHint } from "./controls";
+import {
+  DraftBanner,
+  insertSeedAt,
+  SeedWord,
+  signingStatement,
+  SignatureControl,
+  textUsesSeed,
+  ThresholdAnnouncer,
+  WordCounts,
+  ZeroWordsHint,
+} from "./controls";
 import { useTypingSound, useWordLimitSound } from "./sound-hooks";
 
-/** The fields of the new-thread sheet. All values are controlled by the caller, so a draft survives closing the sheet. */
+/**
+ * The fields of the new-thread sheet, words first (idea 3): the sheet opens
+ * on the seed and the textarea; form, title and signing sit behind one
+ * summary line ("fragment · no title · anonymous — change") until asked.
+ * All values are controlled by the caller, so a draft survives closing
+ * the sheet.
+ */
 export function NewThreadForm({
   form,
   onFormChange,
@@ -35,6 +54,10 @@ export function NewThreadForm({
   onSignatureChange,
   penName,
   titleInputId,
+  textareaId,
+  signatureCarriedOver = false,
+  restored = false,
+  onDiscardDraft,
 }: {
   form: Form;
   onFormChange: (form: Form) => void;
@@ -53,9 +76,22 @@ export function NewThreadForm({
   penName: string;
   /** Lets the sheet put initial focus on the title field. */
   titleInputId?: string;
+  /** Lets the sheet put initial focus on the textarea (words first). */
+  textareaId?: string;
+  /** True when signing was carried over from the last stitch, untouched here. */
+  signatureCarriedOver?: boolean;
+  /** True when the opening words were kept aside from an earlier visit. */
+  restored?: boolean;
+  /** Discard the resting draft (shown only with `restored`). */
+  onDiscardDraft?: () => void;
 }) {
+  const client = useClient();
+  const now = useStitched((state) => state.now);
+  const me = useStitched((state) => state.me);
   const typing = useTypingSound();
   useWordLimitSound(count, limit);
+  const [expanded, setExpanded] = useState(false);
+  const [readBack, setReadBack] = useState(false);
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const countsId = `${baseId}-counts`;
   const zeroHintId = `${baseId}-zero-hint`;
@@ -92,70 +128,149 @@ export function NewThreadForm({
     });
   };
 
+  const signingPart = signature === "named" ? penName.trim() || "named" : "anonymous";
+  const titlePart = title.trim() === "" ? "no title" : title.trim();
+  const summary = `${form} · ${titlePart} · ${signingPart}`;
+
+  /* Read back (idea 4): the opening stitch typeset as readers will see it. */
+  const openingStitch: Stitch = {
+    id: "draft-opening",
+    threadId: "draft-new-thread",
+    hand: "hand-readback-new",
+    signature,
+    penName: signature === "named" ? penName || null : null,
+    isMine: true,
+    ...(signature === "named" && me?.handMark ? { handMark: me.handMark } : {}),
+    text: text.trim(),
+    createdAt: now,
+  };
+  const previewThread: Thread = {
+    id: "draft-new-thread",
+    form,
+    title: title.trim() === "" ? null : title.trim(),
+    seed: textUsesSeed(text, seed) ? seed : null,
+    createdAt: now,
+    knottedAt: null,
+    stitches: count > 0 ? [openingStitch] : [],
+  };
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap">
-        <SegmentedControl aria-label="thread form" value={form} onValueChange={(next) => onFormChange(next as Form)}>
-          <SegmentedControlIndicator />
-          <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
-          <SegmentedControlItem value="poem" casing="none">poem</SegmentedControlItem>
-          <SegmentedControlItem value="lyric" casing="none">lyric</SegmentedControlItem>
-          <SegmentedControlItem value="fragment" casing="none">fragment</SegmentedControlItem>
-        </SegmentedControl>
-      </div>
+      {restored && onDiscardDraft !== undefined ? <DraftBanner onDiscard={onDiscardDraft} /> : null}
 
-      <Field
-        count={
-          title.trim() !== "" ? (
-            <span className={cx(titleOver ? "text-danger" : undefined)}>
-              {titleCount} / {TITLE_MAX_WORDS} words
-            </span>
-          ) : undefined
-        }
-        error={titleError}
-      >
-        <FieldLabel>title</FieldLabel>
-        <Input
-          id={titleInputId}
-          placeholder="optional, up to 6 words"
-          value={title}
-          onValueChange={onTitleChange}
-          aria-invalid={titleError !== undefined || undefined}
-        />
-      </Field>
-
-      <div className="flex flex-col gap-2">
-        {seed !== "" && wordsLeft > 0 ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <p className="font-serif text-title italic text-ink">{seed}</p>
-            <Button type="button" variant="quiet" size="sm" onClick={insertSeed}>
-              use seed
-            </Button>
-          </div>
-        ) : null}
-        <div className="border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
-          <Textarea
-            ref={textareaRef}
-            aria-label="opening stitch"
-            placeholder="begin the thread..."
-            autosize
-            value={text}
-            onValueChange={onTextChange}
-            onKeyDown={typing.onKeyDown}
-            onInput={typing.onInput}
-            onSelect={(event) => {
-              cursorRef.current = event.currentTarget.selectionStart;
-            }}
-            aria-describedby={describedBy}
+      {readBack ? (
+        <div className="flex flex-col gap-2">
+          <p className="font-mono text-meta text-ink-soft">once added, a stitch stays. short is fine.</p>
+          {previewThread.title !== null ? (
+            <p className="font-serif text-title text-ink">{previewThread.title}</p>
+          ) : null}
+          <ThreadBody
+            thread={previewThread}
+            stitches={previewThread.stitches.map((stitch, index) => ({ stitch, index }))}
+            me={me}
+            client={client}
+            now={now}
           />
         </div>
-        {punctuationOnly ? <ZeroWordsHint id={zeroHintId} /> : null}
-        <ThresholdAnnouncer count={count} limit={limit} wordsLeft={wordsLeft} />
-      </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {seed !== "" && wordsLeft > 0 ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <SeedWord seed={seed} className="font-serif text-title italic text-ink" />
+              <Button type="button" variant="quiet" size="sm" onClick={insertSeed}>
+                use seed
+              </Button>
+            </div>
+          ) : null}
+          <div className="border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
+            <Textarea
+              id={textareaId}
+              ref={textareaRef}
+              aria-label="opening stitch"
+              placeholder="begin the thread..."
+              autosize
+              value={text}
+              onValueChange={onTextChange}
+              onKeyDown={typing.onKeyDown}
+              onInput={typing.onInput}
+              onSelect={(event) => {
+                cursorRef.current = event.currentTarget.selectionStart;
+              }}
+              aria-describedby={describedBy}
+            />
+          </div>
+          {punctuationOnly ? <ZeroWordsHint id={zeroHintId} /> : null}
+        </div>
+      )}
+      <ThresholdAnnouncer count={count} limit={limit} wordsLeft={wordsLeft} />
+
+      <Button
+        type="button"
+        variant="quiet"
+        size="sm"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+        className="h-auto justify-start whitespace-normal px-0 text-left"
+      >
+        {expanded ? `${summary} — hide.` : `${summary} — change.`}
+      </Button>
+
+      {expanded ? (
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap">
+            <SegmentedControl aria-label="thread form" value={form} onValueChange={(next) => onFormChange(next as Form)}>
+              <SegmentedControlIndicator />
+              <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
+              <SegmentedControlItem value="poem" casing="none">poem</SegmentedControlItem>
+              <SegmentedControlItem value="lyric" casing="none">lyric</SegmentedControlItem>
+              <SegmentedControlItem value="fragment" casing="none">fragment</SegmentedControlItem>
+            </SegmentedControl>
+          </div>
+
+          <Field
+            count={
+              title.trim() !== "" ? (
+                <span className={cx(titleOver ? "text-danger" : undefined)}>
+                  {titleCount} / {TITLE_MAX_WORDS} words
+                </span>
+              ) : undefined
+            }
+            error={titleError}
+          >
+            <FieldLabel>title</FieldLabel>
+            <Input
+              id={titleInputId}
+              placeholder="optional, up to 6 words"
+              value={title}
+              onValueChange={onTitleChange}
+              aria-invalid={titleError !== undefined || undefined}
+            />
+          </Field>
+
+          <div className="flex flex-col gap-2">
+            <p className="font-mono text-meta text-ink-soft">
+              {signingStatement({ signature, penName, carriedOver: signatureCarriedOver })}
+            </p>
+            <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
+          <Toggle
+            pressed={readBack}
+            disabled={count === 0}
+            className="shrink-0"
+            onPressedChange={(next) => {
+              setReadBack(next);
+              if (!next) {
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }
+            }}
+          >
+            read it back
+          </Toggle>
           <div className="ml-auto">
             <WordCounts id={countsId} count={count} limit={limit} wordsLeft={wordsLeft} />
           </div>

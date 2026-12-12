@@ -75,6 +75,30 @@ continued". Relative time sits under the quote. No numbers anywhere in these lin
 **Seal where you are.** After my first stitch of the day, a small vermilion seal dot sits beside the
 spool until local midnight (aria: "today is kept."). It is the kept day itself, read where I am —
 never a streak, never a count.
+## Playtest round — writing without friction (ideas 2, 3, 4, 6)
+
+**Drafts that rest.** Both composers autosave on this device — a stitch draft per thread, one draft
+for a thread not yet opened. Closing says nothing; there is no warning and no discard-by-accident.
+Reopening finds the words under a quiet "kept aside · discard" row, the one explicit way to let them
+go. While any draft rests, the Open feed shows one line, "a draft is resting in <thread>." (or
+"a draft is resting, not yet opened."), and no line at all otherwise. Publishing spends the draft.
+Drafts never leave the device and are never a count, a badge, or a nudge.
+
+**Words first, signing stated.** The new-thread sheet opens on the textarea with the seed visible;
+form, title and signing wait behind one summary line ("fragment · no title · anonymous — change")
+that expands to those controls. Every composer states signing in words before anything is sent:
+"signing as moth light." / "anonymous." — with "as last time" when the choice was carried over, and
+"as this thread asks" when the thread has locked it. Nothing about signing changes silently.
+
+**Read back.** Both composers offer "read it back": the stitch typeset exactly as readers will see
+it, in place in the thread (for an opening, under its title), under "once added, a stitch stays.
+short is fine." Turning it off returns to the same words, still editable. Reading back is a pause,
+never a gate.
+
+**The seed, made legible.** Tapping the seed word anywhere it appears shows its one-line gloss
+("hoarfrost — white frost on grass.") from the client's table; tapping again settles it. There is
+no daily swap and no "add the seed itself": the seed stays an optional nudge, inserted at the
+cursor by "use seed" as before.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.

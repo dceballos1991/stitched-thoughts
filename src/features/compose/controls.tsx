@@ -1,10 +1,52 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
+import { useStitched } from "@/data/provider";
 import { STITCH_MAX_WORDS, type StitchBlock } from "@/domain/rules";
 import type { Signature } from "@/domain/types";
 import { Button, cx, SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@/ui";
+
+/** Autosave pause for resting drafts (idea 2): typing settles before it rests. */
+export const DRAFT_SAVE_DEBOUNCE_MS = 400;
+
+/**
+ * Signing, stated in words (idea 3): every composer says how this stitch
+ * will sign before it is sent. Locked says why ("as this thread asks");
+ * a carried-over choice says so ("as last time").
+ */
+export function signingStatement({
+  signature,
+  penName,
+  locked = false,
+  carriedOver = false,
+}: {
+  signature: Signature;
+  penName: string;
+  locked?: boolean;
+  carriedOver?: boolean;
+}): string {
+  const who = signature === "named" ? `signing as ${penName.trim() || "named"}` : "anonymous";
+  if (locked) {
+    return signature === "named" ? `${who}, as this thread asks.` : "anonymous, as this thread asks.";
+  }
+  return carriedOver ? `${who}, as last time.` : `${who}.`;
+}
+
+/**
+ * The quiet row shown when a composer reopens on resting writing (idea 2):
+ * it was kept aside, and discarding is the one explicit way to let it go.
+ */
+export function DraftBanner({ onDiscard }: { onDiscard: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <p className="font-mono text-meta text-ink-soft">kept aside ·</p>
+      <Button type="button" variant="quiet" size="sm" onClick={onDiscard}>
+        discard
+      </Button>
+    </div>
+  );
+}
 
 /**
  * Why this hand cannot stitch right now, in words before any tap
@@ -106,11 +148,53 @@ export function textUsesSeed(text: string, seed: string): boolean {
 export function SeedInsert({ seed, onUseSeed }: { seed: string; onUseSeed: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <p className="font-mono text-meta text-ink-faint">{"today's seed: "}{seed}</p>
+      <span className="font-mono text-meta text-ink-faint">{"today's seed: "}</span>
+      <SeedWord seed={seed} className="font-mono text-meta text-ink-soft" />
       <Button type="button" variant="quiet" size="sm" onClick={onUseSeed}>
         use seed
       </Button>
     </div>
+  );
+}
+
+/**
+ * The seed word as a quiet tap target (idea 6, "seed, made legible"):
+ * tapping it shows its one-line gloss from the client; tapping again
+ * settles it back. Silent — no sound token exists for seed hide/show
+ * (docs/SOUND.md). Without a gloss it is plain text, never a false door.
+ * Parents place it in a wrapping row so the gloss line can take its own.
+ */
+export function SeedWord({ seed, className }: { seed: string; className?: string }) {
+  const gloss = useStitched((state) => state.seedGloss ?? null);
+  const [open, setOpen] = useState(false);
+  const glossId = useId();
+  if (seed === "") {
+    return null;
+  }
+  if (gloss === null || gloss === "") {
+    return <span className={className}>{seed}</span>;
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={cx(
+          "cursor-pointer underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline",
+          className,
+        )}
+        aria-expanded={open}
+        aria-controls={glossId}
+        aria-label={`the seed ${seed}, ${open ? "hide its meaning" : "show its meaning"}`}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {seed}
+      </button>
+      {open ? (
+        <p id={glossId} className="w-full font-mono text-meta text-ink-soft">
+          {`${seed} — ${gloss}.`}
+        </p>
+      ) : null}
+    </>
   );
 }
 

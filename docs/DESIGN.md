@@ -88,6 +88,24 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - Dismiss: forms say "cancel", read-only sheets say "close", the knot confirm says "not yet". Sign-in submit says "sign in".
 - Never say "streak"; hide the "N days in a row" line when N < 2.
 
+## Drafts, signing, read-back, seed (playtest round)
+
+- **Kept aside**: a reopened composer with resting words shows one mono row — "kept aside ·" with a
+  quiet "discard" button — above the textarea. No colour, no count, no warning anywhere else;
+  closing a composer never explains itself. The feed's resting line is mono `text-ui` ink-soft,
+  a quiet link to the thread, present only while a draft exists.
+- **Words first**: the new-thread sheet opens focused on the textarea, seed row above it. The
+  summary line is a quiet full-width button ("fragment · no title · anonymous — change.") that
+  expands in place to form, title and signing; expanded it reads "— hide." Signing is also stated
+  in words beside its control in both composers (see CONCEPT.md for the exact sentences).
+- **Read back**: a "read it back" toggle (pressed = ink-filled) in the composer footer area swaps
+  the textarea for the thread typeset by the same ThreadBody readers get, draft in place, headed
+  by mono meta "once added, a stitch stays. short is fine." Off returns focus to the textarea.
+- **Seed gloss**: the seed word is a quiet underline-on-hover button (`aria-expanded`, named
+  "the seed <word>, show/hide its meaning"); its gloss is one mono meta line, "word — gloss.",
+  directly under it. Silent by design (SOUND.md: no token for seed hide/show). No gloss from the
+  client means plain text, never a dead button.
+
 ## Ink tones after the contrast pass (a11y#13/#14)
 
 - `ink-faint` is strong enough for text (≥4.8:1 on paper, raised, and sunken, both themes).

@@ -562,6 +562,83 @@ describe("the seed strip", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
     expect(screen.queryByText("seed · tide")).toBeNull();
   });
+
+  it("tapping the seed word shows its one-line gloss, and again hides it", async () => {
+    const user = userEvent.setup();
+    renderWith(makeState({ threads: [seedThread], seedGloss: "the rise and fall of the sea" }), <Feed />);
+
+    await user.click(screen.getByRole("button", { name: /the seed tide, show its meaning/ }));
+    expect(await screen.findByText("tide — the rise and fall of the sea.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /the seed tide, hide its meaning/ }));
+    expect(screen.queryByText("tide — the rise and fall of the sea.")).toBeNull();
+  });
+});
+
+describe("a draft resting line on the feed", () => {
+  it("shows one quiet line while a stitch draft rests in a thread", () => {
+    renderWith(
+      makeState({
+        drafts: [
+          { kind: "stitch", threadId: "open-1", text: "unfinished", signature: null, updatedAt: NOW },
+        ],
+      }),
+      <Feed />,
+    );
+
+    const line = screen.getByText("a draft is resting in The tide was turning.");
+    expect(line.getAttribute("href")).toBe("/t/open-1");
+  });
+
+  it("shows the not-yet-opened line for a new-thread draft", () => {
+    renderWith(
+      makeState({
+        drafts: [
+          {
+            kind: "new-thread",
+            form: "fragment",
+            title: "",
+            text: "opening",
+            signature: null,
+            updatedAt: NOW,
+          },
+        ],
+      }),
+      <Feed />,
+    );
+
+    expect(screen.getByText("a draft is resting, not yet opened.")).toBeTruthy();
+  });
+
+  it("shows nothing when no draft rests", () => {
+    renderWith(makeState(), <Feed />);
+
+    expect(screen.queryByText(/a draft is resting/)).toBeNull();
+  });
+
+  it("ends the line cleanly when the opening words trail off mid-sentence", () => {
+    const trailingThread = makeThread({
+      id: "trailing-1",
+      stitches: [
+        makeStitch({
+          id: "tr1",
+          threadId: "trailing-1",
+          text: "one two three four five six, seven eight nine",
+        }),
+      ],
+    });
+    renderWith(
+      makeState({
+        threads: [trailingThread],
+        drafts: [
+          { kind: "stitch", threadId: "trailing-1", text: "unfinished", signature: null, updatedAt: NOW },
+        ],
+      }),
+      <Feed />,
+    );
+
+    expect(screen.getByText("a draft is resting in one two three four five six.")).toBeTruthy();
+  });
 });
 
 describe("ThreadView card", () => {

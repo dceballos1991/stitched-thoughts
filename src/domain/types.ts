@@ -73,6 +73,34 @@ export type Notification = {
   read: boolean;
 };
 
+/**
+ * Writing kept aside on this device (idea 2, "drafts that rest"): a stitch
+ * draft rests per thread, and one draft rests for a thread not yet opened.
+ * `signature: null` means no explicit choice was made, so the usual default
+ * (last signature) still applies on restore.
+ */
+export type StitchDraft = {
+  kind: "stitch";
+  threadId: string;
+  text: string;
+  signature: Signature | null;
+  updatedAt: string;
+};
+
+export type NewThreadDraft = {
+  kind: "new-thread";
+  form: Form;
+  title: string;
+  text: string;
+  signature: Signature | null;
+  updatedAt: string;
+};
+
+export type Draft = StitchDraft | NewThreadDraft;
+
+/** Which resting draft to discard: the stitch draft of a thread, or the new-thread draft. */
+export type DraftKey = { kind: "stitch"; threadId: string } | { kind: "new-thread" };
+
 export type ClientState = {
   /** false until the client has loaded real state (e.g. after hydration); don't 404 or show empty states before */
   ready: boolean;
@@ -80,6 +108,10 @@ export type ClientState = {
   threads: Thread[];
   notifications: Notification[];
   seed: string;
+  /** One-line meaning of today's seed (idea 6), or null when the client has none. Optional while clients grow into it. */
+  seedGloss?: string | null;
+  /** Drafts resting on this device, newest last. Optional while clients grow into it. */
+  drafts?: Draft[];
   /** ISO time of the last state update from the source of truth. Don't tick it locally; format relative times from it. */
   now: string;
 };

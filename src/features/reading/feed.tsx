@@ -10,7 +10,7 @@ import type { ClientState, Stitch, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@/ui";
 import { NewThreadPrompt } from "@/features/compose";
-import { stitchActorName, yourMoveText } from "./format";
+import { stitchActorName, threadLabel, yourMoveText } from "./format";
 import { SeedStrip } from "./seed-strip";
 import { ThreadView } from "./thread-view";
 
@@ -77,6 +77,19 @@ export function Feed(): React.ReactNode {
   const following = useMemo(() => followingFeed(state), [state]);
   // At zero words left, starting a thread is a dead end: name the spool instead.
   const spoolSpent = state.me !== null && wordsLeftToday(state.me) === 0;
+  /* Drafts that rest (idea 2): one quiet line on Open, only while a draft
+     exists — the newest stitch draft, else the new-thread draft. */
+  const restingDrafts = state.drafts ?? [];
+  const newestStitchDraft = restingDrafts
+    .filter((draft) => draft.kind === "stitch")
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const restingDraft = newestStitchDraft ?? restingDrafts.find((draft) => draft.kind === "new-thread");
+  const restingThread =
+    restingDraft?.kind === "stitch"
+      ? state.threads.find((thread) => thread.id === restingDraft.threadId)
+      : undefined;
+  const restingLabel =
+    restingThread !== undefined ? threadLabel(restingThread).replace(/[.,;:]+$/u, "") : "";
 
   /* Your move: at most three uncounted lines for open threads that moved
      since I last looked (stitched or opened by me) — newest move first.
@@ -151,6 +164,20 @@ export function Feed(): React.ReactNode {
         </TabsList>
 
         <TabsPanel value="open">
+          {!signedOut && restingDraft !== undefined ? (
+            <div className="mb-4">
+              {restingDraft.kind === "stitch" && restingThread !== undefined && restingLabel !== "" ? (
+                <Link
+                  href={`/t/${restingDraft.threadId}`}
+                  className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                >
+                  {`a draft is resting in ${restingLabel}.`}
+                </Link>
+              ) : (
+                <p className="font-mono text-ui text-ink-soft">a draft is resting, not yet opened.</p>
+              )}
+            </div>
+          ) : null}
           <div className="mb-6">
             <NewThreadPrompt />
           </div>

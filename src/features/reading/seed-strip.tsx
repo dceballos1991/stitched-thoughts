@@ -1,10 +1,11 @@
 "use client";
 
-// Today's seed strip at the top of the Open tab: the seed word, a one-line
-// explanation, compact rows for seed threads, and a quiet start link that
-// opens the new-thread sheet with the seed word inserted. At zero words
-// left (signed in) the start door is hidden rather than offered. Collapsible;
-// the collapsed choice is remembered for the session (sessionStorage).
+// Today's seed strip at the top of the Open tab: the seed word (tappable
+// for its one-line gloss, idea 6), a one-line explanation, compact rows for
+// seed threads, and a quiet start link that opens the new-thread sheet with
+// the seed word inserted. At zero words left (signed in) the start door is
+// hidden rather than offered. Collapsible; the collapsed choice is
+// remembered for the session (sessionStorage).
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
@@ -13,6 +14,7 @@ import type { Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { Button, cx, useSoundOptional } from "@/ui";
 import { NewThreadButton } from "@/features/compose";
+import { SeedWord } from "@/features/compose/controls";
 import { handsLabel, truncateWords } from "./format";
 
 const COLLAPSED_KEY = "st-seed-collapsed";
@@ -150,7 +152,7 @@ export function SeedStrip(): React.ReactNode {
       <div className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s seed</p>
-          <p className="font-serif text-title italic text-ink">{state.seed}</p>
+          <SeedWord seed={state.seed} className="font-serif text-title italic text-ink" />
         </div>
         <Button
           type="button"

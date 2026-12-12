@@ -1,10 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import { countWords, keptDays, STITCH_MAX_WORDS, TITLE_MAX_WORDS, wordsLeftToday } from "@/domain/rules";
-import type { Form, Signature } from "@/domain/types";
+import type { Draft, Form, NewThreadDraft, Signature } from "@/domain/types";
 import { SignInDialog } from "@/features/me";
 import {
   Button,
@@ -15,7 +15,17 @@ import {
   useSoundOptional,
   useToast,
 } from "@/ui";
-import { composeErrorCopy, insertSeedAt, NO_WORDS_COPY, stitchLimitReason, textUsesSeed, wordsLabel } from "./controls";
+import {
+  composeErrorCopy,
+  DRAFT_SAVE_DEBOUNCE_MS,
+  insertSeedAt,
+  NO_WORDS_COPY,
+  stitchLimitReason,
+  textUsesSeed,
+  wordsLabel,
+} from "./controls";
+
+const EMPTY_DRAFTS: Draft[] = [];
 import { usePublishSequelSounds } from "./sound-hooks";
 import { NewThreadForm } from "./new-thread-form";
 
@@ -50,16 +60,25 @@ function NewThreadEntry({
   const me = useStitched((state) => state.me);
   const seed = useStitched((state) => state.seed);
   const now = useStitched((state) => state.now);
+  const drafts = useStitched((state) => state.drafts ?? EMPTY_DRAFTS);
   const sound = useSoundOptional();
   const publishSequel = usePublishSequelSounds();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
-  const [form, setForm] = useState<Form>("fragment");
-  const [title, setTitle] = useState("");
-  const [text, setText] = useState("");
-  const [signatureChoice, setSignatureChoice] = useState<Signature | null>(null);
+  /* The one new-thread draft rests here between visits (idea 2): closing
+     the sheet says nothing; reopening finds the words kept aside. */
+  const initialDraft = drafts.find(
+    (draft): draft is NewThreadDraft => draft.kind === "new-thread",
+  );
+  const [form, setForm] = useState<Form>(initialDraft?.form ?? "fragment");
+  const [title, setTitle] = useState(initialDraft?.title ?? "");
+  const [text, setText] = useState(initialDraft?.text ?? "");
+  const [signatureChoice, setSignatureChoice] = useState<Signature | null>(initialDraft?.signature ?? null);
+  const [restored, setRestored] = useState(initialDraft !== undefined);
   const [publishing, setPublishing] = useState(false);
+  const suppressSaveRef = useRef(false);
   const titleInputId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-title`;
+  const textareaId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-opening`;
 
   const signature: Signature = signatureChoice ?? me?.lastSignature ?? "anonymous";
   const count = countWords(text);
@@ -72,6 +91,51 @@ function NewThreadEntry({
   const canPublish = count > 0 && count <= limit && !titleOver && !titlePunctuationOnly && !publishing;
   const spoolEmpty = me !== null && left === 0;
 
+  const changeForm = (next: Form) => {
+    suppressSaveRef.current = false;
+    setForm(next);
+  };
+  const changeTitle = (next: string) => {
+    suppressSaveRef.current = false;
+    setTitle(next);
+  };
+  const changeText = (next: string) => {
+    suppressSaveRef.current = false;
+    setText(next);
+  };
+  const changeSignatureChoice = (next: Signature) => {
+    suppressSaveRef.current = false;
+    setSignatureChoice(next);
+  };
+
+  /* Autosave (idea 2): edits rest on this device a breath after they settle. */
+  useEffect(() => {
+    if (suppressSaveRef.current) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void client.saveDraft?.({
+        kind: "new-thread",
+        form,
+        title,
+        text,
+        signature: signatureChoice,
+        updatedAt: new Date().toISOString(),
+      })?.catch(() => undefined);
+    }, DRAFT_SAVE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [client, form, signatureChoice, text, title]);
+
+  const discardRestored = () => {
+    suppressSaveRef.current = true;
+    setRestored(false);
+    setForm("fragment");
+    setTitle("");
+    setText("");
+    setSignatureChoice(null);
+    void client.discardDraft?.({ kind: "new-thread" })?.catch(() => undefined);
+  };
+
   function openSheet() {
     if (me === null) {
       setSignInOpen(true);
@@ -79,8 +143,22 @@ function NewThreadEntry({
       /* At 0 words left the entry point explains instead of opening a dead form (code#21). */
       toast(NO_WORDS_COPY);
     } else {
+      /* Opening adopts whatever draft rests in the store — written in an
+         earlier visit, or kept aside by another entry point this session —
+         so the words and the kept-aside row arrive together. */
+      const resting = drafts.find(
+        (draft): draft is NewThreadDraft => draft.kind === "new-thread",
+      );
+      if (resting !== undefined) {
+        setForm(resting.form);
+        setTitle(resting.title);
+        setText(resting.text);
+        setSignatureChoice(resting.signature);
+        setRestored(true);
+      }
       if (startWithSeed && seed !== "") {
-        setText((draft) => insertSeedAt(draft, seed, draft.length).text);
+        const baseText = resting?.text ?? text;
+        changeText(insertSeedAt(baseText, seed, baseText.length).text);
       }
       setSheetOpen(true);
     }
@@ -109,6 +187,10 @@ function NewThreadEntry({
         seal: !keptTodayBefore,
         spoolEmpty: wordsLeftBefore - count === 0,
       });
+      /* Opened words no longer rest: the draft is spent, quietly. */
+      suppressSaveRef.current = true;
+      setRestored(false);
+      void client.discardDraft?.({ kind: "new-thread" })?.catch(() => undefined);
       setSheetOpen(false);
       setText("");
       setTitle("");
@@ -138,21 +220,25 @@ function NewThreadEntry({
   const fields = (
     <NewThreadForm
       form={form}
-      onFormChange={setForm}
+      onFormChange={changeForm}
       title={title}
-      onTitleChange={setTitle}
+      onTitleChange={changeTitle}
       titleCount={titleCount}
       text={text}
-      onTextChange={setText}
+      onTextChange={changeText}
       seed={seed}
       count={count}
       limit={limit}
       limitReason={limitReason}
       wordsLeft={left}
       signature={signature}
-      onSignatureChange={setSignatureChoice}
+      onSignatureChange={changeSignatureChoice}
       penName={me?.penName ?? ""}
       titleInputId={titleInputId}
+      textareaId={textareaId}
+      signatureCarriedOver={signatureChoice === null && me?.lastSignature != null}
+      restored={restored}
+      onDiscardDraft={discardRestored}
     />
   );
 
@@ -191,7 +277,7 @@ function NewThreadEntry({
       )}
       <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
       <ResponsiveDialog open={sheetOpen} onOpenChange={setSheetOpen}>
-        <ResponsiveDialogContent initialFocus={`#${titleInputId}`}>
+        <ResponsiveDialogContent initialFocus={`#${textareaId}`}>
           <ResponsiveDialogTitle>start a thread</ResponsiveDialogTitle>
           {fields}
           <div className="flex items-center justify-end gap-3">

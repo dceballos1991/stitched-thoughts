@@ -27,6 +27,7 @@ import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS } from "./seed/threads";
 import { SEED_WORDS } from "./seed/seeds";
 import { WRITERS } from "./seed/writers";
+import { SEED_GLOSSES } from "./seed/glosses";
 
 const clients: SimClient[] = [];
 
@@ -1803,5 +1804,142 @@ describe("last-read markers (your move)", () => {
     await client.signOut();
     await client.signIn({ penName: "tester_one" });
     expect(client.getSnapshot().me?.lastReadStitchIds?.[thread.id]).toBe(thread.stitches[0]?.id);
+  });
+});
+
+describe("drafts that rest and the seed gloss", () => {
+  it("carries a one-line gloss for today's seed in every snapshot", () => {
+    const client = makeClient();
+    client.hydrate();
+    const snapshot = client.getSnapshot();
+    expect(SEED_GLOSSES[snapshot.seed]).toBeTruthy();
+    expect(snapshot.seedGloss).toBe(SEED_GLOSSES[snapshot.seed]);
+    expect(client.getServerSnapshot().seedGloss).toBe(SEED_GLOSSES[client.getServerSnapshot().seed]);
+  });
+
+  it("rests a stitch draft per thread, replaces it in place, and discards it", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const thread = client.getSnapshot().threads.find((entry) => entry.knottedAt === null);
+    if (!thread) throw new Error("seed has an open thread");
+
+    await client.saveDraft({
+      kind: "stitch",
+      threadId: thread.id,
+      text: "kept words",
+      signature: "named",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "stitch", threadId: thread.id, text: "kept words", signature: "named" }),
+    ]);
+    // The client stamps the rest with its own now, not the caller's clock.
+    expect(client.getSnapshot().drafts?.[0]?.updatedAt).toBe(client.getSnapshot().now);
+
+    await client.saveDraft({
+      kind: "stitch",
+      threadId: thread.id,
+      text: "kept words, continued",
+      signature: "named",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toHaveLength(1);
+    expect(client.getSnapshot().drafts?.[0]?.kind === "stitch" ? client.getSnapshot().drafts?.[0]?.text : "").toBe(
+      "kept words, continued",
+    );
+
+    // Saving the same words again is a no-op: the snapshot does not change.
+    const before = client.getSnapshot();
+    await client.saveDraft({
+      kind: "stitch",
+      threadId: thread.id,
+      text: "kept words, continued",
+      signature: "named",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot()).toBe(before);
+
+    await client.discardDraft({ kind: "stitch", threadId: thread.id });
+    expect(client.getSnapshot().drafts).toEqual([]);
+  });
+
+  it("rests one new-thread draft, and saving blank words rests nothing", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "poem",
+      title: "kept title",
+      text: "kept opening",
+      signature: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "new-thread", form: "poem", title: "kept title", text: "kept opening" }),
+    ]);
+
+    // Blank words with nothing else chosen let the draft go.
+    await client.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "",
+      signature: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(client.getSnapshot().drafts).toEqual([]);
+  });
+
+  it("round-trips resting drafts through localStorage into a new client", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const thread = first.getSnapshot().threads.find((entry) => entry.knottedAt === null);
+    if (!thread) throw new Error("seed has an open thread");
+    await first.saveDraft({
+      kind: "stitch",
+      threadId: thread.id,
+      text: "resting words",
+      signature: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await first.saveDraft({
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "an opening rests too",
+      signature: "named",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    const second = makeClient();
+    second.hydrate();
+    const drafts = second.getSnapshot().drafts ?? [];
+    expect(drafts).toHaveLength(2);
+    expect(drafts.some((draft) => draft.kind === "stitch" && draft.text === "resting words")).toBe(true);
+    expect(drafts.some((draft) => draft.kind === "new-thread" && draft.text === "an opening rests too")).toBe(true);
+  });
+
+  it("lets an older stored payload without drafts load with none resting", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const payload = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as { state: Record<string, unknown> };
+    delete payload.state.drafts;
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const second = makeClient();
+    second.hydrate();
+    expect(second.getSnapshot().ready).toBe(true);
+    expect(second.getSnapshot().drafts).toEqual([]);
   });
 });

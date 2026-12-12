@@ -1,5 +1,5 @@
 // The one seam between UI and data. The simulator implements it today; a real backend will later.
-import type { ClientState, Form, HandMark, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, Form, HandMark, Signature, Stitch, Thread, HandId } from "@/domain/types";
 
 export type StitchedClient = {
   subscribe(listener: () => void): () => void;
@@ -29,4 +29,14 @@ export type StitchedClient = {
   markThreadRead?(threadId: string): Promise<void>;
   /** set (or clear with null) my hand mark; future named stitches pin the new version */
   setHandMark(mark: Omit<HandMark, "id" | "createdAt"> | null): Promise<void>;
+
+  /**
+   * Rest writing on this device (idea 2): autosave replaces the draft for
+   * its thread (or the one new-thread draft). Saving an empty draft rests
+   * nothing. Optional while clients grow into it; the real client must
+   * implement it (on-device storage is enough — drafts never leave).
+   */
+  saveDraft?(draft: Draft): Promise<void>;
+  /** Discard a resting draft by key (the composer's one explicit discard). */
+  discardDraft?(key: DraftKey): Promise<void>;
 };
