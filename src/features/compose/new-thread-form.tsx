@@ -6,7 +6,6 @@ import { useStitched } from "@/data/provider";
 import { primaryLanguageSubtag, TITLE_MAX_WORDS } from "@/domain/rules";
 import type { DailyLine, Form, Signature, Stitch, Thread } from "@/domain/types";
 import { languageLabel } from "@/features/reading/format";
-import { ScriptMeter } from "@/features/gates/script-meter";
 import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import {
   Button,
@@ -30,6 +29,7 @@ import { COMMON_LANGUAGES, TagField } from "./tag-field";
 import {
   DailyLineHead,
   DraftBanner,
+  ComposerMeter,
   insertSeedAt,
   ReadBackPreview,
   SeedWord,
@@ -77,7 +77,7 @@ function OptionChip({
         active ? "border-ink bg-ink-wash text-ink" : undefined,
       )}
     >
-      <span className="max-w-44 truncate">{label}</span>
+      <span className="wrap-anywhere text-left">{label}</span>
     </Button>
   );
 }
@@ -341,8 +341,10 @@ export function NewThreadForm({
     },
     {
       field: "signing",
-      label: signature === "named" ? `signed as ${penName.trim() || "named"}` : "anonymous",
-      filled: signature === "named",
+      /* The chip carries the pen name alone (ux-thread F26); the full
+         statement rides the aria-label and the open field. */
+      label: signature === "named" && penName.trim() !== "" ? penName.trim() : "anonymous",
+      filled: signature === "named" && penName.trim() !== "",
       ariaLabel: `${signingStatement({ signature, penName, carriedOver: signatureCarriedOver })} ${openField === "signing" ? "hide signing." : "change signing."}`,
     },
   ];
@@ -373,12 +375,14 @@ export function NewThreadForm({
               </Button>
             </div>
           ) : null}
-          <div className="border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
+          <div className="border-b border-rule transition-colors duration-calm ease-ink focus-within:border-ink">
             <Textarea
               id={textareaId}
               ref={textareaRef}
               aria-label="opening stitch"
               placeholder="begin the thread..."
+              className="focus:placeholder:text-ink"
+              rows={2}
               autosize
               value={text}
               onValueChange={onTextChange}
@@ -491,10 +495,16 @@ export function NewThreadForm({
 
           {openField === "signing" ? (
             <div className="flex flex-col gap-2">
-              <p className="font-mono text-meta text-ink-soft">
-                {signingStatement({ signature, penName, carriedOver: signatureCarriedOver })}
-              </p>
-              <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
+              {penName.trim() === "" ? (
+                <p className="font-mono text-meta text-ink-soft">signing asks for a pen name at publish.</p>
+              ) : (
+                <>
+                  <p className="font-mono text-meta text-ink-soft">
+                    {signingStatement({ signature, penName, carriedOver: signatureCarriedOver })}
+                  </p>
+                  <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
+                </>
+              )}
             </div>
           ) : null}
         </div>
@@ -502,29 +512,30 @@ export function NewThreadForm({
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <Toggle
-            pressed={readBack}
-            disabled={count === 0}
-            className="shrink-0"
-            onPressedChange={(next) => {
-              setReadBack(next);
-              if (next) {
-                window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
-              } else {
-                requestAnimationFrame(() => textareaRef.current?.focus());
-              }
-            }}
-          >
-            read it back
-          </Toggle>
+          {count > 0 || readBack ? (
+            <Toggle
+              pressed={readBack}
+              className="shrink-0"
+              onPressedChange={(next) => {
+                setReadBack(next);
+                if (next) {
+                  window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
+                } else {
+                  requestAnimationFrame(() => textareaRef.current?.focus());
+                }
+              }}
+            >
+              read it back
+            </Toggle>
+          ) : null}
           <div className="ml-auto">
             <span id={countsId}>
-              <ScriptMeter text={text} />
+              <ComposerMeter text={text} />
             </span>
           </div>
         </div>
         {limitReason !== null ? (
-          <p id={reasonId} className="font-mono text-meta text-ink-faint">
+          <p id={reasonId} className="font-mono text-meta text-ink-soft">
             {limitReason}
           </p>
         ) : null}

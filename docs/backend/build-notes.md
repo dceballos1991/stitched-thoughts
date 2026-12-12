@@ -4161,3 +4161,35 @@ cause lives in the named file.
    the unseeded loading branch returns
    `<p className="py-6 font-mono text-ui text-ink-soft">loading.</p>`
    instead of `null`, matching the error line's voice below it.
+
+
+## ux apply — cross-package requests
+
+From package ua-compose (owns `src/features/compose/**` only). Exact changes
+needed in other packages' files:
+
+- **Collision column copy (ux-thread F15, second half)** — `src/features/reading/thread-body.tsx`:
+  after a `thread-moved` publish, the unseen stitch stands in the reading
+  column and again inside the composer's panel. Mark the column copy as the
+  new arrival (the existing new-since rule treatment above the first unseen
+  stitch) so the panel copy reads as a quote, not a second stitch. The panel
+  itself now renders below the textarea in `stitch-composer.tsx`.
+
+- **Composer discovery on phone (ux-explore F-23, second half)** — `src/features/reading/thread-view.tsx`:
+  the share/keep/invite action row sits between the thread body and the
+  composer. On coarse pointers, collapse that row into the meta line area so
+  the composer follows the thread directly. (The docked sticky footer half
+  is done in compose for F-04.)
+
+- **Collision copy in docs** — `docs/CONCEPT.md` (ST3 section) and `docs/DESIGN.md`
+  (collision panel section): the line now reads "your words are kept." instead
+  of "your words are kept below." because the panel renders below the draft
+  (ux-thread F15). Update both mentions to match `COLLISION_KEPT_COPY` in
+  `src/features/compose/controls.tsx`.
+
+- **ScriptMeter spool suppression (ux-thread F7, cleaner seam)** — `src/features/gates/script-meter.tsx`:
+  compose now renders its own `ComposerMeter` (`controls.tsx`) so the
+  signed-out meter shows only `n / 50 words`. If the gates package prefers one
+  meter: add an optional `hideSpool?: boolean` prop to `ScriptMeter` that
+  renders only the count/limit span, and compose can delegate again. Wording
+  and danger states must stay identical to `ComposerMeter`.

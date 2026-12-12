@@ -23,12 +23,12 @@ import type { Signature, Stitch, StitchDraft, Thread } from "@/domain/types";
 import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import { HandMarkDialog } from "@/features/hand";
 import { WriteFirstGate, type HeldPublish } from "@/features/gates/write-first";
-import { ScriptMeter } from "@/features/gates/script-meter";
 import { KnotMark } from "@/features/reading/knot-mark";
 import { Button, Textarea, Toggle, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
   CollisionPanel,
+  ComposerMeter,
   composeErrorCopy,
   consumeHandOfferPending,
   DRAFT_DISCARD_FAILED_COPY,
@@ -40,6 +40,7 @@ import {
   handOfferPendingFor,
   insertSeedAt,
   INVITED_KNOTTED_COPY,
+  limitReasonFor,
   ReadBackPreview,
   rememberHandOfferDismissed,
   SECOND_READ_FAILED_COPY,
@@ -48,7 +49,6 @@ import {
   signingStatement,
   SignatureControl,
   STITCH_BLOCK_COPY,
-  stitchLimitReason,
   ThresholdAnnouncer,
   wordsLabel,
   ZeroWordsHint,
@@ -225,19 +225,81 @@ export function StitchComposer({
     pendingTimersRef.current.add(timer);
   }, []);
 
+  /* The hand-mark offer waits for the writer's next interaction
+     (ux-thread F16): publishing lands focus on the new stitch first, and
+     only the next tap or keypress brings the sheet — never a timer over
+     the landed stitch. */
+  const handOfferDisarmRef = useRef<(() => void) | null>(null);
+  const armHandOffer = useCallback((open: () => void) => {
+    handOfferDisarmRef.current?.();
+    const fire = () => {
+      disarm();
+      open();
+    };
+    const disarm = () => {
+      window.removeEventListener("pointerdown", fire, true);
+      window.removeEventListener("keydown", onKey, true);
+      if (handOfferDisarmRef.current === disarm) {
+        handOfferDisarmRef.current = null;
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Shift" || event.key === "Control" || event.key === "Alt" || event.key === "Meta") {
+        return;
+      }
+      fire();
+    };
+    handOfferDisarmRef.current = disarm;
+    window.addEventListener("pointerdown", fire, true);
+    window.addEventListener("keydown", onKey, true);
+  }, []);
+  useEffect(() => {
+    return () => handOfferDisarmRef.current?.();
+  }, []);
+
+  /* Mobile keyboard (ux-explore F-04): when the visual viewport shrinks
+     around the focused textarea, centre it so the draft and its seal of
+     seam stay in view instead of scrolling blind. */
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (viewport === null || viewport === undefined) {
+      return;
+    }
+    const onResize = () => {
+      if (document.activeElement === textareaRef.current) {
+        textareaRef.current?.scrollIntoView({ block: "center" });
+      }
+    };
+    viewport.addEventListener("resize", onResize);
+    return () => viewport.removeEventListener("resize", onResize);
+  }, []);
+
+  const readBackRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!readBack) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      readBackRef.current?.scrollIntoView?.({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [readBack]);
+
   /* A named opening that was this writer's first (code#2) marks its
      offer pending for the thread; the publishing entry point may already
      have unmounted on navigation, so this composer — rendered in both
      the gate and writable branches below — picks the offer up here. */
   useEffect(() => {
-    if (handOfferPendingFor(thread.id)) {
-      scheduleAfterPublish(450, () => {
-        if (consumeHandOfferPending(thread.id)) {
-          setHandOfferOpen(true);
-        }
-      });
+    if (!handOfferPendingFor(thread.id)) {
+      return;
     }
-  }, [thread.id, scheduleAfterPublish]);
+    armHandOffer(() => {
+      if (consumeHandOfferPending(thread.id)) {
+        setHandOfferOpen(true);
+      }
+    });
+    return () => handOfferDisarmRef.current?.();
+  }, [thread.id, armHandOffer]);
   const describedByBase = useId();
   const countsId = `${describedByBase}-counts`;
   const zeroHintId = `${describedByBase}-zero-hint`;
@@ -506,14 +568,18 @@ export function StitchComposer({
      even when the world moved under it — their stitch may have closed the
      aim strand, but starting a strand from where the writer was is still
      theirs to choose. */
-  if (invitedNext && threadClosed && collision === null) {
-    /* An outside invite to a knotted (or full) thread (flows#1): the
-       finished thread itself, no composer, one quiet line. A resting
-       draft still shows its words read-only below, with discard. */
+  if (threadClosed && collision === null) {
+    /* A closed thread never shows a composer (ruling R5) — signed out
+       included: write-first composes only where writing is possible.
+       The reason stands in mono, never the serif reading voice. An
+       outside invite keeps its own line (flows#1); a resting draft
+       still shows its words read-only below, with discard. */
     return (
       <>
         <div ref={composerRootRef} className="flex flex-col gap-2">
-          <p className="font-mono text-meta text-ink-soft">{INVITED_KNOTTED_COPY}</p>
+          <p ref={statusRef} tabIndex={-1} className="font-mono text-ui text-ink-soft outline-none">
+            {invitedNext ? INVITED_KNOTTED_COPY : BLOCKED_COPY.knotted}
+          </p>
           {strandedBlock}
         </div>
         {handOffer}
@@ -521,14 +587,15 @@ export function StitchComposer({
     );
   }
   if (!gate.ok && gate.reason !== "signed-out" && collision === null) {
-    /* Blocked for this thread (knotted, twice-in-row, max-per-hand,
-       no words): the reason in words, no composer. Signed-out never
-       lands here — write-first composes below and asks at publish. */
+    /* Blocked for this thread (twice-in-row, max-per-hand,
+       no words): the reason in words, mono like DraftBanner, no
+       composer. Signed-out never lands here — write-first composes
+       below and asks at publish. */
     return (
       <>
         <div ref={composerRootRef} className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p ref={statusRef} tabIndex={-1} className="font-serif text-piece text-ink-soft outline-none">
+            <p ref={statusRef} tabIndex={-1} className="font-mono text-ui text-ink-soft outline-none">
               {BLOCKED_COPY[gate.reason]}
             </p>
           </div>
@@ -545,7 +612,8 @@ export function StitchComposer({
   const count = countWords(text);
   const left = effectiveLeft;
   const limit = effectiveLimit;
-  const reason = stitchLimitReason(
+  const reason = limitReasonFor(
+    count,
     limit,
     strandRoom,
     left,
@@ -573,7 +641,11 @@ export function StitchComposer({
     text: trimmedText,
     createdAt: now,
   };
-  const previewList = count > 0 ? [...visibleStitches(thread, me), draftStitch] : visibleStitches(thread, me);
+  /* Read back shows only the last stitch and the draft (ux-thread F14):
+     the seam the draft extends, not a reprint of the whole thread. */
+  const visibleNow = visibleStitches(thread, me);
+  const lastVisible = visibleNow.length > 0 ? [visibleNow[visibleNow.length - 1]] : [];
+  const previewList = count > 0 ? [...lastVisible, draftStitch] : lastVisible;
 
   /* "use seed" inserts the word at the cursor, deleting nothing. */
   const insertSeed = () => {
@@ -684,10 +756,11 @@ export function StitchComposer({
         seal: !keptTodayBefore,
         spoolEmpty: wordsAfter === 0,
       });
-      /* The offer is a sheet of its own, after the publish settles —
-         never words inside the toast, where it could be covered. */
+      /* The offer is a sheet of its own, on the writer's next
+         interaction — never words inside the toast, where it could be
+         covered, and never a timed sheet over the just-landed stitch. */
       if (willOfferHand) {
-        scheduleAfterPublish(450, () => setHandOfferOpen(true));
+        armHandOffer(() => setHandOfferOpen(true));
       }
       /* Publishing lands focus on the new stitch's knot (my stitch is
          always the last visible one in this thread), never dropped on
@@ -801,21 +874,12 @@ export function StitchComposer({
         </p>
       ) : null}
       {restored ? <DraftBanner onDiscard={discardRestored} /> : null}
-      {collision !== null ? (
-        <CollisionPanel
-          thread={thread}
-          newStitches={collision.newStitches}
-          disabled={publishing || count === 0}
-          onAddAfterTheirs={() => void chooseCollision(false)}
-          onStartStrand={() => void chooseCollision(true)}
-        />
-      ) : null}
       {readBack ? (
         /* Read back (idea 4, code#6): a static typeset preview — the
            words as readers will see them, draft in place, with no knots,
            notes or actions. Turning the toggle off returns to the same
            words, still editable. */
-        <div className="flex flex-col gap-2">
+        <div ref={readBackRef} className="flex flex-col gap-2">
           <p className="font-mono text-meta text-ink-soft">once added, a stitch stays. short is fine.</p>
           <ReadBackPreview stitches={previewList} form={thread.form} />
         </div>
@@ -824,7 +888,7 @@ export function StitchComposer({
           {/* The next stitch in the thread: the textarea shares the stitch
               text's left edge, and the open seam continues down beside it to a
               hollow knot at its first line. */}
-          <div className="relative border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
+          <div className="relative border-b border-rule transition-colors duration-calm ease-ink focus-within:border-ink">
             <span
               aria-hidden="true"
               data-composer-seam=""
@@ -841,6 +905,7 @@ export function StitchComposer({
               ref={textareaRef}
               aria-label="add a stitch"
               placeholder="continue the thread..."
+              className="focus:placeholder:text-ink"
               autosize
               value={text}
               onValueChange={changeText}
@@ -855,45 +920,63 @@ export function StitchComposer({
           {punctuationOnly ? <ZeroWordsHint id={zeroHintId} /> : null}
         </>
       )}
+      {/* The collision panel stands below the draft (ux-thread F15):
+          the words stay in view and editable above it, the choices
+          directly under them. */}
+      {collision !== null ? (
+        <CollisionPanel
+          thread={thread}
+          newStitches={collision.newStitches}
+          disabled={publishing || count === 0}
+          onAddAfterTheirs={() => void chooseCollision(false)}
+          onStartStrand={() => void chooseCollision(true)}
+        />
+      ) : null}
       <ThresholdAnnouncer count={count} limit={limit} wordsLeft={left} />
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {seed !== "" && left > 0 ? <SeedInsert seed={seed} onUseSeed={insertSeed} /> : <span aria-hidden="true" />}
-        <Toggle
-          pressed={readBack}
-          disabled={count === 0}
-          className="shrink-0"
-          onPressedChange={(next) => {
-            setReadBack(next);
-            if (next) {
-              window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
-            } else {
-              requestAnimationFrame(() => textareaRef.current?.focus());
-            }
-          }}
-        >
-          read it back
-        </Toggle>
+      <div className="flex items-center justify-between gap-x-3">
+        <div className="min-w-0 flex-1">
+          {seed !== "" && left > 0 ? <SeedInsert seed={seed} onUseSeed={insertSeed} /> : <span aria-hidden="true" />}
+        </div>
+        {count > 0 || readBack ? (
+          <Toggle
+            pressed={readBack}
+            className="shrink-0"
+            onPressedChange={(next) => {
+              setReadBack(next);
+              if (next) {
+                window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
+              } else {
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }
+            }}
+          >
+            read it back
+          </Toggle>
+        ) : null}
       </div>
-      {/* Footer (flows#8): the signing statement takes its own full-width
-          row, so it never wraps mid-sentence against the counts and the
-          button. The signing control, counts and button share the row
-          below. */}
-      <div className="flex flex-col gap-3 pt-1">
-        <p className="font-mono text-meta text-ink-soft">
-          {signingStatement({
-            signature,
-            penName: me?.penName ?? "",
-            locked: lockedSignature !== undefined,
-            carriedOver,
-          })}
-        </p>
+      {/* Footer (ux-thread F12/F13): one row — control and its statement
+          left, meter and publish right — docked to the bottom on coarse
+          pointers so the keyboard cannot bury it (ux-explore F-04).
+          Signed out there is no toggle and no spool: the statement says
+          signing waits for a pen name at publish (F6/F7). */}
+      <div className="flex flex-col gap-2 pt-1 pointer-coarse:sticky pointer-coarse:bottom-0 pointer-coarse:z-10 pointer-coarse:bg-texture-paper pointer-coarse:py-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          {lockedSignature !== undefined ? null : (
-            <SignatureControl value={signature} onChange={changeSignature} penName={me?.penName ?? ""} />
+          {lockedSignature !== undefined || me === null ? null : (
+            <SignatureControl value={signature} onChange={changeSignature} penName={me.penName} />
           )}
+          <p className="font-mono text-meta text-ink-soft">
+            {me === null
+              ? "signing asks for a pen name at publish."
+              : signingStatement({
+                  signature,
+                  penName: me.penName,
+                  locked: lockedSignature !== undefined,
+                  carriedOver,
+                })}
+          </p>
           <div className="ml-auto flex items-center gap-4">
             <span id={countsId}>
-              <ScriptMeter text={text} />
+              <ComposerMeter text={text} />
             </span>
             <WriteFirstGate
               held={heldDraft()}
@@ -905,12 +988,12 @@ export function StitchComposer({
             </WriteFirstGate>
           </div>
         </div>
+        {reason !== null ? (
+          <p id={reasonId} className="font-mono text-meta text-ink-soft">
+            {reason}
+          </p>
+        ) : null}
       </div>
-      {reason !== null ? (
-        <p id={reasonId} className="font-mono text-meta text-ink-faint">
-          {reason}
-        </p>
-      ) : null}
       {rejected ? (
         <SecondReadOffer
           asked={secondReadAsked}

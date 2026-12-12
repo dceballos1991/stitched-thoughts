@@ -275,6 +275,11 @@ describe("StitchComposer blocked reasons", () => {
 
     const box = screen.getByPlaceholderText("continue the thread...");
     expect(screen.queryByText("sign in to add a stitch.")).toBeNull();
+    /* F6/F7: no empty named segment, no spool promised signed out. */
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByText("signing asks for a pen name at publish.")).toBeTruthy();
+    expect(screen.getByText("0 / 50 words")).toBeTruthy();
+    expect(screen.queryByText(/words left today/)).toBeNull();
     await user.type(box, "hello from outside");
 
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
@@ -295,8 +300,22 @@ describe("StitchComposer blocked reasons", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
+    const reason = screen.getByText("this thread is knotted.");
+    expect(reason).toBeTruthy();
+    /* R5: block reasons render in mono, never the serif reading voice. */
+    expect(reason.className).toContain("font-mono");
+    expect(reason.className).not.toContain("font-serif");
+    expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+  });
+
+  it("R5: a signed-out reader on a knotted thread gets the mono reason, never a composer", () => {
+    const thread = makeThread({ knottedAt: "2026-12-11T10:00:00.000Z" });
+    const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
     expect(screen.getByText("this thread is knotted.")).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+    expect(screen.queryByRole("button", { name: "add a stitch" })).toBeNull();
   });
 
   it("twice-in-row shows its reason and no form", () => {
@@ -421,6 +440,8 @@ describe("StitchComposer", () => {
     );
 
     expect(screen.getByText("51 / 50 words").className).toContain("text-danger");
+    /* F-16: over-limit says why in words, not colour alone. */
+    expect(screen.getByText("a stitch is at most 50 words and 400 characters.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -713,7 +734,12 @@ describe("collision (strands, ST3)", () => {
     expect(panel.closest("[data-collision-panel]")).toBeTruthy();
     expect(screen.getByText("the warp sang softly today")).toBeTruthy();
     expect(screen.getByText("joost v. · 5 words")).toBeTruthy();
-    expect(screen.getByText("your words are kept below.")).toBeTruthy();
+    expect(screen.getByText("your words are kept.")).toBeTruthy();
+    /* F15: the panel stands below the draft, not over it. */
+    expect(
+      box.compareDocumentPosition(panel.closest("[data-collision-panel]") as Node) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "add mine after theirs." })).toBeTruthy();
     expect(screen.getByRole("button", { name: "start a strand from where i was." })).toBeTruthy();
     /* The draft is untouched and still editable under the panel. */
@@ -1060,6 +1086,18 @@ describe("NewThreadButton", () => {
     const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
     expect(box.value).toBe(SEED);
     expect(screen.getByRole("button", { name: "use seed" })).toBeTruthy();
+
+    /* F-17: the first typed character never fuses into the prefilled seed. */
+    await user.type(box, "the");
+    expect(box.value).toBe(`${SEED} the`);
+  });
+
+  it("F-19: the seed door stands down at zero spool like every other door", () => {
+    const { client } = makeFakeClient(makeState({ me: makeMe({ wordsUsedToday: 100 }) }));
+    renderWith(client, <NewThreadButton variant="seed" startWithSeed />);
+
+    expect(screen.queryByRole("button", { name: `start a thread on ${SEED}` })).toBeNull();
+    expect(screen.getByText("no words left today.")).toBeTruthy();
   });
 
   it("sends a null title and the fragment default when neither is chosen", async () => {
@@ -1092,6 +1130,8 @@ describe("NewThreadButton", () => {
     const box = await screen.findByPlaceholderText("begin the thread...");
     await user.type(box, "word ".repeat(51).trim());
     expect(screen.getByText("51 / 50 words").className).toContain("text-danger");
+    /* F-16: the sentence, in both composers. */
+    expect(screen.getByText("a stitch is at most 50 words and 400 characters.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -1385,16 +1425,17 @@ describe("read it back (stitch composer)", () => {
     expect(box.value).toBe("the tide turns tonight");
   });
 
-  it("does nothing while there is nothing to read back", async () => {
+  it("hides read it back while there is nothing to read back (F12), then shows it with the first word", async () => {
     const user = userEvent.setup();
     const thread = makeThread();
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    await user.click(screen.getByRole("button", { name: "read it back" }));
-
+    expect(screen.queryByRole("button", { name: "read it back" })).toBeNull();
     expect(screen.getByPlaceholderText("continue the thread...")).toBeTruthy();
-    expect(screen.queryByText("once added, a stitch stays. short is fine.")).toBeNull();
+
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "a word");
+    expect(screen.getByRole("button", { name: "read it back" })).toBeTruthy();
   });
 });
 
@@ -1477,6 +1518,11 @@ describe("new-thread summary, draft and read back", () => {
       },
       { timeout: 3000 },
     );
+    /* F-15/F-24: a 2-row floor, and a focus state stronger than a hairline shift. */
+    const box = screen.getByPlaceholderText("begin the thread...") as HTMLTextAreaElement;
+    expect(box.getAttribute("rows")).toBe("2");
+    expect(box.className).toContain("focus:placeholder:text-ink");
+    expect(box.parentElement?.className).toContain("focus-within:border-ink");
   });
 
   it("reopens on the kept-aside opening draft, and discard lets it go", async () => {
@@ -1825,7 +1871,7 @@ describe("new-thread tags and language (round 3 WP1)", () => {
     await waitFor(() => expect(document.activeElement).toBe(tagInput));
   });
 
-  it("code#2: a resting draft commits valid pending tag text when the words settle", async () => {
+  it("F-03: a resting draft keeps pending tag text as typed while the field is open — no partial commit", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState());
     renderWith(client, <NewThreadButton variant="header" />);
@@ -1836,17 +1882,25 @@ describe("new-thread tags and language (round 3 WP1)", () => {
       "the ferry leaves before dawn and the gulls settle on the railing",
     );
     await openTagsField(user);
-    await user.type(screen.getByRole("combobox", { name: "tags" }), "harbour");
+    const tagInput = screen.getByRole("combobox", { name: "tags" }) as HTMLInputElement;
+    await user.type(tagInput, "har");
 
+    /* The pause lets the autosave run: the partial word rests in the
+       draft's tagInput, the field keeps it, and no chip is committed. */
     await waitFor(
       () => {
         expect(client.saveDraft).toHaveBeenCalledWith(
-          expect.objectContaining({ kind: "new-thread", tags: ["harbour"] }),
+          expect.objectContaining({ kind: "new-thread", tagInput: "har" }),
         );
       },
       { timeout: 3000 },
     );
-    expect(await screen.findAllByText("#harbour")).toBeTruthy();
+    expect(tagInput.value).toBe("har");
+    expect(screen.getByRole("button", { name: "tags, none yet. hide." })).toBeTruthy();
+
+    /* Typing on to a whole tag and pressing Enter still commits it. */
+    await user.type(tagInput, "bour{Enter}");
+    expect(screen.getByRole("button", { name: "tags: #harbour. hide." })).toBeTruthy();
   });
 
   it("code#2: refused pending tag text rests as typed and returns to the field on reopen", async () => {
@@ -1938,9 +1992,13 @@ describe("hand mark offer", () => {
     expect(screen.queryByText(offerTitle)).toBeNull();
 
     const user = await publishFirstNamed();
-    /* A sheet of its own after the publish settles — never inside the toast. */
+    /* A sheet of its own after the publish settles — never inside the toast,
+       and never timed over the landed stitch (F16): it waits for the
+       writer's next interaction. */
     const toastEl = await screen.findByText(/^stitched\. \d+ words? left today\.$/);
     expect(toastEl.textContent).not.toContain("hand mark");
+    expect(screen.queryByText(offerTitle)).toBeNull();
+    fireEvent.pointerDown(window);
     expect(await screen.findByText(offerTitle, {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.getByText(new RegExp(offerText))).toBeTruthy();
     expect(screen.getByRole("button", { name: "not now" })).toBeTruthy();
@@ -2001,6 +2059,8 @@ describe("hand mark offer", () => {
     );
     renderWith(client, <StitchComposer thread={thread} />);
     await publishFirstNamed();
+    expect(await screen.findByText(/^stitched\. \d+ words? left today\.$/)).toBeTruthy();
+    fireEvent.pointerDown(window);
     expect(await screen.findByText(offerTitle, {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.getByTestId("hand-mark-pad")).toBeTruthy();
     expect(screen.getByLabelText("type your initials")).toBeTruthy();
@@ -2222,6 +2282,10 @@ describe("findings regression (code#2 hand offer on opening, code#13 reset)", ()
     expect(client.openThread).toHaveBeenCalledWith(
       expect.objectContaining({ signature: "named", text: "an opening signed in my name" }),
     );
+    /* F16: the offer waits for the next interaction, not a timer. */
+    expect(await screen.findByText(/^thread opened\. others can stitch to it now\./)).toBeTruthy();
+    expect(screen.queryByText("a hand mark, if you like.")).toBeNull();
+    fireEvent.pointerDown(window);
     expect(await screen.findByText("a hand mark, if you like.", {}, { timeout: 3000 })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "not now" }));
     await waitFor(() => expect(screen.queryByText("a hand mark, if you like.")).toBeNull());
@@ -2238,6 +2302,9 @@ describe("findings regression (code#2 hand offer on opening, code#13 reset)", ()
     markHandOfferPending("t1");
     renderWith(client, <StitchComposer thread={thread} />);
 
+    /* F16: picked up on the writer's next interaction, not on a timer. */
+    expect(screen.queryByText("a hand mark, if you like.")).toBeNull();
+    fireEvent.pointerDown(window);
     expect(await screen.findByText("a hand mark, if you like.", {}, { timeout: 3000 })).toBeTruthy();
     window.sessionStorage.removeItem("st-hand-offer-pending");
   });
@@ -2477,7 +2544,7 @@ describe("findings regression (code#6 static read-back, code#10 failures, code#1
     expect(screen.getByRole("button", { name: "discard" })).toBeTruthy();
   });
 
-  it("flows#8: the signing statement sits in its own row above the control and counts", () => {
+  it("F13: the signing statement shares the footer row with the control, counts after it", () => {
     const thread = makeThread();
     const { client } = makeFakeClient(
       makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
@@ -2487,11 +2554,11 @@ describe("findings regression (code#6 static read-back, code#10 failures, code#1
     const statement = screen.getByText("signing as moth light, as last time.");
     const counts = screen.getByText(/0 \/ 50 words/);
     const control = screen.getByRole("radio", { name: "anonymous" });
-    /* The statement's own row is the footer column: it holds the counts
-       row below it, and the statement is not a sibling of the segmented
-       control competing for the same line. */
+    /* One footer row (F13): control, then its statement trailing it,
+       then the counts and publish — no separate full-width row. */
+    expect(statement.parentElement?.contains(control)).toBe(true);
     expect(statement.parentElement?.contains(counts)).toBe(true);
-    expect(statement.nextElementSibling?.contains(control)).toBe(true);
+    expect(control.compareDocumentPosition(statement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(statement.compareDocumentPosition(counts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
