@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from "react";
 import { useStitched } from "@/data/provider";
-import { TITLE_MAX_WORDS } from "@/domain/rules";
+import { TITLE_MAX_WORDS, detectLanguage } from "@/domain/rules";
 import type { Form, Signature, Stitch, Thread } from "@/domain/types";
 import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import {
@@ -149,6 +149,8 @@ export function NewThreadForm({
     form,
     title: title.trim() === "" ? null : title.trim(),
     seed: textUsesSeed(text, seed) ? seed : null,
+    tags: [],
+    lang: detectLanguage(text),
     createdAt: now,
     knottedAt: null,
     stitches: count > 0 ? [openingStitch] : [],

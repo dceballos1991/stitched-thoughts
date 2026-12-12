@@ -55,6 +55,7 @@ function makeMe(overrides: Partial<Me> = {}): Me {
     lastSignature: null,
     following: [],
     keeps: [],
+    readLanguages: [],
     blockedHands: [],
     ...overrides,
   };
@@ -81,6 +82,8 @@ function makeThread(id: string, partial: Partial<Thread> = {}): Thread {
     form: "story",
     title: `Thread ${id}`,
     seed: null,
+    tags: [],
+    lang: "en",
     createdAt: "2026-12-10T09:00:00",
     knottedAt: null,
     stitches: [stitch({ id: `${id}-s1`, threadId: id, text: "Moth opens here." })],
@@ -130,6 +133,10 @@ function makeClient(initial: ClientState) {
     report: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
     setHandMark: vi.fn(async () => {}),
+    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+    suggestTags: vi.fn(async () => []),
+    setReadLanguages: vi.fn(async () => {}),
+    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
   };
   return { client, toggleFollow };
 }
@@ -142,6 +149,7 @@ function makeState(overrides: Partial<ClientState> = {}): ClientState {
     notifications: [],
     seed: "tide",
     now: NOW,
+    readLanguages: [],
     ...overrides,
   };
 }

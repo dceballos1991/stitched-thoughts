@@ -1,11 +1,12 @@
 // Fake in-memory StitchedClient for local testing. Deleted with src/sim one day.
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
-import type { ClientState, Draft, DraftKey, Form, HandId, HandMark, Me, Notification, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, Form, HandId, HandMark, Me, Notification, PublicStats, Signature, Stitch, Thread } from "@/domain/types";
 import {
   MAX_STITCHES_PER_HAND,
   STITCH_MAX_GRAPHEMES,
   STITCH_MAX_WORDS,
+  TAG_MAX,
   THREAD_MAX_WORDS,
   TITLE_MAX_WORDS,
   canAddStitch,
@@ -13,14 +14,21 @@ import {
   canKnot,
   countGraphemes,
   countWords,
+  detectLanguage,
   isFull,
   localDate,
+  myStats as computeMyStats,
   normalizePenName,
+  normalizeReadLanguages,
+  normalizeTag,
   penNameSkeleton,
+  primaryLanguageSubtag,
+  publicStats as computePublicStats,
   threadWords,
   validatePenName,
   wordsLeftToday,
 } from "@/domain/rules";
+import { runSearch, suggestTagsFromThreads } from "./search";
 import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS } from "./seed/threads";
 import { WRITERS } from "./seed/writers";
@@ -28,9 +36,9 @@ import { SEED_WORDS } from "./seed/seeds";
 import { SEED_GLOSSES } from "./seed/glosses";
 import { INCOMING, OPENINGS } from "./seed/incoming";
 
-export const SIM_STORAGE_KEY = "st-sim-v5";
-export const SIM_BACKUP_KEY = "st-sim-v5-backup";
-export const SIM_QUARANTINE_KEY = "st-sim-v5-quarantine";
+export const SIM_STORAGE_KEY = "st-sim-v6";
+export const SIM_BACKUP_KEY = "st-sim-v6-backup";
+export const SIM_QUARANTINE_KEY = "st-sim-v6-quarantine";
 
 /** Stored-list caps (perf#14/perf#15): nothing in the sim grows forever. */
 export const MAX_NOTIFICATIONS = 100;
@@ -112,7 +120,7 @@ type InternalStitch = Omit<Stitch, "handMark"> & {
 };
 type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
 type InternalThread = Omit<Thread, "stitches"> & { stitches: InternalStitch[] };
-type InternalState = Omit<ClientState, "threads" | "me"> & {
+type InternalState = Omit<ClientState, "threads" | "me" | "publicStatsSnapshot"> & {
   threads: InternalThread[];
   me: InternalMe | null;
   handMarks: Record<string, HandMark>;
@@ -120,6 +128,12 @@ type InternalState = Omit<ClientState, "threads" | "me"> & {
   reportedStitchIds: string[];
   /** drafts resting on this device (idea 2); always present internally */
   drafts: Draft[];
+  /** who kept each thread, by pen name (round 3): feeds rank and the quiet counts */
+  keepsBy: Record<string, string[]>;
+  /** the daily public-stats snapshot; recomputed only when the UTC day rolls */
+  publicStatsSnapshot: Record<string, PublicStats>;
+  /** the UTC date (YYYY-MM-DD) the snapshot above was computed for */
+  publicStatsAsOf: string;
 };
 
 type Identity = { me: Me; notifications: Notification[]; day: string };
@@ -127,7 +141,7 @@ type Identity = { me: Me; notifications: Notification[]; day: string };
 type SentInvite = { threadId: string; penName: string; invitedBy: string; at: string };
 
 type StoredSim = {
-  version: 5;
+  version: 6;
   state: InternalState;
   seq: number;
   dayOffsetDays: number;
@@ -200,6 +214,53 @@ function snapshotMe(internal: InternalState): Me | null {
   return { ...clone(rest), handMark: resolveMark(internal, handMarkRef) };
 }
 
+/** The UTC calendar date of an ISO instant, or "" when unparsable. */
+function utcDateOf(iso: string): string {
+  const time = Date.parse(iso);
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : "";
+}
+
+/**
+ * The opaque ordering signal (round 3, decision 8): keeps, continuations
+ * and recency, blended. Never rendered; search ranks by relevance first,
+ * then by this.
+ */
+function threadRank(internal: InternalState, thread: InternalThread): number {
+  const keeps = internal.keepsBy?.[thread.id]?.length ?? 0;
+  const continuations = Math.max(0, thread.stitches.length - 1);
+  const last = thread.stitches[thread.stitches.length - 1];
+  const lastAt = Date.parse(last?.createdAt ?? thread.createdAt);
+  const nowAt = Date.parse(internal.now);
+  const ageHours =
+    Number.isFinite(lastAt) && Number.isFinite(nowAt)
+      ? Math.max(0, (nowAt - lastAt) / 3_600_000)
+      : 24 * 7;
+  const recency = Math.max(0, 1 - ageHours / 168);
+  return keeps * 3 + continuations * 2 + recency * 2;
+}
+
+/** The daily public-stats snapshot for every pen name with named work. */
+function computeStatsSnapshot(
+  threads: readonly InternalThread[],
+  keepsBy: Record<string, string[]>,
+  asOf: string,
+): Record<string, PublicStats> {
+  const names = new Set<string>();
+  for (const thread of threads) {
+    for (const stitch of thread.stitches) {
+      if (stitch.signature === "named" && stitch.penName !== null) {
+        names.add(stitch.penName);
+      }
+    }
+  }
+  const snapshot: Record<string, PublicStats> = {};
+  for (const penName of names) {
+    const stats = computePublicStats(threads, penName, keepsBy, asOf);
+    if (stats.threadsStitched > 0) snapshot[penName] = stats;
+  }
+  return snapshot;
+}
+
 function toSnapshot(
   internal: InternalState,
   sentInvites: ClientState["sentInvites"] = [],
@@ -207,11 +268,16 @@ function toSnapshot(
   return {
     ready: internal.ready,
     me: snapshotMe(internal),
+    readLanguages: [...(internal.readLanguages ?? [])],
+    publicStatsSnapshot: clone(internal.publicStatsSnapshot ?? {}),
     threads: internal.threads.map((thread) => ({
       id: thread.id,
       form: thread.form,
       title: thread.title,
       seed: thread.seed,
+      tags: [...(thread.tags ?? [])],
+      lang: thread.lang ?? "und",
+      rank: threadRank(internal, thread),
       createdAt: thread.createdAt,
       knottedAt: thread.knottedAt,
       stitches: thread.stitches.map((stitch) => {
@@ -283,6 +349,8 @@ function buildSeedState(now: Date): InternalState {
       form: seedThread.form,
       title: seedThread.title,
       seed: null,
+      tags: [...seedThread.tags],
+      lang: seedThread.lang ?? detectLanguage(stitches[0]?.text ?? ""),
       createdAt: stitches[0]?.createdAt ?? now.toISOString(),
       knottedAt: null,
       stitches,
@@ -306,6 +374,19 @@ function buildSeedState(now: Date): InternalState {
       knottedSeedAssigned = true;
     }
   }
+  // Seeded keeps (round 3): a few fellow writers have kept each thread,
+  // deterministically, so rank and the quiet counts have believable grist.
+  const keepsBy: Record<string, string[]> = {};
+  threads.forEach((thread, threadIndex) => {
+    const keepers: string[] = [];
+    const count = (threadIndex * 7) % 5;
+    for (let k = 0; k < count; k += 1) {
+      const name = WRITERS[(threadIndex * 5 + k * 3 + 1) % WRITERS.length]?.penName;
+      if (name !== undefined && !keepers.includes(name)) keepers.push(name);
+    }
+    keepsBy[thread.id] = keepers;
+  });
+  const asOf = utcDateOf(now.toISOString());
   return {
     ready: false,
     me: null,
@@ -313,10 +394,27 @@ function buildSeedState(now: Date): InternalState {
     notifications: [],
     seed: todaySeed,
     now: now.toISOString(),
+    // The server snapshot carries no reader preference; the browser
+    // default lands at hydrate (see browserReadLanguages).
+    readLanguages: [],
     handMarks,
     reportedStitchIds: [],
     drafts: [],
+    keepsBy,
+    publicStatsSnapshot: computeStatsSnapshot(threads, keepsBy, asOf),
+    publicStatsAsOf: asOf,
   };
+}
+
+/** The browser's languages as primary subtags: a fresh reader's default (decision 3). */
+function browserReadLanguages(): string[] {
+  try {
+    const nav = globalThis.navigator;
+    const list = nav?.languages ?? (nav?.language ? [nav.language] : []);
+    return normalizeReadLanguages(list);
+  } catch {
+    return [];
+  }
 }
 
 // Fixed epoch for the server snapshot, so server and first client render agree.
@@ -451,8 +549,22 @@ function migrateState(raw: unknown): InternalState | null {
   if (!Array.isArray(raw.threads)) return null;
   const threads = raw.threads.map((thread) => {
     if (!isRecord(thread) || !Array.isArray(thread.stitches)) return thread;
+    // Round 3 (v6): threads gain tags and a language. Older states open
+    // untagged, in the language detected from their opening stitch.
+    const opening = thread.stitches[0];
+    const openingText =
+      isRecord(opening) && typeof opening.text === "string" ? opening.text : "";
+    const tags = Array.isArray(thread.tags)
+      ? thread.tags.filter((tag): tag is string => typeof tag === "string")
+      : [];
+    const lang =
+      typeof thread.lang === "string" && thread.lang !== ""
+        ? thread.lang
+        : detectLanguage(openingText);
     return {
       ...thread,
+      tags,
+      lang,
       stitches: thread.stitches.map((stitch) => {
         if (!isRecord(stitch)) return stitch;
         const { handMark, ...rest } = stitch;
@@ -470,6 +582,10 @@ function migrateState(raw: unknown): InternalState | null {
     const embedded = registerEmbedded(handMark);
     me = {
       ...rest,
+      // Round 3 (v6): older identities read every language until they choose.
+      readLanguages: Array.isArray(rest.readLanguages)
+        ? rest.readLanguages.filter((lang): lang is string => typeof lang === "string")
+        : [],
       handMarkRef: embedded ?? (typeof rest.handMarkRef === "string" ? rest.handMarkRef : null),
     };
   }
@@ -478,7 +594,39 @@ function migrateState(raw: unknown): InternalState | null {
     : [];
   // Drafts are newer than the stored shape: older payloads rest none.
   const drafts = Array.isArray(raw.drafts) ? (clone(raw.drafts) as Draft[]) : [];
-  return { ...raw, threads, me, handMarks: store, reportedStitchIds, drafts } as InternalState;
+  // Round 3 (v6): the effective reader list, keeps, and the stats snapshot.
+  // Missing pieces start empty; the snapshot recomputes at the next snap
+  // because its asOf no longer matches today.
+  const readLanguages = Array.isArray(raw.readLanguages)
+    ? raw.readLanguages.filter((lang): lang is string => typeof lang === "string")
+    : isRecord(me) && Array.isArray(me.readLanguages)
+      ? (me.readLanguages as string[])
+      : [];
+  const keepsBy: Record<string, string[]> = {};
+  if (isRecord(raw.keepsBy)) {
+    for (const [threadId, keepers] of Object.entries(raw.keepsBy)) {
+      if (Array.isArray(keepers)) {
+        keepsBy[threadId] = keepers.filter((name): name is string => typeof name === "string");
+      }
+    }
+  }
+  const publicStatsSnapshot = isRecord(raw.publicStatsSnapshot)
+    ? (clone(raw.publicStatsSnapshot) as Record<string, PublicStats>)
+    : {};
+  const publicStatsAsOf =
+    typeof raw.publicStatsAsOf === "string" ? raw.publicStatsAsOf : "";
+  return {
+    ...raw,
+    threads,
+    me,
+    readLanguages,
+    handMarks: store,
+    reportedStitchIds,
+    drafts,
+    keepsBy,
+    publicStatsSnapshot,
+    publicStatsAsOf,
+  } as InternalState;
 }
 
 /** Drop the oldest notifications first (read ones before unread) down to `keep`. */
@@ -519,6 +667,11 @@ function pruneThreadsFrom(target: InternalState, count: number): boolean {
       delete reads[id];
     }
     target.me.lastReadStitchIds = reads;
+  }
+  if (target.keepsBy !== undefined) {
+    for (const id of dropIds) {
+      delete target.keepsBy[id];
+    }
   }
   // A draft resting in a pruned thread rests nowhere: let it go quietly.
   target.drafts = (target.drafts ?? []).filter(
@@ -574,6 +727,37 @@ function isValidState(value: unknown): value is InternalState {
         if (threadId === "" || typeof stitchId !== "string" || stitchId === "") return false;
       }
     }
+    if (
+      me.readLanguages !== undefined &&
+      (!Array.isArray(me.readLanguages) ||
+        me.readLanguages.some((entry) => typeof entry !== "string"))
+    ) {
+      return false;
+    }
+  }
+  if (
+    value.readLanguages !== undefined &&
+    (!Array.isArray(value.readLanguages) ||
+      value.readLanguages.some((entry) => typeof entry !== "string"))
+  ) {
+    return false;
+  }
+  if (value.keepsBy !== undefined) {
+    if (!isRecord(value.keepsBy)) return false;
+    for (const keepers of Object.values(value.keepsBy)) {
+      if (!Array.isArray(keepers) || keepers.some((entry) => typeof entry !== "string")) {
+        return false;
+      }
+    }
+  }
+  if (value.publicStatsSnapshot !== undefined && !isRecord(value.publicStatsSnapshot)) {
+    return false;
+  }
+  if (
+    value.publicStatsAsOf !== undefined &&
+    typeof value.publicStatsAsOf !== "string"
+  ) {
+    return false;
   }
   if (
     value.reportedStitchIds !== undefined &&
@@ -597,6 +781,13 @@ function isValidState(value: unknown): value is InternalState {
   for (const thread of value.threads) {
     if (!isRecord(thread) || !Array.isArray(thread.stitches)) return false;
     if (thread.seed !== null && typeof thread.seed !== "string") return false;
+    if (
+      thread.tags !== undefined &&
+      (!Array.isArray(thread.tags) || thread.tags.some((entry) => typeof entry !== "string"))
+    ) {
+      return false;
+    }
+    if (thread.lang !== undefined && typeof thread.lang !== "string") return false;
     for (const stitch of thread.stitches) {
       if (!isRecord(stitch)) return false;
       if (typeof stitch.id !== "string" || typeof stitch.hand !== "string") return false;
@@ -624,8 +815,20 @@ export function createSimClient(): SimClient {
   let openingsIndex = 0;
   let sentInvites: SentInvite[] = [];
   /** Snapshot with only my own sent invites (one per writer per thread). */
-  const snap = (target: InternalState): ClientState =>
-    toSnapshot(
+  const snap = (target: InternalState): ClientState => {
+    // The daily snapshot boundary (decision 6): public numbers recompute
+    // only when the UTC day of `now` rolls over, never mid-day — so a
+    // same-day stitch, named or anonymous, cannot move them early.
+    const asOf = utcDateOf(target.now);
+    if (asOf !== "" && target.publicStatsAsOf !== asOf) {
+      target.publicStatsSnapshot = computeStatsSnapshot(
+        target.threads,
+        target.keepsBy ?? {},
+        asOf,
+      );
+      target.publicStatsAsOf = asOf;
+    }
+    return toSnapshot(
       target,
       target.me === null
         ? []
@@ -633,6 +836,7 @@ export function createSimClient(): SimClient {
             .filter((entry) => entry.invitedBy === target.me?.penName)
             .map(({ threadId, penName }) => ({ threadId, penName })),
     );
+  };
   let persistenceHandler: ((notice: SimPersistenceNotice) => void) | null = null;
   let saveFailedNotified = false;
 
@@ -739,7 +943,7 @@ export function createSimClient(): SimClient {
       let payload: string;
       try {
         const stored: StoredSim = {
-          version: 5,
+          version: 6,
           state,
           seq,
           dayOffsetDays,
@@ -802,7 +1006,7 @@ export function createSimClient(): SimClient {
         identities?: unknown;
         openingsIndex?: unknown;
       };
-      if (parsed.version !== 4 && parsed.version !== 5) return null;
+      if (parsed.version !== 4 && parsed.version !== 5 && parsed.version !== 6) return null;
       const migrated = migrateState(parsed.state);
       if (migrated === null || !isValidState(migrated)) return null;
       const invites = Array.isArray(parsed.invites)
@@ -815,13 +1019,23 @@ export function createSimClient(): SimClient {
               typeof entry.at === "string",
           )
         : [];
+      const identities = isRecord(parsed.identities)
+        ? (parsed.identities as Record<string, Identity>)
+        : {};
+      // Round 3 (v6): identities saved before readLanguages read every
+      // language until they choose.
+      for (const identity of Object.values(identities)) {
+        if (isRecord(identity) && isRecord(identity.me) && !Array.isArray(identity.me.readLanguages)) {
+          identity.me.readLanguages = [];
+        }
+      }
       return {
-        version: 5,
+        version: 6,
         state: migrated,
         seq: typeof parsed.seq === "number" ? parsed.seq : 10_000,
         dayOffsetDays: typeof parsed.dayOffsetDays === "number" ? parsed.dayOffsetDays : 0,
         autoActivity: parsed.autoActivity !== false,
-        identities: isRecord(parsed.identities) ? (parsed.identities as Record<string, Identity>) : {},
+        identities,
         openingsIndex: typeof parsed.openingsIndex === "number" ? parsed.openingsIndex : 0,
         invites,
       };
@@ -1008,10 +1222,16 @@ export function createSimClient(): SimClient {
     if (pool.length === 0) return null;
     const used = new Set(thread.stitches.map((stitch) => stitch.text));
     const total = threadWords(thread);
-    const fits = pool.filter(
-      (entry) =>
-        !used.has(entry.text) && total + countWords(entry.text) <= THREAD_MAX_WORDS,
-    );
+    const fitsIn = (entries: typeof pool): typeof pool =>
+      entries.filter(
+        (entry) =>
+          !used.has(entry.text) && total + countWords(entry.text) <= THREAD_MAX_WORDS,
+      );
+    // A thread in another language usually draws replies in its own
+    // language (round 3); stitches may still land in any language, so
+    // the wider pool stands behind it.
+    const inLanguage = fitsIn(pool.filter((entry) => (entry.lang ?? "en") === thread.lang));
+    const fits = inLanguage.length > 0 ? inLanguage : fitsIn(pool);
     if (fits.length === 0) return null;
     return fits[Math.floor(Math.random() * fits.length)]?.text ?? null;
   }
@@ -1102,6 +1322,8 @@ export function createSimClient(): SimClient {
       form: opening.form,
       title: opening.title,
       seed: null,
+      tags: [...(opening.tags ?? [])],
+      lang: opening.lang ?? detectLanguage(opening.text),
       createdAt: target.now,
       knottedAt: null,
       stitches: [
@@ -1349,6 +1571,7 @@ export function createSimClient(): SimClient {
         const { handMark: savedMark, ...restMe } = clone(saved.me);
         me = {
           ...restMe,
+          readLanguages: normalizeReadLanguages(restMe.readLanguages ?? draft.readLanguages),
           handMarkRef: savedMark ? registerMark(draft, savedMark) : null,
         };
         notifications = pruneNotificationList(clone(saved.notifications), MAX_NOTIFICATIONS);
@@ -1363,12 +1586,15 @@ export function createSimClient(): SimClient {
           handMarkRef: null,
           following: [],
           keeps: [],
+          readLanguages: [...draft.readLanguages],
           blockedHands: [],
           lastReadStitchIds: {},
         };
         notifications = [];
       }
       draft.me = me;
+      // The effective list follows the signed-in reader (decision 3).
+      draft.readLanguages = [...me.readLanguages];
       draft.notifications = notifications;
       commit(draft);
     },
@@ -1390,10 +1616,27 @@ export function createSimClient(): SimClient {
       commit(draft);
     },
 
-    async openThread({ form, title, text, signature, useSeed }) {
+    async openThread({ form, title, text, signature, useSeed, tags, lang }) {
       const draft = freshDraft();
       const me = requireMe(draft);
       if (!FORMS.includes(form)) throw new StitchedError("unknown", "unknown form");
+      // Tags belong to the whole thread, set once by the opener (decision 2).
+      const normalizedTags: string[] = [];
+      for (const rawTag of tags ?? []) {
+        const tag = normalizeTag(rawTag);
+        if (tag === null) {
+          throw new StitchedError("invalid-tags", "tags are lowercase words, up to 24 characters");
+        }
+        normalizedTags.push(tag);
+      }
+      if (normalizedTags.length > TAG_MAX) {
+        throw new StitchedError("invalid-tags", `at most ${TAG_MAX} tags`);
+      }
+      if (new Set(normalizedTags).size !== normalizedTags.length) {
+        throw new StitchedError("invalid-tags", "tags must be different");
+      }
+      const langPrimary = lang !== undefined ? primaryLanguageSubtag(lang) : "";
+      const threadLang = langPrimary !== "" ? langPrimary : detectLanguage(text);
       const trimmedTitle = title === null ? null : title.trim();
       let finalTitle: string | null = null;
       if (trimmedTitle !== null && trimmedTitle !== "") {
@@ -1429,11 +1672,14 @@ export function createSimClient(): SimClient {
         form,
         title: finalTitle,
         seed: useSeed ? draft.seed : null,
+        tags: normalizedTags,
+        lang: threadLang,
         createdAt: draft.now,
         knottedAt: null,
         stitches: [stitch],
       };
       draft.threads.push(thread);
+      draft.keepsBy[threadId] = [];
       recordPublish(me, words, signature);
       markReadUpTo(me, threadId, stitch.id);
       commit(draft);
@@ -1543,10 +1789,39 @@ export function createSimClient(): SimClient {
       const draft = freshDraft();
       const me = requireMe(draft);
       findThread(draft, threadId);
-      me.keeps = me.keeps.includes(threadId)
-        ? me.keeps.filter((entry) => entry !== threadId)
-        : [...me.keeps, threadId];
+      const keeping = !me.keeps.includes(threadId);
+      me.keeps = keeping
+        ? [...me.keeps, threadId]
+        : me.keeps.filter((entry) => entry !== threadId);
+      const keepers = draft.keepsBy[threadId] ?? [];
+      draft.keepsBy[threadId] = keeping
+        ? keepers.includes(me.penName)
+          ? keepers
+          : [...keepers, me.penName]
+        : keepers.filter((name) => name !== me.penName);
       commit(draft);
+    },
+
+    async search(query) {
+      // Over the snapshot only: anonymous stitches carry no owner there,
+      // so no query can correlate them with a writer (decision 5).
+      return runSearch(snap(state).threads, query, state.readLanguages ?? []);
+    },
+
+    async suggestTags(prefix) {
+      return suggestTagsFromThreads(state.threads, prefix);
+    },
+
+    async setReadLanguages(langs) {
+      const normalized = normalizeReadLanguages(langs ?? []);
+      const draft = freshDraft();
+      draft.readLanguages = [...normalized];
+      if (draft.me !== null) draft.me.readLanguages = [...normalized];
+      commit(draft);
+    },
+
+    async getMyStats() {
+      return computeMyStats(snap(state), state.keepsBy ?? {});
     },
 
     async toggleFollow(penName) {
@@ -1718,6 +1993,9 @@ export function createSimClient(): SimClient {
         state = buildSeedState(nowDate());
         identities = {};
         sentInvites = [];
+        // A fresh reader starts from the browser's languages (decision 3);
+        // a migrated reader keeps the all-languages list they loaded with.
+        state.readLanguages = browserReadLanguages();
         state.ready = true;
         snapshot = snap(state);
       }
@@ -1750,6 +2028,9 @@ export function createSimClient(): SimClient {
         globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
         globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
         globalThis.localStorage?.removeItem(SIM_QUARANTINE_KEY);
+        globalThis.localStorage?.removeItem("st-sim-v5");
+        globalThis.localStorage?.removeItem("st-sim-v5-backup");
+        globalThis.localStorage?.removeItem("st-sim-v5-quarantine");
         globalThis.localStorage?.removeItem("st-sim-v4");
         globalThis.localStorage?.removeItem("st-sim-v4-backup");
       } catch {
@@ -1762,6 +2043,7 @@ export function createSimClient(): SimClient {
       openingsIndex = 0;
       sentInvites = [];
       state = buildSeedState(nowDate());
+      if (hydrated) state.readLanguages = browserReadLanguages();
       state.ready = hydrated;
       snapshot = snap(state);
       persist();

@@ -66,6 +66,7 @@ function makeMe(overrides: Partial<Me> = {}): Me {
     lastSignature: null,
     following: [],
     keeps: [],
+    readLanguages: [],
     blockedHands: [],
     ...overrides,
   };
@@ -77,6 +78,8 @@ function makeThread(): Thread {
     form: "fragment",
     title: null,
     seed: null,
+    tags: [],
+    lang: "en",
     createdAt: NOW,
     knottedAt: null,
     stitches: [
@@ -102,6 +105,7 @@ function makeState(overrides: Partial<ClientState> = {}): ClientState {
     notifications: [],
     seed: "harbour",
     now: NOW,
+    readLanguages: [],
     ...overrides,
   };
 }
@@ -167,6 +171,10 @@ function makeFakeClient(initial: ClientState) {
     report: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
     setHandMark: vi.fn(async () => {}),
+    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+    suggestTags: vi.fn(async () => []),
+    setReadLanguages: vi.fn(async () => {}),
+    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
   };
   return client;
 }
@@ -377,6 +385,8 @@ describe("publish sounds", () => {
       form: base.form,
       title: base.title,
       seed: base.seed,
+      tags: base.tags,
+      lang: base.lang,
       createdAt: base.createdAt,
       knottedAt: null,
       stitches: [{ ...opening, text: "word ".repeat(459).trim() }],

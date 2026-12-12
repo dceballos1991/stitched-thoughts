@@ -20,6 +20,8 @@ const thread: Thread = {
   form: "fragment",
   title: "A ready thread",
   seed: null,
+  tags: [],
+  lang: "en",
   createdAt: NOW,
   knottedAt: null,
   stitches: [
@@ -44,6 +46,7 @@ const me: Me = {
   lastSignature: null,
   following: [],
   keeps: [],
+  readLanguages: [],
   blockedHands: [],
 };
 
@@ -55,6 +58,7 @@ function makeState(partial: Partial<ClientState> = {}): ClientState {
     notifications: [],
     seed: "tide",
     now: NOW,
+    readLanguages: [],
     ...partial,
   };
 }
@@ -76,6 +80,10 @@ function renderPage(state: ClientState, id: string) {
     report: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
     setHandMark: vi.fn(async () => {}),
+    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+    suggestTags: vi.fn(async () => []),
+    setReadLanguages: vi.fn(async () => {}),
+    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
   };
   return render(
     <StitchedProvider client={client}>
@@ -165,6 +173,10 @@ describe("ThreadPage readiness", () => {
       saveDraft: vi.fn(async () => {}),
       discardDraft: vi.fn(async () => {}),
       setHandMark: vi.fn(async () => {}),
+      search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+      suggestTags: vi.fn(async () => []),
+      setReadLanguages: vi.fn(async () => {}),
+      getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
     };
     render(
       <StitchedProvider client={client}>

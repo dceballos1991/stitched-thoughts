@@ -10,6 +10,8 @@ const thread: Thread = {
   form: "story",
   title: "The Night Bus",
   seed: null,
+  tags: [],
+  lang: "en",
   createdAt: "2026-12-11T09:00:00.000Z",
   knottedAt: null,
   stitches: [
@@ -437,6 +439,7 @@ describe("ShareButton", () => {
       lastSignature: null,
       following: [],
       keeps: [],
+      readLanguages: [],
       blockedHands: [{ threadId: "thread-1", hand: "h2" }],
     };
     const withBlocked: Thread = {

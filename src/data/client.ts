@@ -4,7 +4,7 @@
 // period — the UI appends it when it shows the gloss
 // ("hoarfrost — white frost on grass."). A gloss that already ends with
 // a period would read with a double stop; strip it client-side.
-import type { ClientState, Draft, DraftKey, Form, HandMark, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, Form, HandMark, MyStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
 
 export type StitchedClient = {
   subscribe(listener: () => void): () => void;
@@ -14,7 +14,26 @@ export type StitchedClient = {
   signIn(input: { penName: string }): Promise<void>;
   signOut(): Promise<void>;
 
-  openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean }): Promise<Thread>;
+  /**
+   * Open a thread. `tags` are the opener's 0–3 thread tags (normalised by
+   * the client; invalid ones reject with `invalid-tags`). `lang` is a
+   * BCP-47 primary subtag; omitted, it is auto-detected from the opening.
+   */
+  openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean; tags: string[]; lang?: string }): Promise<Thread>;
+  /**
+   * Universal search (round 3): the client does the matching — writers,
+   * tags, threads — and the UI never searches the snapshot itself.
+   * Async and backend-shaped. Anonymity is enforced inside: a writer
+   * result only ever leads to named stitches, and a thread snippet
+   * matched by an anonymous stitch carries no author fields.
+   */
+  search(query: SearchQuery): Promise<SearchResults>;
+  /** Existing tags matching a prefix (exact prefix first, then fuzzy), for converging spellings. */
+  suggestTags(prefix: string): Promise<string[]>;
+  /** Set the reader's languages (primary subtags; [] = all). Applies signed in or out. */
+  setReadLanguages(langs: string[]): Promise<void>;
+  /** My live counts including anonymous work; zeros while signed out. */
+  getMyStats(): Promise<MyStats>;
   addStitch(input: { threadId: string; text: string; signature: Signature }): Promise<Stitch>;
   knot(threadId: string): Promise<void>;
   /** invite a pen name to continue a thread you're in; they get an "invited" notification */

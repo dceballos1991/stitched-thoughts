@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { countWords, detectLanguage, validateTags } from "@/domain/rules";
 import { WRITERS } from "./writers";
 import { SEED_THREADS } from "./threads";
 import { SEED_WORDS } from "./seeds";
@@ -9,10 +10,6 @@ const FORMS = ["story", "poem", "lyric", "fragment"] as const;
 type Form = (typeof FORMS)[number];
 
 const BANNED = ["tapestry", "whispers of", "symphony", "testament", "in a world where"];
-
-function countWords(text: string): number {
-  return text.split(/\s+/).filter(Boolean).length;
-}
 
 function countByForm(forms: Form[]): Map<Form, number> {
   const counts = new Map<Form, number>(FORMS.map((form) => [form, 0]));
@@ -32,11 +29,13 @@ const allProse: string[] = [
   ...Object.values(SEED_GLOSSES),
   ...SEED_THREADS.flatMap((thread) => [
     ...(thread.title ? [thread.title] : []),
+    ...thread.tags,
     ...thread.stitches.map((stitch) => stitch.text),
   ]),
   ...INCOMING.map((stitch) => stitch.text),
   ...OPENINGS.flatMap((opening) => [
     ...(opening.title ? [opening.title] : []),
+    ...(opening.tags ?? []),
     opening.text,
   ]),
 ];
@@ -84,28 +83,29 @@ describe("seed words", () => {
 });
 
 describe("seed threads", () => {
-  it("has 27 threads: 10 knotted and 17 open, with balanced forms", () => {
-    expect(SEED_THREADS).toHaveLength(27);
-    expect(SEED_THREADS.filter((thread) => thread.knotted)).toHaveLength(10);
-    expect(SEED_THREADS.filter((thread) => !thread.knotted)).toHaveLength(17);
+  it("has 35 threads: 12 knotted and 23 open, with balanced forms", () => {
+    expect(SEED_THREADS).toHaveLength(35);
+    expect(SEED_THREADS.filter((thread) => thread.knotted)).toHaveLength(12);
+    expect(SEED_THREADS.filter((thread) => !thread.knotted)).toHaveLength(23);
     const counts = countByForm(SEED_THREADS.map((thread) => thread.form));
     for (const form of FORMS) {
       const count = counts.get(form) ?? 0;
       expect(count, `${form} thread count`).toBeGreaterThanOrEqual(5);
-      expect(count, `${form} thread count`).toBeLessThanOrEqual(8);
+      expect(count, `${form} thread count`).toBeLessThanOrEqual(10);
     }
   });
 
-  it("gives knotted threads 5-10 stitches and open threads 1-9", () => {
+  it("gives knotted threads 5-8 stitches and open threads 1-7 (the 8-stitch cap)", () => {
     SEED_THREADS.forEach((thread, index) => {
       const name = label(index, thread.form, thread.title);
       if (thread.knotted) {
         expect(thread.stitches.length, `${name} knotted length`).toBeGreaterThanOrEqual(5);
+        expect(thread.stitches.length, `${name} knotted length`).toBeLessThanOrEqual(8);
       } else {
         expect(thread.stitches.length, `${name} open length`).toBeGreaterThanOrEqual(1);
-        expect(thread.stitches.length, `${name} open length`).toBeLessThanOrEqual(9);
+        expect(thread.stitches.length, `${name} open length`).toBeLessThanOrEqual(7);
       }
-      expect(thread.stitches.length, `${name} never exceeds 10 stitches`).toBeLessThanOrEqual(10);
+      expect(thread.stitches.length, `${name} never exceeds 8 stitches`).toBeLessThanOrEqual(8);
     });
   });
 
@@ -113,8 +113,8 @@ describe("seed threads", () => {
     const open = SEED_THREADS.filter((thread) => !thread.knotted);
     // Just opened, moving and nearly knotted all reach the Open feed.
     expect(open.some((thread) => thread.stitches.length <= 2), "a just-opened seed").toBe(true);
-    expect(open.some((thread) => thread.stitches.length >= 3 && thread.stitches.length <= 6), "a moving seed").toBe(true);
-    expect(open.some((thread) => thread.stitches.length >= 7), "a nearly-knotted seed").toBe(true);
+    expect(open.some((thread) => thread.stitches.length >= 3 && thread.stitches.length <= 4), "a moving seed").toBe(true);
+    expect(open.some((thread) => thread.stitches.length >= 5), "a nearly-knotted seed").toBe(true);
     // At least one seed has rested 3+ days past its last stitch with 3+
     // stitches, so the ageing promotion has something to lift on day one.
     const resting = open.filter((thread) => {
@@ -207,8 +207,8 @@ describe("seed threads", () => {
 
   it("titles about half the threads, each title at most 6 words", () => {
     const titled = SEED_THREADS.filter((thread) => thread.title !== null);
-    expect(titled.length, "threads with titles").toBeGreaterThanOrEqual(12);
-    expect(titled.length, "threads with titles").toBeLessThanOrEqual(14);
+    expect(titled.length, "threads with titles").toBeGreaterThanOrEqual(16);
+    expect(titled.length, "threads with titles").toBeLessThanOrEqual(19);
     for (const thread of titled) {
       const words = countWords(thread.title ?? "");
       expect(words, `"${thread.title}" title words`).toBeGreaterThanOrEqual(1);
@@ -252,12 +252,17 @@ describe("seed threads", () => {
 });
 
 describe("incoming stitches", () => {
-  it("has 40 stitches, 10 per form, each 12-45 words", () => {
-    expect(INCOMING).toHaveLength(40);
+  it("has 52 stitches (40 English, 12 in other languages), each 12-45 words", () => {
+    expect(INCOMING).toHaveLength(52);
     const counts = countByForm(INCOMING.map((stitch) => stitch.form));
     for (const form of FORMS) {
-      expect(counts.get(form), `${form} incoming count`).toBe(10);
+      expect(counts.get(form), `${form} incoming count`).toBeGreaterThanOrEqual(10);
     }
+    const otherLanguages = new Set(
+      INCOMING.flatMap((stitch) => (stitch.lang !== undefined ? [stitch.lang] : [])),
+    );
+    expect(otherLanguages).toEqual(new Set(["es", "fr", "pt", "de", "ja", "ko"]));
+    expect(INCOMING.filter((stitch) => stitch.lang === undefined)).toHaveLength(40);
     for (const stitch of INCOMING) {
       const words = countWords(stitch.text);
       expect(words, `${stitch.form} incoming: "${stitch.text}"`).toBeGreaterThanOrEqual(12);
@@ -273,11 +278,24 @@ describe("incoming stitches", () => {
 });
 
 describe("openings", () => {
-  it("has 12 openings, 3 per form, each a single stitch of 1-50 words", () => {
-    expect(OPENINGS).toHaveLength(12);
+  it("has 18 openings (12 English, 6 in other languages), each a single stitch of 1-50 words", () => {
+    expect(OPENINGS).toHaveLength(18);
     const counts = countByForm(OPENINGS.map((opening) => opening.form));
     for (const form of FORMS) {
-      expect(counts.get(form), `${form} opening count`).toBe(3);
+      expect(counts.get(form), `${form} opening count`).toBeGreaterThanOrEqual(3);
+    }
+    const otherLanguages = new Set(
+      OPENINGS.flatMap((opening) => (opening.lang !== undefined ? [opening.lang] : [])),
+    );
+    expect(otherLanguages).toEqual(new Set(["es", "fr", "pt", "ja", "de", "ko"]));
+    expect(OPENINGS.filter((opening) => opening.lang === undefined)).toHaveLength(12);
+    for (const opening of OPENINGS) {
+      if (opening.lang !== undefined) {
+        expect(detectLanguage(opening.text), `opening in ${opening.lang}`).toBe(opening.lang);
+      }
+      if (opening.tags !== undefined) {
+        expect(validateTags(opening.tags), `opening tags ${opening.tags.join(", ")}`).toEqual({ ok: true });
+      }
     }
     for (const opening of OPENINGS) {
       const words = countWords(opening.text);
@@ -294,12 +312,41 @@ describe("openings", () => {
 
   it("titles about half the openings, each title at most 6 words", () => {
     const titled = OPENINGS.filter((opening) => opening.title !== null);
-    expect(titled.length, "openings with titles").toBeGreaterThanOrEqual(5);
-    expect(titled.length, "openings with titles").toBeLessThanOrEqual(7);
+    expect(titled.length, "openings with titles").toBeGreaterThanOrEqual(8);
+    expect(titled.length, "openings with titles").toBeLessThanOrEqual(11);
     for (const opening of titled) {
       const words = countWords(opening.title ?? "");
       expect(words, `"${opening.title}" title words`).toBeGreaterThanOrEqual(1);
       expect(words, `"${opening.title}" title words`).toBeLessThanOrEqual(6);
+    }
+  });
+});
+
+describe("tags and languages (round 3)", () => {
+  it("gives every seed thread 0-3 valid tags", () => {
+    for (const thread of SEED_THREADS) {
+      expect(validateTags(thread.tags), `tags of "${thread.title ?? thread.stitches[0]?.text}"`).toEqual({ ok: true });
+    }
+  });
+
+  it("seeds at least 8 non-English threads across es, fr, pt, ja, de, ko, openings detected as their language", () => {
+    const nonEnglish = SEED_THREADS.filter((thread) => thread.lang !== undefined && thread.lang !== "en");
+    expect(nonEnglish.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(nonEnglish.map((thread) => thread.lang))).toEqual(
+      new Set(["es", "fr", "pt", "ja", "de", "ko"]),
+    );
+    for (const thread of nonEnglish) {
+      const opening = thread.stitches[0];
+      expect(opening, "non-English thread has an opening").toBeDefined();
+      expect(detectLanguage(opening?.text ?? ""), `opening of ${thread.lang} thread`).toBe(thread.lang);
+      expect(thread.tags.length, `${thread.lang} thread carries tags in its language`).toBeGreaterThanOrEqual(1);
+      for (const tag of thread.tags) {
+        expect(tag, `${thread.lang} tag "${tag}" is lowercase`).toBe(tag.toLowerCase());
+      }
+    }
+    const english = SEED_THREADS.filter((thread) => thread.lang === undefined);
+    for (const thread of english) {
+      expect(detectLanguage(thread.stitches[0]?.text ?? ""), `opening of "${thread.title ?? "untitled"}"`).toBe("en");
     }
   });
 });

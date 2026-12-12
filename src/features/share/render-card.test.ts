@@ -63,6 +63,8 @@ function makeThread(stitches: Stitch[], options?: Partial<Thread>): Thread {
     form: "story",
     title: "The Night Bus",
     seed: null,
+    tags: [],
+    lang: "en",
     createdAt: "2026-12-11T09:00:00.000Z",
     knottedAt: null,
     stitches,

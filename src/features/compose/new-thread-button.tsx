@@ -275,6 +275,7 @@ function NewThreadEntry({
         /* A thread is tagged with the seed only when the word itself
            stands in the opening — never wordlessly (council-final #8). */
         useSeed: textUsesSeed(text, seed),
+        tags: [],
       });
       sound?.play("thread.open");
       publishSequel({

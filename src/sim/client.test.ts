@@ -3,11 +3,13 @@ import {
   canAddStitch,
   firstUnseenStitchIndex,
   localDate,
+  openFeed,
   penNameSkeleton,
   seedFeed,
   unseenStitches,
   validatePenName,
   wordsLeftToday,
+  writerProfile,
 } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import {
@@ -153,6 +155,7 @@ describe("sign in and out", () => {
       text: words(5),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     await client.signOut();
     expect(client.getSnapshot().me).toBeNull();
@@ -203,6 +206,7 @@ describe("sign in and out", () => {
       text: words(4),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     await client.signOut();
     await client.signIn({ penName: "QUIET HARBOR" });
@@ -271,6 +275,7 @@ describe("publishing rules", () => {
         text: words(3),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toThrow(/signed out/);
     const open = client
@@ -292,7 +297,7 @@ describe("publishing rules", () => {
     const fused = (sep: string) => Array.from({ length: 60 }, () => "word").join(sep);
     for (const text of [fused("\u200B"), fused("-"), fused("_")]) {
       await expect(
-        client.openThread({ form: "fragment", title: null, text, signature: "anonymous", useSeed: false }),
+        client.openThread({ form: "fragment", title: null, text, signature: "anonymous", useSeed: false, tags: [] }),
       ).rejects.toMatchObject({ code: "too-long" });
     }
     // One huge token is not one word either, and a zero-width title is not short.
@@ -303,6 +308,7 @@ describe("publishing rules", () => {
         text: "x".repeat(5000),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toMatchObject({ code: "too-long" });
     await expect(
@@ -312,6 +318,7 @@ describe("publishing rules", () => {
         text: words(3),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toMatchObject({ code: "title-too-long" });
   });
@@ -328,6 +335,7 @@ describe("publishing rules", () => {
         text: "x".repeat(401),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toMatchObject({ code: "too-long" });
     const thread = await client.openThread({
@@ -336,6 +344,7 @@ describe("publishing rules", () => {
       text: "y".repeat(400),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     expect(thread.stitches[0]?.text).toBe("y".repeat(400));
   });
@@ -346,7 +355,7 @@ describe("publishing rules", () => {
     await client.signIn({ penName: "tester_one" });
     const wall = Array.from({ length: 60 }, () => "\u{1F608}").join(" ");
     await expect(
-      client.openThread({ form: "fragment", title: null, text: wall, signature: "anonymous", useSeed: false }),
+      client.openThread({ form: "fragment", title: null, text: wall, signature: "anonymous", useSeed: false, tags: [] }),
     ).rejects.toMatchObject({ code: "too-long" });
     // Emoji-only stitches are words now, not the old empty refusal.
     const thread = await client.openThread({
@@ -355,6 +364,7 @@ describe("publishing rules", () => {
       text: "\u{1F608} \u{1F608} \u{1F608}",
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(3);
     expect(thread.stitches[0]?.text).toContain("\u{1F608}");
@@ -370,6 +380,7 @@ describe("publishing rules", () => {
       text: words(10),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     const state = client.getSnapshot();
     expect(state.me?.wordsUsedToday).toBe(10);
@@ -388,7 +399,7 @@ describe("publishing rules", () => {
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
     await expect(
-      client.openThread({ form: "fragment", title: null, text: "", signature: "anonymous", useSeed: false }),
+      client.openThread({ form: "fragment", title: null, text: "", signature: "anonymous", useSeed: false, tags: [] }),
     ).rejects.toThrow();
     await expect(
       client.openThread({
@@ -397,6 +408,7 @@ describe("publishing rules", () => {
         text: "— —",
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toThrow();
     await expect(
@@ -406,6 +418,7 @@ describe("publishing rules", () => {
         text: words(51),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toThrow(/50/);
     await expect(
@@ -415,6 +428,7 @@ describe("publishing rules", () => {
         text: words(3),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toThrow(/title/);
     await client.openThread({
@@ -423,6 +437,7 @@ describe("publishing rules", () => {
       text: words(50),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     await client.openThread({
       form: "fragment",
@@ -430,6 +445,7 @@ describe("publishing rules", () => {
       text: words(50),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(100);
     await expect(
@@ -439,6 +455,7 @@ describe("publishing rules", () => {
         text: words(1),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toThrow(/words left/);
   });
@@ -454,6 +471,7 @@ describe("publishing rules", () => {
       text: words(4),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     await expect(
       client.addStitch({ threadId: thread.id, text: words(3), signature: "named" }),
@@ -493,6 +511,7 @@ describe("publishing rules", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     await expect(client.knot(thread.id)).rejects.toThrow();
     client.stitchLatestMineNow();
@@ -522,14 +541,15 @@ describe("publishing rules", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     for (let i = 0; i < 20; i += 1) {
       const current = threadById(client, thread.id);
-      if (current.knottedAt !== null || current.stitches.length >= 10) break;
+      if (current.knottedAt !== null || current.stitches.length >= 8) break;
       expect(client.stitchLatestMineNow()).toBe(true);
     }
     const filled = threadById(client, thread.id);
-    expect(filled.stitches).toHaveLength(10);
+    expect(filled.stitches).toHaveLength(8);
     expect(filled.knottedAt).not.toBeNull();
     expect(
       client
@@ -555,6 +575,7 @@ describe("publishing rules", () => {
       text: words(3),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     expect(before.me).toBeNull();
     expect(before.threads).toHaveLength(threadCount);
@@ -573,6 +594,7 @@ describe("fake world events", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     vi.advanceTimersByTime(19_000);
     expect(threadById(client, thread.id).stitches).toHaveLength(1);
@@ -605,6 +627,7 @@ describe("fake world events", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     vi.advanceTimersByTime(180_000);
     expect(threadById(client, thread.id).stitches).toHaveLength(1);
@@ -635,6 +658,7 @@ describe("fake world events", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     for (let i = 0; i < 9; i += 1) client.stitchLatestMineNow();
     const filled = threadById(client, thread.id);
@@ -668,6 +692,7 @@ describe("simulator controls", () => {
       text: words(3),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     expect(client.knotRandomOpenThreadImIn()).toBe(true);
     expect(threadById(client, thread.id).knottedAt).not.toBeNull();
@@ -686,6 +711,7 @@ describe("simulator controls", () => {
       text: words(30),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(30);
     client.refillSpool();
@@ -702,6 +728,7 @@ describe("simulator controls", () => {
       text: words(3),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     client.reset();
     const snapshot = client.getSnapshot();
@@ -727,6 +754,7 @@ describe("persistence and day rollover", () => {
       text: "one two three\nfour five",
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     expect(globalThis.localStorage?.getItem(SIM_STORAGE_KEY)).toContain("tester_one");
 
@@ -750,6 +778,7 @@ describe("persistence and day rollover", () => {
       text: words(10),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     const seedBefore = client.getSnapshot().seed;
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(10);
@@ -773,6 +802,7 @@ describe("persistence and day rollover", () => {
       text: words(10),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     const keptBefore = client.getSnapshot().me?.keptDates.length ?? 0;
     client.skipToTomorrow();
@@ -846,6 +876,7 @@ describe("identity switching", () => {
       text: words(4),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     await client.toggleFollow("sabel");
     await client.signOut();
@@ -904,6 +935,7 @@ describe("validation codes", () => {
         text: words(3),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toMatchObject({ code: "title-too-long" });
     await expect(
@@ -913,6 +945,7 @@ describe("validation codes", () => {
         text: words(3),
         signature: "anonymous",
         useSeed: false,
+        tags: [],
       }),
     ).rejects.toMatchObject({ code: "title-too-long" });
     const thread = await client.openThread({
@@ -921,6 +954,7 @@ describe("validation codes", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     const myHandId = thread.stitches[0]?.hand ?? "";
     await expect(client.block({ threadId: thread.id, hand: myHandId })).rejects.toMatchObject({
@@ -953,6 +987,7 @@ describe("validation codes", () => {
       text: words(3),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     // Craft a near-full thread in storage, then reload into a fresh client.
     const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
@@ -1066,6 +1101,7 @@ describe("daily seed threads", () => {
       text: words(3),
       signature: "anonymous",
       useSeed: true,
+      tags: [],
     });
     expect(withSeed.seed).toBe(client.getSnapshot().seed);
     expect(threadById(client, withSeed.id).seed).toBe(withSeed.seed);
@@ -1075,6 +1111,7 @@ describe("daily seed threads", () => {
       text: words(3),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     expect(withoutSeed.seed).toBeNull();
     expect(seedFeed(client.getSnapshot()).map((thread) => thread.id)).toContain(withSeed.id);
@@ -1094,6 +1131,7 @@ describe("invites", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     return { client, threadId: thread.id };
   }
@@ -1192,6 +1230,7 @@ describe("invites", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     await client.invite({ threadId: thread.id, penName: "sabel" });
     // The invite itself adds nothing yet.
@@ -1224,6 +1263,7 @@ describe("invites", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     await client.invite({ threadId: thread.id, penName: "sabel" });
     vi.advanceTimersByTime(45_000);
@@ -1244,6 +1284,7 @@ describe("invites", () => {
       text: words(4),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     await client.invite({ threadId: thread.id, penName: "sabel" });
     // A repeat invite to the same writer in the same thread is refused.
@@ -1386,6 +1427,7 @@ describe("hand marks", () => {
       text: words(3),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     expect(threadById(client, unmarked.id).stitches[0]?.handMark).toBeNull();
 
@@ -1397,6 +1439,7 @@ describe("hand marks", () => {
       text: words(3),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     expect(threadById(client, first.id).stitches[0]?.handMark?.id).toBe(firstMarkId);
 
@@ -1412,6 +1455,7 @@ describe("hand marks", () => {
       text: words(3),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     expect(threadById(client, second.id).stitches[0]?.handMark?.id).toBe(secondMarkId);
 
@@ -1435,6 +1479,7 @@ describe("hand marks", () => {
       text: words(3),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     const opening = threadById(client, thread.id).stitches[0];
     expect(opening?.signature).toBe("anonymous");
@@ -1461,6 +1506,7 @@ describe("hand marks", () => {
       text: words(3),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     expect(threadById(client, thread.id).stitches[0]?.handMark).not.toBeNull();
     await client.setHandMark(null);
@@ -1473,6 +1519,7 @@ describe("hand marks", () => {
       text: words(3),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     expect(threadById(client, later.id).stitches[0]?.handMark ?? null).toBeNull();
   });
@@ -1491,6 +1538,7 @@ describe("hand marks", () => {
       text: words(3),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     expect(threadById(second, thread.id).stitches[0]?.handMark?.id).toBe(markId);
   });
@@ -1578,12 +1626,12 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     await client.setHandMark({ width: 200, height: 70, strokes: [[10, 10, 60, 10, 60, 30, 10, 30]] });
     const markId = client.getSnapshot().me?.handMark?.id ?? "";
     expect(markId).toBeTruthy();
-    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false });
-    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false });
+    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
+    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
 
     const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
     const payload = storedPayload();
-    expect(payload.version).toBe(5);
+    expect(payload.version).toBe(6);
     expect(Object.keys(payload.state.handMarks)).toContain(markId);
     expect(payload.state.me?.handMarkRef).toBe(markId);
     const mine = payload.state.threads.flatMap((thread) =>
@@ -1605,7 +1653,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     await first.signIn({ penName: "tester_one" });
     await first.setHandMark({ width: 200, height: 70, strokes: [[10, 10, 60, 10, 60, 30, 10, 30]] });
     const thread = await first.openThread({
-      form: "fragment", title: null, text: words(3), signature: "named", useSeed: false,
+      form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [],
     });
     const expected = thread.stitches[0]?.handMark;
     expect(expected).toBeTruthy();
@@ -1629,7 +1677,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     const second = makeClient();
     second.hydrate();
     expect(threadById(second, thread.id).stitches[0]?.handMark).toEqual(expected);
-    expect(storedPayload().version).toBe(5);
+    expect(storedPayload().version).toBe(6);
   });
 
   it("reports a refused save once instead of failing silently (perf#2)", async () => {
@@ -1647,7 +1695,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false });
+    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
     expect(client.getSnapshot().me?.penName).toBe("tester_one");
     expect(notices).toEqual(["save-failed"]);
   });
@@ -1688,7 +1736,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false });
+    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
     for (let i = 0; i < MAX_NOTIFICATIONS + 30; i++) {
       client.inviteMeNow();
     }
@@ -1701,7 +1749,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
     const thread = await client.openThread({
-      form: "fragment", title: null, text: words(3), signature: "named", useSeed: false,
+      form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [],
     });
     for (let i = 0; i < MAX_SENT_INVITES + 20; i++) {
       await client.toggleFollow(`bulk writer ${i}`);
@@ -1748,6 +1796,7 @@ describe("last-read markers (your move)", () => {
       text: words(4),
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     const openingId = thread.stitches[0]?.id ?? "";
     expect(client.getSnapshot().me?.lastReadStitchIds?.[thread.id]).toBe(openingId);
@@ -1819,6 +1868,7 @@ describe("last-read markers (your move)", () => {
       text: words(3),
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     await client.signOut();
     await client.signIn({ penName: "tester_one" });
@@ -2017,6 +2067,7 @@ describe("drafts that rest and the seed gloss", () => {
       text: "a thread of my own to knot",
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
     let guard = 0;
     while (
@@ -2049,5 +2100,314 @@ describe("drafts that rest and the seed gloss", () => {
     /* The one explicit way to let them go still works on the knotted thread. */
     await client.discardDraft({ kind: "stitch", threadId: opened.id });
     expect(client.getSnapshot().drafts).toEqual([]);
+  });
+});
+
+// --- round 3: tags, language, quiet counts, search ---
+
+const SPANISH_OPENING =
+  "La casa de mi abuela huele a pan recién hecho y café cuando llegamos con las maletas mojadas por la lluvia de la noche; ella pone la mesa sin decir nada y nos mira";
+
+describe("thread tags and language", () => {
+  it("normalises opener tags onto the thread and detects the language", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "story",
+      title: null,
+      text: SPANISH_OPENING,
+      signature: "named",
+      useSeed: false,
+      tags: ["  Casa ", "#Pan-Caliente"],
+    });
+    expect(thread.tags).toEqual(["casa", "pan-caliente"]);
+    expect(thread.lang).toBe("es");
+    // Nobody can change them afterwards: stitching never touches them.
+    client.stitchLatestMineNow();
+    expect(threadById(client, thread.id).tags).toEqual(["casa", "pan-caliente"]);
+  });
+
+  it("honours an explicit language override, reduced to its primary subtag", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(6),
+      signature: "anonymous",
+      useSeed: false,
+      tags: [],
+      lang: "fr-CA",
+    });
+    expect(thread.lang).toBe("fr");
+    const fallback = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(6),
+      signature: "anonymous",
+      useSeed: false,
+      tags: [],
+      lang: "!!",
+    });
+    expect(["en", "und"]).toContain(fallback.lang);
+  });
+
+  it("rejects invalid, duplicate and over-many tags with invalid-tags", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const attempt = (tags: string[]) =>
+      client.openThread({
+        form: "fragment",
+        title: null,
+        text: words(4),
+        signature: "named",
+        useSeed: false,
+        tags,
+      });
+    await expect(attempt(["bad!"])).rejects.toMatchObject({ code: "invalid-tags" });
+    await expect(attempt(["a".repeat(25)])).rejects.toMatchObject({ code: "invalid-tags" });
+    await expect(attempt(["one", "ONE"])).rejects.toMatchObject({ code: "invalid-tags" });
+    await expect(attempt(["a", "b", "c", "d"])).rejects.toMatchObject({ code: "invalid-tags" });
+    const ok = await attempt(["sea", "night bus", "harbour"]);
+    expect(ok.tags).toEqual(["sea", "night bus", "harbour"]);
+  });
+
+  it("suggests existing tags by prefix, then fuzzy, most-used first", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    const suggestions = await client.suggestTags("nig");
+    expect(suggestions[0]).toBe("night shift");
+    expect(suggestions).toContain("night bus");
+    expect(await client.suggestTags("harber")).toContain("harbour");
+    expect(await client.suggestTags("#har")).toContain("harbour");
+  });
+
+  it("carries tags and language on seed threads in the snapshot", () => {
+    const client = makeClient();
+    client.hydrate();
+    const snapshot = client.getSnapshot();
+    const spanish = snapshot.threads.find((thread) => thread.lang === "es");
+    expect(spanish?.tags).toEqual(expect.arrayContaining(["faros", "marea"]));
+    const japanese = snapshot.threads.find((thread) => thread.lang === "ja");
+    expect(japanese?.tags).toEqual(expect.arrayContaining(["灯台"]));
+    for (const thread of snapshot.threads) {
+      expect(thread.lang, `${thread.id} lang`).not.toBe("");
+      expect(Array.isArray(thread.tags)).toBe(true);
+      expect(typeof thread.rank).toBe("number");
+    }
+    const nonEnglish = snapshot.threads.filter((thread) => thread.lang !== "en");
+    expect(nonEnglish.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(nonEnglish.map((thread) => thread.lang))).toEqual(
+      new Set(["es", "fr", "pt", "ja", "de", "ko"]),
+    );
+  });
+});
+
+describe("read languages", () => {
+  it("sets the effective list signed in or out and filters the feeds", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.setReadLanguages(["ES-es", "en-US", "fr"]);
+    expect(client.getSnapshot().readLanguages).toEqual(["es", "en", "fr"]);
+    await client.signIn({ penName: "tester_one" });
+    expect(client.getSnapshot().me?.readLanguages).toEqual(["es", "en", "fr"]);
+    const feed = openFeed(client.getSnapshot());
+    expect(feed.length).toBeGreaterThan(0);
+    expect(feed.every((thread) => ["es", "en", "fr"].includes(thread.lang))).toBe(true);
+    expect(feed.some((thread) => thread.lang === "ja")).toBe(false);
+    await client.setReadLanguages([]);
+    expect(client.getSnapshot().readLanguages).toEqual([]);
+    expect(client.getSnapshot().me?.readLanguages).toEqual([]);
+    expect(openFeed(client.getSnapshot()).some((thread) => thread.lang === "ja")).toBe(true);
+  });
+
+  it("defaults a fresh reader to the browser languages at hydrate", async () => {
+    const client = makeClient();
+    // The server snapshot carries no preference...
+    expect(client.getServerSnapshot().readLanguages).toEqual([]);
+    client.hydrate();
+    const expected = [...new Set((globalThis.navigator?.languages ?? []).map((lang) => lang.split("-")[0]?.toLowerCase() ?? ""))].filter(Boolean);
+    expect(client.getSnapshot().readLanguages).toEqual(expected);
+  });
+});
+
+describe("quiet counts", () => {
+  it("reports my live counts including anonymous work, zeros signed out", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    expect(await client.getMyStats()).toEqual({
+      threadsStitched: 0,
+      keptCount: 0,
+      anonymousStitches: 0,
+      namedStitches: 0,
+    });
+    await client.signIn({ penName: "tester_one" });
+    await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(5),
+      signature: "named",
+      useSeed: false,
+      tags: [],
+    });
+    await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(5),
+      signature: "anonymous",
+      useSeed: false,
+      tags: [],
+    });
+    // Stitch named into a seeded open thread that fellow writers kept
+    // (seed index 11 carries two seeded keeps).
+    const seeded = client
+      .getSnapshot()
+      .threads.find((thread) => thread.title === null && thread.stitches[0]?.text.startsWith("Brother, the phone"));
+    expect(seeded).toBeDefined();
+    await client.addStitch({ threadId: seeded?.id ?? "", text: words(4), signature: "named" });
+    const stats = await client.getMyStats();
+    expect(stats.namedStitches).toBe(2);
+    expect(stats.anonymousStitches).toBe(1);
+    expect(stats.threadsStitched).toBe(3);
+    expect(stats.keptCount).toBe(2);
+  });
+
+  it("freezes public numbers at the daily snapshot boundary, ignoring anonymous work", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const utc = (iso: string) => new Date(iso).toISOString().slice(0, 10);
+    const dayOne = utc(client.getSnapshot().now);
+    await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(5),
+      signature: "named",
+      useSeed: false,
+      tags: [],
+    });
+    // Live named work exists, but today's public numbers are yesterday's snapshot.
+    expect(writerProfile(client.getSnapshot(), "tester_one")?.threads).toHaveLength(1);
+    expect(writerProfile(client.getSnapshot(), "tester_one")?.publicStats).toBeNull();
+    client.skipToTomorrow();
+    const afterBoundary = writerProfile(client.getSnapshot(), "tester_one")?.publicStats;
+    expect(afterBoundary?.threadsStitched).toBe(1);
+    expect(afterBoundary?.asOf).toBe(utc(client.getSnapshot().now));
+    expect(afterBoundary?.asOf).not.toBe(dayOne);
+    // Anonymous work today is mine privately, and never moves the public numbers.
+    await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(5),
+      signature: "anonymous",
+      useSeed: false,
+      tags: [],
+    });
+    expect((await client.getMyStats()).anonymousStitches).toBe(1);
+    expect(writerProfile(client.getSnapshot(), "tester_one")?.publicStats?.threadsStitched).toBe(1);
+    client.skipToTomorrow();
+    expect(writerProfile(client.getSnapshot(), "tester_one")?.publicStats?.threadsStitched).toBe(1);
+  });
+
+  it("snapshot counts for seed writers ignore their anonymous stitches", () => {
+    const client = makeClient();
+    client.hydrate();
+    const expected = SEED_THREADS.filter((thread) =>
+      thread.stitches.some((stitch) => !stitch.anonymous && stitch.by === "marrow"),
+    ).length;
+    const stats = writerProfile(client.getSnapshot(), "marrow")?.publicStats;
+    expect(stats?.threadsStitched).toBe(expected);
+    expect(stats?.threadsStitched).toBeGreaterThan(0);
+    expect(stats?.asOf).toBe(new Date(client.getSnapshot().now).toISOString().slice(0, 10));
+  });
+});
+
+describe("search through the client", () => {
+  it("enforces anonymity: a pen-name search surfaces no anonymous stitch or author", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    await client.openThread({
+      form: "fragment",
+      title: null,
+      text: "a quokka glows under the pier at midnight",
+      signature: "anonymous",
+      useSeed: false,
+      tags: ["pier"],
+    });
+    const byWord = await client.search({ q: "quokka" });
+    expect(byWord.writers).toEqual([]);
+    expect(byWord.threads).toHaveLength(1);
+    const snippet = byWord.threads[0]?.snippet;
+    expect(Object.keys(snippet ?? {}).sort()).toEqual(["ranges", "text"]);
+    expect(snippet?.text.slice(snippet.ranges[0]?.[0] ?? -1, snippet.ranges[0]?.[1] ?? -1)).toBe("quokka");
+    const atQuery = await client.search({ q: "@tester_one" });
+    expect(atQuery.writers).toEqual([]);
+    expect(atQuery.threads).toEqual([]);
+    const tagged = await client.search({ q: "#pier" });
+    expect(tagged.tags).toEqual([{ tag: "pier", threadCount: 1 }]);
+    expect(tagged.threads).toEqual([]);
+  });
+
+  it("filters thread results by the reader languages unless asked for all", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.setReadLanguages(["en"]);
+    const filtered = await client.search({ q: "faro" });
+    expect(filtered.threads).toEqual([]);
+    const all = await client.search({ q: "faro", allLanguages: true });
+    expect(all.threads.map((entry) => entry.thread.lang)).toContain("es");
+  });
+});
+
+describe("v6 migration", () => {
+  const readPayload = (): { version: number } =>
+    JSON.parse(globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}") as { version: number };
+
+  it("migrates a v5 payload: tags [], language detected from the opening, readLanguages []", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const payload = readPayload() as unknown as {
+      version: number;
+      state: Record<string, unknown> & {
+        threads: Array<Record<string, unknown> & { stitches: Array<Record<string, unknown>> }>;
+        me: Record<string, unknown> | null;
+      };
+    };
+    payload.version = 5;
+    const opening = payload.state.threads[0]?.stitches?.[0];
+    expect(opening).toBeDefined();
+    if (opening !== undefined) opening.text = SPANISH_OPENING;
+    for (const thread of payload.state.threads) {
+      delete thread.tags;
+      delete thread.lang;
+    }
+    delete payload.state.readLanguages;
+    delete payload.state.keepsBy;
+    delete payload.state.publicStatsSnapshot;
+    delete payload.state.publicStatsAsOf;
+    if (payload.state.me !== null) delete payload.state.me.readLanguages;
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const second = makeClient();
+    second.hydrate();
+    const snapshot = second.getSnapshot();
+    const migrated = snapshot.threads[0];
+    expect(migrated?.tags).toEqual([]);
+    expect(migrated?.lang).toBe("es");
+    expect(snapshot.readLanguages).toEqual([]);
+    expect(snapshot.me?.readLanguages).toEqual([]);
+    expect(readPayload().version).toBe(6);
   });
 });

@@ -8,6 +8,7 @@ export type StitchedErrorCode =
   | "thread-full"
   | "title-too-long"
   | "invalid-pen-name"
+  | "invalid-tags"
   | "not-found"
   | "not-allowed"
   | "unknown";

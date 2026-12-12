@@ -28,7 +28,7 @@ Each stitch **1–50 words**. Reading is always free. *(100 beats 150/200: it mu
 
 **Q2 Threads.** Linear, no forks. Opener picks a **form**: Story · Poem · Lyric · Fragment (default Fragment), locked.
 Optional **title** by the opener, max 6 words, locked; without one, the opening words stand in (italic).
-Max **10 stitches or 500 words** → auto-knots. The opener may **knot it** after 3+ stitches.
+Max **8 stitches or 500 words** → auto-knots (round 3, decision 1; was 10). The opener may **knot it** after 3+ stitches.
 *(Title kept optional: it makes the timeline beautiful in serif without adding blank-page friction.)*
 
 **Q3 Stitching.** Instant, no approval, no editing or deleting anyone's stitch (yours included, once published).
@@ -135,6 +135,85 @@ cursor by "use seed" as before.
 **10. Invite one hand from outside.** The share sheet on an open thread offers "ask someone for the next stitch": an editable line ("write a few words with me.") with a link to `/t/<id>?next`. Opening it lands on the composer; a signed-out reader reads freely and is asked to sign in only when writing starts.
 
 **11. Hand offered at the right moment.** After the first named stitch, a sheet (never a toast, so nothing can cover it) offers the hand pad — previewed at colophon size — with a line on where the mark appears (beside named stitches, on the page, in the colophon) and "not now" to leave it. The typed-initials way in stays inside the pad, reused as-is.
+
+## Round 3 discovery — the core contract (WP0, landed)
+
+Binding decisions live in `docs/plans/round-3-discovery.md`. WP0 landed the contract, domain rules
+and simulator below; WP1–WP3 build the UI on top. Where the plan left a shape open, the choice made
+here is recorded so the UI work packages build to it.
+
+**Types (`src/domain/types.ts`).** `Thread.tags: string[]` (0–3, set once by the opener) and
+`Thread.lang: string` (a BCP-47 primary subtag) are required; `Thread.rank?: number` is an opaque
+ordering signal, never display. `Me.readLanguages: string[]` and `ClientState.readLanguages: string[]`
+(the effective list, so signed-out readers have one too) are required; `[]` means all languages.
+`WriterProfile.publicStats: PublicStats | null`, with `PublicStats = { threadsStitched; keptCount; asOf }`
+(`asOf` is the UTC date the snapshot was taken). `MyStats = { threadsStitched; keptCount;
+anonymousStitches; namedStitches }`. `SearchQuery = { q; scope?: "all" | "writers" | "tags" | "threads";
+allLanguages?: boolean; limit?: number }` and `SearchResults` groups writers (`{ penName; handMark }`),
+tags (`{ tag; threadCount }`) and threads (`{ thread; snippet; matchedStitchId }`). The snippet is
+`{ text; ranges: [number, number][] }` into the original text and carries no author fields; any byline
+comes from the thread's own stitches, never from the match. `ClientState` also carries an optional
+`publicStatsSnapshot` map (pen name → `PublicStats`): the daily snapshot below, which is how
+`writerProfile` fills `publicStats` without ever counting live.
+
+**Domain rules (`src/domain/rules.ts`).** `THREAD_MAX_STITCHES = 8`; the 500-word cap is unchanged.
+`TAG_MAX = 3`, `TAG_MAX_LENGTH = 24`. `normalizeTag(raw)` is forgiving (NFC, trimmed, lowercased, one
+leading `#` removed, space and hyphen runs collapsed to one separator) and returns `null` unless what
+remains is 1–24 characters of letters, numbers, single spaces and single hyphens.
+`validateTags(tags)` is strict: at most 3, each tag exactly its own normalisation, no duplicates,
+returning `{ ok: true }` or `{ ok: false; reason }` with reason `too-many` | `invalid-tag` | `duplicate`.
+`detectLanguage(text)` decides by script first — Han, Kana, Hangul, Cyrillic, Greek, Arabic, Hebrew,
+Devanagari, Thai map to `zh` (Han alone), `ja` (any Kana, Han included), `ko`, `ru`, `el`, `ar`, `he`,
+`hi`, `th` — when the leading script holds at least half the letters (and at least 3), so a quoted
+phrase in another script does not flip a stitch. Latin text falls to stopword scores for en, es, fr,
+pt, de, it, nl, ca (lowercased NFC tokens, accents kept), nudged by characteristic letters (ñ → es,
+ã/õ → pt, ß and ä/ö/ü → de), ties broken en, de, fr, es, pt, it, ca, nl; nothing to go on is `"und"`.
+`languageName(code)` uses `Intl.DisplayNames` and falls back to the code; `primaryLanguageSubtag` and
+`normalizeReadLanguages` reduce codes like `en-US` to primaries, de-duplicated. `inReaderLanguages(thread,
+langs)` is true for an empty list, else membership by primary subtag. The Open, Knotted and Following
+feeds filter by `state.readLanguages`; the seed strip (`seedFeed`) is deliberately not filtered — the
+decision names those three feeds.
+`publicStats(threads, penName, keepsBy, asOf)` counts threads with at least one named stitch by the pen
+name and keeps of those threads by everyone else (`keepsBy` maps thread id → keeper pen names);
+anonymous stitches never count. `myStats(state, keepsBy?)` counts my stitches live, anonymous included;
+its `keptCount` is 0 without `keepsBy` because a bare snapshot knows only my own keeps.
+`parseSearch(q)` returns `{ scope, term }`: a leading `#` means tags only, `@` writers only, else all.
+`foldForSearch` lowercases and strips accents (ß → ss, æ → ae, œ → oe); `trigramSimilarity(a, b)` is
+Jaccard over padded trigrams of the folded forms; `tokenMatchScore` tiers exact (1) above prefix (0.8)
+above fuzzy (trigram similarity × 0.6, floored at 0.35 similarity), so fuzzy can never outrank a prefix.
+`highlightRanges(text, q)` returns merged spans in the original text — accents and combining marks
+intact — for every token tied at each query token's best score.
+
+**Client seam (`src/data/client.ts`, `src/data/errors.ts`).** `openThread` gains required `tags: string[]`
+and optional `lang?: string`; the client normalises tags (invalid, duplicate or over-many tags reject
+with the new `invalid-tags` error code) and auto-detects `lang` from the opening when omitted or
+unusable, reducing an override to its primary subtag. `search(query)` is async and backend-shaped; the
+client does the matching and the UI never searches the snapshot itself. `limit` caps each group
+(default 20). Thread results are filtered by the reader languages unless `allLanguages`; tag counts are
+computed over that same visible corpus; the writers group is not language-filtered (pen names have no
+language). Thread score is the best of title, tag and best stitch; the snippet and `matchedStitchId`
+come from the best stitch, or are both null when only a title or tag matched. Ordering is relevance,
+then `thread.rank`, then newest first, then id — never a hand. `suggestTags(prefix)` returns existing
+tags: whole-tag prefix matches first (most-used first among them), then token matches, most-used tags
+for an empty prefix, at most 10. `setReadLanguages(langs)` normalises to primary subtags and applies
+signed in or out. `getMyStats()` is live and returns zeros while signed out.
+
+**Simulator (`src/sim/`).** Search lives in `src/sim/search.ts` (`runSearch`, `suggestTagsFromThreads`)
+over snapshot threads only, so an anonymous stitch's owner does not exist to leak; search is fast over
+2,000 threads (a perf test budgets 1s). Keeps are tracked per thread (`keepsBy`, seeded on the seed
+threads, kept in step by `toggleKeep`). The public snapshot recomputes only when the UTC date of `now`
+rolls over — lazily, when a snapshot is taken — and is frozen into
+`ClientState.publicStatsSnapshot`; same-day named work stays out of the public numbers until the
+boundary, and anonymous work never enters them at any boundary. `rank` is computed per snapshot as
+keeps × 3 + continuations × 2 + recency × 2 (recency fading linearly over 7 days from the last stitch);
+it is never stored internally and never rendered (the DOM assertion belongs to the WP2/WP3 tests).
+Persisted state is v6 (`st-sim-v6` keys): the migrator accepts v4/v5/v6 and fills threads with
+`tags: []` and `lang: detectLanguage(opening)`, identities and reader lists with `readLanguages: []`,
+`keepsBy: {}`, and an empty snapshot whose `asOf` forces recomputation. Seed corpus: all 27 original
+threads carry tags (two were trimmed to the 8-stitch cap), plus 8 new non-English threads — es ×2,
+fr ×2, pt, ja, de, ko — with tags in their language, openings detected as their stated language;
+35 threads in all (12 knotted). Ambient openings (18, six non-English) carry tags and language;
+ambient stitches (52, twelve non-English) prefer the thread's language and fall back to any.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.

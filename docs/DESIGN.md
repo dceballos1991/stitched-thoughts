@@ -129,3 +129,12 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - `ink-faint` is strong enough for text (≥4.8:1 on paper, raised, and sunken, both themes).
 - `rule-strong` and `ink-ghost` are indicator tones (seam, resting knots, future kept-days dots) at ≥3:1 on paper, both themes.
 - Hover and highlight fills use `ink-wash`, a quieter wash; `ink-ghost` is no longer a fill.
+
+## Search and quiet counts (round 3 core contract)
+
+- **Highlighting**: search snippets carry `ranges` — code-unit spans into the original text, accents
+  intact (see CONCEPT.md). Mark exactly those spans; exact, prefix and fuzzy matches all arrive in the
+  same spans, already tiered by the client, so the sheet needs no ranking logic and no new tokens in WP0.
+- **Counts**: the profile line renders only the frozen daily snapshot (`publicStats`), never live
+  numbers, and `thread.rank` never reaches the DOM. WP0 added no tokens and no components; the search
+  sheet, tag input and language controls are WP1–WP3 work on the existing kit.

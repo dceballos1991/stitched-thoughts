@@ -185,6 +185,7 @@ export const COMPOSE_ERROR_COPY: Record<StitchedErrorCode, string> = {
   "thread-full": "this thread has no room left.",
   "title-too-long": "titles are up to 6 words.",
   "invalid-pen-name": "that pen name does not work.",
+  "invalid-tags": "those tags do not work.",
   "not-found": "that thread could not be found.",
   "not-allowed": "that is not allowed here.",
   unknown: "something went wrong. try again.",

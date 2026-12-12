@@ -1,6 +1,10 @@
 export type SeedThread = {
   form: "story" | "poem" | "lyric" | "fragment";
   title: string | null;
+  /** 0–3 normalised tags the opener set (round 3); suggestions later converge on these spellings */
+  tags: string[];
+  /** BCP-47 primary subtag when set explicitly; otherwise detected from the opening stitch */
+  lang?: string;
   openedHoursAgo: number;
   knotted: boolean;
   stitches: {
@@ -15,6 +19,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "story",
     title: "The Night Bus to Halloway",
+    tags: ["night bus", "wedding", "rain"],
     openedHoursAgo: 96,
     knotted: true,
     stitches: [
@@ -31,6 +36,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "poem",
     title: "Instructions for the Flood Year",
+    tags: ["river", "letters", "instructions"],
     openedHoursAgo: 120,
     knotted: true,
     stitches: [
@@ -45,6 +51,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "lyric",
     title: null,
+    tags: ["radio", "kitchen", "song"],
     openedHoursAgo: 84,
     knotted: true,
     stitches: [
@@ -60,6 +67,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "fragment",
     title: "Vanishing Points",
+    tags: ["house", "inventory", "kettle"],
     openedHoursAgo: 110,
     knotted: true,
     stitches: [
@@ -73,6 +81,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "story",
     title: null,
+    tags: ["plum tree", "fence", "jam"],
     openedHoursAgo: 72,
     knotted: true,
     stitches: [
@@ -83,14 +92,13 @@ export const SEED_THREADS: SeedThread[] = [
       { by: "milo finch", anonymous: true, minutesAfterPrevious: 900, text: "Then his granddaughter arrived, seven years old, unimpressed by forty years of fence. She ate a plum straight off the disputed branch and said it tasted like somebody’s whole summer. Both of them went quiet in the way of people outargued by fruit." },
       { by: "j. okafor", anonymous: false, minutesAfterPrevious: 180, text: "What changed was smaller than the tree. Ruth brought a ladder and stood on the correct side while Mr. Osei cut, just one branch, badly, kindly. He carried down a bucket of plums and set it on the path between the plots." },
       { by: "sabel", anonymous: false, minutesAfterPrevious: 600, text: "I’m plot nine. I made jam with my half, which had a wasp in it I didn’t see until the third jar. Mr. Osei pretends to hate jam. He’s eaten four spoonfuls standing up, straight from the jar, like a man at a fair." },
-      { by: "tomas grey", anonymous: false, minutesAfterPrevious: 240, text: "The council letter turned out to be about a different tree, two streets over. Nobody told the stone. It holds its paper down through rain, doing its small official duty, while the plum tree drops fruit on both our boots." },
-      { by: "ruth talbot", anonymous: false, minutesAfterPrevious: 600, text: "We prune half this winter, his side, my ladder, his saw, my judgment about where to stop, which is most of the tree. Next summer the granddaughter picks. We’ve written it nowhere. Some agreements only work unwritten, like weather." },
       { by: "otto brunn", anonymous: true, minutesAfterPrevious: 300, text: "In August there were jars on both porches, labelled in two handwritings. One jar said only: “for whoever argues next year.” It was the best plum jam of the six summers, and both plots claim it, which is the correct ending." },
     ],
   },
   {
     form: "poem",
     title: "What the Swallows Kept",
+    tags: ["swallows", "barn", "spring"],
     openedHoursAgo: 100,
     knotted: true,
     stitches: [
@@ -107,6 +115,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "lyric",
     title: "Half Past March",
+    tags: ["march", "lamp", "return"],
     openedHoursAgo: 64,
     knotted: true,
     stitches: [
@@ -120,6 +129,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "story",
     title: "A Ledger of Small Repairs",
+    tags: ["ledger", "watch", "repairs"],
     openedHoursAgo: 50,
     knotted: true,
     stitches: [
@@ -135,6 +145,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "fragment",
     title: null,
+    tags: ["moving house", "boxes"],
     openedHoursAgo: 90,
     knotted: true,
     stitches: [
@@ -149,6 +160,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "poem",
     title: null,
+    tags: ["lighthouse", "logbook", "fog"],
     openedHoursAgo: 115,
     knotted: true,
     stitches: [
@@ -165,6 +177,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "story",
     title: "Rent Due on the Ninth",
+    tags: ["rent", "landlord", "envelope"],
     openedHoursAgo: 3.5,
     knotted: false,
     stitches: [
@@ -177,6 +190,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "lyric",
     title: null,
+    tags: ["harbour", "brother", "phone"],
     openedHoursAgo: 8,
     knotted: false,
     stitches: [
@@ -188,6 +202,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "fragment",
     title: "Last Train Weather",
+    tags: ["train", "rain", "platform"],
     openedHoursAgo: 1.2,
     knotted: false,
     stitches: [
@@ -198,6 +213,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "poem",
     title: "For the Woman at Platform Four",
+    tags: ["station", "tuesday", "coffee"],
     openedHoursAgo: 26,
     knotted: false,
     stitches: [
@@ -211,6 +227,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "story",
     title: null,
+    tags: ["bakery", "starter", "queue"],
     openedHoursAgo: 40,
     knotted: false,
     stitches: [
@@ -225,6 +242,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "fragment",
     title: null,
+    tags: ["lost property", "coat"],
     openedHoursAgo: 0.2,
     knotted: false,
     stitches: [
@@ -234,6 +252,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "lyric",
     title: "Soft Shoe, Hard Pavement",
+    tags: ["dance", "kitchen", "letter"],
     openedHoursAgo: 18,
     knotted: false,
     stitches: [
@@ -246,6 +265,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "poem",
     title: null,
+    tags: ["tides", "grandmother", "harbour"],
     openedHoursAgo: 12,
     knotted: false,
     stitches: [
@@ -257,6 +277,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "story",
     title: "Where the Photographs Went",
+    tags: ["photographs", "mother", "scissors"],
     openedHoursAgo: 55,
     knotted: false,
     stitches: [
@@ -270,6 +291,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "fragment",
     title: null,
+    tags: ["fridge", "night"],
     openedHoursAgo: 6,
     knotted: false,
     stitches: [
@@ -282,6 +304,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "lyric",
     title: null,
+    tags: ["cleaners", "tower", "night shift"],
     openedHoursAgo: 0.8,
     knotted: false,
     stitches: [
@@ -292,6 +315,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "poem",
     title: "A List of Borrowed Things",
+    tags: ["borrowed", "ladder", "lists"],
     openedHoursAgo: 90,
     knotted: false,
     stitches: [
@@ -302,12 +326,12 @@ export const SEED_THREADS: SeedThread[] = [
       { by: "milo finch", anonymous: true, minutesAfterPrevious: 300, text: "His father’s spanner, engraved with initials\nthat aren’t mine. I’ve used it weekly\nfor eleven years. At some point use\nbecomes a form of keeping. I’m keeping it." },
       { by: "ina lowe", anonymous: false, minutesAfterPrevious: 600, text: "I crossed one name off the ledger tonight:\nnot repaid, not forgiven, simply kept,\nthe way you keep a ladder against a wall.\nBorrowed things outlive their borrowers. So do lists." },
       { by: "henry quick", anonymous: false, minutesAfterPrevious: 240, text: "Your good coat, returned\nwith the pocket mended shut —\nI never learned what was\nin it, so it stays mine\nby ignorance, which is a kind of keeping." },
-      { by: "sabel", anonymous: true, minutesAfterPrevious: 300, text: "A borrowed ladder, leaned\nagainst the shed at dusk,\nstill there at breakfast.\nSome loans keep their box\nlong after the house is packed." },
     ],
   },
   {
     form: "fragment",
     title: null,
+    tags: ["post", "retirement", "letters"],
     openedHoursAgo: 20,
     knotted: false,
     stitches: [
@@ -319,6 +343,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "fragment",
     title: null,
+    tags: ["dog", "morning walk"],
     openedHoursAgo: 30,
     knotted: false,
     stitches: [
@@ -333,6 +358,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "lyric",
     title: "Bring the Good Chairs In",
+    tags: ["storm", "chairs", "party"],
     openedHoursAgo: 15,
     knotted: false,
     stitches: [
@@ -346,6 +372,7 @@ export const SEED_THREADS: SeedThread[] = [
   {
     form: "story",
     title: null,
+    tags: ["aquarium", "octopus", "night shift"],
     openedHoursAgo: 0.5,
     knotted: false,
     stitches: [
@@ -359,6 +386,7 @@ export const SEED_THREADS: SeedThread[] = [
     // the seed the ageing promotion exists for.
     form: "story",
     title: "Kept in the Ferry Shed",
+    tags: ["ferry shed", "leak", "key"],
     openedHoursAgo: 120,
     knotted: false,
     stitches: [
@@ -367,6 +395,116 @@ export const SEED_THREADS: SeedThread[] = [
       { by: "pearl nash", anonymous: false, minutesAfterPrevious: 480, text: "My aunt kept the tag after they took the key down, in an envelope with the spare buttons, where it belongs with other small evidence. She reads it aloud when the tide is wrong, like weather from a year that behaved better." },
       { by: "henry quick", anonymous: true, minutesAfterPrevious: 360, text: "Bucket placed. Second bucket placed after measurement showed the first was a hope rather than a plan. Roofing estimate requested twice, answered once, in pencil, which feels traditional now, though the pencil was mine." },
       { by: "sabel", anonymous: false, minutesAfterPrevious: 240, text: "So we moved the key’s nail six inches left and the leak, offended, followed it for a week before giving up entirely. Some repairs are negotiations. The tag dried crooked on the wall, legible, like a small pardon." },
+    ],
+  },
+  {
+    form: "poem",
+    title: "El faro apagado",
+    tags: ["faros", "marea", "invierno"],
+    lang: "es",
+    openedHoursAgo: 70,
+    knotted: true,
+    stitches: [
+      { by: "ana serrano", anonymous: false, minutesAfterPrevious: 0, text: "El faro se apagó una noche de diciembre\ny nadie subió a encenderlo.\nLa luz guardada en la torre\nsigue esperando una mano que vuelva." },
+      { by: "p. renn", anonymous: true, minutesAfterPrevious: 720, text: "Subí con la escalera de cuerda\ny una lámpara pequeña, sin aceite.\nEl mar golpeaba las rocas abajo,\ncontando cada peldaño que yo subía." },
+      { by: "c. behar", anonymous: false, minutesAfterPrevious: 1440, text: "Hermano, la carta llegó tarde,\ncon la tinta corrida por la humedad.\nEl faro apagado era la noticia,\ny la noticia era que nadie lo encendió." },
+      { by: "sabel", anonymous: true, minutesAfterPrevious: 600, text: "Encendí la lámpara con las manos temblando,\ny la luz tembló conmigo un rato.\nDespués el mar respiró despacio,\ny la costa entera se acordó de su nombre." },
+      { by: "ana serrano", anonymous: false, minutesAfterPrevious: 900, text: "Ahora la torre guarda el silencio\ncomo guarda el faro la luz.\nSi algún día vuelves por el camino,\nsube despacio. La puerta sigue sin llave." },
+    ],
+  },
+  {
+    form: "story",
+    title: "La panadería de la esquina",
+    tags: ["pan", "barrio", "madrugada"],
+    lang: "es",
+    openedHoursAgo: 60,
+    knotted: false,
+    stitches: [
+      { by: "henry quick", anonymous: false, minutesAfterPrevious: 0, text: "La panadería de la esquina abre antes de que amanezca, con una luz amarilla que cae sobre la calle mojada. El panadero entra a las cuatro, saluda a la farola encendida y enciende el horno sin decir nada." },
+      { by: "otto brunn", anonymous: false, minutesAfterPrevious: 1800, text: "He contado los pasos desde mi casa: doscientos trece. Los viernes el olor a pan caliente llega hasta mi puerta antes de que yo salga, como si el barrio entero respirara con anticipación." },
+      { by: "milo finch", anonymous: true, minutesAfterPrevious: 900, text: "La cola de la mañana habla poco y compra mucho. Una señora pide siempre dos barras y una conversación, y el panadero, sin dejar de trabajar, le da ambas cosas cada día." },
+      { by: "henry quick", anonymous: false, minutesAfterPrevious: 600, text: "Este invierno el panadero enfermo dejó la llave con la vecina del tercero, que abre el local a tientas y quema la primera tanda mirando el reloj. Nadie se ha quejado todavía. El pan quemado también alimenta." },
+    ],
+  },
+  {
+    form: "lyric",
+    title: null,
+    tags: ["mer", "retour", "novembre"],
+    lang: "fr",
+    openedHoursAgo: 22,
+    knotted: false,
+    stitches: [
+      { by: "wren adler", anonymous: false, minutesAfterPrevious: 0, text: "Le ferry part avant l'aube,\nles mouettes se posent sur la rambarde,\net je te regarde depuis le quai\navec le pain encore chaud dans les mains." },
+      { by: "joost v.", anonymous: true, minutesAfterPrevious: 720, text: "Le bateau s'éloigne sans se retourner,\ncomme tous les départs de novembre.\nTu m'as dit au revoir avec un signe de la main,\net la mer a gardé le reste pour elle." },
+      { by: "wren adler", anonymous: false, minutesAfterPrevious: 480, text: "Je rentre par la rue basse,\nle pain refroidit dans le sac,\net la maison garde ta chaise libre\nà côté de la fenêtre, comme une promesse lente." },
+    ],
+  },
+  {
+    form: "fragment",
+    title: "Dernier train pour la côte",
+    tags: ["train", "pluie", "quai"],
+    lang: "fr",
+    openedHoursAgo: 5,
+    knotted: false,
+    stitches: [
+      { by: "late_ferry", anonymous: false, minutesAfterPrevious: 0, text: "Le dernier train pour la côte est annulé, et l'annonce le dit avec le ton des mauvaises nouvelles qu'on prépare depuis longtemps. Les voyageurs se regardent en silence, chacun avec sa propre pluie sur les épaules." },
+      { by: "pearl nash", anonymous: true, minutesAfterPrevious: 65, text: "Une femme partage son parapluie et son horaire, tous deux trempés, tous les deux à elle. L'horaire promet demain avec confiance. Nous attendons sous l'auvent qui fuit à un endroit précis, à tour de rôle." },
+    ],
+  },
+  {
+    form: "story",
+    title: "A carta sem selo",
+    tags: ["cartas", "ilha", "ventania"],
+    lang: "pt",
+    openedHoursAgo: 88,
+    knotted: true,
+    stitches: [
+      { by: "pearl nash", anonymous: false, minutesAfterPrevious: 0, text: "A carta chegou à ilha sem selo, sem nome, apenas com o endereço escrito à mão, pressionado com força. Dentro havia um bilhete de loteria de três anos atrás, nunca reclamado, guardado embaixo do relógio da sala." },
+      { by: "tomas grey", anonymous: true, minutesAfterPrevious: 1440, text: "Escrevi aquela carta uma vez, com a minha própria letra, vinte anos depois. Não é uma confissão. É só o registro de um dia em que o vento levou o telhado da vizinha e ninguém pediu desculpas." },
+      { by: "ina lowe", anonymous: false, minutesAfterPrevious: 720, text: "Minha avó guardou a carta na gaveta das fitas, entre o cordão e outras promessas. Ela dizia que papéis sem dono também têm dono, só que ainda não conhecemos o nome dele direito." },
+      { by: "j. okafor", anonymous: true, minutesAfterPrevious: 600, text: "Na manhã da ventania, a carta apareceu na caixa de correio molhada, com a tinta corrida. Alguém a tinha lido antes de nós, ou tentado ler, e devolvido com uma marca de dedo no canto." },
+      { by: "pearl nash", anonymous: false, minutesAfterPrevious: 480, text: "Não perguntámos quem a escreveu. Na ilha, perguntar é às vezes uma forma de perder a resposta. Guardámos a carta na gaveta outra vez, e o bilhete continua embaixo do relógio, esperando." },
+      { by: "henry quick", anonymous: true, minutesAfterPrevious: 900, text: "A ilha esquece depressa o que não aconteceu. A carta fica. Quem a escreveu talvez volte na próxima ventania, com outro papel sem selo, e então saberemos se era um pedido ou apenas um registro." },
+    ],
+  },
+  {
+    form: "poem",
+    title: null,
+    tags: ["灯台", "冬の海", "手紙"],
+    lang: "ja",
+    openedHoursAgo: 44,
+    knotted: false,
+    stitches: [
+      { by: "p. renn", anonymous: false, minutesAfterPrevious: 0, text: "灯台の明かりが消えた夜、\n海は港の外で待ち続けた。\n誰も登らなかった塔の窓に、\n霜が静かに名前を書いた。" },
+      { by: "ina lowe", anonymous: true, minutesAfterPrevious: 1080, text: "縄のはしごで登り、\n小さなランプを胸に抱えた。\n油はなかったけれど、\n灯りは震えながら灯った。" },
+      { by: "tomas grey", anonymous: false, minutesAfterPrevious: 900, text: "船は戻ってこなかった。\nそれでも港の人は朝を待った。\n消えた明かりの代わりに、\n窓辺に小さなろうそくが並んだ。" },
+      { by: "ina lowe", anonymous: true, minutesAfterPrevious: 540, text: "冬の海は約束を守らない。\nそれでも灯台は立っている。\nいつか誰かが登る日まで、\n塔は静かに見張りを続ける。" },
+    ],
+  },
+  {
+    form: "lyric",
+    title: "Nachtzug, Fensterbeschlag",
+    tags: ["nachtzug", "regen", "fenster"],
+    lang: "de",
+    openedHoursAgo: 16,
+    knotted: false,
+    stitches: [
+      { by: "joost v.", anonymous: false, minutesAfterPrevious: 0, text: "Der Nachtzug hält ohne Ansage,\ndie Scheiben beschlagen vom Atem der Schlafenden.\nEin Schaffner prüft die Nacht wie ein Register,\nund niemand im Abteil wagt ein Wort zu laut." },
+      { by: "ruth talbot", anonymous: true, minutesAfterPrevious: 540, text: "Ich habe dein Fenster von außen gesehen,\nRegen auf dem Glas, deine Hand am Rahmen.\nDer Zug fuhr langsamer durch den Wald,\nals wollte er die Nacht nicht wecken." },
+      { by: "joost v.", anonymous: false, minutesAfterPrevious: 360, text: "Morgen wird das Fenster wieder klar sein,\ndie Hand am Rahmen wird Geschichte sein.\nIch bewahre den Nebel im Abteil,\nwie man einen Brief bewahrt, den man nicht sendet." },
+    ],
+  },
+  {
+    form: "fragment",
+    title: null,
+    tags: ["새벽", "부엌", "빵"],
+    lang: "ko",
+    openedHoursAgo: 2.5,
+    knotted: false,
+    stitches: [
+      { by: "ina lowe", anonymous: false, minutesAfterPrevious: 0, text: "새벽 세 시, 부엌 불빛이 유일하게 켜진 방이다. 우유는 거의 다 마셨고, 계란 하나가 협상 중이며, 절인 양파는 더 나은 달에 샀다는 이유로 아직 열지 않았다." },
+      { by: "milo finch", anonymous: true, minutesAfterPrevious: 35, text: "버터에는 모서리를 똑 잘라낸 칼자국이 십자로 남아 있다. 치즈는 두 번 감쌌고, 사과잼에는 손글씨로 '어서 쓰세요'라고 적혀 있다. 냉장고 안이 집에서 가장 정직한 빛이다." },
+      { by: "ina lowe", anonymous: false, minutesAfterPrevious: 50, text: "문을 닫고 갑자기 어두워진 곳에 선다. 위층 어딘가에서 난방이 똑딱이고, 나는 배가 고픈 게 아니라 집에 여전히 음식이 있는지 확인하러 온 것이다." },
     ],
   },
 ];

@@ -59,6 +59,7 @@ function makeClient(initialThreads: ClientState["threads"] = []) {
     threads: initialThreads,
     notifications: [],
     seed: "ferry",
+    readLanguages: [],
     now: "2026-12-11T12:00:00",
   };
   const listeners = new Set<() => void>();
@@ -87,6 +88,7 @@ function makeClient(initialThreads: ClientState["threads"] = []) {
           lastSignature: null,
           following: [],
           keeps: [],
+          readLanguages: [],
           blockedHands: [],
         },
       };
@@ -107,6 +109,10 @@ function makeClient(initialThreads: ClientState["threads"] = []) {
     report: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
     setHandMark: vi.fn(async () => {}),
+    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+    suggestTags: vi.fn(async () => []),
+    setReadLanguages: vi.fn(async () => {}),
+    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
   };
   return client;
 }
@@ -262,6 +268,8 @@ describe("SignInDialog", () => {
         form: "fragment",
         title: null,
         seed: null,
+        tags: [],
+        lang: "en",
         createdAt: "2026-12-11T10:00:00",
         knottedAt: null,
         stitches: [

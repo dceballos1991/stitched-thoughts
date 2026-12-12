@@ -124,6 +124,8 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     form: "story",
     title: null,
     seed: null,
+    tags: [],
+    lang: "en",
     createdAt: hoursAgo(30),
     knottedAt: null,
     stitches: [],
@@ -255,6 +257,7 @@ function makeMe(partial: Partial<Me> = {}): Me {
     lastSignature: null,
     following: ["moth light"],
     keeps: [],
+    readLanguages: [],
     blockedHands: [],
     ...partial,
   };
@@ -268,6 +271,7 @@ function makeState(partial: Partial<ClientState> = {}): ClientState {
     notifications: [],
     seed: "tide",
     now: NOW,
+    readLanguages: [],
     ...partial,
   };
 }
@@ -367,6 +371,10 @@ function makeFakeClient(initial: ClientState) {
       emit();
     }),
     setHandMark: vi.fn(async () => {}),
+    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+    suggestTags: vi.fn(async () => []),
+    setReadLanguages: vi.fn(async () => {}),
+    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
   };
   return client;
 }

@@ -138,6 +138,7 @@ function makeMe(overrides: Partial<Me> = {}): Me {
     lastSignature: null,
     following: [],
     keeps: [],
+    readLanguages: [],
     blockedHands: [],
     ...overrides,
   };
@@ -175,6 +176,8 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     form: "fragment",
     title: null,
     seed: null,
+    tags: [],
+    lang: "en",
     createdAt: NOW,
     knottedAt: null,
     stitches: [makeStitch({})],
@@ -190,6 +193,7 @@ function makeState(overrides: Partial<ClientState> = {}): ClientState {
     notifications: [],
     seed: SEED,
     now: NOW,
+    readLanguages: [],
     ...overrides,
   };
 }
@@ -233,6 +237,8 @@ function makeFakeClient(initial: ClientState) {
         form: input.form,
         title: input.title,
         seed: input.useSeed ? state.seed : null,
+        tags: input.tags,
+        lang: input.lang ?? "en",
         createdAt: state.now,
         knottedAt: null,
         stitches: [opening],
@@ -282,6 +288,10 @@ function makeFakeClient(initial: ClientState) {
     report: vi.fn<StitchedClient["report"]>(async () => {}),
     markNotificationsRead: vi.fn<StitchedClient["markNotificationsRead"]>(async () => {}),
     setHandMark: vi.fn<StitchedClient["setHandMark"]>(async () => {}),
+    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+    suggestTags: vi.fn(async () => []),
+    setReadLanguages: vi.fn(async () => {}),
+    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
     saveDraft: vi.fn<NonNullable<StitchedClient["saveDraft"]>>(async (draft) => {
       const keyOf = (entry: Draft) =>
         entry.kind === "stitch" ? `stitch:${entry.threadId}` : "new-thread";
@@ -649,7 +659,7 @@ describe("StitchComposer", () => {
 
   it("toasts the knotted line with the hand count when the stitch fills the thread", async () => {
     const user = userEvent.setup();
-    const stitches = Array.from({ length: 9 }, (_, index) =>
+    const stitches = Array.from({ length: 7 }, (_, index) =>
       makeStitch({ id: `s-${index + 1}`, hand: `hand-${index + 1}` }),
     );
     const thread = makeThread({ stitches });
@@ -659,7 +669,7 @@ describe("StitchComposer", () => {
     await user.type(screen.getByPlaceholderText("continue the thread..."), "the last word lands");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
-    expect(await screen.findByText(/^stitched\. the thread is knotted — 10 hands\. \d+ words? left today\.$/)).toBeTruthy();
+    expect(await screen.findByText(/^stitched\. the thread is knotted — 8 hands\. \d+ words? left today\.$/)).toBeTruthy();
   });
 
   it("maps the error code to quiet copy, never the client message, and keeps the draft", async () => {
@@ -772,6 +782,7 @@ describe("NewThreadButton", () => {
       text: "the signal failed north of the river",
       signature: "named",
       useSeed: false,
+      tags: [],
     });
     expect(await screen.findByText(/^thread opened\. others can stitch to it now\. \d+ words? left today\.$/)).toBeTruthy();
     expect(nav.push).toHaveBeenCalledWith("/t/t-new");
@@ -816,6 +827,7 @@ describe("NewThreadButton", () => {
       text: `${SEED} opening`,
       signature: "anonymous",
       useSeed: true,
+      tags: [],
     });
   });
 
@@ -837,6 +849,7 @@ describe("NewThreadButton", () => {
       text: "a plain opening",
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
   });
 
@@ -867,6 +880,7 @@ describe("NewThreadButton", () => {
       text: "a short opening",
       signature: "anonymous",
       useSeed: false,
+      tags: [],
     });
   });
 

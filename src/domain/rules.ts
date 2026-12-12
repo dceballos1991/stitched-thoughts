@@ -1,10 +1,10 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
-import type { ClientState, HandMark, Me, Stitch, Thread, HandId, WriterProfile } from "./types";
+import type { ClientState, HandMark, Me, MyStats, PublicStats, SearchScope, Stitch, Thread, HandId, WriterProfile } from "./types";
 
 export const SPOOL_WORDS = 100;
 export const STITCH_MAX_WORDS = 50;
 export const STITCH_MAX_GRAPHEMES = 400;
-export const THREAD_MAX_STITCHES = 10;
+export const THREAD_MAX_STITCHES = 8;
 export const THREAD_MAX_WORDS = 500;
 export const KNOT_MIN_STITCHES = 3;
 export const MAX_STITCHES_PER_HAND = 2;
@@ -603,10 +603,14 @@ export function openFeed(state: ClientState): Thread[] {
         ? state.me.penName
         : "signed-out";
   // Reading is always free: list every open, not-full thread regardless of
-  // canAddStitch. Only a blocked opening hand removes a thread.
+  // canAddStitch. Only a blocked opening hand (or a language outside the
+  // reader's list) removes a thread.
   const eligible = state.threads.filter(
     (thread) =>
-      thread.knottedAt === null && !isFull(thread) && !openingBlocked(thread, state.me),
+      thread.knottedAt === null &&
+      !isFull(thread) &&
+      !openingBlocked(thread, state.me) &&
+      inReaderLanguages(thread, state.readLanguages),
   );
   const hashes = new Map<string, number>();
   for (const thread of eligible) {
@@ -664,7 +668,10 @@ export function openFeed(state: ClientState): Thread[] {
 
 export function knottedFeed(state: ClientState): Thread[] {
   const knotted = state.threads.filter(
-    (thread) => thread.knottedAt !== null && !openingBlocked(thread, state.me),
+    (thread) =>
+      thread.knottedAt !== null &&
+      !openingBlocked(thread, state.me) &&
+      inReaderLanguages(thread, state.readLanguages),
   );
   knotted.sort((a, b) => {
     const timeA = Date.parse(a.knottedAt ?? "");
@@ -685,6 +692,7 @@ export function followingFeed(state: ClientState): Thread[] {
   const matched = state.threads.filter(
     (thread) =>
       !openingBlocked(thread, state.me) &&
+      inReaderLanguages(thread, state.readLanguages) &&
       thread.stitches.some(
         (stitch) =>
           stitch.signature === "named" &&
@@ -784,6 +792,10 @@ export function writerProfile(state: ClientState, penName: string): WriterProfil
     threads: matched.map((entry) => entry.thread),
     namedStitchCount,
     handMark: currentHandMark(state, isMe, newestNamed),
+    // The daily snapshot, when this client carries one. Never live counts:
+    // same-day named work stays out of the public numbers until the
+    // snapshot boundary, so timing cannot reveal anonymous authorship.
+    publicStats: state.publicStatsSnapshot?.[penName] ?? null,
   };
 }
 
@@ -947,4 +959,514 @@ export function seedFeed(state: ClientState): Thread[] {
     return 0;
   });
   return [...open, ...knotted];
+}
+
+// --- tags (round 3, decision 2) ---
+
+/** The most tags a thread may carry. The opener sets them; nobody changes them afterwards. */
+export const TAG_MAX = 3;
+/** A tag is 1–24 characters. */
+export const TAG_MAX_LENGTH = 24;
+
+const TAG_PATTERN = /^[\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+)*$/u;
+
+/**
+ * Normalise one raw tag, or null when nothing usable remains: NFC,
+ * trimmed, lowercased, one leading `#` removed, runs of spaces or hyphens
+ * collapsed to a single separator, and only letters, numbers, single
+ * spaces and single hyphens left (1–24 characters).
+ */
+export function normalizeTag(raw: string): string | null {
+  if (typeof raw !== "string") return null;
+  let tag = raw.normalize("NFC").trim().toLowerCase();
+  if (tag.startsWith("#")) tag = tag.slice(1).trim();
+  tag = tag
+    .replace(/\s+/gu, " ")
+    .replace(/-{2,}/g, "-")
+    .replace(/^[ -]+|[ -]+$/g, "");
+  if (tag === "" || Array.from(tag).length > TAG_MAX_LENGTH) return null;
+  return TAG_PATTERN.test(tag) ? tag : null;
+}
+
+export type TagsProblem = "too-many" | "invalid-tag" | "duplicate";
+
+/**
+ * Strict check for already-normalised tags: at most TAG_MAX, each one
+ * exactly its own normalisation, and no repeats.
+ */
+export function validateTags(
+  tags: readonly string[],
+): { ok: true } | { ok: false; reason: TagsProblem } {
+  if (tags.length > TAG_MAX) return { ok: false, reason: "too-many" };
+  const seen = new Set<string>();
+  for (const tag of tags) {
+    if (typeof tag !== "string" || normalizeTag(tag) !== tag) {
+      return { ok: false, reason: "invalid-tag" };
+    }
+    if (seen.has(tag)) return { ok: false, reason: "duplicate" };
+    seen.add(tag);
+  }
+  return { ok: true };
+}
+
+// --- language (round 3, decision 3) ---
+
+/** The BCP-47 primary subtag of a code ("en-US" -> "en"), lowercased; "" for empty input. */
+export function primaryLanguageSubtag(code: string): string {
+  if (typeof code !== "string") return "";
+  const primary = code.trim().toLowerCase().split(/[-_]/u)[0] ?? "";
+  return /^[a-z]{2,8}$/.test(primary) ? primary : "";
+}
+
+/** Normalise a reader's language list: primary subtags, de-duplicated, order kept. */
+export function normalizeReadLanguages(langs: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const lang of langs ?? []) {
+    const primary = primaryLanguageSubtag(lang);
+    if (primary !== "" && !out.includes(primary)) out.push(primary);
+  }
+  return out;
+}
+
+/** A thread shows in a reader's feeds when their list is empty (all) or holds the thread's language. */
+export function inReaderLanguages(thread: Thread, langs: readonly string[]): boolean {
+  if (langs === undefined || langs === null || langs.length === 0) return true;
+  const wanted = new Set(normalizeReadLanguages(langs));
+  if (wanted.size === 0) return true;
+  return wanted.has(primaryLanguageSubtag(thread.lang));
+}
+
+const SCRIPT_RES = {
+  han: /\p{Script=Han}/u,
+  kana: /[\p{Script=Hiragana}\p{Script=Katakana}]/u,
+  hangul: /\p{Script=Hangul}/u,
+  cyrillic: /\p{Script=Cyrillic}/u,
+  greek: /\p{Script=Greek}/u,
+  arabic: /\p{Script=Arabic}/u,
+  hebrew: /\p{Script=Hebrew}/u,
+  devanagari: /\p{Script=Devanagari}/u,
+  thai: /\p{Script=Thai}/u,
+  latin: /\p{Script=Latin}/u,
+} as const;
+
+// Function-word lists for the Latin-script languages detection can tell apart
+// on a short stitch. Accented forms are listed as written; matching is on
+// lowercased NFC tokens, accents kept, so "más" and "mas" stay distinct.
+const STOPWORDS: Record<string, readonly string[]> = {
+  en: [
+    "the", "a", "an", "and", "or", "but", "if", "then", "when", "where", "which",
+    "who", "what", "this", "that", "these", "those", "i", "you", "he", "she", "it",
+    "we", "they", "me", "him", "her", "us", "them", "my", "your", "his", "its",
+    "our", "their", "am", "is", "are", "was", "were", "be", "been", "have", "has",
+    "had", "do", "does", "did", "will", "would", "should", "can", "could", "may",
+    "must", "of", "at", "by", "for", "with", "about", "into", "through", "before",
+    "after", "to", "from", "up", "down", "in", "out", "on", "off", "over", "under",
+    "here", "there", "all", "any", "both", "each", "few", "more", "most", "other",
+    "some", "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too",
+    "very", "just", "because", "as", "until", "while", "although", "since", "one",
+  ],
+  es: [
+    "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "a", "al",
+    "en", "y", "o", "que", "es", "son", "era", "eran", "se", "no", "sí", "por",
+    "para", "con", "sin", "sobre", "entre", "hasta", "desde", "donde", "cuando",
+    "como", "más", "pero", "sus", "su", "le", "les", "ya", "este", "esta", "estos",
+    "estas", "ese", "esa", "porque", "también", "muy", "mucho", "poco", "todo",
+    "toda", "otro", "otra", "mismo", "mi", "tu", "nuestro", "vuestro", "yo", "tú",
+    "él", "ella", "nosotros", "vosotros", "ellos", "ellas", "me", "te", "nos",
+    "lo", "ser", "estar", "haber", "tener", "hacer", "poder", "decir", "ir",
+    "ver", "dar", "saber", "querer", "llegar", "pasar", "deber", "poner",
+  ],
+  fr: [
+    "le", "la", "les", "un", "une", "des", "de", "du", "au", "aux", "et", "ou",
+    "mais", "que", "qui", "quoi", "dont", "où", "quand", "comment", "pourquoi",
+    "est", "sont", "était", "étaient", "se", "ne", "pas", "plus", "très", "aussi",
+    "déjà", "encore", "toujours", "souvent", "ici", "là", "dans", "sur", "sous",
+    "entre", "chez", "vers", "depuis", "pendant", "avant", "après", "avec",
+    "sans", "pour", "par", "comme", "ce", "cet", "cette", "ces", "mon", "ton",
+    "son", "notre", "votre", "leur", "je", "tu", "il", "elle", "nous", "vous",
+    "ils", "elles", "me", "te", "lui", "en", "y", "être", "avoir", "faire",
+    "pouvoir", "dire", "aller", "voir", "savoir", "vouloir", "venir", "penser",
+  ],
+  pt: [
+    "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos",
+    "das", "em", "no", "na", "nos", "nas", "ao", "aos", "e", "ou", "mas", "que",
+    "quem", "onde", "quando", "como", "porque", "é", "são", "era", "eram", "se",
+    "não", "já", "muito", "mais", "também", "ainda", "sempre", "aqui", "ali",
+    "sobre", "entre", "até", "desde", "antes", "depois", "durante", "com", "sem",
+    "para", "por", "este", "esta", "estes", "estas", "esse", "essa", "aquele",
+    "aquela", "meu", "teu", "seu", "nosso", "vosso", "eu", "tu", "ele", "ela",
+    "nós", "vós", "eles", "elas", "me", "te", "lhe", "nos", "ser", "estar",
+    "ter", "fazer", "poder", "dizer", "ir", "ver", "saber", "querer", "vir",
+  ],
+  de: [
+    "der", "die", "das", "dem", "den", "des", "ein", "eine", "einen", "einem",
+    "einer", "eines", "und", "oder", "aber", "wenn", "als", "wie", "wo", "wer",
+    "was", "warum", "ist", "sind", "war", "waren", "sich", "nicht", "kein",
+    "keine", "auch", "schon", "noch", "immer", "hier", "dort", "in", "im", "am",
+    "ins", "vom", "zum", "zur", "beim", "auf", "unter", "zwischen", "über",
+    "nach", "vor", "bis", "seit", "mit", "ohne", "für", "gegen", "durch", "um",
+    "an", "aus", "bei", "von", "zu", "dieser", "diese", "dieses", "mein",
+    "dein", "sein", "ihr", "unser", "euer", "ich", "du", "er", "sie", "es",
+    "wir", "mich", "dich", "uns", "euch", "mir", "dir", "ihm", "ihnen",
+    "haben", "hat", "hatte", "werden", "wird", "wurde", "können", "müssen",
+    "wollen", "sollen", "machen", "sagen", "gehen", "sehen", "wissen",
+    "kommen", "denken", "finden", "geben", "nehmen",
+  ],
+  it: [
+    "il", "lo", "la", "i", "gli", "le", "un", "uno", "una", "di", "del", "dello",
+    "della", "dei", "degli", "delle", "a", "al", "allo", "alla", "ai", "agli",
+    "alle", "in", "nel", "nello", "nella", "nei", "negli", "nelle", "e", "o",
+    "ma", "che", "chi", "dove", "quando", "come", "perché", "è", "sono", "era",
+    "erano", "si", "non", "già", "molto", "più", "anche", "ancora", "sempre",
+    "qui", "lì", "sopra", "sotto", "tra", "fra", "fino", "da", "prima", "dopo",
+    "durante", "con", "senza", "per", "questo", "questa", "questi", "queste",
+    "quello", "quella", "mio", "tuo", "suo", "nostro", "vostro", "loro", "io",
+    "tu", "lui", "lei", "noi", "voi", "mi", "ti", "ci", "vi", "essere", "avere",
+    "fare", "potere", "dire", "andare", "vedere", "sapere", "volere", "venire",
+  ],
+  nl: [
+    "de", "het", "een", "van", "en", "of", "maar", "als", "wanneer", "waar",
+    "wie", "wat", "waarom", "is", "zijn", "was", "waren", "zich", "niet",
+    "geen", "ook", "al", "nog", "altijd", "hier", "daar", "in", "op", "aan",
+    "bij", "met", "zonder", "voor", "tegen", "door", "over", "onder",
+    "tussen", "tot", "sinds", "voordat", "nadat", "tijdens", "dit", "deze",
+    "die", "dat", "mijn", "jouw", "zijn", "haar", "ons", "jullie", "hun",
+    "ik", "jij", "hij", "zij", "het", "wij", "mij", "jou", "hem", "hen",
+    "hebben", "heeft", "had", "worden", "wordt", "werd", "kunnen", "moeten",
+    "willen", "zullen", "mogen", "maken", "zeggen", "gaan", "zien", "weten",
+    "komen", "denken", "vinden", "geven", "nemen",
+  ],
+  ca: [
+    "el", "la", "els", "les", "un", "una", "uns", "unes", "de", "del", "dels",
+    "a", "al", "als", "en", "i", "o", "però", "que", "qui", "on", "quan",
+    "com", "perquè", "és", "són", "era", "eren", "es", "se", "no", "ja",
+    "molt", "més", "també", "encara", "sempre", "aquí", "allà", "sobre",
+    "entre", "fins", "des", "abans", "després", "durant", "amb", "sense",
+    "per", "aquest", "aquesta", "aquests", "aquestes", "aquell", "aquella",
+    "meu", "teu", "seu", "nostre", "vostre", "jo", "tu", "ell", "ella",
+    "nosaltres", "vosaltres", "ells", "elles", "em", "et", "ens", "us",
+    "ser", "estar", "tenir", "fer", "poder", "dir", "anar", "veure",
+    "saber", "voler", "venir", "pensar", "trobar", "donar",
+  ],
+};
+
+// word -> languages whose list holds it (a shared word scores for every one)
+const STOPWORD_LANGS = new Map<string, string[]>();
+for (const [lang, words] of Object.entries(STOPWORDS)) {
+  for (const word of new Set(words)) {
+    const list = STOPWORD_LANGS.get(word);
+    if (list) list.push(lang);
+    else STOPWORD_LANGS.set(word, [lang]);
+  }
+}
+
+// Deterministic tie-break when two languages score alike on a short stitch.
+const STOPWORD_PRIORITY = ["en", "de", "fr", "es", "pt", "it", "ca", "nl"] as const;
+
+function countChar(text: string, ch: string): number {
+  let count = 0;
+  for (const c of text) if (c === ch) count += 1;
+  return count;
+}
+
+/**
+ * Detect a stitch's language as a BCP-47 primary subtag. Script first
+ * (Han, Kana, Hangul, Cyrillic, Greek, Arabic, Hebrew, Devanagari, Thai):
+ * a non-Latin script decides the answer when it holds at least half the
+ * letters, so a quoted phrase in another script does not flip a stitch
+ * written mostly in Latin letters. Otherwise stopword scores for en, es,
+ * fr, pt, de, it, nl, ca decide, with a small nudge from characteristic
+ * letters (ñ, ã/õ, ß/ä/ö/ü). Nothing to go on returns "und".
+ */
+export function detectLanguage(text: string): string {
+  if (typeof text !== "string" || text.trim() === "") return "und";
+  const counts = {
+    han: 0, kana: 0, hangul: 0, cyrillic: 0, greek: 0, arabic: 0, hebrew: 0,
+    devanagari: 0, thai: 0, latin: 0,
+  };
+  for (const ch of text) {
+    if (SCRIPT_RES.kana.test(ch)) counts.kana += 1;
+    else if (SCRIPT_RES.han.test(ch)) counts.han += 1;
+    else if (SCRIPT_RES.hangul.test(ch)) counts.hangul += 1;
+    else if (SCRIPT_RES.cyrillic.test(ch)) counts.cyrillic += 1;
+    else if (SCRIPT_RES.greek.test(ch)) counts.greek += 1;
+    else if (SCRIPT_RES.arabic.test(ch)) counts.arabic += 1;
+    else if (SCRIPT_RES.hebrew.test(ch)) counts.hebrew += 1;
+    else if (SCRIPT_RES.devanagari.test(ch)) counts.devanagari += 1;
+    else if (SCRIPT_RES.thai.test(ch)) counts.thai += 1;
+    else if (SCRIPT_RES.latin.test(ch)) counts.latin += 1;
+  }
+  // Kana anywhere makes the Han letters Japanese; Han alone is Chinese.
+  const jaScore = counts.kana + (counts.kana > 0 ? counts.han : 0);
+  const scriptScores: readonly (readonly [string, number])[] = [
+    ["ja", jaScore],
+    ["ko", counts.hangul],
+    ["zh", counts.kana > 0 ? 0 : counts.han],
+    ["ru", counts.cyrillic],
+    ["el", counts.greek],
+    ["ar", counts.arabic],
+    ["he", counts.hebrew],
+    ["hi", counts.devanagari],
+    ["th", counts.thai],
+  ];
+  const scriptTotal =
+    counts.kana + counts.han + counts.hangul + counts.cyrillic + counts.greek +
+    counts.arabic + counts.hebrew + counts.devanagari + counts.thai;
+  let bestScriptLang = "und";
+  let bestScript = 0;
+  for (const [lang, score] of scriptScores) {
+    if (score > bestScript) {
+      bestScript = score;
+      bestScriptLang = lang;
+    }
+  }
+  const letterTotal = scriptTotal + counts.latin;
+  if (bestScript >= 3 && letterTotal > 0 && bestScript * 2 >= letterTotal) {
+    return bestScriptLang;
+  }
+  if (counts.latin === 0) return "und";
+  const scores = new Map<string, number>();
+  const bump = (lang: string, by: number): void => {
+    scores.set(lang, (scores.get(lang) ?? 0) + by);
+  };
+  const lowered = text.normalize("NFC").toLowerCase();
+  for (const match of lowered.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const langs = STOPWORD_LANGS.get(match[0]);
+    if (langs !== undefined) {
+      for (const lang of langs) bump(lang, 1);
+    }
+  }
+  bump("es", countChar(text, "ñ") + countChar(text, "Ñ"));
+  bump("pt", countChar(text, "ã") + countChar(text, "õ") + countChar(text, "Ã") + countChar(text, "Õ"));
+  bump("de", 2 * countChar(text, "ß"));
+  bump(
+    "de",
+    countChar(text, "ä") + countChar(text, "ö") + countChar(text, "ü") +
+      countChar(text, "Ä") + countChar(text, "Ö") + countChar(text, "Ü"),
+  );
+  let bestLang = "und";
+  let bestScore = 0;
+  for (const lang of STOPWORD_PRIORITY) {
+    const score = scores.get(lang) ?? 0;
+    if (score > bestScore) {
+      bestScore = score;
+      bestLang = lang;
+    }
+  }
+  return bestLang;
+}
+
+/** The reader-facing name of a language code ("es" -> "Spanish"); the code itself when unknown. */
+export function languageName(code: string): string {
+  const primary = primaryLanguageSubtag(code);
+  if (primary === "") return code;
+  try {
+    const name = new Intl.DisplayNames(["en"], { type: "language" }).of(primary);
+    // An unknown primary comes back unchanged; keep the caller's code then.
+    return name === undefined || name === primary ? code : name;
+  } catch {
+    return code;
+  }
+}
+
+// --- quiet counts (round 3, decisions 6 and 7) ---
+
+/**
+ * One writer's public numbers, named work only: threads holding at least
+ * one named stitch by this pen name, and the keeps of those threads by
+ * everyone else (`keepsBy` maps thread id to the pen names who kept it).
+ * Anonymous stitches never count, whatever they carry. Pure: the client
+ * freezes the result into the daily snapshot; this never runs live in
+ * the reader.
+ */
+export function publicStats(
+  threads: readonly Thread[],
+  penName: string,
+  keepsBy: Readonly<Record<string, readonly string[]>>,
+  asOf: string,
+): PublicStats {
+  let threadsStitched = 0;
+  let keptCount = 0;
+  for (const thread of threads) {
+    const named = thread.stitches.some(
+      (stitch) => stitch.signature === "named" && stitch.penName === penName,
+    );
+    if (!named) continue;
+    threadsStitched += 1;
+    for (const keeper of keepsBy[thread.id] ?? []) {
+      if (keeper !== penName) keptCount += 1;
+    }
+  }
+  return { threadsStitched, keptCount, asOf };
+}
+
+/**
+ * My own counts, live, anonymous work included. `keptCount` counts keeps
+ * by others over every thread I have stitched in, named or anonymous;
+ * it needs `keepsBy` (the client supplies everyone's keeps) and is 0
+ * without it, since a bare snapshot knows only my own keeps.
+ */
+export function myStats(
+  state: ClientState,
+  keepsBy: Readonly<Record<string, readonly string[]>> = {},
+): MyStats {
+  const me = state.me;
+  if (me === null) {
+    return { threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 };
+  }
+  let threadsStitched = 0;
+  let keptCount = 0;
+  let anonymousStitches = 0;
+  let namedStitches = 0;
+  for (const thread of state.threads) {
+    let mine = false;
+    for (const stitch of thread.stitches) {
+      if (!stitch.isMine) continue;
+      mine = true;
+      if (stitch.signature === "named") namedStitches += 1;
+      else anonymousStitches += 1;
+    }
+    if (!mine) continue;
+    threadsStitched += 1;
+    for (const keeper of keepsBy[thread.id] ?? []) {
+      if (keeper !== me.penName) keptCount += 1;
+    }
+  }
+  return { threadsStitched, keptCount, anonymousStitches, namedStitches };
+}
+
+// --- search helpers (round 3, decision 4) ---
+
+/**
+ * Search `#word` finds tags only, `@name` writers only; anything else
+ * searches everywhere. The term keeps its original casing.
+ */
+export function parseSearch(q: string): { scope: SearchScope; term: string } {
+  const trimmed = typeof q === "string" ? q.trim() : "";
+  if (trimmed.startsWith("#")) return { scope: "tags", term: trimmed.slice(1).trim() };
+  if (trimmed.startsWith("@")) return { scope: "writers", term: trimmed.slice(1).trim() };
+  return { scope: "all", term: trimmed };
+}
+
+const FOLD_MAP: Record<string, string> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+};
+
+/**
+ * Fold text for matching: lowercase, accents stripped, a few letters
+ * spelled out (ß -> ss). Matching is accent-insensitive; highlighting
+ * maps back to the original text, accents intact.
+ */
+export function foldForSearch(text: string): string {
+  let folded = "";
+  for (const ch of text.toLowerCase().normalize("NFD")) {
+    if (/\p{M}/u.test(ch)) continue;
+    folded += FOLD_MAP[ch] ?? ch;
+  }
+  return folded;
+}
+
+export type SearchToken = { token: string; start: number; end: number };
+
+/** Letter-and-number runs in already-folded text, with code-unit spans. */
+export function searchTokens(folded: string): SearchToken[] {
+  const tokens: SearchToken[] = [];
+  for (const match of folded.matchAll(/[\p{L}\p{N}]+/gu)) {
+    tokens.push({ token: match[0], start: match.index, end: match.index + match[0].length });
+  }
+  return tokens;
+}
+
+function trigramSet(folded: string): Set<string> {
+  const points = Array.from(folded);
+  const padded = [" ", " ", ...points, " "];
+  const set = new Set<string>();
+  for (let i = 0; i + 3 <= padded.length; i += 1) {
+    set.add(padded.slice(i, i + 3).join(""));
+  }
+  return set;
+}
+
+/** Trigram similarity (Jaccard over padded trigrams) of the folded forms, 0..1. */
+export function trigramSimilarity(a: string, b: string): number {
+  const fa = foldForSearch(a);
+  const fb = foldForSearch(b);
+  if (fa === fb) return 1;
+  if (fa === "" || fb === "") return 0;
+  const ta = trigramSet(fa);
+  const tb = trigramSet(fb);
+  let shared = 0;
+  for (const gram of ta) {
+    if (tb.has(gram)) shared += 1;
+  }
+  const union = ta.size + tb.size - shared;
+  return union === 0 ? 1 : shared / union;
+}
+
+/**
+ * How a query token matches a text token, both folded: exact 1, prefix
+ * 0.8, otherwise trigram similarity scaled under the prefix tier (so
+ * exact and prefix matches always rank above fuzzy ones), or 0 when the
+ * fuzzy match is too weak to trust.
+ */
+export function tokenMatchScore(queryToken: string, token: string): number {
+  const q = foldForSearch(queryToken);
+  const t = foldForSearch(token);
+  if (q === "" || t === "") return 0;
+  if (t === q) return 1;
+  if (t.startsWith(q)) return 0.8;
+  if (q.startsWith(t) && t.length >= 3) return 0.8;
+  const similarity = trigramSimilarity(q, t);
+  return similarity >= 0.35 ? similarity * 0.6 : 0;
+}
+
+/**
+ * Spans of `text` (original code units, accents intact) holding the best
+ * matches for each query token: exact beats prefix beats fuzzy, and
+ * every token tied at the best score rings. Ranges come back sorted
+ * and merged.
+ */
+export function highlightRanges(text: string, q: string): [number, number][] {
+  const queryTokens = searchTokens(foldForSearch(q)).map((entry) => entry.token);
+  if (queryTokens.length === 0 || text === "") return [];
+  let folded = "";
+  const spans: [number, number][] = [];
+  for (const segment of graphemeSegmenter.segment(text)) {
+    const foldedGrapheme = foldForSearch(segment.segment);
+    for (let i = 0; i < foldedGrapheme.length; i += 1) {
+      spans.push([segment.index, segment.index + segment.segment.length]);
+    }
+    folded += foldedGrapheme;
+  }
+  const tokens = searchTokens(folded);
+  const ranges: [number, number][] = [];
+  for (const queryToken of queryTokens) {
+    // Every token tied at this query token's best score highlights, so
+    // repeated exact matches ring through the snippet; a lone fuzzy
+    // match highlights only its one best word.
+    let bestScore = 0;
+    const scores = tokens.map((token) => {
+      const score = tokenMatchScore(queryToken, token.token);
+      if (score > bestScore) bestScore = score;
+      return score;
+    });
+    if (bestScore === 0) continue;
+    tokens.forEach((token, index) => {
+      if (scores[index] !== bestScore) return;
+      const start = spans[token.start]?.[0] ?? 0;
+      const end = spans[token.end - 1]?.[1] ?? text.length;
+      ranges.push([start, end]);
+    });
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && range[0] <= last[1]) {
+      last[1] = Math.max(last[1], range[1]);
+    } else {
+      merged.push([range[0], range[1]]);
+    }
+  }
+  return merged;
 }

@@ -34,6 +34,12 @@ export type Thread = {
   title: string | null;
   /** the daily seed word the thread was opened on, if the opener chose to use it */
   seed: string | null;
+  /** 0–3 tags set by the opener for the whole thread; nobody can change them afterwards */
+  tags: string[];
+  /** BCP-47 primary subtag of the thread's language, auto-detected from the opening stitch */
+  lang: string;
+  /** opaque ordering signal, never display */
+  rank?: number;
   createdAt: string;
   knottedAt: string | null;
   /** in order; stitches[0] is the opening */
@@ -51,6 +57,8 @@ export type Me = {
   handMark?: HandMark | null;
   following: string[];
   keeps: string[];
+  /** languages I read, as BCP-47 primary subtags; an empty list means all languages */
+  readLanguages: string[];
   blockedHands: { threadId: string; hand: HandId }[];
   /**
    * Per-thread last-read marker: threadId -> id of the last stitch I had
@@ -116,6 +124,61 @@ export type ClientState = {
   drafts?: Draft[];
   /** ISO time of the last state update from the source of truth. Don't tick it locally; format relative times from it. */
   now: string;
+  /**
+   * The effective "languages I read" for this reader, signed in or not
+   * (primary subtags; [] = all languages). Feeds and search threads are
+   * filtered by it unless a search asks for all languages.
+   */
+  readLanguages: string[];
+  /**
+   * The daily public-stats snapshot by pen name (round 3, decision 6):
+   * computed at the start of the UTC day, never live, so timing cannot
+   * reveal anonymous authorship. Absent on clients without a snapshot;
+   * profiles then report no public numbers.
+   */
+  publicStatsSnapshot?: Record<string, PublicStats>;
+};
+
+/** Quiet public counts for one writer: named work only, frozen at `asOf` (a UTC date). */
+export type PublicStats = {
+  threadsStitched: number;
+  keptCount: number;
+  /** the UTC date (YYYY-MM-DD) the snapshot was computed at the start of */
+  asOf: string;
+};
+
+/** My own counts, live, including anonymous work (only I ever see these). */
+export type MyStats = {
+  threadsStitched: number;
+  keptCount: number;
+  anonymousStitches: number;
+  namedStitches: number;
+};
+
+export type SearchScope = "all" | "writers" | "tags" | "threads";
+
+export type SearchQuery = {
+  q: string;
+  scope?: SearchScope;
+  /** show threads in every language, ignoring readLanguages */
+  allLanguages?: boolean;
+  /** cap per result group; the client picks a default when omitted */
+  limit?: number;
+};
+
+export type SearchResults = {
+  writers: { penName: string; handMark: HandMark | null }[];
+  tags: { tag: string; threadCount: number }[];
+  threads: {
+    thread: Thread;
+    /**
+     * The matching words, highlighted by `ranges` into `text`.
+     * The snippet carries no author fields: any byline comes from the
+     * thread's own stitches, never from the match.
+     */
+    snippet: { text: string; ranges: [number, number][] } | null;
+    matchedStitchId: string | null;
+  }[];
 };
 
 export type WriterProfile = {
@@ -127,4 +190,9 @@ export type WriterProfile = {
   namedStitchCount: number;
   /** the writer's current hand mark, if any */
   handMark: HandMark | null;
+  /**
+   * The daily public snapshot (named work only), or null when this
+   * client carries no snapshot for the writer. Never live counts.
+   */
+  publicStats: PublicStats | null;
 };

@@ -1,12 +1,18 @@
 export type IncomingStitch = {
   form: "story" | "poem" | "lyric" | "fragment";
   text: string;
+  /** BCP-47 primary subtag when the stitch is not in English; absent means English */
+  lang?: string;
 };
 
 export type Opening = {
   form: "story" | "poem" | "lyric" | "fragment";
   title: string | null;
   text: string;
+  /** opener-set tags (round 3), normalised; the thread keeps them for good */
+  tags?: string[];
+  /** BCP-47 primary subtag when the opening is not in English; otherwise detected */
+  lang?: string;
 };
 
 export const INCOMING: IncomingStitch[] = [
@@ -50,19 +56,37 @@ export const INCOMING: IncomingStitch[] = [
   { form: "fragment", text: "Night shift. Lamps clocking on in sequence. The same room, different rules, no signature required. Whoever came next would find the story aired, swept, and left with the light on." },
   { form: "fragment", text: "What nobody said took its seat at the table and ate nothing, politely. We set a place for it anyway. That’s how the family does weather: by laying a table for it." },
   { form: "fragment", text: "Years later I’d tell it softer. That night nobody softened anything. We said it plain, in the kitchen light, and the plainness, like soup, was enough to stand over." },
+  { form: "story", lang: "es", text: "A la semana siguiente, la vecina que no había dicho nada en todo este tiempo llamó a la puerta con una cazuela y noticias del barrio. La cosa sobre la que todos daban vueltas tenía un nombre, y nombrarla movió a toda la casa." },
+  { form: "poem", lang: "es", text: "Entonces la lluvia entró de lado en el poema,\nno como símbolo, como interrupción, tamborileando el alféizar.\nMovimos las sillas. Movimos la discusión\nbajo techo, donde se secó hasta hacerse más pequeña." },
+  { form: "story", lang: "fr", text: "Trois semaines plus tard, une voisine qui n'avait rien dit pendant tout ce temps a frappé avec un plat et des nouvelles de la rue. La chose autour de laquelle tout le monde tournait avait un nom, et le nommer a tout remis en mouvement." },
+  { form: "fragment", lang: "fr", text: "Personne ne l'a mentionné au petit déjeuner. La bouilloire a bouilli. Le toast a bruni. Le silence, servi chaud, a circulé autour de la table jusqu'à ce que quelqu'un ait enfin la politesse de le briser doucement." },
+  { form: "lyric", lang: "pt", text: "Canta outra vez desde a porta,\nonde os casacos pendem e a chaleira cantarola.\nO verso que errámos no inverno\nvolta vestido de primavera. Canta outra vez." },
+  { form: "poem", lang: "pt", text: "Entretanto, algures, um comboio junta os seus passageiros,\num barco ensaia a partida. O mundo continua\nem paralelo, indiferente e gentil por turnos.\nA nossa cena, agora menor, cabe num bolso." },
+  { form: "story", lang: "de", text: "Drei Wochen später klopfte eine Nachbarin, die die ganze Zeit nichts gesagt hatte, mit einem Auflauf und Neuigkeiten aus der Straße an. Die Sache, um die alle kreisten, hatte endlich einen Namen, und das Benennen brachte das ganze Zimmer wieder in Bewegung." },
+  { form: "fragment", lang: "de", text: "Niemand erwähnte es beim Frühstück. Der Kessel kochte. Der Toast wurde braun. Schweigen, warm serviert, ging um den Tisch, bis jemand endlich die Manieren hatte, es zu brechen." },
+  { form: "poem", lang: "ja", text: "それから雨が横から詩に入ってきた、\n象徴ではなく割り込みとして、窓辺を叩いた。\n私たちは椅子を動かした。言い合いを、\n屋根の下へ動かした。小さく乾く場所へ。" },
+  { form: "fragment", lang: "ja", text: "何週間も後、部屋は塗り直され、判決のように無実だった。床板だけが覚えていて、一度だけきしむ礼儀を忘れなかった。それから大人しくした。" },
+  { form: "story", lang: "ko", text: "3주 후, 그동안 아무 말도 하지 않던 이웃이 캐서롤과 거리의 소식을 가지고 문을 두드렸다. 모두가 맴돌던 그 일에 드디어 이름이 붙었고, 이름을 붙이자 방 안 모두의 마음이 다시 움직였다." },
+  { form: "lyric", lang: "ko", text: "현관 앞에서 다시 불러 봐,\n코트가 걸리고 주전자가 흥얼거리는 그곳에서.\n겨울에 틀렸던 절이\n봄옷을 입고 돌아온다. 다시 불러 봐." },
 ];
 
 export const OPENINGS: Opening[] = [
-  { form: "story", title: "The Last Ferry Home", text: "The last ferry of the season leaves at six with eleven passengers, one wedding dress in a garment bag, and a crate of somebody’s grandmother’s jam. The captain reads the manifest twice, then adds a twelfth name in pencil: weather." },
+  { form: "story", title: "The Last Ferry Home", tags: ["ferry", "wedding", "jam"], text: "The last ferry of the season leaves at six with eleven passengers, one wedding dress in a garment bag, and a crate of somebody’s grandmother’s jam. The captain reads the manifest twice, then adds a twelfth name in pencil: weather." },
   { form: "story", title: null, text: "At the laundrette on Mill Street, a man is washing a wedding suit at midnight, one sleeve at a time, while the dryers argue among themselves. He’s been here three nights running. The attendant has stopped asking why." },
   { form: "story", title: "Instructions Found in a Coat", text: "The coat came from a charity shop with instructions in the pocket, handwritten: “feed the cat, water the fern, don’t believe the brother.” There was no cat in the shop. There was a fern by the till, thriving suspiciously." },
   { form: "poem", title: null, text: "At dawn the allotments hold their breath,\nrows of cabbages doing guard duty.\nA gate clicks somewhere. Frost signs\nits name on every leaf, then leaves." },
   { form: "poem", title: "What the Night Bus Saw", text: "The night bus knows the city’s seams:\nthe lit doorway, the fox crossing,\nthe man who waves at the depot\nas if it were a ship coming in." },
   { form: "poem", title: null, text: "She irons her husband’s shirts in the window\nwhere the street can inspect her competence.\nFold, she says to nobody. Fold.\nThe steam rises like a small, white opinion." },
-  { form: "lyric", title: "Kettle Song for Bad Days", text: "Put the kettle on, love, put it on,\nbad days soften in the steam.\nThree cups for whoever’s coming,\none for the weather, one for the dream." },
+  { form: "lyric", title: "Kettle Song for Bad Days", tags: ["kettle", "bad days"], text: "Put the kettle on, love, put it on,\nbad days soften in the steam.\nThree cups for whoever’s coming,\none for the weather, one for the dream." },
   { form: "lyric", title: null, text: "We march the furniture around the front room\nlike a small, defeated army,\nsofa surrendering to the corner at last.\nHome is just the place where the chairs stand down." },
   { form: "lyric", title: "Platform Song, Rain", text: "Platform song, rain on the awning,\ntickets damp in a stranger’s hand.\nEverybody’s rehearsing departures.\nNobody knows the words to staying." },
   { form: "fragment", title: null, text: "Item: one umbrella, red, found open in a doorway during rain. Owner unknown. Weather unrepentant. The umbrella has opinions about the doorway and intends to keep them through winter." },
-  { form: "fragment", title: "Small Hours, Harbour Wall", text: "Harbour wall, 4 a.m. A man feeding gulls from a bag marked bread, apologising to each one personally. The tide going out like a guest who finally found the door." },
-  { form: "fragment", title: null, text: "The dog has learned the bus timetable by heart and objects, formally, to the 7:15. Barking at departures is a job. He takes it seriously. He’s never late." },
+  { form: "fragment", title: "Small Hours, Harbour Wall", tags: ["harbour", "gulls", "small hours"], text: "Harbour wall, 4 a.m. A man feeding gulls from a bag marked bread, apologising to each one personally. The tide going out like a guest who finally found the door." },
+  { form: "fragment", title: null, tags: ["dog", "bus"], text: "The dog has learned the bus timetable by heart and objects, formally, to the 7:15. Barking at departures is a job. He takes it seriously. He’s never late." },
+  { form: "story", title: "La casa del faro", tags: ["faros", "isla", "invierno"], lang: "es", text: "La casa del faro lleva diez años vacía, con las contraventanas cerradas y una llave en la caja del tendedero, por si alguien pregunta. El pueblo dice que nadie la quiere porque el camino se inunda cada noviembre." },
+  { form: "poem", title: null, tags: ["mer", "aube"], lang: "fr", text: "À l'aube le port retient son souffle,\nles barques tirées sur la grève encore froides.\nQuelque part une porte claque doucement,\net le matin se charge du reste, sans bruit." },
+  { form: "fragment", title: "Bilhete sem destino", tags: ["comboio", "bilhete"], lang: "pt", text: "O bilhete foi comprado para uma estação onde ninguém desce, numa linha que acaba numa ponte interrompida. O passageiro guarda-o no bolso há três estações, lendo-o em voz baixa como quem reza sem pressa." },
+  { form: "lyric", title: null, tags: ["港", "朝"], lang: "ja", text: "朝の港は息を止めている、\n引き上げられた船がまだ冷えている。\nどこかで戸がそっと鳴り、\n朝に残りを任せる。" },
+  { form: "story", title: "Der letzte Bäcker", tags: ["bäckerei", "dorf", "winter"], lang: "de", text: "Der letzte Bäcker im Dorf schließt im Januar, nach vierzig Jahren, und der Sauerteig geht mit ihm, wenn ihn niemand haben will. Der Teig ist älter als das Haus, heißt es, und hat zwei Brände überlebt." },
+  { form: "poem", title: "새벽 시장", tags: ["시장", "새벽"], lang: "ko", text: "새벽 시장은 아직 어둡고,\n생선 가게 불빛이 물웅덩이에 흔들린다.\n할머니는 두 개의 바구니를 들고,\n이름을 부르듯 채소를 고른다." },
 ];

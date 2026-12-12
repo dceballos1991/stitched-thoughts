@@ -86,11 +86,13 @@ function makeClient(withMark: boolean) {
       handMark: withMark ? existingMark() : null,
       following: [],
       keeps: [],
+      readLanguages: [],
       blockedHands: [],
     },
     threads: [],
     notifications: [],
     seed: "ferry",
+    readLanguages: [],
     now: "2026-12-11T12:00:00",
   };
   const listeners = new Set<() => void>();
@@ -125,6 +127,10 @@ function makeClient(withMark: boolean) {
       };
       listeners.forEach((listener) => listener());
     }),
+    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
+    suggestTags: vi.fn(async () => []),
+    setReadLanguages: vi.fn(async () => {}),
+    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
   };
   return client;
 }
