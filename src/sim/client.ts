@@ -1,35 +1,45 @@
 // Fake in-memory StitchedClient for local testing. Deleted with src/sim one day.
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
-import type { ClientState, Draft, DraftKey, Form, HandId, HandMark, Me, Notification, PublicStats, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, Form, HandId, HandMark, InviteCandidate, Me, Notification, PublicStats, Signature, Stitch, Thread } from "@/domain/types";
 import {
   MAX_STITCHES_PER_HAND,
   STITCH_MAX_GRAPHEMES,
-  STITCH_MAX_WORDS,
   TAG_MAX,
   THREAD_MAX_WORDS,
-  TITLE_MAX_WORDS,
   browserReadLanguages,
   canAddStitch,
   canInvite,
   canKnot,
-  countGraphemes,
+  countForText,
   countWords,
   detectLanguage,
+  feedCardForThread,
+  followingFeed,
+  hasForbiddenControls,
+  inviteCandidates as inviteCandidatesForThread,
   isFull,
+  knottedFeed,
   localDate,
+  LIMITS,
   myStats as computeMyStats,
   normalizePenName,
   normalizeReadLanguages,
   normalizeTag,
+  openFeed,
   penNameSkeleton,
   primaryLanguageSubtag,
   publicStats as computePublicStats,
+  spoolLeftToday,
+  threadUnits,
   threadWords,
   validatePenName,
   validateTags,
-  wordsLeftToday,
+  validateTitle,
+  visibleStitches,
+  writerProfile,
 } from "@/domain/rules";
+import { truncateToMinute } from "@/lib/time";
 import { runSearch, suggestTagsFromThreads } from "./search";
 import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS } from "./seed/threads";
@@ -138,6 +148,11 @@ type InternalStitch = Omit<Stitch, "handMark"> & {
   handMarkRef?: string | null;
 };
 type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
+/**
+ * Internal threads carry `keptByMe` for shape compatibility with the
+ * domain helpers; snapshots always recompute it from the reader's
+ * keeps, so the stored value is never read.
+ */
 type InternalThread = Omit<Thread, "stitches"> & { stitches: InternalStitch[] };
 type InternalState = Omit<ClientState, "threads" | "me"> & {
   threads: InternalThread[];
@@ -169,6 +184,12 @@ type InternalState = Omit<ClientState, "threads" | "me"> & {
    * never present in any snapshot or search payload.
    */
   frozenRanks: Record<string, number>;
+  /**
+   * Publish idempotency ledger (plan 04): clientMutationId -> the
+   * stitch or thread it already published, so a retry returns the
+   * existing row with no double spool debit. Internal only.
+   */
+  mutationIds: Record<string, string>;
   /** Random per-day open-feed rotation secret (F20); never derived from any identity. */
   feedRotationKey: string;
   /** The local day the rotation secret above belongs to. */
@@ -250,7 +271,38 @@ function resolveMark(internal: InternalState, ref: string | null | undefined): H
 function snapshotMe(internal: InternalState): Me | null {
   if (internal.me === null) return null;
   const { handMarkRef, ...rest } = internal.me;
-  return { ...clone(rest), handMark: resolveMark(internal, handMarkRef) };
+  return {
+    ...clone(rest),
+    // Stored identities from before the contract freeze gain the
+    // required fields on the way out: a sim sign-in is a claimed pen
+    // name, and the word pool they spent is their wordsUsedToday.
+    claimed: rest.claimed ?? true,
+    spoolByUnit: rest.spoolByUnit ?? { word: rest.wordsUsedToday ?? 0, char: 0 },
+    handMark: resolveMark(internal, handMarkRef),
+  };
+}
+
+/** A recent line: the first six counted words, folded, ellipsis when cut. */
+function recentLineOf(text: string): string {
+  const trimmed = text.trim();
+  const hasMore = countWords(trimmed) > 6;
+  let counted = 0;
+  let cut = trimmed;
+  for (const match of trimmed.matchAll(/\S+/gu)) {
+    if (!/[\p{L}\p{N}]/u.test(match[0])) continue;
+    counted += 1;
+    if (counted === 6) {
+      cut = trimmed.slice(0, (match.index ?? 0) + match[0].length);
+      break;
+    }
+  }
+  const folded = cut.replace(/\s+/gu, " ").trim();
+  return hasMore ? `${folded.replace(/[.!?,;:]+\s*$/u, "")}...` : folded;
+}
+
+/** Minute-truncated ISO stamp for every event time the sim mints (R8). */
+function stampIso(iso: string): string {
+  return truncateToMinute(new Date(iso)).toISOString();
 }
 
 /** The UTC calendar date of an ISO instant, or "" when unparsable. */
@@ -406,6 +458,7 @@ function toSnapshot(
       // signal stays inside the client; search reads its own rank map.
       createdAt: thread.createdAt,
       knottedAt: thread.knottedAt,
+      keptByMe: internal.me !== null && internal.me.keeps.includes(thread.id),
       stitches: thread.stitches.map((stitch) => {
         const base = {
           id: stitch.id,
@@ -454,6 +507,7 @@ function searchThreads(internal: InternalState): Thread[] {
     lang: thread.lang ?? "und",
     createdAt: thread.createdAt,
     knottedAt: thread.knottedAt,
+    keptByMe: internal.me !== null && internal.me.keeps.includes(thread.id),
     stitches: thread.stitches.map((stitch) => {
       const base: Stitch = {
         id: stitch.id,
@@ -506,7 +560,7 @@ function buildSeedState(now: Date): InternalState {
         handMarkRef: fakeMark?.id ?? null,
         ownerPenName: seedStitch.by,
         text: seedStitch.text,
-        createdAt: new Date(cursor).toISOString(),
+        createdAt: truncateToMinute(new Date(cursor)).toISOString(),
       };
     });
     const thread: InternalThread = {
@@ -516,8 +570,9 @@ function buildSeedState(now: Date): InternalState {
       seed: null,
       tags: [...seedThread.tags],
       lang: seedThread.lang ?? detectLanguage(stitches[0]?.text ?? ""),
-      createdAt: stitches[0]?.createdAt ?? now.toISOString(),
+      createdAt: stitches[0]?.createdAt ?? truncateToMinute(now).toISOString(),
       knottedAt: null,
+      keptByMe: false,
       stitches,
     };
     if (seedThread.knotted || isFull(thread)) {
@@ -569,6 +624,7 @@ function buildSeedState(now: Date): InternalState {
     publicStatsSnapshot: computeStatsSnapshot(threads, keepsBy, asOf),
     publicStatsAsOf: asOf,
     frozenRanks: computeFrozenRanks(threads, keepsBy, asOf),
+    mutationIds: {},
     feedRotationKey: randomId("feedrot"),
     feedRotationDay: localDate(now.toISOString()),
   };
@@ -621,12 +677,14 @@ const HAND_MARK_MAX_ASPECT = 20;
 
 /**
  * A drawn hand mark must be a sensible, bounded drawing: at most six
- * outline strokes inside a sane box, at most 12 KB serialised. Anything
- * else is "not-allowed" — clearing (null) is always allowed.
+ * outline strokes inside a sane box, at most 12 KB serialised. Every
+ * validation failure is "invalid-hand-mark" (R13) — never "too-long",
+ * "unknown" or "not-allowed" for a mark the validator rejected.
+ * Clearing (null) is always allowed.
  */
 function validateHandMarkInput(mark: Omit<HandMark, "id" | "createdAt">): void {
   const fail = (message: string): never => {
-    throw new StitchedError("not-allowed", message);
+    throw new StitchedError("invalid-hand-mark", message);
   };
   if (!isRecord(mark)) fail("hand mark must be an object");
   const { width, height, strokes } = mark;
@@ -755,6 +813,19 @@ function migrateState(raw: unknown): InternalState | null {
     const embedded = registerEmbedded(handMark);
     me = {
       ...rest,
+      // Contract freeze (plan 04): pre-freeze identities backfill the
+      // required fields — claimed, and the per-unit spool seeded from
+      // the word pool they had spent.
+      claimed: typeof rest.claimed === "boolean" ? rest.claimed : true,
+      spoolByUnit: isRecord(rest.spoolByUnit)
+        ? {
+            word: typeof rest.spoolByUnit.word === "number" ? rest.spoolByUnit.word : 0,
+            char: typeof rest.spoolByUnit.char === "number" ? rest.spoolByUnit.char : 0,
+          }
+        : {
+            word: typeof rest.wordsUsedToday === "number" ? rest.wordsUsedToday : 0,
+            char: 0,
+          },
       // Round 3 (v6): older identities read every language until they choose.
       readLanguages: normalizeReadLanguages(
         Array.isArray(rest.readLanguages)
@@ -823,6 +894,12 @@ function migrateState(raw: unknown): InternalState | null {
     : {};
   const publicStatsAsOf =
     typeof raw.publicStatsAsOf === "string" ? raw.publicStatsAsOf : "";
+  const mutationIds: Record<string, string> = {};
+  if (isRecord(raw.mutationIds)) {
+    for (const [key, value] of Object.entries(raw.mutationIds)) {
+      if (typeof value === "string") mutationIds[key] = value;
+    }
+  }
   return {
     ...raw,
     threads,
@@ -835,6 +912,7 @@ function migrateState(raw: unknown): InternalState | null {
     publicStatsSnapshot,
     publicStatsAsOf,
     frozenRanks,
+    mutationIds,
     feedRotationKey,
     feedRotationDay,
   } as InternalState;
@@ -1141,6 +1219,19 @@ export function createSimClient(): SimClient {
             .map(({ threadId, penName }) => ({ threadId, penName })),
     );
   };
+  /** One page of a paged read; cursors are opaque decimal offsets in the sim. */
+  const PAGE_SIZE = 20;
+  function pageOf<T>(
+    items: readonly T[],
+    cursor: string | undefined,
+  ): { page: T[]; nextCursor: string | null } {
+    const offset =
+      cursor === undefined ? 0 : Math.max(0, Number.parseInt(cursor, 10) || 0);
+    const page = items.slice(offset, offset + PAGE_SIZE);
+    const next = offset + PAGE_SIZE;
+    return { page, nextCursor: next < items.length ? String(next) : null };
+  }
+
   let persistenceHandler: ((notice: SimPersistenceNotice) => void) | null = null;
   let saveFailedNotified = false;
 
@@ -1188,6 +1279,7 @@ export function createSimClient(): SimClient {
     target.seed = seedForDate(current);
     if (previousDate !== currentDate && target.me !== null) {
       target.me.wordsUsedToday = 0;
+      target.me.spoolByUnit = { word: 0, char: 0 };
     }
     return previousDate !== currentDate;
   }
@@ -1323,10 +1415,20 @@ export function createSimClient(): SimClient {
         ? (parsed.identities as Record<string, Identity>)
         : {};
       // Round 3 (v6): identities saved before readLanguages read every
-      // language until they choose.
+      // language until they choose. Contract freeze (plan 04): the
+      // same backfill for claimed and the per-unit spool.
       for (const identity of Object.values(identities)) {
         if (isRecord(identity) && isRecord(identity.me) && !Array.isArray(identity.me.readLanguages)) {
           identity.me.readLanguages = [];
+        }
+        if (isRecord(identity) && isRecord(identity.me)) {
+          if (typeof identity.me.claimed !== "boolean") identity.me.claimed = true;
+          if (!isRecord(identity.me.spoolByUnit)) {
+            identity.me.spoolByUnit = {
+              word: typeof identity.me.wordsUsedToday === "number" ? identity.me.wordsUsedToday : 0,
+              char: 0,
+            };
+          }
         }
       }
       return {
@@ -1427,22 +1529,51 @@ export function createSimClient(): SimClient {
     return penName !== null && thread.stitches.some((stitch) => stitch.ownerPenName === penName);
   }
 
-  function validateStitchWords(text: string, me: Me, thread: Thread | null): number {
-    const words = countWords(text);
-    if (words < 1) throw new StitchedError("empty", "a stitch is at least 1 word");
-    if (words > STITCH_MAX_WORDS) {
-      throw new StitchedError("too-long", `a stitch is at most ${STITCH_MAX_WORDS} words`);
+  /**
+   * Validate a stitch in its own counting mode (D-15): the mode's
+   * per-stitch cap, the thread's remaining room in that mode, and my
+   * spool in that mode. Word-mode text keeps the sim's long-standing
+   * grapheme ceiling. Returns the counted text for the spool debit.
+   */
+  function validateStitchWords(
+    text: string,
+    me: Me,
+    thread: Thread | null,
+  ): ReturnType<typeof countForText> {
+    if (hasForbiddenControls(text)) {
+      throw new StitchedError("too-long", "that text cannot be used");
     }
-    if (countGraphemes(text) > STITCH_MAX_GRAPHEMES) {
+    const counted = countForText(text);
+    if (counted.units < 1) throw new StitchedError("empty", "a stitch is at least 1 word");
+    if (counted.units > LIMITS[counted.unit].stitch) {
+      throw new StitchedError(
+        "too-long",
+        counted.unit === "word"
+          ? `a stitch is at most ${LIMITS.word.stitch} words`
+          : `a stitch is at most ${LIMITS.char.stitch} characters`,
+      );
+    }
+    if (counted.unit === "word" && counted.graphemes > STITCH_MAX_GRAPHEMES) {
       throw new StitchedError("too-long", `a stitch is at most ${STITCH_MAX_GRAPHEMES} characters`);
     }
-    if (thread !== null && words > THREAD_MAX_WORDS - threadWords(thread)) {
-      throw new StitchedError("thread-full", "not enough words left in this thread");
+    if (thread !== null) {
+      const room = LIMITS[counted.unit].thread - threadUnits(thread, counted.unit);
+      if (counted.units > room) {
+        throw new StitchedError(
+          "thread-full",
+          counted.unit === "word"
+            ? "not enough words left in this thread"
+            : "not enough room left in this thread",
+        );
+      }
     }
-    if (words > wordsLeftToday(me)) {
-      throw new StitchedError("no-words", "not enough words left today");
+    if (counted.units > spoolLeftToday(me, counted.unit)) {
+      throw new StitchedError(
+        "no-words",
+        counted.unit === "word" ? "not enough words left today" : "not enough characters left today",
+      );
     }
-    return words;
+    return counted;
   }
 
   /** Register a mark version once in the store and return its id (perf#7). */
@@ -1465,13 +1596,31 @@ export function createSimClient(): SimClient {
     return signature === "named" && mark ? registerMark(target, mark) : null;
   }
 
-  function recordPublish(me: InternalMe, words: number, signature: Signature): void {
-    me.wordsUsedToday += words;
+  function recordPublish(
+    me: InternalMe,
+    counted: ReturnType<typeof countForText>,
+    signature: Signature,
+  ): void {
+    const spent = me.spoolByUnit ?? { word: me.wordsUsedToday ?? 0, char: 0 };
+    spent[counted.unit] += counted.units;
+    me.spoolByUnit = spent;
+    // The compatibility scalar always mirrors the word pool.
+    me.wordsUsedToday = spent.word;
     const today = todayString();
     if (!me.keptDates.includes(today)) {
       me.keptDates = [...me.keptDates, today].sort();
     }
     me.lastSignature = signature;
+  }
+
+  /** Remember a published mutation id (bounded ledger, oldest evicted). */
+  function recordMutation(target: InternalState, clientMutationId: string, value: string): void {
+    const next = { ...(target.mutationIds ?? {}), [clientMutationId]: value };
+    const keys = Object.keys(next);
+    if (keys.length > 500) {
+      for (const key of keys.slice(0, keys.length - 500)) delete next[key];
+    }
+    target.mutationIds = next;
   }
 
   /** Remember that my own writing has seen this thread up to `stitchId`. */
@@ -1495,7 +1644,7 @@ export function createSimClient(): SimClient {
           threadId,
           penName,
           ...(stitchId === undefined ? {} : { stitchId }),
-          createdAt: target.now,
+          createdAt: stampIso(target.now),
           read: false,
         },
       ],
@@ -1613,14 +1762,14 @@ export function createSimClient(): SimClient {
       handMarkRef: pinnedMarkRef(target, signature, fakeHandMarkFor(penName)),
       ownerPenName: penName,
       text,
-      createdAt: target.now,
+      createdAt: stampIso(target.now),
     };
     thread.stitches.push(stitch);
     if (target.me !== null && threadHasMine(thread, target.me.penName)) {
       pushNotification(target, "stitched", thread.id, stitch.penName, stitch.id);
     }
     if (isFull(thread)) {
-      thread.knottedAt = target.now;
+      thread.knottedAt = stampIso(target.now);
       maybeNotifyKnotted(target, thread, penName);
     }
     return true;
@@ -1650,8 +1799,9 @@ export function createSimClient(): SimClient {
       seed: null,
       tags: [...(opening.tags ?? [])],
       lang: opening.lang ?? detectLanguage(opening.text),
-      createdAt: target.now,
+      createdAt: stampIso(target.now),
       knottedAt: null,
+      keptByMe: false,
       stitches: [
         {
           id: randomId("stitch"),
@@ -1663,7 +1813,7 @@ export function createSimClient(): SimClient {
           handMarkRef: pinnedMarkRef(target, signature, fakeHandMarkFor(penName)),
           ownerPenName: penName,
           text: opening.text,
-          createdAt: target.now,
+          createdAt: stampIso(target.now),
         },
       ],
     });
@@ -1902,16 +2052,23 @@ export function createSimClient(): SimClient {
         const { handMark: savedMark, ...restMe } = clone(saved.me);
         me = {
           ...restMe,
+          claimed: restMe.claimed ?? true,
+          spoolByUnit: restMe.spoolByUnit ?? { word: restMe.wordsUsedToday ?? 0, char: 0 },
           readLanguages: normalizeReadLanguages(restMe.readLanguages ?? draft.readLanguages),
           handMarkRef: savedMark ? registerMark(draft, savedMark) : null,
         };
         notifications = pruneNotificationList(clone(saved.notifications), MAX_NOTIFICATIONS);
-        if (saved.day !== todayString()) me.wordsUsedToday = 0;
+        if (saved.day !== todayString()) {
+          me.wordsUsedToday = 0;
+          me.spoolByUnit = { word: 0, char: 0 };
+        }
       } else {
         me = {
           id: randomId("me"),
           penName: name,
+          claimed: true,
           keptDates: [],
+          spoolByUnit: { word: 0, char: 0 },
           wordsUsedToday: 0,
           lastSignature: null,
           handMarkRef: null,
@@ -1947,7 +2104,73 @@ export function createSimClient(): SimClient {
       commit(draft);
     },
 
-    async openThread({ form, title, text, signature, useSeed, tags, lang }) {
+    async signOutEverywhere() {
+      // Sim divergence: there is only the one local session to end.
+      await client.signOut();
+    },
+
+    async requestMagicLink() {
+      // Sim divergence: no mail is sent and no session changes; the
+      // fake login (`signIn`) remains the way in under the simulator.
+    },
+
+    async claimPenName(input) {
+      if (input.acceptTerms !== true || input.ageAttestation !== true) {
+        throw new StitchedError("not-allowed", "terms and age attestation are required");
+      }
+      const name = normalizePenName(input.penName);
+      if (state.me !== null) {
+        // A sim sign-in already claimed its name (divergence): claiming
+        // again only works for that same name. The timezone is never
+        // stored on a snapshot identity and the Turnstile token is
+        // pass-through, as in every sim method.
+        if (penNameSkeleton(name) !== penNameSkeleton(state.me.penName)) {
+          throw new StitchedError("not-allowed", "already claimed");
+        }
+        const draft = freshDraft();
+        const me = requireMe(draft);
+        me.readLanguages = normalizeReadLanguages(input.readLanguages ?? []);
+        draft.readLanguages = [...me.readLanguages];
+        commit(draft);
+        return;
+      }
+      await client.signIn({ penName: name });
+      const draft = freshDraft();
+      if (draft.me !== null && input.readLanguages !== undefined) {
+        draft.me.readLanguages = normalizeReadLanguages(input.readLanguages);
+        draft.readLanguages = [...draft.me.readLanguages];
+        commit(draft);
+      }
+    },
+
+    async checkPenNameAvailability(penName) {
+      const name = normalizePenName(penName);
+      const taken = new Set<string>(WRITERS.map((writer) => writer.penName));
+      for (const identity of Object.values(identities)) {
+        taken.add(identity.me.penName);
+      }
+      if (state.me !== null) taken.add(state.me.penName);
+      for (const thread of state.threads) {
+        for (const stitch of thread.stitches) {
+          if (stitch.penName !== null) taken.add(stitch.penName);
+          if (stitch.ownerPenName) taken.add(stitch.ownerPenName);
+        }
+      }
+      return { available: validatePenName(name, taken) === null };
+    },
+
+    async openThread(input) {
+      const { form, title, text, signature, useSeed, tags, lang, clientMutationId } = input;
+      // Retry safety (plan 04, E6): an already-published mutation
+      // returns its thread before any other check, with no double
+      // spool debit.
+      const priorThread = state.mutationIds?.[clientMutationId];
+      if (priorThread?.startsWith("thread:")) {
+        const existing = snapshot.threads.find(
+          (entry) => entry.id === priorThread.slice("thread:".length),
+        );
+        if (existing) return existing;
+      }
       const draft = freshDraft();
       const me = requireMe(draft);
       if (!FORMS.includes(form)) throw new StitchedError("unknown", "unknown form");
@@ -1978,19 +2201,16 @@ export function createSimClient(): SimClient {
       const trimmedTitle = title === null ? null : title.trim();
       let finalTitle: string | null = null;
       if (trimmedTitle !== null && trimmedTitle !== "") {
-        const titleWords = countWords(trimmedTitle);
-        if (titleWords < 1) {
-          throw new StitchedError("title-too-long", "a title needs at least one real word");
-        }
-        if (titleWords > TITLE_MAX_WORDS) {
-          throw new StitchedError(
-            "title-too-long",
-            `a title is at most ${TITLE_MAX_WORDS} words`,
-          );
+        if (
+          countWords(trimmedTitle) < 1 ||
+          hasForbiddenControls(trimmedTitle) ||
+          !validateTitle(trimmedTitle)
+        ) {
+          throw new StitchedError("title-too-long", "that title is too long");
         }
         finalTitle = trimmedTitle;
       }
-      const words = validateStitchWords(text, me, null);
+      const counted = validateStitchWords(text, me, null);
       const threadId = randomId("thread");
       const hand = randomId("hand");
       const stitch: InternalStitch = {
@@ -2003,7 +2223,7 @@ export function createSimClient(): SimClient {
         handMarkRef: pinnedMarkRef(draft, signature, resolveMark(draft, me.handMarkRef)),
         ownerPenName: me.penName,
         text,
-        createdAt: draft.now,
+        createdAt: stampIso(draft.now),
       };
       const thread: InternalThread = {
         id: threadId,
@@ -2012,13 +2232,15 @@ export function createSimClient(): SimClient {
         seed: useSeed ? draft.seed : null,
         tags: normalizedTags,
         lang: threadLang,
-        createdAt: draft.now,
+        createdAt: stampIso(draft.now),
         knottedAt: null,
+        keptByMe: false,
         stitches: [stitch],
       };
       draft.threads.push(thread);
       draft.keepsBy[threadId] = [];
-      recordPublish(me, words, signature);
+      recordPublish(me, counted, signature);
+      recordMutation(draft, clientMutationId, `thread:${threadId}`);
       markReadUpTo(me, threadId, stitch.id);
       commit(draft);
       scheduleReply(threadId);
@@ -2027,7 +2249,18 @@ export function createSimClient(): SimClient {
       return returned;
     },
 
-    async addStitch({ threadId, text, signature }) {
+    async addStitch(input) {
+      const { threadId, text, signature, clientMutationId } = input;
+      // Retry safety (plan 04, E6): an already-published mutation
+      // returns its stitch before any other check, no double debit.
+      const priorStitch = state.mutationIds?.[clientMutationId];
+      if (priorStitch?.startsWith("stitch:")) {
+        const stitchId = priorStitch.slice("stitch:".length);
+        for (const thread of snapshot.threads) {
+          const existing = thread.stitches.find((entry) => entry.id === stitchId);
+          if (existing) return existing;
+        }
+      }
       const draft = freshDraft();
       const me = requireMe(draft);
       const thread = findThread(draft, threadId);
@@ -2040,7 +2273,7 @@ export function createSimClient(): SimClient {
       if (mine && mine.signature !== signature) {
         throw new StitchedError("not-allowed", "signature is locked for this thread");
       }
-      const words = validateStitchWords(text, me, snapThread);
+      const counted = validateStitchWords(text, me, snapThread);
       let hand = mine?.hand ?? null;
       if (hand === null) {
         hand = randomId("hand");
@@ -2055,13 +2288,14 @@ export function createSimClient(): SimClient {
         handMarkRef: pinnedMarkRef(draft, signature, resolveMark(draft, me.handMarkRef)),
         ownerPenName: me.penName,
         text,
-        createdAt: draft.now,
+        createdAt: stampIso(draft.now),
       };
       thread.stitches.push(stitch);
-      recordPublish(me, words, signature);
+      recordPublish(me, counted, signature);
+      recordMutation(draft, clientMutationId, `stitch:${stitch.id}`);
       markReadUpTo(me, thread.id, stitch.id);
       if (isFull(thread)) {
-        thread.knottedAt = draft.now;
+        thread.knottedAt = stampIso(draft.now);
         maybeNotifyKnotted(draft, thread, me.penName);
       }
       commit(draft);
@@ -2080,22 +2314,22 @@ export function createSimClient(): SimClient {
       if (!canKnot(snapshotThread(draft, thread), me)) {
         throw new StitchedError("not-allowed", "cannot knot this thread");
       }
-      thread.knottedAt = draft.now;
+      thread.knottedAt = stampIso(draft.now);
       maybeNotifyKnotted(draft, thread, me.penName);
       commit(draft);
     },
 
     async invite({ threadId, penName }) {
+      // Uniform response (D-25): unknown, ineligible, capped or
+      // duplicate invites all resolve exactly like a sent one and drop
+      // silently — never an oracle for who exists. A missing thread
+      // still answers not-found.
       const draft = freshDraft();
       const thread = findThread(draft, threadId);
-      if (!canInvite(snapshotThread(draft, thread), draft.me)) {
-        throw new StitchedError("not-allowed", "cannot invite anyone to this thread");
-      }
+      if (!canInvite(snapshotThread(draft, thread), draft.me)) return;
       const me = requireMe(draft);
       const name = penName.trim();
-      if (name === me.penName) {
-        throw new StitchedError("not-allowed", "you cannot invite yourself");
-      }
+      if (name === "" || name === me.penName) return;
       const known =
         WRITERS.some((writer) => writer.penName === name) ||
         me.following.includes(name) ||
@@ -2104,20 +2338,18 @@ export function createSimClient(): SimClient {
             (stitch) => stitch.signature === "named" && stitch.penName === name,
           ),
         );
-      if (!known) {
-        throw new StitchedError("not-allowed", "unknown pen name");
-      }
+      if (!known) return;
       if (
         sentInvites.some(
           (entry) =>
             entry.threadId === thread.id && entry.penName === name && entry.invitedBy === me.penName,
         )
       ) {
-        throw new StitchedError("not-allowed", "already invited");
+        return;
       }
       sentInvites = [
         ...sentInvites,
-        { threadId: thread.id, penName: name, invitedBy: me.penName, at: draft.now },
+        { threadId: thread.id, penName: name, invitedBy: me.penName, at: stampIso(draft.now) },
       ].slice(-MAX_SENT_INVITES);
       commit(draft);
       scheduleInviteReply(thread.id, name);
@@ -2170,6 +2402,85 @@ export function createSimClient(): SimClient {
       return stats === undefined ? null : clone(stats);
     },
 
+    async fetchFeedPage(kind, cursor) {
+      // Paged projection over the same ordering the snapshot feeds use
+      // (open/knotted/following), sliced by cursor; cards assemble over
+      // the reader-visible set exactly as plan 06's serialize will.
+      const snapState = snap(state);
+      const threads =
+        kind === "knotted"
+          ? knottedFeed(snapState)
+          : kind === "following"
+            ? followingFeed(snapState)
+            : openFeed(snapState);
+      const { page, nextCursor } = pageOf(threads, cursor);
+      return {
+        cards: page.map((thread) =>
+          feedCardForThread(thread, visibleStitches(thread, snapState.me)),
+        ),
+        nextCursor,
+      };
+    },
+
+    async fetchThread(id) {
+      const thread = snap(state).threads.find((entry) => entry.id === id);
+      return thread ?? null;
+    },
+
+    async fetchProfilePage(penName, cursor) {
+      ensureDailySnapshot(state);
+      const stats = state.publicStatsSnapshot?.[penName];
+      const profile = writerProfile(
+        snap(state),
+        penName,
+        stats === undefined ? null : clone(stats),
+      );
+      if (profile === null) return { profile: null, nextCursor: null };
+      const { page, nextCursor } = pageOf(profile.threads, cursor);
+      return { profile: { ...profile, threads: page }, nextCursor };
+    },
+
+    async fetchNotificationsPage(cursor) {
+      const { page, nextCursor } = pageOf(snap(state).notifications, cursor);
+      return { notifications: page, nextCursor };
+    },
+
+    async getInviteCandidates(threadId): Promise<InviteCandidate[]> {
+      if (!state.threads.some((entry) => entry.id === threadId)) {
+        throw new StitchedError("not-found", "thread not found");
+      }
+      const snapState = snap(state);
+      const thread = snapState.threads.find((entry) => entry.id === threadId);
+      if (thread === undefined || snapState.me === null) return [];
+      return inviteCandidatesForThread(snapState, thread).map((penName) => {
+        // The recent line is the candidate's latest named stitch in
+        // this thread, lead-cut; followed writers who never wrote
+        // here get null (plan 04 contract).
+        let latest: Stitch | undefined;
+        for (const stitch of thread.stitches) {
+          if (stitch.signature === "named" && stitch.penName === penName) {
+            latest = stitch;
+          }
+        }
+        return {
+          penName,
+          recentLine: latest === undefined ? null : recentLineOf(latest.text),
+        };
+      });
+    },
+
+    async fetchSeed() {
+      return { word: state.seed, gloss: SEED_GLOSSES[state.seed] ?? null };
+    },
+
+    async fetchSentInvites() {
+      if (state.me === null) return [];
+      const myName = state.me.penName;
+      return sentInvites
+        .filter((entry) => entry.invitedBy === myName)
+        .map(({ threadId, penName }) => ({ threadId, penName }));
+    },
+
     async suggestTags(prefix) {
       // Scoped to the reader-visible corpus (privacy F17): the
       // session's languages and blocks filter exactly as in search.
@@ -2198,6 +2509,28 @@ export function createSimClient(): SimClient {
       if (name === "") throw new StitchedError("invalid-pen-name", "pen name is empty");
       if (name === me.penName) {
         throw new StitchedError("not-allowed", "you cannot follow yourself");
+      }
+      // Following an unknown or publicly invisible name refuses with
+      // the generic code and no oracle text (D-25); unfollowing a
+      // writer I already follow always works.
+      if (!me.following.includes(name)) {
+        const visible = draft.threads.some((entry) => {
+          const opening = entry.stitches[0];
+          if (
+            opening !== undefined &&
+            me.blockedHands.some(
+              (blocked) => blocked.threadId === entry.id && blocked.hand === opening.hand,
+            )
+          ) {
+            return false;
+          }
+          return entry.stitches.some(
+            (stitch) => stitch.signature === "named" && stitch.penName === name,
+          );
+        });
+        if (!visible) {
+          throw new StitchedError("not-allowed", "unknown pen name");
+        }
       }
       me.following = me.following.includes(name)
         ? me.following.filter((entry) => entry !== name)
@@ -2285,7 +2618,7 @@ export function createSimClient(): SimClient {
         width: mark.width,
         height: mark.height,
         strokes: clone(mark.strokes),
-        createdAt: draft.now,
+        createdAt: stampIso(draft.now),
       });
       commit(draft);
     },
@@ -2556,7 +2889,7 @@ export function createSimClient(): SimClient {
       applyNow(draft);
       const thread = draft.threads.find((entry) => entry.id === picked.id);
       if (!thread) return false;
-      thread.knottedAt = draft.now;
+      thread.knottedAt = stampIso(draft.now);
       maybeNotifyKnotted(draft, thread, null);
       commit(draft);
       return true;
@@ -2590,7 +2923,10 @@ export function createSimClient(): SimClient {
     refillSpool() {
       if (state.me === null) return;
       const draft = clone(state);
-      if (draft.me !== null) draft.me.wordsUsedToday = 0;
+      if (draft.me !== null) {
+        draft.me.wordsUsedToday = 0;
+        draft.me.spoolByUnit = { word: 0, char: 0 };
+      }
       commit(draft);
     },
   };

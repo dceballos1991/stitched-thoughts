@@ -11,6 +11,9 @@ export type StitchedErrorCode =
   | "invalid-tags"
   | "not-found"
   | "not-allowed"
+  | "rate-limited"
+  | "offline"
+  | "invalid-hand-mark"
   | "unknown";
 
 export class StitchedError extends Error {

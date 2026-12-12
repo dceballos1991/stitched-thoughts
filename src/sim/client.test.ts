@@ -62,6 +62,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+let mutationSeq = 0;
+const nextMutationId = (): string => `mutation-${(mutationSeq += 1)}`;
+
 describe("server snapshot", () => {
   it("is deterministic, signed out, and matches the first client snapshot", () => {
     const a = makeClient();
@@ -149,7 +152,7 @@ describe("sign in and out", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(5),
@@ -200,7 +203,7 @@ describe("sign in and out", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "quiet harbor" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -269,7 +272,7 @@ describe("publishing rules", () => {
     const client = makeClient();
     client.hydrate();
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: null,
         text: words(3),
@@ -282,7 +285,7 @@ describe("publishing rules", () => {
       .getSnapshot()
       .threads.find((thread) => thread.knottedAt === null);
     await expect(
-      client.addStitch({
+      client.addStitch({ clientMutationId: nextMutationId(),
         threadId: open?.id ?? "",
         text: words(3),
         signature: "anonymous",
@@ -297,12 +300,12 @@ describe("publishing rules", () => {
     const fused = (sep: string) => Array.from({ length: 60 }, () => "word").join(sep);
     for (const text of [fused("\u200B"), fused("-"), fused("_")]) {
       await expect(
-        client.openThread({ form: "fragment", title: null, text, signature: "anonymous", useSeed: false, tags: [] }),
+        client.openThread({ clientMutationId: nextMutationId(), form: "fragment", title: null, text, signature: "anonymous", useSeed: false, tags: [] }),
       ).rejects.toMatchObject({ code: "too-long" });
     }
     // One huge token is not one word either, and a zero-width title is not short.
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: null,
         text: "x".repeat(5000),
@@ -312,7 +315,7 @@ describe("publishing rules", () => {
       }),
     ).rejects.toMatchObject({ code: "too-long" });
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: Array.from({ length: 20 }, () => "word").join("\u200B"),
         text: words(3),
@@ -329,7 +332,7 @@ describe("publishing rules", () => {
     await client.signIn({ penName: "tester_one" });
     // 34 counted words (ceil(401 / 12)) but 401 graphemes: over the cap.
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: null,
         text: "x".repeat(401),
@@ -338,7 +341,7 @@ describe("publishing rules", () => {
         tags: [],
       }),
     ).rejects.toMatchObject({ code: "too-long" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "y".repeat(400),
@@ -355,10 +358,10 @@ describe("publishing rules", () => {
     await client.signIn({ penName: "tester_one" });
     const wall = Array.from({ length: 60 }, () => "\u{1F608}").join(" ");
     await expect(
-      client.openThread({ form: "fragment", title: null, text: wall, signature: "anonymous", useSeed: false, tags: [] }),
+      client.openThread({ clientMutationId: nextMutationId(), form: "fragment", title: null, text: wall, signature: "anonymous", useSeed: false, tags: [] }),
     ).rejects.toMatchObject({ code: "too-long" });
     // Emoji-only stitches are words now, not the old empty refusal.
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "\u{1F608} \u{1F608} \u{1F608}",
@@ -374,7 +377,7 @@ describe("publishing rules", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "story",
       title: "A small start",
       text: words(10),
@@ -399,10 +402,10 @@ describe("publishing rules", () => {
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
     await expect(
-      client.openThread({ form: "fragment", title: null, text: "", signature: "anonymous", useSeed: false, tags: [] }),
+      client.openThread({ clientMutationId: nextMutationId(), form: "fragment", title: null, text: "", signature: "anonymous", useSeed: false, tags: [] }),
     ).rejects.toThrow();
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: null,
         text: "— —",
@@ -412,7 +415,7 @@ describe("publishing rules", () => {
       }),
     ).rejects.toThrow();
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: null,
         text: words(51),
@@ -422,7 +425,7 @@ describe("publishing rules", () => {
       }),
     ).rejects.toThrow(/50/);
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: "one two three four five six seven",
         text: words(3),
@@ -431,7 +434,7 @@ describe("publishing rules", () => {
         tags: [],
       }),
     ).rejects.toThrow(/title/);
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(50),
@@ -439,7 +442,7 @@ describe("publishing rules", () => {
       useSeed: false,
       tags: [],
     });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(50),
@@ -449,7 +452,7 @@ describe("publishing rules", () => {
     });
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(100);
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: null,
         text: words(1),
@@ -465,7 +468,7 @@ describe("publishing rules", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -474,24 +477,24 @@ describe("publishing rules", () => {
       tags: [],
     });
     await expect(
-      client.addStitch({ threadId: thread.id, text: words(3), signature: "named" }),
+      client.addStitch({ clientMutationId: nextMutationId(), threadId: thread.id, text: words(3), signature: "named" }),
     ).rejects.toThrow(/twice in a row/);
     expect(client.stitchLatestMineNow()).toBe(true);
     await expect(
-      client.addStitch({
+      client.addStitch({ clientMutationId: nextMutationId(),
         threadId: thread.id,
         text: words(3),
         signature: "anonymous",
       }),
     ).rejects.toThrow(/locked/);
-    await client.addStitch({
+    await client.addStitch({ clientMutationId: nextMutationId(),
       threadId: thread.id,
       text: words(3),
       signature: "named",
     });
     expect(client.stitchLatestMineNow()).toBe(true);
     await expect(
-      client.addStitch({ threadId: thread.id, text: words(3), signature: "named" }),
+      client.addStitch({ clientMutationId: nextMutationId(), threadId: thread.id, text: words(3), signature: "named" }),
     ).rejects.toThrow(/two stitches/);
     const mine = threadById(client, thread.id).stitches.filter(
       (stitch) => stitch.isMine,
@@ -505,7 +508,7 @@ describe("publishing rules", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -535,7 +538,7 @@ describe("publishing rules", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -559,7 +562,7 @@ describe("publishing rules", () => {
         ),
     ).toBe(true);
     await expect(
-      client.addStitch({ threadId: thread.id, text: words(2), signature: "anonymous" }),
+      client.addStitch({ clientMutationId: nextMutationId(), threadId: thread.id, text: words(2), signature: "anonymous" }),
     ).rejects.toThrow(/knotted/);
   });
 
@@ -569,7 +572,7 @@ describe("publishing rules", () => {
     const before = client.getSnapshot();
     const threadCount = before.threads.length;
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -588,7 +591,7 @@ describe("fake world events", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -621,7 +624,7 @@ describe("fake world events", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -652,7 +655,7 @@ describe("fake world events", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "story",
       title: null,
       text: words(4),
@@ -686,7 +689,7 @@ describe("simulator controls", () => {
     expect(arrived?.stitches[0]?.isMine).toBe(false);
 
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -705,7 +708,7 @@ describe("simulator controls", () => {
     await client.signIn({ penName: "tester_one" });
     expect(client.stitchLatestMineNow()).toBe(false);
     expect(client.knotRandomOpenThreadImIn()).toBe(false);
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(30),
@@ -722,7 +725,7 @@ describe("simulator controls", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -748,7 +751,7 @@ describe("persistence and day rollover", () => {
     first.hydrate();
     first.setAutoActivity(false);
     await first.signIn({ penName: "tester_one" });
-    const thread = await first.openThread({
+    const thread = await first.openThread({ clientMutationId: nextMutationId(),
       form: "poem",
       title: null,
       text: "one two three\nfour five",
@@ -772,7 +775,7 @@ describe("persistence and day rollover", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(10),
@@ -796,7 +799,7 @@ describe("persistence and day rollover", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(10),
@@ -870,7 +873,7 @@ describe("identity switching", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "first writer" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -929,7 +932,7 @@ describe("validation codes", () => {
       code: "not-allowed",
     });
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: "!!! ??? ...",
         text: words(3),
@@ -939,7 +942,7 @@ describe("validation codes", () => {
       }),
     ).rejects.toMatchObject({ code: "title-too-long" });
     await expect(
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: "one two three four five six seven",
         text: words(3),
@@ -948,7 +951,7 @@ describe("validation codes", () => {
         tags: [],
       }),
     ).rejects.toMatchObject({ code: "title-too-long" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -969,10 +972,10 @@ describe("validation codes", () => {
     // Empty (punctuation-only) stitch after a fake reply makes it my turn.
     expect(client.stitchLatestMineNow()).toBe(true);
     await expect(
-      client.addStitch({ threadId: thread.id, text: "— —", signature: "anonymous" }),
+      client.addStitch({ clientMutationId: nextMutationId(), threadId: thread.id, text: "— —", signature: "anonymous" }),
     ).rejects.toMatchObject({ code: "empty" });
     await expect(
-      client.addStitch({ threadId: thread.id, text: words(51), signature: "anonymous" }),
+      client.addStitch({ clientMutationId: nextMutationId(), threadId: thread.id, text: words(51), signature: "anonymous" }),
     ).rejects.toMatchObject({ code: "too-long" });
   });
 
@@ -981,7 +984,7 @@ describe("validation codes", () => {
     first.hydrate();
     first.setAutoActivity(false);
     await first.signIn({ penName: "tester_one" });
-    const thread = await first.openThread({
+    const thread = await first.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1020,9 +1023,9 @@ describe("validation codes", () => {
     const second = makeClient();
     second.hydrate();
     await expect(
-      second.addStitch({ threadId: thread.id, text: words(10), signature: "anonymous" }),
+      second.addStitch({ clientMutationId: nextMutationId(), threadId: thread.id, text: words(10), signature: "anonymous" }),
     ).rejects.toMatchObject({ code: "thread-full" });
-    await second.addStitch({ threadId: thread.id, text: words(9), signature: "anonymous" });
+    await second.addStitch({ clientMutationId: nextMutationId(), threadId: thread.id, text: words(9), signature: "anonymous" });
     expect(threadById(second, thread.id).knottedAt).not.toBeNull();
     // My own stitch auto-knotted it: no knotted notification for myself.
     expect(
@@ -1095,7 +1098,7 @@ describe("daily seed threads", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const withSeed = await client.openThread({
+    const withSeed = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1105,7 +1108,7 @@ describe("daily seed threads", () => {
     });
     expect(withSeed.seed).toBe(client.getSnapshot().seed);
     expect(threadById(client, withSeed.id).seed).toBe(withSeed.seed);
-    const withoutSeed = await client.openThread({
+    const withoutSeed = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1125,7 +1128,7 @@ describe("invites", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -1136,17 +1139,17 @@ describe("invites", () => {
     return { client, threadId: thread.id };
   }
 
-  it("records an invite to a known writer and to a followed pen name", async () => {
+  it("records an invite to a known writer and to a followed writer", async () => {
     const { client, threadId } = await clientInOwnThread();
     await client.invite({ threadId, penName: "sabel" });
-    await client.toggleFollow("quiet new pen");
-    await client.invite({ threadId, penName: "quiet new pen" });
+    await client.toggleFollow("marrow");
+    await client.invite({ threadId, penName: "marrow" });
     const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
     const stored = JSON.parse(raw) as {
       invites: { threadId: string; penName: string; invitedBy: string }[];
     };
     expect(stored.invites).toContainEqual({ threadId, penName: "sabel", invitedBy: "tester_one", at: expect.any(String) });
-    expect(stored.invites.map((entry) => entry.penName)).toContain("quiet new pen");
+    expect(stored.invites.map((entry) => entry.penName)).toContain("marrow");
     // The record survives into a fresh client on the same storage.
     const reloaded = makeClient();
     reloaded.hydrate();
@@ -1155,13 +1158,14 @@ describe("invites", () => {
     expect(reloaded.getSnapshot().me?.penName).toBe("tester_one");
   });
 
-  it("refuses a second invite to the same writer in the same thread, and reports sent invites", async () => {
+  it("silently drops a second invite to the same writer, and reports sent invites", async () => {
     const { client, threadId } = await clientInOwnThread();
     await client.invite({ threadId, penName: "sabel" });
     expect(client.getSnapshot().sentInvites).toEqual([{ threadId, penName: "sabel" }]);
-    await expect(client.invite({ threadId, penName: "sabel" })).rejects.toMatchObject({
-      code: "not-allowed",
-    });
+    // Uniform response (plan 04): a duplicate resolves exactly like a
+    // sent invite and records nothing new.
+    await expect(client.invite({ threadId, penName: "sabel" })).resolves.toBeUndefined();
+    expect(client.getSnapshot().sentInvites).toEqual([{ threadId, penName: "sabel" }]);
     // A different writer in the same thread is still fine.
     await client.invite({ threadId, penName: "marrow" });
     expect(client.getSnapshot().sentInvites).toEqual([
@@ -1177,43 +1181,40 @@ describe("invites", () => {
     });
   });
 
-  it("rejects inviting myself or an unknown pen name with not-allowed", async () => {
+  it("resolves inviting myself or an unknown pen name uniformly, recording nothing", async () => {
     const { client, threadId } = await clientInOwnThread();
-    await expect(client.invite({ threadId, penName: "tester_one" })).rejects.toMatchObject({
-      code: "not-allowed",
-    });
+    await expect(client.invite({ threadId, penName: "tester_one" })).resolves.toBeUndefined();
     await expect(
       client.invite({ threadId, penName: "zelda nobody" }),
-    ).rejects.toMatchObject({ code: "not-allowed" });
-    await expect(client.invite({ threadId, penName: "   " })).rejects.toMatchObject({
-      code: "not-allowed",
-    });
+    ).resolves.toBeUndefined();
+    await expect(client.invite({ threadId, penName: "   " })).resolves.toBeUndefined();
+    expect(client.getSnapshot().sentInvites).toEqual([]);
   });
 
-  it("rejects invites when I am not a participant, when knotted, and when signed out", async () => {
+  it("resolves invites uniformly when not a participant, when knotted, and when signed out", async () => {
     const { client, threadId } = await clientInOwnThread();
     // A seed thread I have never stitched in, even though it is open.
     const seedThread = client
       .getSnapshot()
       .threads.find((thread) => thread.id !== threadId && thread.knottedAt === null);
     if (!seedThread) throw new Error("no open seed thread");
-    await expect(client.invite({ threadId: seedThread.id, penName: "sabel" })).rejects.toMatchObject({
-      code: "not-allowed",
-    });
-    // Knot my own thread (needs three stitches), then inviting fails.
+    await expect(
+      client.invite({ threadId: seedThread.id, penName: "sabel" }),
+    ).resolves.toBeUndefined();
+    expect(client.getSnapshot().sentInvites).toEqual([]);
+    // Knot my own thread (needs three stitches), then inviting drops.
     expect(client.stitchLatestMineNow()).toBe(true);
     expect(client.stitchLatestMineNow()).toBe(true);
     await client.knot(threadId);
-    await expect(client.invite({ threadId, penName: "sabel" })).rejects.toMatchObject({
-      code: "not-allowed",
-    });
+    await expect(client.invite({ threadId, penName: "sabel" })).resolves.toBeUndefined();
+    expect(client.getSnapshot().sentInvites).toEqual([]);
     // Signed out: canInvite is false everywhere, but a missing thread is still not-found.
     const signedOut = makeClient();
     signedOut.hydrate();
     signedOut.setAutoActivity(false);
-    await expect(signedOut.invite({ threadId: seedThread.id, penName: "sabel" })).rejects.toMatchObject({
-      code: "not-allowed",
-    });
+    await expect(
+      signedOut.invite({ threadId: seedThread.id, penName: "sabel" }),
+    ).resolves.toBeUndefined();
     await expect(signedOut.invite({ threadId: "missing", penName: "sabel" })).rejects.toMatchObject({
       code: "not-found",
     });
@@ -1224,7 +1225,7 @@ describe("invites", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -1257,7 +1258,7 @@ describe("invites", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -1278,7 +1279,7 @@ describe("invites", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -1287,10 +1288,11 @@ describe("invites", () => {
       tags: [],
     });
     await client.invite({ threadId: thread.id, penName: "sabel" });
-    // A repeat invite to the same writer in the same thread is refused.
-    await expect(client.invite({ threadId: thread.id, penName: "sabel" })).rejects.toMatchObject({
-      code: "not-allowed",
-    });
+    // A repeat invite to the same writer in the same thread resolves
+    // uniformly and schedules nothing new.
+    await expect(
+      client.invite({ threadId: thread.id, penName: "sabel" }),
+    ).resolves.toBeUndefined();
     vi.advanceTimersByTime(19_000);
     const after = threadById(client, thread.id);
     expect(after.stitches).toHaveLength(2);
@@ -1362,7 +1364,7 @@ describe("hand marks", () => {
     await expect(client.setHandMark(null)).rejects.toMatchObject({ code: "signed-out" });
   });
 
-  it("rejects marks outside the limits with not-allowed and stores nothing", async () => {
+  it("rejects marks outside the limits with invalid-hand-mark and stores nothing", async () => {
     const client = await signedInClient();
     const good = handMarkInput();
     const stroke = good.strokes[0] as number[];
@@ -1396,7 +1398,7 @@ describe("hand marks", () => {
     ];
     for (const mark of invalid) {
       await expect(client.setHandMark(mark)).rejects.toMatchObject({
-        code: "not-allowed",
+        code: "invalid-hand-mark",
       });
       expect(client.getSnapshot().me?.handMark ?? null).toBeNull();
     }
@@ -1421,7 +1423,7 @@ describe("hand marks", () => {
   it("pins the current mark on future named stitches, and redo never changes old ones", async () => {
     const client = await signedInClient();
     // Before any mark exists a named stitch pins nothing.
-    const unmarked = await client.openThread({
+    const unmarked = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1433,7 +1435,7 @@ describe("hand marks", () => {
 
     await client.setHandMark(handMarkInput());
     const firstMarkId = client.getSnapshot().me?.handMark?.id;
-    const first = await client.openThread({
+    const first = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1449,7 +1451,7 @@ describe("hand marks", () => {
     expect(secondMarkId).not.toBe(firstMarkId);
     expect(threadById(client, first.id).stitches[0]?.handMark?.id).toBe(firstMarkId);
 
-    const second = await client.openThread({
+    const second = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1461,7 +1463,7 @@ describe("hand marks", () => {
 
     // addStitch pins the version current when it is written, too.
     expect(client.stitchLatestMineNow()).toBe(true);
-    await client.addStitch({
+    await client.addStitch({ clientMutationId: nextMutationId(),
       threadId: second.id,
       text: words(3),
       signature: "named",
@@ -1473,7 +1475,7 @@ describe("hand marks", () => {
   it("never puts a hand mark on an anonymous stitch of mine", async () => {
     const client = await signedInClient();
     await client.setHandMark(handMarkInput());
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1485,7 +1487,7 @@ describe("hand marks", () => {
     expect(opening?.signature).toBe("anonymous");
     expect(opening).not.toHaveProperty("handMark");
     expect(client.stitchLatestMineNow()).toBe(true);
-    await client.addStitch({
+    await client.addStitch({ clientMutationId: nextMutationId(),
       threadId: thread.id,
       text: words(3),
       signature: "anonymous",
@@ -1500,7 +1502,7 @@ describe("hand marks", () => {
   it("clearing my mark removes it from my profile and from my past stitches", async () => {
     const client = await signedInClient();
     await client.setHandMark(handMarkInput());
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1513,7 +1515,7 @@ describe("hand marks", () => {
     expect(client.getSnapshot().me?.handMark ?? null).toBeNull();
     // Deletion is the one retroactive act: the pinned copy goes too.
     expect(threadById(client, thread.id).stitches[0]?.handMark ?? null).toBeNull();
-    const later = await client.openThread({
+    const later = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1532,7 +1534,7 @@ describe("hand marks", () => {
     second.hydrate();
     second.setAutoActivity(false);
     expect(second.getSnapshot().me?.handMark?.id).toBe(markId);
-    const thread = await second.openThread({
+    const thread = await second.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -1626,8 +1628,8 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     await client.setHandMark({ width: 200, height: 70, strokes: [[10, 10, 60, 10, 60, 30, 10, 30]] });
     const markId = client.getSnapshot().me?.handMark?.id ?? "";
     expect(markId).toBeTruthy();
-    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
-    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
+    await client.openThread({ clientMutationId: nextMutationId(), form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
+    await client.openThread({ clientMutationId: nextMutationId(), form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
 
     const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
     const payload = storedPayload();
@@ -1652,7 +1654,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     first.setAutoActivity(false);
     await first.signIn({ penName: "tester_one" });
     await first.setHandMark({ width: 200, height: 70, strokes: [[10, 10, 60, 10, 60, 30, 10, 30]] });
-    const thread = await first.openThread({
+    const thread = await first.openThread({ clientMutationId: nextMutationId(),
       form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [],
     });
     const expected = thread.stitches[0]?.handMark;
@@ -1695,7 +1697,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
+    await client.openThread({ clientMutationId: nextMutationId(), form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
     expect(client.getSnapshot().me?.penName).toBe("tester_one");
     expect(notices).toEqual(["save-failed"]);
   });
@@ -1736,7 +1738,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
+    await client.openThread({ clientMutationId: nextMutationId(), form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [] });
     for (let i = 0; i < MAX_NOTIFICATIONS + 30; i++) {
       client.inviteMeNow();
     }
@@ -1748,12 +1750,12 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
-      form: "fragment", title: null, text: words(3), signature: "named", useSeed: false, tags: [],
-    });
     for (let i = 0; i < MAX_SENT_INVITES + 20; i++) {
-      await client.toggleFollow(`bulk writer ${i}`);
-      await client.invite({ threadId: thread.id, penName: `bulk writer ${i}` });
+      const thread = await client.openThread({ clientMutationId: nextMutationId(),
+        form: "fragment", title: null, text: words(1), signature: "named", useSeed: false, tags: [],
+      });
+      await client.invite({ threadId: thread.id, penName: "sabel" });
+      client.refillSpool();
     }
     expect(storedPayload().invites.length).toBeLessThanOrEqual(MAX_SENT_INVITES);
   });
@@ -1790,7 +1792,7 @@ describe("last-read markers (your move)", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),
@@ -1862,7 +1864,7 @@ describe("last-read markers (your move)", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(3),
@@ -2177,7 +2179,7 @@ describe("drafts that rest and the seed gloss", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const opened = await client.openThread({
+    const opened = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "a thread of my own to knot",
@@ -2230,7 +2232,7 @@ describe("thread tags and language", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "story",
       title: null,
       text: SPANISH_OPENING,
@@ -2249,7 +2251,7 @@ describe("thread tags and language", () => {
     const client = makeClient();
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(6),
@@ -2259,7 +2261,7 @@ describe("thread tags and language", () => {
       lang: "fr-CA",
     });
     expect(thread.lang).toBe("fr");
-    const fallback = await client.openThread({
+    const fallback = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(6),
@@ -2277,7 +2279,7 @@ describe("thread tags and language", () => {
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
     const attempt = (tags: string[]) =>
-      client.openThread({
+      client.openThread({ clientMutationId: nextMutationId(),
         form: "fragment",
         title: null,
         text: words(4),
@@ -2358,18 +2360,18 @@ describe("read languages", () => {
 });
 
 describe("quiet counts", () => {
-  it("reports my live counts including anonymous work, zeros signed out", async () => {
+  it("reports my live counts including anonymous work, null anonymous signed out", async () => {
     const client = makeClient();
     client.hydrate();
     client.setAutoActivity(false);
     expect(await client.getMyStats()).toEqual({
       threadsStitched: 0,
       keptCount: 0,
-      anonymousStitches: 0,
+      anonymousStitches: null,
       namedStitches: 0,
     });
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(5),
@@ -2377,7 +2379,7 @@ describe("quiet counts", () => {
       useSeed: false,
       tags: [],
     });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(5),
@@ -2391,7 +2393,7 @@ describe("quiet counts", () => {
       .getSnapshot()
       .threads.find((thread) => thread.title === null && thread.stitches[0]?.text.startsWith("Brother, the phone"));
     expect(seeded).toBeDefined();
-    await client.addStitch({ threadId: seeded?.id ?? "", text: words(4), signature: "named" });
+    await client.addStitch({ clientMutationId: nextMutationId(), threadId: seeded?.id ?? "", text: words(4), signature: "named" });
     const stats = await client.getMyStats();
     expect(stats.namedStitches).toBe(2);
     expect(stats.anonymousStitches).toBe(1);
@@ -2406,7 +2408,7 @@ describe("quiet counts", () => {
     await client.signIn({ penName: "tester_one" });
     const utc = (iso: string) => new Date(iso).toISOString().slice(0, 10);
     const dayOne = utc(client.getSnapshot().now);
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(5),
@@ -2424,7 +2426,7 @@ describe("quiet counts", () => {
     expect(afterBoundary?.asOf).toBe(utc(client.getSnapshot().now));
     expect(afterBoundary?.asOf).not.toBe(dayOne);
     // Anonymous work today is mine privately, and never moves the public numbers.
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(5),
@@ -2473,7 +2475,7 @@ describe("search through the client", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "a quokka glows under the pier at midnight",
@@ -2495,7 +2497,7 @@ describe("search through the client", () => {
     // A # search lands on the threads carrying the tag (flows#4).
     expect(tagged.threads).toHaveLength(1);
     expect(tagged.threads[0]?.snippet).toBeNull();
-    expect(tagged.threads[0]?.byline).toBeNull();
+    expect(tagged.threads[0]?.matchedStitchId).toBeUndefined();
   });
 
   it("includes undetermined-language threads in default search for any reader (code#4)", async () => {
@@ -2503,7 +2505,7 @@ describe("search through the client", () => {
     client.hydrate();
     client.setAutoActivity(false);
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "harbour",
@@ -2513,7 +2515,7 @@ describe("search through the client", () => {
     });
     await client.setReadLanguages(["es"]);
     const found = await client.search({ q: "harbour" });
-    expect(found.threads.map((entry) => entry.lang)).toContain("und");
+    expect(found.threads.map((entry) => entry.card.lang)).toContain("und");
   });
 
   it("filters thread results by the reader languages unless asked for all", async () => {
@@ -2523,7 +2525,7 @@ describe("search through the client", () => {
     const filtered = await client.search({ q: "faro" });
     expect(filtered.threads).toEqual([]);
     const all = await client.search({ q: "faro", allLanguages: true });
-    expect(all.threads.map((entry) => entry.lang)).toContain("es");
+    expect(all.threads.map((entry) => entry.card.lang)).toContain("es");
   });
 });
 
@@ -2583,7 +2585,7 @@ describe("v6 migration", () => {
     first.hydrate();
     first.setAutoActivity(false);
     await first.signIn({ penName: "tester_one" });
-    await first.openThread({
+    await first.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "a quokka glows under the pier at midnight",

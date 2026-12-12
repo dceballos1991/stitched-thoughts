@@ -14,6 +14,7 @@ const thread: Thread = {
   lang: "en",
   createdAt: "2026-12-11T09:00:00.000Z",
   knottedAt: null,
+  keptByMe: false,
   stitches: [
     {
       id: "stitch-1",
@@ -436,6 +437,8 @@ describe("ShareButton", () => {
       penName: "reader",
       keptDates: [],
       wordsUsedToday: 0,
+      claimed: true,
+      spoolByUnit: { word: 0, char: 0 },
       lastSignature: null,
       following: [],
       keeps: [],

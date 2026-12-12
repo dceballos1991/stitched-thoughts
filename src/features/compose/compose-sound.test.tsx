@@ -63,6 +63,8 @@ function makeMe(overrides: Partial<Me> = {}): Me {
     penName: "moth light",
     keptDates: [],
     wordsUsedToday: 0,
+    claimed: true,
+    spoolByUnit: { word: 0, char: 0 },
     lastSignature: null,
     following: [],
     keeps: [],
@@ -82,6 +84,7 @@ function makeThread(): Thread {
     lang: "en",
     createdAt: NOW,
     knottedAt: null,
+    keptByMe: false,
     stitches: [
       {
         id: "s-other",
@@ -131,6 +134,17 @@ function makeFakeClient(initial: ClientState) {
     getServerSnapshot: () => state,
     signIn: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}),
+    signOutEverywhere: vi.fn(async () => {}),
+    requestMagicLink: vi.fn(async () => {}),
+    claimPenName: vi.fn(async () => {}),
+    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
+    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
+    fetchThread: vi.fn(async () => null),
+    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
+    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
+    getInviteCandidates: vi.fn(async () => []),
+    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
+    fetchSentInvites: vi.fn(async () => []),
     openThread: vi.fn<StitchedClient["openThread"]>(async () => {
       throw new Error("not used");
     }),
@@ -389,6 +403,7 @@ describe("publish sounds", () => {
       lang: base.lang,
       createdAt: base.createdAt,
       knottedAt: null,
+      keptByMe: false,
       stitches: [{ ...opening, text: "word ".repeat(459).trim() }],
     };
     const client = makeFakeClient(makeState({ threads: [thread] }));

@@ -1,0 +1,816 @@
+process.env.TZ = "America/New_York";
+
+// Contract conformance matrix (plan 04, E29): one suite per client arm.
+// The sim arm ships here; plan 14a registers `makeHttpClient()` in
+// `arms` and must run this whole matrix in both arms. Every row is
+// either must-match or a named divergence asserted as such below.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { StitchedClient } from "@/data/client";
+import { errorCode } from "@/data/errors";
+import {
+  feedCardForThread,
+  openFeed,
+  unseenStitches,
+  visibleStitches,
+} from "@/domain/rules";
+import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
+// eslint-disable-next-line no-restricted-imports -- plan 04: this suite is the sim arm of the conformance matrix by design; plan 14a adds the HTTP arm beside it.
+import { createSimClient, type SimClient } from "@/sim/client";
+// eslint-disable-next-line no-restricted-imports -- plan 04: perf guard runs the sim search over a crafted corpus.
+import { runSearch } from "@/sim/search";
+import goldenJson from "../golden-feeds.json";
+
+type Arm = { name: string; make: () => SimClient };
+
+function makeSimClient(): SimClient {
+  const client = createSimClient();
+  client.hydrate();
+  client.setAutoActivity(false);
+  return client;
+}
+
+const arms: Arm[] = [{ name: "sim", make: makeSimClient }];
+
+const clients: SimClient[] = [];
+let mutationSeq = 0;
+const nextMutationId = (): string => `mutation-${(mutationSeq += 1)}`;
+
+function words(n: number): string {
+  return Array.from({ length: n }, () => "word").join(" ");
+}
+
+async function signedIn(
+  arm: Arm,
+  penName = "conf_tester",
+): Promise<{ client: SimClient; me: Me }> {
+  const client = arm.make();
+  clients.push(client);
+  await client.signIn({ penName });
+  const me = client.getSnapshot().me;
+  if (!me) throw new Error("sign-in produced no identity");
+  return { client, me };
+}
+
+async function openMine(
+  client: StitchedClient,
+  text: string,
+  signature: "named" | "anonymous" = "named",
+  tags: string[] = [],
+): Promise<Thread> {
+  return client.openThread({
+    form: "fragment",
+    title: null,
+    text,
+    signature,
+    useSeed: false,
+    tags,
+    clientMutationId: nextMutationId(),
+  });
+}
+
+const FORBIDDEN_KEYS = new Set([
+  "rank",
+  "keepCount",
+  "publicStatsSnapshot",
+  "ownerPenName",
+  "userId",
+  "writerId",
+  "timezone",
+  "markHides",
+]);
+
+function collectKeys(value: unknown, out: Set<string> = new Set()): Set<string> {
+  if (Array.isArray(value)) {
+    for (const entry of value) collectKeys(entry, out);
+  } else if (typeof value === "object" && value !== null) {
+    for (const [key, entry] of Object.entries(value)) {
+      out.add(key);
+      collectKeys(entry, out);
+    }
+  }
+  return out;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 5, 10, 12, 0, 0));
+  globalThis.localStorage?.clear();
+});
+
+afterEach(() => {
+  for (const client of clients.splice(0)) client.dispose();
+  vi.clearAllTimers();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+for (const arm of arms) {
+  describe(`contract arm: ${arm.name}`, () => {
+    it("openThread retry with the same clientMutationId returns the existing thread, one debit", async () => {
+      const { client } = await signedIn(arm);
+      const id = nextMutationId();
+      const first = await client.openThread({
+        form: "fragment",
+        title: null,
+        text: words(5),
+        signature: "named",
+        useSeed: false,
+        tags: [],
+        clientMutationId: id,
+      });
+      const retry = await client.openThread({
+        form: "fragment",
+        title: null,
+        text: words(5),
+        signature: "named",
+        useSeed: false,
+        tags: [],
+        clientMutationId: id,
+      });
+      expect(retry.id).toBe(first.id);
+      const me = client.getSnapshot().me;
+      expect(me?.wordsUsedToday).toBe(5);
+      expect(me?.spoolByUnit.word).toBe(5);
+      expect(me?.spoolByUnit.char).toBe(0);
+      expect(
+        client.getSnapshot().threads.filter((thread) => thread.id === first.id),
+      ).toHaveLength(1);
+    });
+
+    it("addStitch retry returns the existing stitch with no double debit; char publishes debit only the char pool", async () => {
+      const { client } = await signedIn(arm);
+      const thread = await openMine(client, words(3));
+      const reply = (client as SimClient).stitchLatestMineNow();
+      expect(reply).toBe(true);
+      const id = nextMutationId();
+      const stitch = await client.addStitch({
+        threadId: thread.id,
+        text: words(4),
+        signature: "named",
+        clientMutationId: id,
+      });
+      const retry = await client.addStitch({
+        threadId: thread.id,
+        text: words(4),
+        signature: "named",
+        clientMutationId: id,
+      });
+      expect(retry.id).toBe(stitch.id);
+      let me = client.getSnapshot().me;
+      expect(me?.wordsUsedToday).toBe(7);
+      expect(me?.spoolByUnit).toEqual({ word: 7, char: 0 });
+      const jaText = "\u6D77\u306F\u6E2F\u306E\u5916\u3067\u5F85\u3061\u7D9A\u3051\u305F";
+      // A second thread (the first hand already has two stitches):
+      // three word units to open, a fake reply, then the char stitch.
+      const second = await openMine(client, words(3));
+      (client as SimClient).stitchLatestMineNow();
+      await client.addStitch({
+        threadId: second.id,
+        text: jaText,
+        signature: "named",
+        clientMutationId: nextMutationId(),
+      });
+      me = client.getSnapshot().me;
+      expect(me?.spoolByUnit.word).toBe(10);
+      expect(me?.wordsUsedToday).toBe(10);
+      expect(me?.spoolByUnit.char).toBe(11);
+    });
+
+    it("knot stamps a minute-truncated knottedAt", async () => {
+      const { client } = await signedIn(arm);
+      const thread = await openMine(client, words(3));
+      const sim = client as SimClient;
+      expect(sim.stitchLatestMineNow()).toBe(true);
+      expect(sim.stitchLatestMineNow()).toBe(true);
+      await client.knot(thread.id);
+      const knotted = client.getSnapshot().threads.find((entry) => entry.id === thread.id);
+      expect(knotted?.knottedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/);
+    });
+
+    it("setHandMark pins on future named stitches, clears with null, and rejects invalid marks as invalid-hand-mark", async () => {
+      const { client } = await signedIn(arm);
+      const mark = { width: 200, height: 70, strokes: [[10, 10, 60, 10, 60, 30, 10, 30]] };
+      await client.setHandMark(mark);
+      const myMarkId = client.getSnapshot().me?.handMark?.id;
+      expect(myMarkId).toBeTruthy();
+      const thread = await openMine(client, words(3), "named");
+      expect(thread.stitches[0]?.handMark?.id).toBe(myMarkId);
+      await expect(
+        client.setHandMark({ width: 0, height: 70, strokes: mark.strokes }),
+      ).rejects.toMatchObject({ code: "invalid-hand-mark" });
+      await client.setHandMark(null);
+      expect(client.getSnapshot().me?.handMark ?? null).toBeNull();
+      const after = await client.fetchThread(thread.id);
+      expect(after?.stitches[0]?.handMark ?? null).toBeNull();
+    });
+
+    it("draft writes apply in call order under unawaited calls", async () => {
+      const { client } = await signedIn(arm);
+      const sim = client as SimClient;
+      const threadId = "draft-thread";
+      const save1 = sim.saveDraft({
+        kind: "stitch",
+        threadId,
+        text: "first words",
+        signature: null,
+        updatedAt: "",
+      });
+      const discard = sim.discardDraft({ kind: "stitch", threadId });
+      const save2 = sim.saveDraft({
+        kind: "stitch",
+        threadId,
+        text: "second words",
+        signature: null,
+        updatedAt: "",
+      });
+      await Promise.all([save1, discard, save2]);
+      const drafts = client.getSnapshot().drafts ?? [];
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0]).toMatchObject({ kind: "stitch", threadId, text: "second words" });
+      await sim.discardDraft({ kind: "stitch", threadId });
+      expect(client.getSnapshot().drafts ?? []).toEqual([]);
+    });
+
+    it("a failed draft persistence surfaces through the persistence notice, never silently (sim arm)", async () => {
+      const { client } = await signedIn(arm);
+      const sim = client as SimClient;
+      const notices: string[] = [];
+      sim.setPersistenceHandler((notice) => notices.push(notice));
+      const spy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(() => {
+          throw new Error("quota");
+        });
+      try {
+        await sim.saveDraft({
+          kind: "stitch",
+          threadId: "draft-thread",
+          text: "resting words",
+          signature: null,
+          updatedAt: "",
+        });
+      } finally {
+        spy.mockRestore();
+        sim.setPersistenceHandler(null);
+      }
+      expect(notices).toContain("save-failed");
+    });
+
+    it("invite answers uniformly for unknown, self, duplicate and ineligible names", async () => {
+      const { client } = await signedIn(arm);
+      const thread = await openMine(client, words(3));
+      await expect(
+        client.invite({ threadId: thread.id, penName: "zelda nobody" }),
+      ).resolves.toBeUndefined();
+      await expect(
+        client.invite({ threadId: thread.id, penName: "conf_tester" }),
+      ).resolves.toBeUndefined();
+      expect(await client.fetchSentInvites()).toEqual([]);
+      await client.invite({ threadId: thread.id, penName: "sabel" });
+      await expect(
+        client.invite({ threadId: thread.id, penName: "sabel" }),
+      ).resolves.toBeUndefined();
+      expect(await client.fetchSentInvites()).toEqual([
+        { threadId: thread.id, penName: "sabel" },
+      ]);
+      expect(client.getSnapshot().sentInvites).toEqual([
+        { threadId: thread.id, penName: "sabel" },
+      ]);
+      await expect(
+        client.invite({ threadId: "missing-thread", penName: "sabel" }),
+      ).rejects.toMatchObject({ code: "not-found" });
+    });
+
+    it("toggleKeep overlays keptByMe; block keeps the whole thread client-filterable; report is stitch-only", async () => {
+      const { client } = await signedIn(arm);
+      const thread = await openMine(client, words(3));
+      (client as SimClient).stitchLatestMineNow();
+      const withReply = await client.fetchThread(thread.id);
+      const other = withReply?.stitches.find((stitch) => !stitch.isMine);
+      expect(other).toBeDefined();
+      await client.toggleKeep(thread.id);
+      expect((await client.fetchThread(thread.id))?.keptByMe).toBe(true);
+      await client.toggleKeep(thread.id);
+      expect((await client.fetchThread(thread.id))?.keptByMe).toBe(false);
+      if (!other) throw new Error("no reply stitch");
+      await client.block({ threadId: thread.id, hand: other.hand });
+      const fetched = await client.fetchThread(thread.id);
+      // D-10: the whole thread still ships; blocking filters display.
+      expect(fetched?.stitches.some((stitch) => stitch.id === other.id)).toBe(true);
+      const me = client.getSnapshot().me;
+      expect(visibleStitches(fetched as Thread, me).some((s) => s.id === other.id)).toBe(false);
+      await client.report(other.id);
+      await expect(client.report("missing-stitch")).rejects.toMatchObject({
+        code: "not-found",
+      });
+    });
+
+    it("toggleFollow refuses an invisible name with generic not-allowed and no oracle text", async () => {
+      const { client } = await signedIn(arm);
+      const failure = await client.toggleFollow("zelda nobody").catch((e: unknown) => e);
+      expect(errorCode(failure)).toBe("not-allowed");
+      await client.toggleFollow("marrow");
+      expect(client.getSnapshot().me?.following).toContain("marrow");
+      await client.toggleFollow("marrow");
+      expect(client.getSnapshot().me?.following).not.toContain("marrow");
+    });
+
+    it("markThreadRead is advance-only and clears the unseen set", async () => {
+      const { client } = await signedIn(arm);
+      const thread = await openMine(client, words(3));
+      (client as SimClient).stitchLatestMineNow();
+      let snap = client.getSnapshot();
+      let current = snap.threads.find((entry) => entry.id === thread.id) as Thread;
+      expect(unseenStitches(current, snap.me)).toHaveLength(1);
+      await client.markThreadRead?.(thread.id);
+      snap = client.getSnapshot();
+      current = snap.threads.find((entry) => entry.id === thread.id) as Thread;
+      expect(unseenStitches(current, snap.me)).toEqual([]);
+      const marker = snap.me?.lastReadStitchIds?.[thread.id];
+      await client.markThreadRead?.(thread.id);
+      expect(client.getSnapshot().me?.lastReadStitchIds?.[thread.id]).toBe(marker);
+    });
+
+    it("notifications page walks the poll history without repeats; markNotificationsRead marks all", async () => {
+      const { client } = await signedIn(arm);
+      const sim = client as SimClient;
+      for (let i = 0; i < 25; i += 1) expect(sim.inviteMeNow()).toBe(true);
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (;;) {
+        const page = await client.fetchNotificationsPage(cursor);
+        for (const entry of page.notifications) {
+          expect(entry.kind).not.toBe("moderation");
+          seen.push(entry.id);
+        }
+        if (page.nextCursor === null) break;
+        cursor = page.nextCursor;
+      }
+      expect(seen).toHaveLength(25);
+      expect(new Set(seen).size).toBe(25);
+      await client.markNotificationsRead();
+      expect(client.getSnapshot().notifications.every((entry) => entry.read)).toBe(true);
+    });
+
+    it("setReadLanguages applies signed-out to snapshot and feed pages", async () => {
+      const client = arm.make();
+      clients.push(client);
+      await client.setReadLanguages(["es"]);
+      expect(client.getSnapshot().readLanguages).toEqual(["es"]);
+      const page = await client.fetchFeedPage("open");
+      expect(page.cards.length).toBeGreaterThan(0);
+      for (const card of page.cards) {
+        expect(["es", "und"]).toContain(card.lang);
+      }
+    });
+
+    it("getMyStats: null anonymous signed out; live count signed in (sim divergence)", async () => {
+      const client = arm.make();
+      clients.push(client);
+      expect(await client.getMyStats()).toEqual({
+        threadsStitched: 0,
+        keptCount: 0,
+        anonymousStitches: null,
+        namedStitches: 0,
+      });
+      await client.signIn({ penName: "conf_tester" });
+      await openMine(client, words(3), "anonymous");
+      const stats = await client.getMyStats();
+      // Divergence: the sim has no recent-auth concept and returns the
+      // live count; the HTTP arm returns null without recent auth.
+      expect(stats.anonymousStitches).toBe(1);
+      expect(stats.namedStitches).toBe(0);
+    });
+
+    it("fetchThread and fetchProfilePage answer not-found identically; profile pages carry cards", async () => {
+      const { client } = await signedIn(arm);
+      expect(await client.fetchThread("no-such-thread")).toBeNull();
+      expect(await client.fetchProfilePage("never named pen")).toEqual({
+        profile: null,
+        nextCursor: null,
+      });
+      const page = await client.fetchProfilePage("marrow");
+      expect(page.profile?.penName).toBe("marrow");
+      expect((page.profile?.threads.length ?? 0)).toBeGreaterThan(0);
+      for (const card of page.profile?.threads ?? []) {
+        expect(card.visibleStitches.length).toBeGreaterThanOrEqual(0);
+        expect(typeof card.bucket).toBe("string");
+      }
+    });
+
+    it("fetchFeedPage walks the open feed by cursor with cards over the visible set", async () => {
+      const { client } = await signedIn(arm);
+      await openMine(client, words(3));
+      const expected = openFeed(client.getSnapshot()).map((thread) => thread.id);
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (;;) {
+        const page = await client.fetchFeedPage("open", cursor);
+        for (const card of page.cards) {
+          seen.push(card.id);
+          expect(card.visibleStitches.length).toBeLessThanOrEqual(Math.max(1, card.stitchCount));
+        }
+        if (page.nextCursor === null) break;
+        cursor = page.nextCursor;
+      }
+      expect(seen).toEqual(expected);
+    });
+
+    it("getInviteCandidates excludes me and gives followed non-writers a null recent line", async () => {
+      const { client } = await signedIn(arm);
+      await client.toggleFollow("marrow");
+      const thread = await openMine(client, words(3));
+      const candidates = await client.getInviteCandidates(thread.id);
+      for (const candidate of candidates) {
+        expect(typeof candidate.penName).toBe("string");
+        expect(candidate.recentLine === null || typeof candidate.recentLine === "string").toBe(true);
+        expect(candidate.penName).not.toBe("conf_tester");
+      }
+      expect(candidates.find((c) => c.penName === "marrow")?.recentLine).toBeNull();
+      await expect(client.getInviteCandidates("missing-thread")).rejects.toMatchObject({
+        code: "not-found",
+      });
+    });
+
+    it("fetchSeed returns the snapshot seed word and gloss", async () => {
+      const { client } = await signedIn(arm);
+      const seed = await client.fetchSeed("en");
+      expect(seed.word).toBe(client.getSnapshot().seed);
+      expect(seed.word.length).toBeGreaterThan(0);
+      expect(seed.gloss === null || typeof seed.gloss === "string").toBe(true);
+    });
+
+    it("search v2: anonymous matches omit matchedStitchId, named matches carry it; suggestTags scopes to visible tags", async () => {
+      const { client } = await signedIn(arm);
+      const anon = await openMine(client, "a quixoticconf glows softly", "anonymous", ["otterlane"]);
+      const named = await openMine(client, "the lanternconf glows softly", "named");
+      const byAnon = await client.search({ q: "quixoticconf" });
+      const anonRow = byAnon.threads.find((row) => row.card.id === anon.id);
+      expect(anonRow).toBeDefined();
+      expect(anonRow && "matchedStitchId" in anonRow).toBe(false);
+      expect(anonRow?.card.visibleStitches[0]?.penName).toBeNull();
+      const byNamed = await client.search({ q: "lanternconf" });
+      const namedRow = byNamed.threads.find((row) => row.card.id === named.id);
+      expect(namedRow?.matchedStitchId).toBe(named.stitches[0]?.id);
+      expect(
+        namedRow?.card.visibleStitches.find((s) => s.id === namedRow.matchedStitchId)?.penName,
+      ).toBe("conf_tester");
+      expect(await client.suggestTags("otter")).toContain("otterlane");
+    });
+
+    it("claim seam (sim-local divergence): availability, attestation refusal, then claim", async () => {
+      const client = arm.make();
+      clients.push(client);
+      expect(await client.checkPenNameAvailability("brand new pen", "token")).toEqual({
+        available: true,
+      });
+      expect(await client.checkPenNameAvailability("marrow", "token")).toEqual({
+        available: false,
+      });
+      await expect(
+        client.claimPenName({
+          penName: "brand new pen",
+          timezone: "Europe/Madrid",
+          readLanguages: ["es"],
+          acceptTerms: false,
+          ageAttestation: true,
+          turnstileToken: "token",
+        } as never),
+      ).rejects.toMatchObject({ code: "not-allowed" });
+      await expect(client.requestMagicLink({ email: "a@b.example", turnstileToken: "t" })).resolves.toBeUndefined();
+      await client.claimPenName({
+        penName: "brand new pen",
+        timezone: "Europe/Madrid",
+        readLanguages: ["es"],
+        acceptTerms: true,
+        ageAttestation: true,
+        turnstileToken: "token",
+      });
+      const me = client.getSnapshot().me;
+      expect(me?.penName).toBe("brand new pen");
+      expect(me?.claimed).toBe(true);
+      expect(me?.readLanguages).toEqual(["es"]);
+      expect(me && "timezone" in me).toBe(false);
+    });
+
+    it("payload scans: no rank, keepCount, bulk stats, owner or timezone keys anywhere", async () => {
+      const { client } = await signedIn(arm);
+      const thread = await openMine(client, "a quixoticconf glows softly", "named");
+      await client.toggleKeep(thread.id);
+      const payloads: unknown[] = [
+        client.getSnapshot(),
+        await client.search({ q: "quixoticconf" }),
+        await client.fetchProfilePage("conf_tester"),
+        await client.fetchFeedPage("open"),
+        await client.fetchThread(thread.id),
+      ];
+      for (const payload of payloads) {
+        const keys = collectKeys(JSON.parse(JSON.stringify(payload)) as unknown);
+        for (const forbidden of FORBIDDEN_KEYS) {
+          expect(keys.has(forbidden), `forbidden key ${forbidden}`).toBe(false);
+        }
+        expect(JSON.stringify(payload)).not.toContain("\"rank\"");
+      }
+    });
+  });
+}
+
+// --- golden vectors (plan 04 step 6, D-33) ---
+// Fixed fixture state -> openFeed order JSON (fixed viewerKey
+// "golden-viewer", fixture timestamps before the current bucket) plus
+// one FeedCard slice case. Plan 06's server test consumes
+// golden-feeds.json unchanged.
+type GoldenFile = {
+  now: string;
+  feedRotationKey: string;
+  viewerKey: string;
+  me: Me;
+  threads: Thread[];
+  openFeedOrder: string[];
+  cardSlice: {
+    threadId: string;
+    visibleStitchIds: string[];
+    colorSeqs: number[];
+    handCount: number;
+    stitchCount: number;
+    wordCount: number;
+    charCount: number;
+    bucket: string;
+    openingSnippet: string | null;
+    lastSnippet: string | null;
+  };
+};
+const golden = goldenJson as unknown as GoldenFile;
+
+function goldenWords(n: number): string {
+  return Array.from({ length: n }, (_, k) => `w${k}`).join(" ");
+}
+
+let goldenSeq = 0;
+function goldenStitch(
+  threadId: string,
+  hand: string,
+  text: string,
+  createdAt: string,
+  overrides: Partial<Stitch> = {},
+): Stitch {
+  goldenSeq += 1;
+  return {
+    id: `${threadId}-s${goldenSeq}`,
+    threadId,
+    hand,
+    signature: "anonymous",
+    penName: null,
+    isMine: false,
+    text,
+    createdAt,
+    ...overrides,
+  };
+}
+
+function goldenThread(id: string, stitches: Stitch[], overrides: Partial<Thread> = {}): Thread {
+  return {
+    id,
+    form: "fragment",
+    title: null,
+    seed: null,
+    tags: [],
+    lang: "en",
+    createdAt: stitches[0]?.createdAt ?? "2026-06-01T09:00:00.000Z",
+    knottedAt: null,
+    keptByMe: false,
+    stitches,
+    ...overrides,
+  };
+}
+
+function goldenFixture(): { me: Me; threads: Thread[]; now: string } {
+  goldenSeq = 0;
+  const me: Me = {
+    id: "golden-me",
+    penName: "golden me",
+    claimed: true,
+    keptDates: [],
+    spoolByUnit: { word: 0, char: 0 },
+    wordsUsedToday: 0,
+    lastSignature: null,
+    following: [],
+    keeps: [],
+    readLanguages: [],
+    blockedHands: [],
+  };
+  const threads: Thread[] = [
+    goldenThread("g-just-1", [
+      goldenStitch("g-just-1", "hand-a", "the harbour at dawn", "2026-06-09T09:00:00.000Z", {
+        signature: "named",
+        penName: "golden a",
+      }),
+    ]),
+    goldenThread("g-just-2", [
+      goldenStitch("g-just-2", "hand-a", "first light over the pier", "2026-06-09T09:00:00.000Z", {
+        signature: "named",
+        penName: "golden a",
+      }),
+      goldenStitch("g-just-2", "hand-b", "second hands answer quietly", "2026-06-09T10:00:00.000Z"),
+    ]),
+    goldenThread("g-move-1", [
+      goldenStitch("g-move-1", "hand-a", "morning ferry crosses slowly", "2026-06-08T09:00:00.000Z", {
+        signature: "named",
+        penName: "golden a",
+      }),
+      goldenStitch("g-move-1", "hand-b", "gulls follow the wake home", "2026-06-08T10:00:00.000Z"),
+      goldenStitch("g-move-1", "hand-a", "the pier lights blink twice", "2026-06-08T11:00:00.000Z", {
+        signature: "named",
+        penName: "golden a",
+      }),
+    ]),
+    goldenThread(
+      "g-move-2",
+      [
+        goldenStitch("g-move-2", "hand-a", "quiet water under the bridge", "2026-06-08T09:00:00.000Z", {
+          signature: "named",
+          penName: "golden a",
+        }),
+        goldenStitch(
+          "g-move-2",
+          "hand-c",
+          "\u6D77\u306F\u6E2F\u306E\u5916\u3067\u5F85\u3061\u7D9A\u3051\u305F",
+          "2026-06-08T10:00:00.000Z",
+          { signature: "named", penName: "golden c" },
+        ),
+        goldenStitch("g-move-2", "hand-b", "a slow bell counts the hour", "2026-06-08T11:00:00.000Z"),
+        goldenStitch("g-move-2", "hand-a", "the tide turns at midnight", "2026-06-08T12:00:00.000Z", {
+          signature: "named",
+          penName: "golden a",
+        }),
+      ],
+      { lang: "ja" },
+    ),
+    goldenThread("g-near-1", [
+      goldenStitch("g-near-1", "hand-a", goldenWords(25), "2026-06-09T09:00:00.000Z", {
+        signature: "named",
+        penName: "golden a",
+      }),
+      goldenStitch("g-near-1", "hand-b", goldenWords(25), "2026-06-09T10:00:00.000Z"),
+      goldenStitch("g-near-1", "hand-c", goldenWords(20), "2026-06-09T11:00:00.000Z", {
+        signature: "named",
+        penName: "golden c",
+      }),
+      goldenStitch("g-near-1", "hand-a", goldenWords(20), "2026-06-09T12:00:00.000Z", {
+        signature: "named",
+        penName: "golden a",
+      }),
+      goldenStitch("g-near-1", "hand-b", goldenWords(15), "2026-06-09T13:00:00.000Z"),
+      goldenStitch("g-near-1", "hand-d", goldenWords(10), "2026-06-09T14:00:00.000Z"),
+    ]),
+    goldenThread("g-near-2", [
+      goldenStitch("g-near-2", "hand-a", "old harbour songs at dusk", "2026-06-05T09:00:00.000Z", {
+        signature: "named",
+        penName: "golden a",
+      }),
+      goldenStitch("g-near-2", "hand-b", "salt on the rope ladder", "2026-06-05T10:00:00.000Z"),
+      goldenStitch("g-near-2", "hand-a", "the ferry horn answers", "2026-06-06T09:00:00.000Z", {
+        signature: "named",
+        penName: "golden a",
+      }),
+      goldenStitch("g-near-2", "hand-c", "nets dry on the harbour wall", "2026-06-06T10:00:00.000Z", {
+        signature: "named",
+        penName: "golden c",
+      }),
+      goldenStitch("g-near-2", "hand-b", "last light on still water", "2026-06-07T12:00:00.000Z"),
+    ]),
+    goldenThread(
+      "g-knotted",
+      [
+        goldenStitch("g-knotted", "hand-a", "a finished little story", "2026-06-09T09:00:00.000Z", {
+          signature: "named",
+          penName: "golden a",
+        }),
+        goldenStitch("g-knotted", "hand-b", "it ends where it began", "2026-06-09T10:00:00.000Z"),
+        goldenStitch("g-knotted", "hand-a", "the knot holds fast", "2026-06-09T11:00:00.000Z", {
+          signature: "named",
+          penName: "golden a",
+        }),
+      ],
+      { knottedAt: "2026-06-09T15:00:00.000Z" },
+    ),
+    goldenThread(
+      "g-full",
+      Array.from({ length: 8 }, (_, i) =>
+        goldenStitch(
+          "g-full",
+          i % 2 === 0 ? "hand-a" : "hand-b",
+          `full thread stitch ${i}`,
+          `2026-06-09T${String(9 + i).padStart(2, "0")}:00:00.000Z`,
+        ),
+      ),
+    ),
+  ];
+  return { me, threads, now: "2026-06-10T12:00:00.000Z" };
+}
+
+describe("golden vectors", () => {
+  it("openFeed order matches golden-feeds.json for the fixed fixture", () => {
+    const { me, threads, now } = goldenFixture();
+    // The committed JSON embeds the same fixture for plan 06.
+    expect(JSON.parse(JSON.stringify(threads)) as Thread[]).toEqual(golden.threads);
+    expect(me).toEqual(golden.me);
+    const state: ClientState = {
+      ready: true,
+      me,
+      threads,
+      notifications: [],
+      seed: "golden",
+      now,
+      readLanguages: [],
+      feedRotationKey: "golden-viewer",
+    };
+    expect(openFeed(state).map((thread) => thread.id)).toEqual(golden.openFeedOrder);
+  });
+
+  it("FeedCard slice golden case: visible ids, colour ranks and counts", () => {
+    const { me, threads } = goldenFixture();
+    const thread = threads.find((entry) => entry.id === golden.cardSlice.threadId) as Thread;
+    const card = feedCardForThread(thread, visibleStitches(thread, me));
+    expect(card.visibleStitches.map((stitch) => stitch.id)).toEqual(
+      golden.cardSlice.visibleStitchIds,
+    );
+    expect(card.visibleStitches.map((stitch) => stitch.colorSeq)).toEqual(
+      golden.cardSlice.colorSeqs,
+    );
+    expect({
+      handCount: card.handCount,
+      stitchCount: card.stitchCount,
+      wordCount: card.wordCount,
+      charCount: card.charCount,
+      bucket: card.bucket,
+      openingSnippet: card.openingSnippet,
+      lastSnippet: card.lastSnippet,
+    }).toEqual({
+      handCount: golden.cardSlice.handCount,
+      stitchCount: golden.cardSlice.stitchCount,
+      wordCount: golden.cardSlice.wordCount,
+      charCount: golden.cardSlice.charCount,
+      bucket: golden.cardSlice.bucket,
+      openingSnippet: golden.cardSlice.openingSnippet,
+      lastSnippet: golden.cardSlice.lastSnippet,
+    });
+  });
+});
+
+describe("search perf guard", () => {
+  it("searches a 2,000-thread corpus in under a second", () => {
+    const threads: Thread[] = [];
+    for (let i = 0; i < 2000; i += 1) {
+      threads.push({
+        id: `perf-${i}`,
+        form: "fragment",
+        title: null,
+        seed: null,
+        tags: ["ferry"],
+        lang: "en",
+        createdAt: "2026-06-01T12:00:00.000Z",
+        knottedAt: null,
+        keptByMe: false,
+        stitches: [0, 1, 2].map((s) => ({
+          id: `perf-${i}-s${s}`,
+          threadId: `perf-${i}`,
+          hand: `hand-${i}-${s}`,
+          signature: "anonymous" as const,
+          penName: null,
+          isMine: false,
+          text: `the quiet ferry ${s} holds another ordinary sentence number ${i}`,
+          createdAt: "2026-06-01T12:00:00.000Z",
+        })),
+      });
+    }
+    threads.push({
+      id: "needle",
+      form: "fragment",
+      title: null,
+      seed: null,
+      tags: ["harbourmaster"],
+      lang: "en",
+      createdAt: "2026-06-01T12:00:00.000Z",
+      knottedAt: null,
+      keptByMe: false,
+      stitches: [
+        {
+          id: "needle-s1",
+          threadId: "needle",
+          hand: "hand-needle",
+          signature: "anonymous",
+          penName: null,
+          isMine: false,
+          text: "the harbourmaster counts the crates at dawn",
+          createdAt: "2026-06-01T12:00:00.000Z",
+        },
+      ],
+    });
+    const started = performance.now();
+    const results = runSearch(threads, { q: "harbourmst" }, []);
+    const elapsedMs = performance.now() - started;
+    expect(results.threads[0]?.card.id).toBe("needle");
+    expect(elapsedMs).toBeLessThan(1000);
+  });
+});

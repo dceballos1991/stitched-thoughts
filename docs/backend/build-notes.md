@@ -166,3 +166,92 @@ extension line. `npm run check` carries two pre-existing warnings from
 plan-01-owned/base files (Vite CJS-config notice, jsdom canvas notices);
 no new warnings from 02a files. Simulator untouched and still the default
 provider.
+## 04 client-contract-sim-counting
+
+Shipped: the frozen `StitchedClient` seam (per-script counting in
+`src/domain/script-limits.ts` LIMITS/unitForText/hasForbiddenControls
+plus countForText/validateTitle/cardSliceCount/spoolLeftToday/
+threadUnits rewired in `src/domain/rules.ts`; required
+`clientMutationId` on openThread/addStitch with sim-side ledger
+retry; `Me.claimed` + `Me.spoolByUnit` with `wordsUsedToday` as the
+word-pool mirror; `Thread.keptByMe`; `FeedCard` via
+`feedCardForThread(thread, visible)`; search v2 with
+absent-not-null `matchedStitchId`; `YourMoveHead`/`InviteCandidate`/
+moderation notification fields; `MyStats.anonymousStitches:
+number | null`; paged reads + fetchSeed/fetchSentInvites/
+signOutEverywhere/requestMagicLink/claimPenName/
+checkPenNameAvailability; `SignInGateContextValue`; error codes
+rate-limited/offline/invalid-hand-mark with the specified copy), sim
+lockstep (paged reads, minute-truncated stamps, uniform invite,
+follow visibility, invalid-hand-mark), the conformance suite
+(sim arm registered), `makeFakeStitchedClient`, golden vectors, and
+the fixture sweep. `npm run check` green (typecheck, lint, tokens,
+973 tests). No Postgres was needed: plan 04 defines no db tests.
+
+Deviations (smallest sound choices where the plan as written could
+not compile or contradicted the tree):
+- `src/lib/time.ts` was created here with exactly plan 02a's three
+  helpers (truncateToMinute/isMinuteTruncated/hourBucket) because
+  plan 04's sim stamps import it and the file did not exist. On merge,
+  keep one copy (02a owns the path).
+- `FeedCard`/`FeedCardStitch` types live in `src/domain/types.ts`,
+  re-exported from `src/data/feed-card.ts` (which owns the page
+  types): eslint's domain-purity rule forbids domain importing
+  `@/data/*`. The builder `feedCardForThread` lives in
+  `src/domain/rules.ts` (plan 06 calls it from there).
+- `WriterProfile.threads: FeedCard[]` forced two interim renders
+  outside the sweep list: `src/features/people/profile.tsx`
+  (ProfileCard: title heading + slice lines) and
+  `src/features/search/results.tsx` ThreadRow (card + matched-id
+  byline lookup). Plan 14b rewrites both surfaces onto paged reads.
+  Also forced: `notification-sounds.ts` moderation entries (priority
+  0, invited sound), `me/profile.tsx` omitting the anonymous line
+  when the count is null, `new-thread-form.tsx` preview thread
+  `keptByMe: false`, and `clientMutationId` minted per submit at the
+  two compose call sites (attempt-sequence reuse is 14a/15 wiring).
+- Sim invite now resolves uniformly (unknown/self/duplicate/
+  ineligible drop silently; missing thread still `not-found`) and
+  `toggleFollow` of an invisible name refuses generic `not-allowed`,
+  per D-25; the sim tests asserting the old throws were updated to
+  the frozen contract. Blocked-inviter suppression is not modelled
+  in the sim (see `src/sim/README.md`, created here since the plan
+  references it and it did not exist).
+- `cardSliceCount` is a pure cumulative budget (≤90 units, ≤270
+  graphemes, first stitch always whole). It differs from legacy
+  `cardStitches` in one edge (e.g. [50, 40] now slices 2); sim and
+  06 both call `cardSliceCount`, so slices agree.
+- `spoolLeftToday` tolerates pre-freeze `Me` values via
+  `max(spoolByUnit.word, wordsUsedToday)` while fixtures migrate;
+  both real arms keep the invariant equal.
+- Unit-neutral `title-too-long` copy is "that title is too long."
+  Forbidden controls reject as `too-long` (stitch text) /
+  `title-too-long` (title) in the sim. `getPublicStats` stays
+  optional on the client (pre-existing); `fetchProfilePage` carries
+  the per-writer stats forward.
+- The conformance suite imports `@/sim/*` under targeted
+  `eslint-disable-next-line` comments: the suite is the sim-arm
+  harness by design. The golden fixture builder is duplicated in
+  the suite (the generation script was throwaway); the JSON embeds
+  the fixture for plan 06 and the suite asserts builder == JSON.
+
+Later plans must know:
+- 05: import LIMITS/unitForText/hasForbiddenControls from
+  `src/domain/script-limits.ts`; countForText/validateTitle/
+  threadUnits/spoolLeftToday from `src/domain/rules.ts`. DB mapping
+  per D-15 (char mode stores word_count 0); `wordsUsedToday ===
+  spoolByUnit.word` in both arms.
+- 06: call `feedCardForThread(thread, visible)`; consume
+  `src/test/golden-feeds.json` (fixture + openFeedOrder + cardSlice)
+  unchanged; sim paged page size is 20 with decimal-offset cursors.
+- 07: search rows are `{card, snippet, matchedStitchId?}` with the
+  key absent (never null) for anonymous/title/tag matches.
+- 08: `YourMoveHead` is in `src/domain/types.ts`; moderation rows
+  carry null actor/lead/colour; `fetchNotificationsPage(cursor)`
+  walks oldest-to-newest in the sim.
+- 14a: register `makeHttpClient()` in the conformance `arms` array;
+  add the `useSignInGate` hook in `src/data/provider.tsx` (only the
+  `SignInGateContextValue` type landed here); migrate feature fakes
+  to `makeFakeStitchedClient`; hold one `clientMutationId` per
+  composer attempt sequence.
+- 14b: replace the interim profile/search renders; `signIn` is
+  sim-only and excluded from conformance.

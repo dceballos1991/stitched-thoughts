@@ -5,7 +5,7 @@
 /** Copy of `input` with seconds and milliseconds zeroed. */
 export function truncateToMinute(input: Date): Date {
   const copy = new Date(input.getTime());
-  copy.setSeconds(0, 0);
+  copy.setUTCSeconds(0, 0);
   return copy;
 }
 
@@ -13,14 +13,14 @@ export function truncateToMinute(input: Date): Date {
 export function isMinuteTruncated(input: Date): boolean {
   return (
     !Number.isNaN(input.getTime()) &&
-    input.getSeconds() === 0 &&
-    input.getMilliseconds() === 0
+    input.getUTCSeconds() === 0 &&
+    input.getUTCMilliseconds() === 0
   );
 }
 
 /** Copy of `input` truncated to the hour (plan 13's PostHog timestamp override). */
 export function hourBucket(input: Date): Date {
   const copy = new Date(input.getTime());
-  copy.setMinutes(0, 0, 0);
+  copy.setUTCMinutes(0, 0, 0);
   return copy;
 }

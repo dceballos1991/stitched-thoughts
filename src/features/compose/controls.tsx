@@ -183,11 +183,14 @@ export const COMPOSE_ERROR_COPY: Record<StitchedErrorCode, string> = {
   empty: "words need a letter or a number.",
   "too-long": "a stitch is at most 50 words and 400 characters.",
   "thread-full": "this thread has no room left.",
-  "title-too-long": "titles are up to 6 words.",
+  "title-too-long": "that title is too long.",
   "invalid-pen-name": "that pen name does not work.",
   "invalid-tags": "those tags do not work.",
   "not-found": "that thread could not be found.",
   "not-allowed": "that is not allowed here.",
+  "rate-limited": "slow down a moment, then try again.",
+  offline: "you appear to be offline.",
+  "invalid-hand-mark": "that hand mark does not work. try drawing it again.",
   unknown: "something went wrong. try again.",
 };
 
