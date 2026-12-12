@@ -539,3 +539,106 @@ Later plans must know:
   cursors restart at page one; open-feed page-boundary duplicates
   under concurrent stitches are accepted per E36 (page-1 golden
   parity is the pinned guarantee).
+## 12 email-resend
+
+Shipped: `src/lib/email/mailer.ts` (Resend impl + `verifyResendWebhook`,
+the only SDK import in the tree), `templates.ts` (magic-link,
+owner-reveal-alert, passkey-added/removed; quiet voice, no stitch text /
+writer ids / reasons / credential data), `log.ts` (queued→sent/failed and
+same-shape suppressed writes, minute-truncated via `src/lib/time`),
+`suppression.ts` (canonicalisation, HMAC, `isSuppressed`,
+`suppressEmailHmac`, disposable matching), `disposable-domains.ts`
+(11,098-domain vendored snapshot from disposable-email-domains, fetched
+2026-12-12; founder refresh = replace the array), and
+`src/app/api/webhooks/resend/route.ts` (401 on bad signature;
+bounce/complaint → one `email_suppressions` row). Verification on
+throwaway Postgres port 54012: `TEST_DB_PORT=54012 npm run test:db` green
+(5 files, 48 tests, incl. 13 new plan-12 integration tests); email unit
+suites green (16 tests); typecheck/lint/`check:tokens` exit 0 with no
+warnings from plan-12 files. Acceptance greps: Resend SDK import only in
+`mailer.ts`; no `after(` text anywhere in `src/lib/email/**`; no digest
+template/job/setting (the only "digest" strings are crypto `.digest()`
+calls). Simulator untouched and still the default provider; no dev
+server started; no Postgres left running (harness-managed).
+
+Deviations and interpretations (smallest sound choices):
+
+- **Plan 03 has not merged (wave 2a parallel), so the `core.ts` swap
+  (step 5) is deferred, not done.** `src/lib/auth/core.ts`,
+  `mailer-contract.ts`, and `canonical-email.ts` do not exist on this
+  branch. `mailer.ts` therefore declares a local `Mailer` interface
+  structurally identical to 03's stated contract, and `suppression.ts`
+  ships `canonicalEmail` implementing D-23 verbatim (NFC/trim/lowercase,
+  googlemail→gmail, gmail-only dot/`+tag` stripping). Post-merge patch
+  (integrator, same class as step 5): swap the dev-transport import in
+  `core.ts` to `createResendMailer`, replace the local `Mailer` type and
+  `canonicalEmail` copy with imports from `@/lib/auth/*`, and delete the
+  duplicate. `computeEmailHmac`/`emailHmacFor` in `suppression.ts` are
+  exported for 03's `isSuppressed(emailHmac)` call site (03 computes the
+  HMAC, then asks). `isSuppressed(emailHmac, sql?)` keeps the plan's
+  one-argument shape; the optional second argument is the test seam.
+- **Log insert precedes send (queued row, then sent/failed update).**
+  The plan text gives both orders (Steps 1→2 vs the Consumes sequence);
+  insert-first makes the `dedupe_key` UNIQUE constraint the real
+  one-send guard under concurrency, and the observable end state is
+  identical (one `sent` row with provider id, `sent_at` truncated,
+  attempts 1). Suppressed/disposable sends write their single
+  `suppressed` row directly (attempts 1, provider null, no provider
+  call) and return `{sent: false}`; duplicates also return
+  `{sent: false}` so 03 never double-counts a success bucket.
+  `tokenHash` for the magic dedupe key is SHA-256 of the URL's `token`
+  query param, else of the whole URL (covers path-carried tokens; the
+  raw token never reaches the database — asserted in tests).
+- **Timestamps travel as ISO strings, not `Date` params.** postgres.js
+  with `prepare: false` (D-28) rejects `Date` parameters on these
+  inserts (probed: TypeError from bytes.js); `.toISOString()` of the
+  minute-truncated instant parses into the timestamptz columns and
+  satisfies the 02a CHECKs exactly. Same stack returns timestamptz
+  columns as strings on read, so tests coerce before asserting seconds.
+- **`verifyResendWebhook` lives in `mailer.ts`** so the route stays
+  SDK-free and the acceptance grep (SDK only under `src/lib/email/**`)
+  holds. It wraps `resend.webhooks.verify` (Svix headers
+  `svix-id`/`svix-timestamp`/`svix-signature`, throws → route 401).
+  Verification needs only the signing secret; when `RESEND_API_KEY` is
+  unset the client is constructed with an obvious placeholder string so
+  the SDK stays quiet — send paths never use that instance.
+- **Webhook "mark log row by provider_id" = resolve the HMAC through
+  `email_log.provider_id`, then insert the suppression.** No status
+  value for bounced exists in the 02a CHECK and mutating a `sent` row
+  would misstate history; the insert is `ON CONFLICT DO NOTHING` with
+  minute-truncated `created_at`. If no log row matches, the payload's
+  first `to` address is canonicalised+HMACed as fallback. Other event
+  types (delivered/opened/…) return 200 `{received: true}` untouched.
+- **From address is a code constant** (`DEFAULT_MAIL_FROM`,
+  `Stitched Thoughts <sign-in@stitchedthoughts.com>`, overridable via
+  deps): plan 01 froze env names and no `MAIL_FROM` var exists. Founder
+  must verify this exact address/domain in Resend (README step 5,
+  SPF/DKIM/DMARC) or change the constant; previews must never use it
+  with the production key (R14 — fake mailer or test-mode key, plan 16).
+- **`createResendMailer(deps?)` is zero-arg callable in production**
+  (env-resolved sql/transport/key lazily); tests inject
+  `{sql, transport, hmacKey, from?, now?}`. Notice failures are logged
+  as `failed` rows and swallowed (void returns); DB errors propagate to
+  the caller (03 catches per its "never fails the action" rule).
+  Passkey dedupe hashes kind + truncated minute; reveal dedupe hashes
+  stitch+moderator+supplied `at`, so a retry of the same reveal event
+  dedupes while a genuinely new reveal sends.
+
+Later plans must know: 03 — import `createResendMailer` (post-merge
+swap above), `computeEmailHmac`/`emailHmacFor` for the suppression key,
+`isSuppressed(hmac)` one-arg form; record success buckets only on
+`sent: true`. 10 — call `sendOwnerRevealAlert({to, stitchId,
+moderatorId, at})` post-commit inside your `after()`; the alert carries
+no writer id, stitch text, or reason by construction. 14a — Playwright
+flows keep using 03's fake mailer; Resend test-mode domains need the
+founder's sending-domain verification (step 5 list) before any real-key
+preview. 09 — `email_log` 30-day purge stands; `email_suppressions` is
+never purged (F-2). `npm run check` full-suite runs during this build
+showed rotating timeout flakes in unrelated timing-sensitive suites
+(compose/music/sim) under four-way parallel-worker load (load avg ~8);
+each flaky file passes isolated, typecheck/lint/tokens are clean, and
+no plan-12 test flaked. Final quiet-machine run after siblings drained:
+`npm run check` exit 0 (46 files, 996 tests; the Vite-config and jsdom
+notices in output are the pre-existing plan-01 ones 02a/02b recorded,
+none from plan-12 files) and `TEST_DB_PORT=54012 npm run test:db` exit 0
+(5 files, 48 tests).
