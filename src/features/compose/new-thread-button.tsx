@@ -62,8 +62,14 @@ function restoredLang(draft: NewThreadDraft | undefined): string | null {
   const primary = primaryLanguageSubtag(draft?.lang ?? "");
   return primary === "" || primary === "und" ? null : primary;
 }
+
+/** Uncommitted tag text kept aside in a resting draft (code#2), as typed. */
+function restoredTagInput(draft: NewThreadDraft | undefined): string {
+  return draft?.tagInput ?? "";
+}
 import { usePublishSequelSounds } from "./sound-hooks";
 import { NewThreadForm } from "./new-thread-form";
+import { tryAddTag } from "./tag-field";
 
 type EntryVariant = "header" | "inline" | "seed" | "prompt";
 
@@ -116,6 +122,13 @@ function NewThreadEntry({
   /* The writer's language pick; null means detection from the words,
      which updates as the opening is typed until a pick overrides it. */
   const [langOverride, setLangOverride] = useState<string | null>(() => restoredLang(initialDraft));
+  /* Pending tag text + its refusal reason live here (code#2) so publish
+     and draft saves commit them with validation instead of dropping them. */
+  const [tagInput, setTagInput] = useState(() => restoredTagInput(initialDraft));
+  const [tagReason, setTagReason] = useState<string | null>(null);
+  const tagInputRef = useRef<HTMLInputElement | null>(null);
+  /* Expanded summary controls, lifted so a refused publish can open them. */
+  const [expanded, setExpanded] = useState(false);
   const [restored, setRestored] = useState(initialDraft !== undefined);
   const [publishing, setPublishing] = useState(false);
   const suppressSaveRef = useRef(false);
@@ -179,6 +192,14 @@ function NewThreadEntry({
     suppressSaveRef.current = false;
     setLangOverride(primaryLanguageSubtag(next) || null);
   };
+  const changeTagInput = (next: string) => {
+    typedRef.current = true;
+    suppressSaveRef.current = false;
+    setTagInput(next);
+  };
+  const changeTagReason = (next: string | null) => {
+    setTagReason(next);
+  };
 
   /* Adopt a resting draft that arrives after mount while this entry
      point has not been typed in (code#11), so the empty initial state
@@ -198,6 +219,7 @@ function NewThreadEntry({
       setSignatureChoice(live.signature);
       setTags(restoredTags(live));
       setLangOverride(restoredLang(live));
+      setTagInput(restoredTagInput(live));
       setRestored(true);
     }
   }, [drafts]);
@@ -218,6 +240,22 @@ function NewThreadEntry({
         if (suppressSaveRef.current) {
           return;
         }
+        /* code#2: pending tag text commits when the draft saves, with the
+           field's own validation. A refusal keeps the text as typed in
+           `tagInput` on the draft — never silently dropped. */
+        let saveTags = tags;
+        let saveTagInput = "";
+        if (tagInput.trim() !== "") {
+          const pending = tryAddTag(tags, tagInput);
+          if (pending.reason === null && pending.tags.length !== tags.length) {
+            saveTags = pending.tags;
+            setTags(pending.tags);
+            setTagInput("");
+            setTagReason(null);
+          } else if (pending.reason !== null) {
+            saveTagInput = tagInput;
+          }
+        }
         try {
           await client.saveDraft?.({
             kind: "new-thread",
@@ -225,8 +263,9 @@ function NewThreadEntry({
             title,
             text,
             signature: signatureChoice,
-            tags: [...tags],
+            tags: [...saveTags],
             lang: langOverride,
+            tagInput: saveTagInput === "" ? undefined : saveTagInput,
             updatedAt: new Date().toISOString(),
           });
           saveFailureNoticedRef.current = false;
@@ -239,7 +278,7 @@ function NewThreadEntry({
       })();
     }, DRAFT_SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [client, form, langOverride, signatureChoice, tags, text, title, toast]);
+  }, [client, form, langOverride, signatureChoice, tags, tagInput, text, title, toast]);
 
   const discardRestored = () => {
     suppressSaveRef.current = true;
@@ -252,6 +291,8 @@ function NewThreadEntry({
     setSignatureChoice(null);
     setTags([]);
     setLangOverride(null);
+    setTagInput("");
+    setTagReason(null);
     discardPendingRef.current = (async () => {
       try {
         await client.discardDraft?.({ kind: "new-thread" });
@@ -283,6 +324,8 @@ function NewThreadEntry({
         setSignatureChoice(resting.signature);
         setTags(restoredTags(resting));
         setLangOverride(restoredLang(resting));
+        setTagInput(restoredTagInput(resting));
+        setTagReason(null);
         setRestored(true);
       }
       if (startWithSeed && seed !== "") {
@@ -297,6 +340,22 @@ function NewThreadEntry({
     if (!canPublish || me === null) {
       return;
     }
+    /* code#2: commit pending tag text before anything is sent. A refusal
+       (invalid, duplicate, fourth) keeps the sheet open: the reason shows
+       under the field and focus lands in it. */
+    const pending = tryAddTag(tags, tagInput);
+    if (pending.reason !== null) {
+      setExpanded(true);
+      setTagReason(pending.reason);
+      requestAnimationFrame(() => tagInputRef.current?.focus());
+      return;
+    }
+    const publishTags = pending.tags;
+    if (publishTags.length !== tags.length) {
+      setTags(publishTags);
+      setTagInput("");
+    }
+    setTagReason(null);
     setPublishing(true);
     const keptTodayBefore = keptDays(me.keptDates, now).keptToday;
     const wordsLeftBefore = wordsLeftToday(me);
@@ -327,7 +386,7 @@ function NewThreadEntry({
         /* A thread is tagged with the seed only when the word itself
            stands in the opening — never wordlessly (council-final #8). */
         useSeed: textUsesSeed(text, seed),
-        tags: [...tags],
+        tags: [...publishTags],
         /* The detected language, or the writer's pick; undetected is
            left to the client, which detects from the opening itself. */
         lang: publishPrimary === "" || publishPrimary === "und" ? undefined : publishPrimary,
@@ -358,6 +417,9 @@ function NewThreadEntry({
       setTitle("");
       setTags([]);
       setLangOverride(null);
+      setTagInput("");
+      setTagReason(null);
+      setExpanded(false);
       /* The offer is a sheet of its own after the publish settles
          (code#2). This entry point may unmount on the navigation below,
          so the offer is marked pending for the new thread and that
@@ -415,6 +477,13 @@ function NewThreadEntry({
       penName={me?.penName ?? ""}
       tags={tags}
       onTagsChange={changeTags}
+      tagInput={tagInput}
+      onTagInputChange={changeTagInput}
+      tagReason={tagReason}
+      onTagReasonChange={changeTagReason}
+      tagInputRef={tagInputRef}
+      expanded={expanded}
+      onExpandedChange={setExpanded}
       lang={lang}
       onLangChange={changeLangOverride}
       titleInputId={titleInputId}
@@ -465,7 +534,15 @@ function NewThreadEntry({
         onOpenChange={setHandOfferOpen}
         onDismiss={rememberHandOfferDismissed}
       />
-      <ResponsiveDialog open={sheetOpen} onOpenChange={setSheetOpen}>
+      <ResponsiveDialog
+        open={sheetOpen}
+        onOpenChange={(open) => {
+          setSheetOpen(open);
+          /* Closing settles the expanded controls (they were form-local
+             until code#2 lifted them) so the next opening starts collapsed. */
+          if (!open) setExpanded(false);
+        }}
+      >
         <ResponsiveDialogContent initialFocus={`#${textareaId}`}>
           <ResponsiveDialogTitle>start a thread</ResponsiveDialogTitle>
           {fields}

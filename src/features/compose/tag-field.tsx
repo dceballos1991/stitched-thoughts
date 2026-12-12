@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { X } from "lucide-react";
 import { useClient } from "@/data/provider";
 import { normalizeTag, TAG_MAX } from "@/domain/rules";
@@ -44,8 +44,8 @@ export const TAG_SUGGEST_DEBOUNCE_MS = 180;
 
 type AddResult = { tags: string[]; reason: string | null };
 
-/** Try one raw tag against the chips already there; the first problem found is the reason shown. */
-function tryAddTag(tags: readonly string[], raw: string): AddResult {
+/** Try one raw tag against the chips already there; the first problem found is the reason shown. Exported for the publish/draft commit of pending text (code#2). */
+export function tryAddTag(tags: readonly string[], raw: string): AddResult {
   if (raw.trim() === "") {
     return { tags: [...tags], reason: null };
   }
@@ -67,22 +67,48 @@ function tryAddTag(tags: readonly string[], raw: string): AddResult {
  * comma commits a chip; Backspace on an empty field removes the last
  * chip. Existing spellings arrive from `client.suggestTags` as a quiet
  * combobox listbox — arrows move, Enter picks, Escape settles. At most
- * TAG_MAX chips; every refusal says why, inline, under the field.
+ * TAG_MAX chips; every refusal says why, inline, under the field. The
+ * caller may own the pending text (code#2) so publish and draft saves
+ * can commit it with the same `tryAddTag` validation.
  */
 export function TagField({
   tags,
   onTagsChange,
+  input: inputProp,
+  onInputChange,
+  reason: reasonProp,
+  onReasonChange,
+  inputRef: inputRefProp,
 }: {
   tags: readonly string[];
   onTagsChange: (tags: string[]) => void;
+  /** Pending uncommitted text; controlled when given, field-local otherwise (code#2: the caller commits it on publish/draft save). */
+  input?: string;
+  onInputChange?: (value: string) => void;
+  /** The inline refusal reason; controlled when given, field-local otherwise. */
+  reason?: string | null;
+  onReasonChange?: (reason: string | null) => void;
+  /** Focus handle for the caller (a refused publish lands focus here). */
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const client = useClient();
-  const [input, setInput] = useState("");
-  const [reason, setReason] = useState<string | null>(null);
+  const [internalInput, setInternalInput] = useState("");
+  const [internalReason, setInternalReason] = useState<string | null>(null);
+  const input = inputProp !== undefined ? inputProp : internalInput;
+  const reason = reasonProp !== undefined ? reasonProp : internalReason;
+  const setInput = (next: string) => {
+    if (inputProp === undefined) setInternalInput(next);
+    onInputChange?.(next);
+  };
+  const setReason = (next: string | null) => {
+    if (reasonProp === undefined) setInternalReason(next);
+    onReasonChange?.(next);
+  };
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const localInputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = inputRefProp ?? localInputRef;
   const fetchSeqRef = useRef(0);
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const listboxId = `${baseId}-tag-suggestions`;
@@ -112,7 +138,9 @@ export function TagField({
           }
           setSuggestions(found);
           setActive(-1);
-          setOpen(found.length > 0);
+          /* code#15: a late answer never reopens the list under a field
+             that no longer has focus (blur/Escape also bump the sequence). */
+          setOpen(found.length > 0 && document.activeElement === inputRef.current);
         } catch {
           if (fetchSeqRef.current === seq) {
             setSuggestions([]);
@@ -122,7 +150,7 @@ export function TagField({
       })();
     }, TAG_SUGGEST_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [client, input]);
+  }, [client, input, inputRef]);
 
   const commit = (raw: string): boolean => {
     const result = tryAddTag(tags, raw);
@@ -219,7 +247,7 @@ export function TagField({
           aria-label="tags"
           aria-autocomplete="list"
           aria-expanded={listOpen}
-          aria-controls={listboxId}
+          aria-controls={listOpen ? listboxId : undefined}
           aria-activedescendant={listOpen && active >= 0 ? optionId(active) : undefined}
           aria-invalid={reason !== null || undefined}
           autoComplete="off"
@@ -251,7 +279,14 @@ export function TagField({
                 event.preventDefault();
                 setActive((current) => Math.max(current - 1, -1));
               }
-            } else if (event.key === "Escape") {
+            } else if (event.key === "Escape" && listOpen) {
+              /* code#5/flows#3: settle only the suggestion list. Stop the
+                 event reaching the dialog layer, whose own Escape closes
+                 the whole sheet; with the list closed, Escape falls
+                 through to the dialog as usual. */
+              event.preventDefault();
+              event.stopPropagation();
+              fetchSeqRef.current += 1;
               setOpen(false);
               setActive(-1);
             }
@@ -262,6 +297,8 @@ export function TagField({
             }
           }}
           onBlur={() => {
+            /* code#15: an in-flight fetch must not reopen the list. */
+            fetchSeqRef.current += 1;
             setOpen(false);
             setActive(-1);
           }}

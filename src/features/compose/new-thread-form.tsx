@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useStitched } from "@/data/provider";
 import { primaryLanguageSubtag, TITLE_MAX_WORDS } from "@/domain/rules";
@@ -44,9 +44,11 @@ import { useTypingSound, useWordLimitSound } from "./sound-hooks";
  * The fields of the new-thread sheet, words first (idea 3): the sheet opens
  * on the seed and the textarea; form, title, tags, language and signing
  * sit behind one summary line ("fragment · no title · anonymous · no
- * tags — change") until asked. All values are controlled by the caller,
- * so a draft survives closing the sheet. `lang` is the effective language
- * (detected from the opening until the writer picks one; see the caller).
+ * tags · english — change") until asked (flows#6: the detected language
+ * rides in the collapsed line too). All values are controlled by the
+ * caller, so a draft survives closing the sheet. `lang` is the effective
+ * language (detected from the opening until the writer picks one; see
+ * the caller).
  */
 export function NewThreadForm({
   form,
@@ -73,6 +75,13 @@ export function NewThreadForm({
   signatureCarriedOver = false,
   restored = false,
   onDiscardDraft,
+  tagInput,
+  onTagInputChange,
+  tagReason,
+  onTagReasonChange,
+  tagInputRef,
+  expanded: expandedProp,
+  onExpandedChange,
 }: {
   form: Form;
   onFormChange: (form: Form) => void;
@@ -106,12 +115,28 @@ export function NewThreadForm({
   restored?: boolean;
   /** Discard the resting draft (shown only with `restored`). */
   onDiscardDraft?: () => void;
+  /** Pending uncommitted tag text (code#2); controlled when given. */
+  tagInput?: string;
+  onTagInputChange?: (value: string) => void;
+  /** Inline tag refusal reason (code#2); controlled when given. */
+  tagReason?: string | null;
+  onTagReasonChange?: (reason: string | null) => void;
+  /** Focus handle for the tag field (a refused publish lands here). */
+  tagInputRef?: RefObject<HTMLInputElement | null>;
+  /** Whether the summary controls are expanded; controlled when given. */
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const now = useStitched((state) => state.now);
   const me = useStitched((state) => state.me);
   const typing = useTypingSound();
   useWordLimitSound(count, limit);
-  const [expanded, setExpanded] = useState(false);
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const expanded = expandedProp !== undefined ? expandedProp : internalExpanded;
+  const setExpanded = (next: boolean) => {
+    if (expandedProp === undefined) setInternalExpanded(next);
+    onExpandedChange?.(next);
+  };
   const [readBack, setReadBack] = useState(false);
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const countsId = `${baseId}-counts`;
@@ -153,9 +178,12 @@ export function NewThreadForm({
   const signingPart = signature === "named" ? penName.trim() || "named" : "anonymous";
   const titlePart = title.trim() === "" ? "no title" : title.trim();
   const tagsPart = tags.length === 0 ? "no tags" : tags.map((tag) => `#${tag}`).join(", ");
-  const summary = `${form} · ${titlePart} · ${signingPart} · ${tagsPart}`;
   const langPrimary = primaryLanguageSubtag(lang);
   const langKnown = langPrimary !== "" && langPrimary !== "und";
+  /* flows#6: the detected (or picked) language rides in the collapsed
+     summary line, so it is visible before any expansion. */
+  const langPart = langKnown ? languageLabel(lang) : "undetermined";
+  const summary = `${form} · ${titlePart} · ${signingPart} · ${tagsPart} · ${langPart}`;
   const langBase = langKnown ? `in ${languageLabel(lang)}` : "language";
   const langCodes = langKnown && !COMMON_LANGUAGES.includes(langPrimary)
     ? [langPrimary, ...COMMON_LANGUAGES]
@@ -237,7 +265,7 @@ export function NewThreadForm({
         variant="quiet"
         size="sm"
         aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}
+        onClick={() => setExpanded(!expanded)}
         className="h-auto justify-start whitespace-normal px-0 text-left"
       >
         {expanded ? `${summary} — hide.` : `${summary} — change.`}
@@ -275,7 +303,15 @@ export function NewThreadForm({
             />
           </Field>
 
-          <TagField tags={tags} onTagsChange={onTagsChange} />
+          <TagField
+            tags={tags}
+            onTagsChange={onTagsChange}
+            input={tagInput}
+            onInputChange={onTagInputChange}
+            reason={tagReason}
+            onReasonChange={onTagReasonChange}
+            inputRef={tagInputRef}
+          />
 
           <div className="flex flex-col gap-2">
             <Button
