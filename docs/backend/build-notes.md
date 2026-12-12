@@ -351,3 +351,93 @@ fire the bigserial default. Trigger names: `stitches_insert_guard`,
 `stitches_immutability`, `threads_immutability`, `thread_tags_guard`,
 `writer_profiles_timezone_guard`, `public_stats_snapshots_immutable`,
 `reveal_audit_immutable`, `audit_log_append_only`.
+
+## 03 auth-penname-passkey
+
+Shipped: Better Auth core (`src/lib/auth/core.ts`) with magic-link
+(300s hashed tokens, sign-up rides the link) + the
+`@better-auth/passkey` plugin, the adapter wrapper (canonical
+email, minute-truncated stamps, hashed session tokens, definer
+email lookups, passkey `last_used_at` stamping), canonical-email /
+mailer-contract / fake-mailer / turnstile (plain fetch) /
+magic-link-continue, `rate-limit.ts` + `rate-limit-postgres.ts`
+(all 17 buckets), `require-writer.ts` (`getSessionWriter`,
+`requireWriter`, `sessionTokenHash`, `setWriterGuc(tx: ISql,
+hash)`), `recent-auth.ts`, `claim-action.ts` (`claimPenName`,
+`checkPenNameAvailability`), `sessions.ts` (`listMySessions`,
+`signOutEverywhere`), `set-timezone.ts`, `cleanup.ts`,
+`src/app/api/auth/[...all]/route.ts` (passkey recent-auth gate +
+post-commit notices), sign-in + continue server pages, unit tests
+(canonical/continue/turnstile/fake-mailer/rate-limit/helpers),
+`auth.integration.test.ts` (18 cases), `e2e/03-auth/` (claim-flow,
+passkey enrol + stale refusal via CDP virtual authenticator,
+continue-headers fixme). Verification: `npm run check` exit 0
+(1012 unit tests), `TEST_DB_PORT=54003 npm run test:db` green
+(4 files, 53 tests), Playwright 03 specs green against a manual
+dev server + local Postgres, no server/cluster left running.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Continue verifies by user-gesture GET, not POST.** The plugin
+  verify endpoint is GET-only; the continue page renders a GET
+  form to it, so loading the page (prefetch) still consumes
+  nothing and submit consumes once. No server-side callback
+  storage: the callback is revalidated per request
+  (`validateCallbackURL`) plus the plugin's origin check, instead
+  of studio's token-hash storage. `Referrer-Policy` header spec is
+  fixme until 14b's next.config entry (this plan must not edit
+  it); claim-dialog Playwright steps are likewise fixme for 14b.
+- **Adapter wrapping is load-bearing.** The drizzle adapter would
+  `RETURNING *`/select `user.email`, which `app_runtime` cannot
+  read, and its factory fallback join bypasses outer wrappers.
+  The wrapper therefore strips joins (attaching users itself),
+  reads users by email through `restricted.user_by_email` and by
+  id through granted columns only (`email:""` unless the caller's
+  fresh session resolves it via `my_email()`), and writes users
+  with raw INSERT/UPDATE. `session.token` stores the sha256 hex;
+  the issued cookie carries that stored form, so
+  `toStoredSessionToken` passes 64-hex values through and hashes
+  raw bearers. Passkey enrolment needed a field-name map
+  (`credentialID` -> `credentialId` prop) in the plugin options.
+- **Magic-link Turnstile** arrives as `body.metadata.turnstileToken`
+  and is enforced only when `TURNSTILE_SECRET_KEY` is configured
+  (failures take the suppressed path). The placeholder sign-in
+  page sends no token until 14b's widget supplies one.
+- **Suppressed-path `email_log` rows are written by core** for the
+  cohort/banned/turnstile gates (dedupe
+  `magic:<hmac>:<sha256(token)>`, hmac via exported `emailHmac`;
+  sha256 fallback when `EMAIL_HMAC_KEY` is unset). Plan 12's
+  mailer owns the suppression-list path when called; core never
+  calls it when its own gates fire.
+- **Production mailer is a lazy dynamic import** (`turbopackIgnore`)
+  until 12's post-merge patch swaps `createAuthMailer` to
+  `createResendMailer`; missing module throws loudly at send time.
+  Fake guard: `MAIL_TRANSPORT=fake` + a non-`re_test_` Resend key
+  throws at auth init (eager); previews with no key select fake.
+- **`setTimezone` audit is a direct `audit_log` insert** (13's
+  `audit()` is interface-only this wave; one-line swap later),
+  inside the update transaction, `data = {}`. `updated_at` is not
+  updated (no grant) and stays stale.
+- **Error mapping:** invalid timezone/readLanguages ->
+  `unknown`; pen-name failures -> `invalid-pen-name`. Actions
+  take an optional trailing `headers` parameter (harness/tests;
+  clients call with one argument). All claim/availability
+  failures pad to 300ms.
+- **postgres.js raw Date params** need ISO strings with
+  `::timestamptz` casts under `prepare:false` (observed failure);
+  later plans with raw date parameters should copy that shape.
+
+Later plans must know: 05 calls `requireWriter(headers?, sql?)`
+and `setWriterGuc(tx, hash)` with an `ISql` transaction client;
+`getSessionWriter` returns exactly `{userId, claimed, status,
+role}`. 12: patch points are `createAuthMailer`'s production
+branch and the suppressed-row dedupe shape above. 13: swap the
+direct audit insert in `set-timezone.ts` for `audit(db, entry)`.
+14a: the actions throw `StitchedError` codes (wrap in routes if
+HTTP mapping is needed); do not rely on session-payload email
+(stale sessions carry `""` — read email only via `my_email()`).
+14b: add the `/sign-in/continue` headers entry and unfixme the
+two Playwright specs; passkey rpID derives from `BETTER_AUTH_URL`
+host (localhost/127.0.0.1 e2e needs the localhost origin). The
+simulator remains the default provider; nothing in providers.tsx
+changed.

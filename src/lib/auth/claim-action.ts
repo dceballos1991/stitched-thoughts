@@ -1,0 +1,193 @@
+"use server";
+
+import { StitchedError } from "@/data/errors";
+import {
+  COMMON_LANGUAGES,
+  normalizePenName,
+  normalizeReadLanguages,
+  penNameSkeleton,
+  validatePenName,
+} from "@/domain/rules";
+import { ipSubject, rateLimitAllow, rateLimitRecord } from "@/lib/rate-limit";
+import { authSql, getClientIp } from "./core";
+import {
+  getFreshSession,
+  isValidTimezone,
+  setWriterGuc,
+} from "./require-writer";
+import { verifyTurnstile } from "./turnstile";
+
+// Pen-name claim + availability (D-12, D-16, D-23..D-25): this file
+// owns the claimPenName and checkPenNameAvailability Server
+// Actions. Claim is one transaction through the 02b
+// create_writer_profile definer (the definer stamps
+// age_attested_at itself; the gate here is the literal-true
+// attestation). Skeleton uniqueness — including deleted
+// tombstones — is the race guard. Immutable thereafter; no rename
+// path exists.
+
+const TERMS_VERSION = "v1";
+const RESPONSE_PAD_MS = 300;
+
+export type ClaimPenNameInput = {
+  penName: string;
+  timezone: string;
+  readLanguages: string[];
+  acceptTerms: boolean;
+  ageAttestation: boolean;
+  turnstileToken: string;
+};
+
+const LANGUAGE_SET: ReadonlySet<string> = new Set(COMMON_LANGUAGES);
+
+async function padToFloor(startedAt: number): Promise<void> {
+  const elapsed = Date.now() - startedAt;
+  if (elapsed < RESPONSE_PAD_MS) {
+    await new Promise((resolve) =>
+      setTimeout(resolve, RESPONSE_PAD_MS - elapsed),
+    );
+  }
+}
+
+async function resolveHeaders(headers?: Headers): Promise<Headers> {
+  if (headers) return headers;
+  const { headers: nextHeaders } = await import("next/headers");
+  return nextHeaders();
+}
+
+/** Literal-true attestations or `not-allowed` (no row is created). */
+function assertAttestations(input: {
+  acceptTerms?: unknown;
+  ageAttestation?: unknown;
+}): void {
+  if (input.acceptTerms !== true || input.ageAttestation !== true) {
+    throw new StitchedError("not-allowed");
+  }
+}
+
+async function skeletonTaken(skeleton: string): Promise<boolean> {
+  const rows = await authSql<{ user_id: string }[]>`
+    select user_id from writer_profiles
+    where pen_name_skeleton = ${skeleton} limit 1
+  `;
+  return rows.length > 0;
+}
+
+async function recordAttemptsAndCheck(
+  buckets: readonly [
+    Parameters<typeof rateLimitAllow>[0],
+    Parameters<typeof rateLimitAllow>[0],
+  ],
+  subjects: readonly [string, string],
+): Promise<boolean> {
+  const allowed = await Promise.all([
+    rateLimitAllow(buckets[0], subjects[0], authSql),
+    rateLimitAllow(buckets[1], subjects[1], authSql),
+  ]);
+  await Promise.all([
+    rateLimitRecord(buckets[0], subjects[0], authSql),
+    rateLimitRecord(buckets[1], subjects[1], authSql),
+  ]);
+  return allowed[0] && allowed[1];
+}
+
+async function requireUnclaimedSession(
+  headers: Headers,
+): Promise<{ userId: string; sessionTokenHash: string }> {
+  const fresh = await getFreshSession(headers);
+  if (!fresh) throw new StitchedError("signed-out");
+  const profiles = await authSql<{ status: string }[]>`
+    select status from writer_profiles
+    where user_id = ${fresh.userId} limit 1
+  `;
+  if (profiles.length > 0) throw new StitchedError("not-allowed");
+  return {
+    userId: fresh.userId,
+    sessionTokenHash: fresh.sessionTokenHash,
+  };
+}
+
+export async function claimPenName(
+  input: ClaimPenNameInput,
+  headers?: Headers,
+): Promise<void> {
+  const startedAt = Date.now();
+  try {
+    const resolved = await resolveHeaders(headers);
+    const session = await requireUnclaimedSession(resolved);
+    assertAttestations(input);
+    const ip = getClientIp(resolved);
+    const withinLimits = await recordAttemptsAndCheck(
+      ["claim-session", "claim-ip"],
+      [session.userId, ipSubject(ip)],
+    );
+    if (!withinLimits) throw new StitchedError("rate-limited");
+    if (!(await verifyTurnstile(input.turnstileToken))) {
+      throw new StitchedError("rate-limited");
+    }
+    const penName = normalizePenName(input.penName ?? "");
+    if (validatePenName(penName) !== null) {
+      throw new StitchedError("invalid-pen-name");
+    }
+    const skeleton = penNameSkeleton(penName);
+    if (await skeletonTaken(skeleton)) {
+      throw new StitchedError("invalid-pen-name");
+    }
+    if (!isValidTimezone(input.timezone)) {
+      throw new StitchedError("unknown");
+    }
+    const readLanguages = normalizeReadLanguages(input.readLanguages ?? []);
+    if (!readLanguages.every((lang) => LANGUAGE_SET.has(lang))) {
+      throw new StitchedError("unknown");
+    }
+    try {
+      await authSql.begin(async (tx) => {
+        await setWriterGuc(tx, session.sessionTokenHash);
+        await tx`
+          select restricted.create_writer_profile(
+            ${penName}, ${skeleton}, ${input.timezone},
+            ${readLanguages}, ${TERMS_VERSION})
+        `;
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "23505") {
+        throw new StitchedError("invalid-pen-name");
+      }
+      throw error;
+    }
+  } catch (error) {
+    await padToFloor(startedAt);
+    throw error;
+  }
+}
+
+export async function checkPenNameAvailability(
+  penName: string,
+  turnstileToken: string,
+  headers?: Headers,
+): Promise<{ available: boolean }> {
+  const startedAt = Date.now();
+  try {
+    const resolved = await resolveHeaders(headers);
+    const session = await requireUnclaimedSession(resolved);
+    const ip = getClientIp(resolved);
+    const withinLimits = await recordAttemptsAndCheck(
+      ["availability-session", "availability-ip"],
+      [session.userId, ipSubject(ip)],
+    );
+    if (!withinLimits) throw new StitchedError("rate-limited");
+    if (!(await verifyTurnstile(turnstileToken))) {
+      throw new StitchedError("rate-limited");
+    }
+    const normalized = normalizePenName(penName ?? "");
+    let available = validatePenName(normalized) === null;
+    if (available) {
+      available = !(await skeletonTaken(penNameSkeleton(normalized)));
+    }
+    await padToFloor(startedAt);
+    return { available };
+  } catch (error) {
+    await padToFloor(startedAt);
+    throw error;
+  }
+}
