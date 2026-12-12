@@ -33,7 +33,12 @@ import {
   getSeed,
   getWriterProfilePage,
 } from "@/lib/reads/profile";
-import { getSentInvites, getMeData, type SentInvite } from "@/lib/reads/me";
+import {
+  getSentInvites,
+  getMeData,
+  getMyAnonymousThreadIds,
+  type SentInvite,
+} from "@/lib/reads/me";
 import { getPublicThreadBody } from "@/lib/reads/thread-body";
 import { signedOutViewer, type Viewer } from "@/lib/reads/serialize";
 
@@ -134,6 +139,25 @@ export async function getMyStats(): Promise<MyStats> {
     return { threadsStitched: 0, keptCount: 0, anonymousStitches: null, namedStitches: 0 };
   }
   return data.myStats;
+}
+
+/**
+ * Whole threads holding one of my anonymous stitches (plan 14b
+ * client method): ids from the recent-auth definer loader, bodies
+ * through the same cached-body + overlay path as fetchThread.
+ */
+export async function fetchMyAnonymousThreads(): Promise<Thread[]> {
+  const viewer = await resolveViewer();
+  const threadIds = await getMyAnonymousThreadIds(viewer);
+  const threads: Thread[] = [];
+  for (const threadId of threadIds) {
+    const body = await getPublicThreadBody(threadId);
+    if (body === null) {
+      continue;
+    }
+    threads.push(await getThreadOverlay(viewer, body));
+  }
+  return threads;
 }
 
 /**

@@ -148,7 +148,12 @@ export function quoteLead(text: string, maxWords = 6): { text: string; hasMore: 
 
 /** One quiet your-move line: "marrow added to warm milk at midnight." */
 export function yourMoveText(actor: string, thread: Thread): string {
-  const label = threadLabel(thread).toLowerCase();
+  return yourMoveTextForLabel(actor, threadLabel(thread));
+}
+
+/** The your-move line from a server-stamped thread label (plan 08 heads). */
+export function yourMoveTextForLabel(actor: string, threadLabelText: string): string {
+  const label = threadLabelText.toLowerCase();
   // An opening-words label already ends in an ellipsis; a second stop
   // after it would read as four dots.
   return label.endsWith("...") ? `${actor} added to ${label}` : `${actor} added to ${label}.`;

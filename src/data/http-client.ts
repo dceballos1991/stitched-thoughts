@@ -173,6 +173,8 @@ export type HttpTransport = {
   getInviteCandidates(threadId: string): Promise<InviteCandidate[]>;
   fetchSeed(lang?: string): Promise<{ word: string; gloss: string | null }>;
   fetchSentInvites(): Promise<{ threadId: string; penName: string }[]>;
+  /** Optional: transports predating the 14b /me surface may omit it. */
+  fetchMyAnonymousThreads?(): Promise<Thread[]>;
   getMyStats(): Promise<MyStats>;
   getMeState(): Promise<{ me: Me; sentInvites: { threadId: string; penName: string }[] } | null>;
   search(query: SearchQuery): Promise<SearchResults>;
@@ -212,6 +214,7 @@ export function defaultHttpTransport(): HttpTransport {
     getInviteCandidates: (threadId) => readActions.getInviteCandidates(threadId),
     fetchSeed: (lang) => readActions.fetchSeed(lang),
     fetchSentInvites: () => readActions.fetchSentInvites(),
+    fetchMyAnonymousThreads: () => readActions.fetchMyAnonymousThreads(),
     getMyStats: () => readActions.getMyStats(),
     getMeState: () => readActions.getMeState(),
     search: (query) => readActions.search(query),
@@ -855,6 +858,14 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       sentInvites = invites;
       notify(["me"]);
       return invites;
+    },
+
+    async fetchMyAnonymousThreads() {
+      const transportFetch = transport.fetchMyAnonymousThreads;
+      if (transportFetch === undefined) {
+        return [];
+      }
+      return guard(() => transportFetch());
     },
 
     async getPublicStats(penName) {

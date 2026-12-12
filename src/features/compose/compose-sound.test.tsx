@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
 import { StitchedProvider } from "@/data/provider";
-import { countWords, localDate } from "@/domain/rules";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
+import { localDate } from "@/domain/rules";
 import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
 import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { Toaster } from "@/ui";
@@ -113,83 +114,21 @@ function makeState(overrides: Partial<ClientState> = {}): ClientState {
   };
 }
 
-/** Records publishes the way the real client does: words spent, today kept. */
+/** Plan 14b step 2: the shared fake harness (was hand-rolled with a
+ * recording addStitch — the harness addStitch already spends words
+ * and keeps the day). addStitch stays a spy; counts stay zeroed. */
 function makeFakeClient(initial: ClientState) {
-  let state = initial;
-  let seq = 0;
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  const client: StitchedClient = {
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn<StitchedClient["openThread"]>(async () => {
-      throw new Error("not used");
-    }),
-    addStitch: vi.fn<StitchedClient["addStitch"]>(async (input) => {
-      seq += 1;
-      const stitch: Stitch = {
-        id: `s-new-${seq}`,
-        threadId: input.threadId,
-        hand: "hand-me",
-        signature: input.signature,
-        penName: null,
-        isMine: true,
-        text: input.text,
-        createdAt: state.now,
-      };
-      const today = localDate(state.now);
-      state = {
-        ...state,
-        me:
-          state.me === null
-            ? null
-            : {
-                ...state.me,
-                wordsUsedToday: state.me.wordsUsedToday + countWords(input.text),
-                keptDates: state.me.keptDates.includes(today)
-                  ? state.me.keptDates
-                  : [...state.me.keptDates, today],
-              },
-      };
-      notify();
-      return stitch;
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow: vi.fn(async () => {}),
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-  };
+  const client = makeFakeStitchedClient(initial);
+  const baseAddStitch = client.addStitch;
+  client.addStitch = vi.fn(async (input: Parameters<typeof baseAddStitch>[0]) => {
+    return baseAddStitch(input);
+  });
+  client.getMyStats = vi.fn(async () => ({
+    threadsStitched: 0,
+    keptCount: 0,
+    anonymousStitches: 0,
+    namedStitches: 0,
+  }));
   return client;
 }
 

@@ -157,8 +157,11 @@ export function ThreadRow({
 }: RowProps & { result: SearchResults["threads"][number] }): ReactNode {
   // The v2 projection is already reader-filtered (D-36): the card
   // carries the thread, the snippet carries the match, and a byline
-  // exists only when a matched stitch id named a visible named stitch.
-  // (Interim render until plan 14b rewires this surface.)
+  // exists only when a matched stitch id named a visible named
+  // stitch. The name resolves slice-locally from the shipped card
+  // (plan 14b: no batch fetch per result — fetch-on-tap only); a
+  // named match beyond the bounded slice simply shows no byline.
+  // Anonymous matches carry no matchedStitchId and no byline ever.
   const { card, snippet, matchedStitchId } = result;
   const heading = card.title ?? card.openingSnippet ?? "";
   const byline =

@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { StitchedClient } from "@/data/client";
 import type { ClientState, SearchQuery, SearchResults, SearchThreadResult } from "@/domain/types";
 import { SearchPage } from "./search-page";
@@ -103,6 +104,8 @@ function poolThreads(count: number): SearchThreadResult[] {
 }
 
 function makeClient(searchImpl: (query: SearchQuery) => Promise<SearchResults>) {
+  // Plan 14b step 2: the shared fake harness; search stays the
+  // injected implementation under test.
   const state: ClientState = {
     ready: true,
     me: null,
@@ -112,47 +115,15 @@ function makeClient(searchImpl: (query: SearchQuery) => Promise<SearchResults>) 
     now: "2026-12-11T12:00:00",
     readLanguages: [],
   };
-  const client: StitchedClient = {
-    subscribe: () => () => {},
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    search: vi.fn(searchImpl),
-    suggestTags: vi.fn(async () => ["harbour", "night train"]),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({
-      threadsStitched: 0,
-      keptCount: 0,
-      anonymousStitches: 0,
-      namedStitches: 0,
-    })),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow: vi.fn(async () => {}),
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-  };
+  const client = makeFakeStitchedClient(state);
+  client.search = vi.fn(searchImpl);
+  client.suggestTags = vi.fn(async () => ["harbour", "night train"]);
+  client.getMyStats = vi.fn(async () => ({
+    threadsStitched: 0,
+    keptCount: 0,
+    anonymousStitches: 0,
+    namedStitches: 0,
+  }));
   return client;
 }
 
@@ -165,23 +136,22 @@ function renderPage(client: StitchedClient) {
 }
 
 describe("SearchPage", () => {
-  it("shows the words from the address in full, then pages by limit", async () => {
+  it("shows the words from the address in full, strips them, and sends no client limit (plan 14b)", async () => {
     const pool = poolThreads(25);
-    const client = makeClient(async (query) => {
-      const limit = query.limit ?? 20;
-      return { writers: [], tags: [], threads: pool.slice(0, limit) };
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    const client = makeClient(async () => {
+      // Server default cap (plan 07): 20 per group, no client limit.
+      return { writers: [], tags: [], threads: pool.slice(0, 20) };
     });
     renderPage(client);
     const input = await screen.findByLabelText("search", { selector: "input" });
     expect((input as HTMLInputElement).value).toBe("ferry");
     expect(await screen.findByText("thread 1")).toBeTruthy();
-    await waitFor(() => expect(client.search).toHaveBeenCalledWith(expect.objectContaining({ limit: 21 })));
+    await waitFor(() => expect(client.search).toHaveBeenCalledWith({ q: "ferry", allLanguages: false }));
     expect(screen.getAllByRole("option")).toHaveLength(20);
-
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "more." }));
-    await waitFor(() => expect(client.search).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 41 })));
-    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(25));
+    // Entry words are read into memory, then stripped from the address.
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/search");
+    expect(window.location.search).not.toContain("ferry");
     expect(screen.queryByRole("button", { name: "more." })).toBeNull();
   });
 
@@ -230,7 +200,7 @@ describe("SearchPage", () => {
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
-  it("puts the words in the address only on an explicit submit (F10)", async () => {
+  it("never puts typed words in the address, even on submit (F10, plan 14b)", async () => {
     nav.params = new URLSearchParams();
     const client = makeClient(async () => ({ writers: [], tags: [], threads: [] }));
     renderPage(client);
@@ -238,8 +208,10 @@ describe("SearchPage", () => {
     const user = userEvent.setup();
     await user.type(input, "night");
     await user.keyboard("{Enter}");
-    await waitFor(() =>
-      expect(nav.replace).toHaveBeenCalledWith("/search?q=night", { scroll: false }),
-    );
+    // Typing and submitting stay in the POST body; the router never
+    // writes the words into the address.
+    expect(nav.replace).not.toHaveBeenCalled();
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(window.location.search).not.toContain("night");
   });
 });

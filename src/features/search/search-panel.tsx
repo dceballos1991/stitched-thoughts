@@ -52,12 +52,19 @@ export function SearchPanel({
 }: SearchPanelProps): ReactNode {
   const seed = useStitched((state) => state.seed);
   const readLanguages = useStitched((state) => state.readLanguages);
-  const { results, truncated, loading, failed } = useSearchResults({
+  const { results, loading, failed } = useSearchResults({
     query,
-    limit,
     allLanguages,
     enabled,
   });
+  // Display truncation: the server already capped each group; the
+  // sheet/page shows `limit` of what came back. See-all (sheet) and
+  // the page's more affordance key off rows beyond the display cap.
+  const truncated = {
+    writers: results !== null && results.writers.length > limit,
+    tags: results !== null && results.tags.length > limit,
+    threads: results !== null && results.threads.length > limit,
+  };
   const term = parseSearch(query).term;
   const startTags = useStartTags(enabled && query.trim() === "");
 

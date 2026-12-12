@@ -5,9 +5,10 @@
 // the bottom drawer on phones. Typing sounds come from the ui Input;
 // sheet.open and sheet.close come from the dialog itself. Five rows per
 // group; see-all leads to the shareable /search page.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
+import { useStitched } from "@/data/provider";
 import { parseSearch } from "@/domain/rules";
 import {
   IconButton,
@@ -30,6 +31,17 @@ export function SearchDialog({
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [allLanguages, setAllLanguages] = useState(false);
+  // Nothing survives an identity switch (plan 14b): a new account on
+  // this device never inherits the previous reader's words.
+  const meId = useStitched((state) => state.me?.id ?? null);
+  const prevMeIdRef = useRef(meId);
+  useEffect(() => {
+    if (prevMeIdRef.current !== meId) {
+      prevMeIdRef.current = meId;
+      setQuery("");
+      setAllLanguages(false);
+    }
+  }, [meId]);
 
   // Privacy F10: the sheet forgets its words when it closes, so one
   // reader's query is never handed to the next on a shared device.

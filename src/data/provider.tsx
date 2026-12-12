@@ -15,18 +15,40 @@ import {
 import type { ClientState, Notification, Thread, WriterProfile } from "@/domain/types";
 import type { FeedCard } from "@/domain/types";
 import type { SignInGateContextValue, StitchedClient } from "./client";
+import type { ClientMode } from "./client-mode";
 import type { FeedKind } from "./feed-card";
 
 export type { SignInGateContextValue };
+export type { ClientMode };
 
 const ClientContext = createContext<StitchedClient | null>(null);
 
-export function StitchedProvider({ client, children }: { client: StitchedClient; children: ReactNode }) {
+// The server-decided client mode (14b binding A): surfaces that only
+// exist against the real backend (the HTTP auth dialog, /me
+// timezone + session controls) read it here. Defaults to "sim" so
+// isolated component mounts keep the simulator-era behaviour.
+const ModeContext = createContext<ClientMode>("sim");
+
+export function StitchedProvider({
+  client,
+  mode = "sim",
+  children,
+}: {
+  client: StitchedClient;
+  mode?: ClientMode;
+  children: ReactNode;
+}) {
   return (
     <ClientContext value={client}>
-      <SignInGateProvider>{children}</SignInGateProvider>
+      <ModeContext value={mode}>
+        <SignInGateProvider>{children}</SignInGateProvider>
+      </ModeContext>
     </ClientContext>
   );
+}
+
+export function useClientMode(): ClientMode {
+  return useContext(ModeContext);
 }
 
 export function useClient(): StitchedClient {
