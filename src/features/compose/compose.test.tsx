@@ -881,3 +881,96 @@ describe("NewThreadPrompt", () => {
     expect(screen.queryByRole("button", { name: /start a thread/ })).toBeNull();
   });
 });
+
+describe("hand mark offer", () => {
+  const offerText = "sign your work? make a hand mark — it appears when people look closer.";
+
+  beforeEach(() => {
+    window.localStorage.removeItem("st-hand-offer");
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem("st-hand-offer");
+  });
+
+  async function publishFirstNamed() {
+    const user = userEvent.setup();
+    const box = screen.getByPlaceholderText("continue the thread...");
+    await user.type(box, "a named first stitch");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    return user;
+  }
+
+  it("appears once after the first named stitch, and not now dismisses it for good", async () => {
+    const thread = makeThread();
+    const { client } = makeFakeClient(
+      makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+    expect(screen.queryByText(offerText)).toBeNull();
+
+    const user = await publishFirstNamed();
+    expect(await screen.findByText(offerText)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "draw it" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "not now" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "not now" }));
+    expect(screen.queryByText(offerText)).toBeNull();
+    expect(window.localStorage.getItem("st-hand-offer")).not.toBeNull();
+
+    // A later named stitch does not bring it back.
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "a second named stitch");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    expect((await screen.findAllByText("stitched.")).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(offerText)).toBeNull();
+  });
+
+  it("does not appear when the offer was already dismissed", async () => {
+    window.localStorage.setItem("st-hand-offer", "dismissed");
+    const thread = makeThread();
+    const { client } = makeFakeClient(
+      makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+    await publishFirstNamed();
+    expect(await screen.findByText("stitched.")).toBeTruthy();
+    expect(screen.queryByText(offerText)).toBeNull();
+  });
+
+  it("does not appear after an anonymous first stitch, or when a mark already exists", async () => {
+    const thread = makeThread();
+    const anon = makeFakeClient(makeState({ threads: [thread] }));
+    const { unmount } = renderWith(anon.client, <StitchComposer thread={thread} />);
+    await publishFirstNamed();
+    expect(await screen.findByText("stitched.")).toBeTruthy();
+    expect(screen.queryByText(offerText)).toBeNull();
+    unmount();
+
+    window.localStorage.removeItem("st-hand-offer");
+    const marked = makeFakeClient(
+      makeState({
+        me: makeMe({
+          lastSignature: "named",
+          handMark: { id: "mine", width: 200, height: 70, strokes: [[1, 1, 9, 1, 9, 9]], createdAt: NOW },
+        }),
+        threads: [thread],
+      }),
+    );
+    renderWith(marked.client, <StitchComposer thread={thread} />);
+    await publishFirstNamed();
+    expect(await screen.findByText("stitched.")).toBeTruthy();
+    expect(screen.queryByText(offerText)).toBeNull();
+  });
+
+  it("draw it opens the hand mark dialog", async () => {
+    const thread = makeThread();
+    const { client } = makeFakeClient(
+      makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+    const user = await publishFirstNamed();
+    await user.click(await screen.findByRole("button", { name: "draw it" }));
+    expect(await screen.findByText("your hand mark")).toBeTruthy();
+    expect(window.localStorage.getItem("st-hand-offer")).not.toBeNull();
+  });
+});

@@ -14,6 +14,7 @@ import {
   type StitchBlock,
 } from "@/domain/rules";
 import type { Signature, Thread } from "@/domain/types";
+import { HandMarkDialog } from "@/features/hand";
 import { SignInDialog } from "@/features/me";
 import { KnotMark } from "@/features/reading/knot-mark";
 import { Button, Textarea, useSoundOptional, useToast } from "@/ui";
@@ -27,6 +28,25 @@ import {
   WordCounts,
   ZeroWordsHint,
 } from "./controls";
+
+/** localStorage key remembering that the hand-mark offer was dismissed. */
+export const HAND_OFFER_KEY = "st-hand-offer";
+
+function handOfferDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(HAND_OFFER_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function rememberHandOfferDismissed(): void {
+  try {
+    window.localStorage.setItem(HAND_OFFER_KEY, "dismissed");
+  } catch {
+    // Storage unavailable: the in-session dismissal still holds.
+  }
+}
 
 const BLOCKED_COPY: Record<StitchBlock, string> = {
   "signed-out": "sign in to add a stitch.",
@@ -43,6 +63,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const me = useStitched((state) => state.me);
   const seed = useStitched((state) => state.seed);
   const now = useStitched((state) => state.now);
+  const allThreads = useStitched((state) => state.threads);
   const sound = useSoundOptional();
   const typing = useTypingSound();
   const publishSequel = usePublishSequelSounds();
@@ -50,6 +71,42 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const [signatureChoice, setSignatureChoice] = useState<Signature | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [showHandOffer, setShowHandOffer] = useState(false);
+  const [handDialogOpen, setHandDialogOpen] = useState(false);
+
+  const dismissHandOffer = () => {
+    setShowHandOffer(false);
+    rememberHandOfferDismissed();
+  };
+
+  const drawHandOffer = () => {
+    setShowHandOffer(false);
+    rememberHandOfferDismissed();
+    setHandDialogOpen(true);
+  };
+
+  /* Offered once, quietly, right after the first named stitch (never a
+     modal, never again once dismissed). Rendered in both the gate branch
+     below — publishing usually makes this stitch the latest, which gates
+     the composer — and under the composer itself. */
+  const handOffer = (
+    <>
+      {showHandOffer ? (
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule pt-4">
+          <p className="font-serif text-meta text-ink-soft italic">
+            sign your work? make a hand mark — it appears when people look closer.
+          </p>
+          <Button type="button" variant="secondary" size="sm" onClick={drawHandOffer}>
+            draw it
+          </Button>
+          <Button type="button" variant="quiet" size="sm" onClick={dismissHandOffer}>
+            not now
+          </Button>
+        </div>
+      ) : null}
+      <HandMarkDialog open={handDialogOpen} onOpenChange={setHandDialogOpen} />
+    </>
+  );
 
   /* Sound hooks run before the gate return, on the same pure counts. */
   const draftCount = countWords(text);
@@ -59,17 +116,20 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const gate = canAddStitch(thread, me);
   if (!gate.ok) {
     return (
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <p className="font-serif text-piece text-ink-soft">{BLOCKED_COPY[gate.reason]}</p>
-        {gate.reason === "signed-out" ? (
-          <>
-            <Button type="button" variant="quiet" onClick={() => setSignInOpen(true)}>
-              sign in
-            </Button>
-            <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
-          </>
-        ) : null}
-      </div>
+      <>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="font-serif text-piece text-ink-soft">{BLOCKED_COPY[gate.reason]}</p>
+          {gate.reason === "signed-out" ? (
+            <>
+              <Button type="button" variant="quiet" onClick={() => setSignInOpen(true)}>
+                sign in
+              </Button>
+              <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
+            </>
+          ) : null}
+        </div>
+        {handOffer}
+      </>
     );
   }
 
@@ -90,6 +150,16 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     setPublishing(true);
     const keptTodayBefore = keptDays(me.keptDates, now).keptToday;
     const wordsLeftBefore = wordsLeftToday(me);
+    const hadHandMark = Boolean(me.handMark);
+    const namedMineIds = new Set<string>();
+    for (const candidate of [thread, ...allThreads]) {
+      for (const entry of candidate.stitches) {
+        if (entry.isMine && entry.signature === "named") {
+          namedMineIds.add(entry.id);
+        }
+      }
+    }
+    const namedMineBefore = namedMineIds.size;
     try {
       const stitch = await client.addStitch({ threadId: thread.id, text: text.trim(), signature });
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
@@ -106,6 +176,14 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         seal: !keptTodayBefore,
         spoolEmpty: wordsLeftBefore - countWords(stitch.text) === 0,
       });
+      if (
+        signature === "named" &&
+        namedMineBefore === 0 &&
+        !hadHandMark &&
+        !handOfferDismissed()
+      ) {
+        setShowHandOffer(true);
+      }
     } catch (error) {
       /* The toast explains the failure on screen, so no error sound. */
       toast(composeErrorCopy(error));
@@ -164,6 +242,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         </div>
       </div>
       {reason !== null ? <p className="font-mono text-meta text-ink-faint">{reason}</p> : null}
+      {handOffer}
     </div>
   );
 }

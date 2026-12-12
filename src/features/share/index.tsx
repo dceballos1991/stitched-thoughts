@@ -41,12 +41,14 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [includeHandMarks, setIncludeHandMarks] = useState(false);
   const previewUrlRef = useRef<string | null>(null);
 
   const handleOpenChange = (next: boolean) => {
     if (next) {
       setCanNativeShare(typeof navigator !== "undefined" && "share" in navigator);
       setLinkUrl(threadUrl(thread.id));
+      setIncludeHandMarks(false);
     }
     setOpen(next);
   };
@@ -94,7 +96,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
   const handleSaveImage = async () => {
     setBusy(true);
     try {
-      const blob = await renderCardBlob(thread);
+      const blob = await renderCardBlob(thread, { includeHandMarks });
       const url = URL.createObjectURL(blob);
       if (previewUrlRef.current !== null) {
         URL.revokeObjectURL(previewUrlRef.current);
@@ -124,6 +126,15 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
         {linkUrl !== null ? (
           <p className="break-all font-mono text-meta text-ink-faint">{linkUrl}</p>
         ) : null}
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 font-mono text-ui text-ink-soft">
+          <input
+            type="checkbox"
+            checked={includeHandMarks}
+            onChange={(event) => setIncludeHandMarks(event.target.checked)}
+            className="size-4 shrink-0 cursor-pointer accent-ink"
+          />
+          include hand marks
+        </label>
         <div className="flex flex-col gap-2">
           <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleCopyLink}>
             copy link

@@ -9,7 +9,7 @@ import { useId, type ReactNode } from "react";
 import type { HandMark } from "@/domain/types";
 import { cx, useMediaQuery } from "@/ui";
 import { HAND_MARK_FILTER_ID, HandMarkFilterDefs } from "./filter-defs";
-import { polygonPoints } from "./stroke";
+import { polygonToSmoothPath } from "./stroke";
 
 export type HandMarkSize = "note" | "colophon" | "profile";
 
@@ -42,10 +42,12 @@ export type HandMarkViewProps = {
   size: HandMarkSize;
   /** draw the mark on over 900 ms (reduced motion: fade) */
   replay?: boolean;
+  /** delay before a replay starts, in ms (colophon stagger) */
+  replayDelayMs?: number;
   className?: string;
 };
 
-export function HandMarkView({ mark, penName = "", size, replay = false, className }: HandMarkViewProps): ReactNode {
+export function HandMarkView({ mark, penName = "", size, replay = false, replayDelayMs = 0, className }: HandMarkViewProps): ReactNode {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const uid = useId().replace(/:/g, "");
   const label = penName.trim() ? `${penName}'s hand mark` : "hand mark";
@@ -59,7 +61,11 @@ export function HandMarkView({ mark, penName = "", size, replay = false, classNa
   for (const w of weights) {
     cumulative.push(cumulative[cumulative.length - 1] + (w / weightTotal) * REPLAY_MS);
   }
-  const slices = weights.map((_, i) => ({ start: cumulative[i], dur: Math.max(cumulative[i + 1] - cumulative[i], 24) }));
+  const delay = Math.max(0, replayDelayMs);
+  const slices = weights.map((_, i) => ({
+    start: delay + cumulative[i],
+    dur: Math.max(cumulative[i + 1] - cumulative[i], 24),
+  }));
 
   return (
     <>
@@ -93,11 +99,18 @@ export function HandMarkView({ mark, penName = "", size, replay = false, classNa
         ) : null}
         <g filter={`url(#${HAND_MARK_FILTER_ID})`}>
           {replay && reducedMotion && strokes.length > 0 ? (
-            <animate attributeName="opacity" from={0} to={1} begin="0s" dur="0.25s" fill="freeze" />
+            <animate
+              attributeName="opacity"
+              from={0}
+              to={1}
+              begin={`${delay / 1000}s`}
+              dur="0.25s"
+              fill="freeze"
+            />
           ) : null}
           {strokes.map((poly, i) => (
             <g key={i} clipPath={animate ? `url(#${uid}-clip-${i})` : undefined}>
-              <polygon points={polygonPoints(poly)} fill="currentColor" />
+              <path d={polygonToSmoothPath(poly)} fill="currentColor" />
             </g>
           ))}
         </g>

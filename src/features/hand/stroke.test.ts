@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHandMark,
+  densifyPoints,
   isMeaningfulMark,
+  polygonToSmoothPath,
   polygonsBBox,
+  polygonsToPath,
   speedToWidth,
   strokeToPolygons,
   MARK_HEIGHT,
@@ -293,6 +296,59 @@ describe("buildHandMark normalisation", () => {
   it("returns an empty mark for no strokes", () => {
     expect(buildHandMark([])).toEqual({ width: MARK_WIDTH, height: MARK_HEIGHT, strokes: [] });
     expect(buildHandMark([[]]).strokes).toEqual([]);
+  });
+});
+
+describe("densifyPoints and smooth paths", () => {
+  it("interpolates a long pointer jump into steps of at most about 3 units", () => {
+    const dense = densifyPoints([
+      { x: 0, y: 0, t: 0 },
+      { x: 30, y: 40, t: 100 },
+    ]);
+    expect(dense.length).toBeGreaterThan(10);
+    for (let i = 1; i < dense.length; i++) {
+      expect(Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y)).toBeLessThanOrEqual(3.001);
+    }
+    expect(dense[0]).toEqual({ x: 0, y: 0, t: 0 });
+    expect(dense[dense.length - 1]).toEqual({ x: 30, y: 40, t: 100 });
+  });
+
+  it("leaves already-dense points untouched", () => {
+    const pts = line(0, 0, 10, 0, 10, 10);
+    expect(densifyPoints(pts)).toEqual(pts);
+  });
+
+  it("renders a polygon as quadratic Beziers through edge midpoints, with no straight segments", () => {
+    const d = polygonToSmoothPath([0, 0, 10, 0, 10, 10, 0, 10]);
+    expect(d.startsWith("M0 5")).toBe(true);
+    expect(d).toContain("Q0 0 5 0");
+    expect(d).toContain("Q10 0 10 5");
+    expect(d).toContain("Q0 10 0 5");
+    expect(d).not.toContain("L");
+    expect(d.endsWith("Z")).toBe(true);
+  });
+
+  it("drops a closing duplicate vertex", () => {
+    const open = polygonToSmoothPath([0, 0, 10, 0, 10, 10]);
+    const closed = polygonToSmoothPath([0, 0, 10, 0, 10, 10, 0, 0]);
+    expect(closed).toBe(open);
+  });
+
+  it("smooths sparse fast input instead of cornering at the jump", () => {
+    // Three far-apart points at speed: the outline must still be a single
+    // continuous inked run spanning the path, not disjoint straight chords.
+    const sparse: CapturedPoint[] = [
+      { x: 0, y: 35, t: 0 },
+      { x: 60, y: 10, t: 40 },
+      { x: 120, y: 35, t: 80 },
+    ];
+    const { polygons } = strokeToPolygons(sparse);
+    expect(polygons.length).toBeGreaterThan(0);
+    const joined = polygonsToPath(polygons);
+    expect(joined).toContain("Q");
+    expect(joined).not.toContain("L");
+    const b = polygonsBBox(polygons);
+    expect(b?.maxX ?? 0).toBeGreaterThan(110);
   });
 });
 

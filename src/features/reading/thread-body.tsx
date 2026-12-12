@@ -13,6 +13,7 @@ import { countWords, threadColors, visibleStitches } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import type { StitchedClient } from "@/data/client";
 import { Button, Popover, PopoverContent, useMediaQuery, useSoundOptional, useToast, type ThreadIndex } from "@/ui";
+import { HandMarkView } from "@/features/hand";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { ago, errorToastCopy, wordsLabel, type DisplayStitch } from "./format";
 import { KnotMark } from "./knot-mark";
@@ -205,6 +206,14 @@ export function ThreadBody({
                     <FollowButton penName={original.penName} />
                   ) : null}
                 </div>
+                {original.signature === "named" && original.penName !== null && original.handMark ? (
+                  <HandMarkView
+                    mark={original.handMark}
+                    penName={original.penName}
+                    size="note"
+                    replay={isActive}
+                  />
+                ) : null}
                 <p className="flex flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
                   {[`stitch ${index + 1} of ${total}`, wordsLabel(words), when].map((part, partIndex, parts) => (
                     <span key={partIndex} className="inline-flex items-center whitespace-nowrap">

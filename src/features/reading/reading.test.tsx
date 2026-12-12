@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
-import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
+import type { ClientState, HandMark, Me, Stitch, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
 import { Feed } from "./feed";
 import { ThreadView } from "./thread-view";
@@ -996,5 +996,114 @@ describe("ThreadView full", () => {
     expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
     expect(screen.queryByText("raw knot prose")).toBeNull();
     expect(screen.getByText("it will be complete and no one can add to it.")).toBeTruthy();
+  });
+});
+
+describe("hand marks in reading", () => {
+  const mark = (id: string, strokes: number[][]): HandMark => ({
+    id,
+    width: 200,
+    height: 70,
+    strokes,
+    createdAt: NOW,
+  });
+  const heronFirst = mark("heron-1", [[5, 5, 15, 5, 15, 15, 5, 15]]);
+  const heronLast = mark("heron-2", [[100, 5, 180, 5, 180, 40, 100, 40]]);
+  const pale = mark("pale-1", [[20, 20, 60, 20, 60, 50, 20, 50]]);
+  const stray = mark("stray", [[30, 30, 90, 30, 90, 55, 30, 55]]);
+
+  const colophonThread = makeThread({
+    id: "colophon-1",
+    title: "Signed by two hands",
+    knottedAt: hoursAgo(1),
+    stitches: [
+      // Anonymous contributes nothing, even with a mark wrongly pinned on it.
+      makeStitch({ id: "c1", threadId: "colophon-1", hand: "hand-1", handMark: stray, text: "An unsigned opening." }),
+      makeStitch({ id: "c2", threadId: "colophon-1", hand: "hand-2", signature: "named", penName: "heron", handMark: heronFirst, text: "Heron signs first." }),
+      makeStitch({ id: "c3", threadId: "colophon-1", hand: "hand-3", signature: "named", penName: "moth light", text: "Moth light has no mark." }),
+      makeStitch({ id: "c4", threadId: "colophon-1", hand: "hand-4", signature: "named", penName: "pale finch", handMark: pale, text: "Pale finch signs too." }),
+      makeStitch({ id: "c5", threadId: "colophon-1", hand: "hand-2", signature: "named", penName: "heron", handMark: heronLast, text: "Heron signs again, newer mark." }),
+    ],
+  });
+
+  it("colophon lists named hands in first-appearance order under a hands label, anonymous excluded", () => {
+    renderWith(makeState(), <ThreadView thread={colophonThread} variant="full" />);
+    expect(screen.getByText("hands")).toBeTruthy();
+    const box = document.querySelector("[data-colophon]");
+    expect(box).not.toBeNull();
+    const links = within(box as HTMLElement).getAllByRole("link").map((a) => a.textContent);
+    expect(links).toEqual(["heron", "moth light", "pale finch"]);
+    expect(
+      within(box as HTMLElement).getAllByRole("link").map((a) => a.getAttribute("href")),
+    ).toEqual(["/w/heron", "/w/moth%20light", "/w/pale%20finch"]);
+  });
+
+  it("colophon pins each writer's last named mark, and a markless writer shows only a serif italic name", () => {
+    renderWith(makeState(), <ThreadView thread={colophonThread} variant="full" />);
+    const box = document.querySelector("[data-colophon]") as HTMLElement;
+    const imgs = within(box).getAllByRole("img");
+    expect(imgs.map((img) => img.getAttribute("aria-label"))).toEqual([
+      "heron's hand mark",
+      "pale finch's hand mark",
+    ]);
+    // Heron's shown mark is the later pin (x around 100..180), not the first.
+    const heronPath = imgs[0]?.querySelector("path")?.getAttribute("d") ?? "";
+    expect(heronPath).toContain("Q100 5");
+    expect(heronPath).not.toContain("Q5 5");
+    // No mark for the markless or the anonymous hand.
+    expect(within(box).queryByRole("img", { name: "moth light's hand mark" })).toBeNull();
+    const moth = within(box).getByRole("link", { name: "moth light" });
+    expect(moth.className).toContain("font-serif");
+    expect(moth.className).toContain("italic");
+    // Colophon size.
+    expect(imgs[0]?.getAttribute("class")).toContain("w-18");
+  });
+
+  it("colophon marks replay staggered once seen", async () => {
+    renderWith(makeState(), <ThreadView thread={colophonThread} variant="full" />);
+    const box = document.querySelector("[data-colophon]") as HTMLElement;
+    await waitFor(() => {
+      expect(box.querySelectorAll("clipPath animate").length).toBeGreaterThan(1);
+    });
+    const begins = [...box.querySelectorAll("clipPath animate")]
+      .map((a) => Number.parseFloat(a.getAttribute("begin") ?? "0"))
+      .sort((a, b) => a - b);
+    expect(begins.length).toBeGreaterThan(1);
+    expect(begins[0]).toBeCloseTo(0, 5);
+    // Pale finch is third in order: its replay starts 300ms in (2 x 150ms).
+    expect(begins.some((b) => Math.abs(b - 0.3) < 0.001)).toBe(true);
+  });
+
+  it("shows the colophon on a knotted card too, and nowhere on an open thread", () => {
+    renderWith(makeState(), <ThreadView thread={colophonThread} variant="card" />);
+    expect(screen.getByText("hands")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "heron's hand mark" })).toBeTruthy();
+    cleanup();
+
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    expect(document.querySelector("[data-colophon]")).toBeNull();
+  });
+
+  it("stitch note shows the pinned mark only for a named stitch that has one", () => {
+    const thread = makeThread({
+      id: "note-1",
+      title: "Notes",
+      stitches: [
+        makeStitch({ id: "n1", threadId: "note-1", hand: "hand-1", signature: "named", penName: "moth light", handMark: pale, text: "Named and signed in ink." }),
+        makeStitch({ id: "n2", threadId: "note-1", hand: "hand-2", handMark: stray, text: "Anonymous, mark wrongly pinned." }),
+        makeStitch({ id: "n3", threadId: "note-1", hand: "hand-3", signature: "named", penName: "heron", text: "Named but never drew one." }),
+      ],
+    });
+    renderWith(makeState(), <ThreadView thread={thread} variant="full" />);
+
+    fireEvent.focusIn(screen.getByRole("button", { name: "stitch 1 of 3 by moth light" }));
+    const img = screen.getByRole("img", { name: "moth light's hand mark" });
+    expect(img.getAttribute("class")).toContain("w-22");
+
+    fireEvent.focusIn(screen.getByRole("button", { name: "stitch 2 of 3 by Anonymous" }));
+    expect(screen.queryByRole("img", { name: "moth light's hand mark" })).toBeNull();
+
+    fireEvent.focusIn(screen.getByRole("button", { name: "stitch 3 of 3 by heron" }));
+    expect(screen.queryByRole("img", { name: "heron's hand mark" })).toBeNull();
   });
 });

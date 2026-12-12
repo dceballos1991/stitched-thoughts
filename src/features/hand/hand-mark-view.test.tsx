@@ -48,8 +48,39 @@ describe("HandMarkView", () => {
     const mark = sampleMark();
     render(<HandMarkView mark={mark} penName="moth light" size="profile" />);
     const img = screen.getByRole("img", { name: "moth light's hand mark" });
-    expect(img.querySelectorAll("polygon").length).toBe(mark.strokes.length);
+    expect(img.querySelectorAll("path").length).toBe(mark.strokes.length);
     expect(img.getAttribute("viewBox")).toBe(`0 0 ${mark.width} ${mark.height}`);
+  });
+
+  it("renders outlines as smooth curves, never straight segments, through the baked filter", () => {
+    const mark = sampleMark();
+    const { container } = render(<HandMarkView mark={mark} penName="moth light" size="profile" />);
+    const paths = container.querySelectorAll('svg[role="img"] path');
+    expect(paths.length).toBe(mark.strokes.length);
+    for (const path of paths) {
+      const d = path.getAttribute("d") ?? "";
+      expect(d).toContain("Q");
+      expect(d).not.toContain("L");
+      expect(d.trim().endsWith("Z")).toBe(true);
+    }
+    // The baked chain really wraps the paths.
+    expect(container.querySelector('svg[role="img"] g[filter="#hand-mark-ink"], svg[role="img"] g[filter="url(#hand-mark-ink)"]')).toBeTruthy();
+    const filter = document.querySelector("#hand-mark-ink");
+    expect(filter?.querySelector("feTurbulence")?.getAttribute("seed")).toBe("7");
+    expect(filter?.querySelector("feDisplacementMap")?.getAttribute("scale")).toBe("2.8");
+    expect(filter?.querySelector("feGaussianBlur")).toBeTruthy();
+    expect(filter?.querySelector("feComponentTransfer")).toBeTruthy();
+  });
+
+  it("offsets a replay by replayDelayMs", () => {
+    stubMatchMedia(false);
+    const { container } = render(
+      <HandMarkView mark={sampleMark()} penName="moth light" size="colophon" replay replayDelayMs={150} />,
+    );
+    const firstBegin = Number.parseFloat(
+      container.querySelector("clipPath animate")?.getAttribute("begin") ?? "0",
+    );
+    expect(firstBegin).toBeCloseTo(0.15, 5);
   });
 
   it("falls back to a plain label without a pen name", () => {
@@ -122,6 +153,6 @@ describe("HandMarkView", () => {
     const empty: HandMark = { id: "e", createdAt: "", width: 200, height: 70, strokes: [] };
     render(<HandMarkView mark={empty} penName="moth light" size="colophon" />);
     const img = screen.getByRole("img", { name: "moth light's hand mark" });
-    expect(img.querySelectorAll("polygon").length).toBe(0);
+    expect(img.querySelectorAll("path").length).toBe(0);
   });
 });

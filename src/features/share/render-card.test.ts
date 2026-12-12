@@ -1,16 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { threadColors } from "@/domain/rules";
-import type { Stitch, Thread } from "@/domain/types";
+import type { HandMark, Stitch, Thread } from "@/domain/types";
 import {
   CARD_HEIGHT,
   CARD_WIDTH,
   cardFileName,
   cardFooter,
   cardHeading,
+  drawCard,
   planCard,
   planGrain,
+  planHandMarks,
   selectCardStitches,
   wrapText,
+  type CardColours,
   type CardMeasure,
 } from "./render-card";
 
@@ -26,7 +29,7 @@ let stitchSeq = 0;
 function makeStitch(
   hand: string,
   text: string,
-  options?: { signature?: Stitch["signature"]; penName?: string | null },
+  options?: { signature?: Stitch["signature"]; penName?: string | null; handMark?: HandMark | null },
 ): Stitch {
   stitchSeq += 1;
   return {
@@ -36,10 +39,19 @@ function makeStitch(
     signature: options?.signature ?? "named",
     penName: options?.penName === undefined ? "moth light" : options.penName,
     isMine: false,
+    ...(options?.handMark !== undefined ? { handMark: options.handMark } : {}),
     text,
     createdAt: "2026-12-11T10:00:00.000Z",
   };
 }
+
+const testMark: HandMark = {
+  id: "mark-1",
+  width: 200,
+  height: 70,
+  strokes: [[10, 10, 100, 10, 100, 50, 10, 50]],
+  createdAt: "2026-12-11T10:00:00.000Z",
+};
 
 function makeThread(stitches: Stitch[], options?: Partial<Thread>): Thread {
   return {
@@ -237,6 +249,101 @@ describe("planCard", () => {
     expect(cardFooter(thread)).toBe("stitched by 2 hands · stitchedthoughts.com");
     const single = makeThread([makeStitch("h1", words(5))]);
     expect(cardFooter(single)).toBe("stitched by 1 hand · stitchedthoughts.com");
+  });
+
+  it("plans hand marks only when asked, in colophon order, anonymous excluded", () => {
+    const thread = makeThread(
+      [
+        makeStitch("h1", words(5), { penName: "heron", handMark: testMark }),
+        makeStitch("h2", words(5), { signature: "anonymous", penName: null, handMark: testMark }),
+        makeStitch("h3", words(5), { penName: "moth light" }),
+      ],
+      { knottedAt: "2026-12-11T12:00:00.000Z" },
+    );
+    expect(planHandMarks(thread, false)).toEqual([]);
+    expect(planCard(thread, measure).handMarks).toEqual([]);
+
+    const marks = planHandMarks(thread, true);
+    expect(marks.map((m) => m.penName)).toEqual(["heron"]);
+    const plan = planCard(thread, measure, { includeHandMarks: true });
+    expect(plan.handMarks).toHaveLength(1);
+    const placed = plan.handMarks[0];
+    expect(placed?.x).toBeGreaterThanOrEqual(plan.textX);
+    // Strokes scaled into card space inside the mark box.
+    for (const poly of placed?.strokes ?? []) {
+      for (let i = 0; i + 1 < poly.length; i += 2) {
+        expect(poly[i]).toBeGreaterThanOrEqual((placed?.x ?? 0) - 0.001);
+        expect(poly[i]).toBeLessThanOrEqual((placed?.x ?? 0) + (placed?.width ?? 0) + 0.001);
+      }
+    }
+    // Label sits between the mark and the footer; body stops above the row.
+    expect(placed?.labelBaselineY).toBeLessThan(plan.footerBaselineY);
+    expect(plan.bodyBottom).toBeLessThan(placed?.y ?? Infinity);
+  });
+
+  it("draws hand mark outlines (smooth, blurred) only when the plan includes them", () => {
+    const thread = makeThread(
+      [makeStitch("h1", words(5), { penName: "heron", handMark: testMark })],
+      { knottedAt: "2026-12-11T12:00:00.000Z" },
+    );
+    const colours: CardColours = {
+      paper: "paper",
+      ink: "ink-colour",
+      inkSoft: "ink-soft",
+      inkFaint: "ink-faint",
+      rule: "rule",
+      ruleStrong: "rule-strong",
+      threads: ["t1", "t2", "t3", "t4", "t5", "t6"],
+    };
+    const fonts = { serif: "serif", mono: "monospace" };
+    function mockCtx() {
+      return {
+        fillStyle: "",
+        strokeStyle: "",
+        font: "",
+        textAlign: "",
+        textBaseline: "",
+        lineWidth: 0,
+        lineCap: "",
+        globalAlpha: 1,
+        filter: "none",
+        save: vi.fn(),
+        restore: vi.fn(),
+        fillRect: vi.fn(),
+        beginPath: vi.fn(),
+        arc: vi.fn(),
+        fill: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        quadraticCurveTo: vi.fn(),
+        closePath: vi.fn(),
+        stroke: vi.fn(),
+        strokeRect: vi.fn(),
+        fillText: vi.fn(),
+        measureText: (text: string) => ({ width: text.length * 10 }),
+      };
+    }
+
+    const withMarks = mockCtx();
+    drawCard(
+      withMarks as unknown as CanvasRenderingContext2D,
+      planCard(thread, measure, { includeHandMarks: true }),
+      colours,
+      fonts,
+    );
+    expect(withMarks.quadraticCurveTo).toHaveBeenCalled();
+    expect(withMarks.fillText).toHaveBeenCalledWith("heron", expect.any(Number), expect.any(Number));
+    // Blur was applied for the marks, then cleared.
+    expect(withMarks.filter).toBe("none");
+
+    const without = mockCtx();
+    drawCard(
+      without as unknown as CanvasRenderingContext2D,
+      planCard(thread, measure),
+      colours,
+      fonts,
+    );
+    expect(without.quadraticCurveTo).not.toHaveBeenCalled();
   });
 
   it("plans deterministic grain", () => {

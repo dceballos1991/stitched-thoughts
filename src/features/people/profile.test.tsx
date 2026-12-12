@@ -300,4 +300,27 @@ describe("ProfilePage", () => {
     const { container } = renderPage(client, "moth");
     expect(container.textContent).toBe("");
   });
+
+  it("shows the large hand mark specimen under the pen name when the writer has one", () => {
+    const mark = {
+      id: "moth-mark",
+      width: 200,
+      height: 70,
+      strokes: [[10, 10, 60, 10, 60, 40, 10, 40]],
+      createdAt: NOW,
+    };
+    const thread = makeThread("t1", {
+      stitches: [stitch({ id: "t1-s1", threadId: "t1", handMark: mark, text: "Signed in ink." })],
+    });
+    const { client } = makeClient(makeState({ threads: [thread] }));
+    renderPage(client, "moth");
+    const img = screen.getByRole("img", { name: "moth's hand mark" });
+    expect(img.getAttribute("class")).toContain("w-48");
+  });
+
+  it("shows no specimen when the writer has no hand mark", () => {
+    const { client } = makeClient(makeState({ threads: [makeThread("t1")] }));
+    renderPage(client, "moth");
+    expect(screen.queryByRole("img", { name: "moth's hand mark" })).toBeNull();
+  });
 });

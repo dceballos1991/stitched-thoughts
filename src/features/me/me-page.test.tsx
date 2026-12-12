@@ -275,6 +275,65 @@ describe("MePage", () => {
     expect(screen.queryByRole("link", { name: "moth" })).toBeNull();
   });
 
+  it("your hand: empty state invites a first mark, with a make button and no redraw or remove", async () => {
+    const { client } = makeClient(baseState());
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const section = screen.getByText("your hand").closest("section");
+    if (section === null) throw new Error("missing your hand section");
+    expect(within(section).getByText("no hand mark yet. draw one if you like — it appears when your threads are knotted.")).toBeTruthy();
+    expect(within(section).queryByRole("img")).toBeNull();
+    expect(within(section).queryByRole("button", { name: "redraw" })).toBeNull();
+    expect(within(section).queryByRole("button", { name: "remove" })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(within(section).getByRole("button", { name: "make your hand mark" }));
+    expect(await screen.findByText("your hand mark")).toBeTruthy();
+  });
+
+  it("your hand: specimen with redraw and remove when a mark exists", async () => {
+    const handMark = {
+      id: "mine",
+      width: 200,
+      height: 70,
+      strokes: [[10, 10, 60, 10, 60, 40, 10, 40]],
+      createdAt: "2026-12-11T12:00:00",
+    };
+    const state = baseState({
+      me: makeMe({
+        keptDates: dec([1, 2, 3]),
+        following: [],
+        keeps: [],
+        handMark,
+      }),
+    });
+    const { client } = makeClient(state);
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const section = screen.getByText("your hand").closest("section");
+    if (section === null) throw new Error("missing your hand section");
+    const img = within(section).getByRole("img", { name: "late_ferry's hand mark" });
+    expect(img.getAttribute("class")).toContain("w-48");
+    expect(within(section).queryByText(/no hand mark yet/)).toBeNull();
+
+    const user = userEvent.setup();
+    await user.click(within(section).getByRole("button", { name: "remove" }));
+    expect(client.setHandMark).toHaveBeenCalledWith(null);
+    expect(await screen.findByText("your hand mark is removed.")).toBeTruthy();
+
+    await user.click(within(section).getByRole("button", { name: "redraw" }));
+    expect(await screen.findByText("your hand mark")).toBeTruthy();
+  });
+
   it("prompts a signed-out visitor to sign in", async () => {
     const { client } = makeClient(baseState({ me: null }));
     render(
