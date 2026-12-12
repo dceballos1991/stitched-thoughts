@@ -17,6 +17,7 @@ import {
   ResponsiveDialogDescription,
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
+  useSoundOptional,
   useToast,
 } from "@/ui";
 import { errorToastCopy } from "./format";
@@ -24,6 +25,7 @@ import { errorToastCopy } from "./format";
 export function InviteControl({ thread }: { thread: Thread }): React.ReactNode {
   const client = useClient();
   const toast = useToast();
+  const sound = useSoundOptional();
   const state = useStitched((clientState) => clientState);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -48,6 +50,7 @@ export function InviteControl({ thread }: { thread: Thread }): React.ReactNode {
     setInviting(penName);
     try {
       await client.invite({ threadId: thread.id, penName });
+      sound?.play("invite.send");
       toast(`invited ${penName}.`);
       setOpen(false);
       setFilter("");

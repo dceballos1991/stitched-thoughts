@@ -1,0 +1,80 @@
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { StitchedClient } from "@/data/client";
+import { StitchedProvider } from "@/data/provider";
+import { localDate } from "@/domain/rules";
+import type { ClientState } from "@/domain/types";
+import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
+import { SeedStrip } from "./seed-strip";
+
+const NOW = "2026-12-11T09:00:00.000Z";
+
+function makeClient(): StitchedClient {
+  const state: ClientState = {
+    ready: true,
+    me: null,
+    threads: [],
+    notifications: [],
+    seed: "harbour",
+    now: NOW,
+  };
+  return {
+    subscribe: () => () => {},
+    getSnapshot: () => state,
+    getServerSnapshot: () => state,
+    signIn: vi.fn(async () => {}),
+    signOut: vi.fn(async () => {}),
+    openThread: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+    addStitch: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+    knot: vi.fn(async () => {}),
+    invite: vi.fn(async () => {}),
+    toggleKeep: vi.fn(async () => {}),
+    toggleFollow: vi.fn(async () => {}),
+    block: vi.fn(async () => {}),
+    report: vi.fn(async () => {}),
+    markNotificationsRead: vi.fn(async () => {}),
+  };
+}
+
+let fake: ReturnType<typeof makeFakeSound>;
+
+beforeEach(() => {
+  fake = makeFakeSound();
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+function renderStrip() {
+  return render(
+    <StitchedProvider client={makeClient()}>
+      <FakeSoundProvider api={fake.api}>
+        <SeedStrip />
+      </FakeSoundProvider>
+    </StitchedProvider>,
+  );
+}
+
+describe("seed.reveal", () => {
+  it("plays the first time the strip shows on a local day, and remembers the date", () => {
+    const first = renderStrip();
+    expect(fake.names()).toEqual(["seed.reveal"]);
+    expect(localStorage.getItem("st-seed-heard")).toBe(localDate(new Date().toISOString()));
+
+    first.unmount();
+    renderStrip();
+    expect(fake.names()).toEqual(["seed.reveal"]);
+  });
+
+  it("stays silent when the strip was already heard today", () => {
+    localStorage.setItem("st-seed-heard", localDate(new Date().toISOString()));
+    renderStrip();
+    expect(fake.names()).toEqual([]);
+  });
+});

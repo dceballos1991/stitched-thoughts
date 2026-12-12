@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { StitchedProvider } from "@/data/provider";
 import { createSimClient, type SimClient } from "@/sim/client";
 import { SimPanel } from "@/sim/panel";
-import { Toaster } from "@/ui";
+import { SoundProvider, Toaster } from "@/ui";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState<SimClient>(() => createSimClient());
@@ -16,10 +16,12 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <StitchedProvider client={client}>
-      <Toaster>
-        {children}
-        <SimPanel />
-      </Toaster>
+      <SoundProvider>
+        <Toaster>
+          {children}
+          <SimPanel />
+        </Toaster>
+      </SoundProvider>
     </StitchedProvider>
   );
 }

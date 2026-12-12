@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useClient, useStitched } from "@/data/provider";
-import { countWords, STITCH_MAX_WORDS, TITLE_MAX_WORDS, wordsLeftToday } from "@/domain/rules";
+import { countWords, keptDays, STITCH_MAX_WORDS, TITLE_MAX_WORDS, wordsLeftToday } from "@/domain/rules";
 import type { Form, Signature } from "@/domain/types";
 import { SignInDialog } from "@/features/me";
 import {
@@ -12,9 +12,11 @@ import {
   ResponsiveDialogClose,
   ResponsiveDialogContent,
   ResponsiveDialogTitle,
+  useSoundOptional,
   useToast,
 } from "@/ui";
 import { composeErrorCopy, NO_WORDS_COPY, stitchLimitReason } from "./controls";
+import { usePublishSequelSounds } from "./sound-hooks";
 import { NewThreadForm } from "./new-thread-form";
 
 type EntryVariant = "header" | "inline" | "seed" | "prompt";
@@ -46,6 +48,9 @@ function NewThreadEntry({
   const router = useRouter();
   const me = useStitched((state) => state.me);
   const seed = useStitched((state) => state.seed);
+  const now = useStitched((state) => state.now);
+  const sound = useSoundOptional();
+  const publishSequel = usePublishSequelSounds();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const [form, setForm] = useState<Form>("fragment");
@@ -85,6 +90,8 @@ function NewThreadEntry({
       return;
     }
     setPublishing(true);
+    const keptTodayBefore = keptDays(me.keptDates, now).keptToday;
+    const wordsLeftBefore = wordsLeftToday(me);
     try {
       const trimmedTitle = title.trim();
       const thread = await client.openThread({
@@ -94,6 +101,11 @@ function NewThreadEntry({
         signature,
         useSeed: useSeedChoice,
       });
+      sound?.play("thread.open");
+      publishSequel({
+        seal: !keptTodayBefore,
+        spoolEmpty: wordsLeftBefore - count === 0,
+      });
       setSheetOpen(false);
       setText("");
       setTitle("");
@@ -101,6 +113,7 @@ function NewThreadEntry({
       toast("thread opened. others can stitch to it now.");
       router.push(`/t/${thread.id}`);
     } catch (error) {
+      /* The toast explains the failure on screen, so no error sound. */
       toast(composeErrorCopy(error));
     } finally {
       setPublishing(false);

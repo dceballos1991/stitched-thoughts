@@ -14,6 +14,7 @@ import {
 import type { ButtonSize, ButtonVariant } from "./button";
 import { buttonClassName } from "./button";
 import { cx } from "./cx";
+import { useSheetSound } from "./sound/use-sheet-sound";
 
 export type DialogProps = ComponentProps<typeof SdkDialog>;
 export type DialogBackdropProps = Omit<ComponentProps<typeof SdkDialogBackdrop>, "className"> & { className?: string };
@@ -33,7 +34,15 @@ export type DialogCloseProps = Omit<ComponentProps<typeof SdkDialogClose>, "clas
 };
 
 export function Dialog(props: DialogProps) {
-  return <SdkDialog {...props} />;
+  const onOpenChange = useSheetSound({
+    open: props.open,
+    defaultOpen: props.defaultOpen,
+    onOpenChange: props.onOpenChange as (
+      open: boolean,
+      details?: { reason?: string; canceled?: boolean },
+    ) => void,
+  });
+  return <SdkDialog {...props} onOpenChange={onOpenChange as DialogProps["onOpenChange"]} />;
 }
 
 export function DialogTrigger({ variant = "secondary", size = "md", className, render, ...props }: DialogTriggerProps) {

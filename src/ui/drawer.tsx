@@ -14,6 +14,7 @@ import {
 import type { ButtonSize, ButtonVariant } from "./button";
 import { buttonClassName } from "./button";
 import { cx } from "./cx";
+import { useSheetSound } from "./sound/use-sheet-sound";
 
 export type DrawerProps = ComponentProps<typeof SdkDrawer>;
 export type DrawerBackdropProps = Omit<ComponentProps<typeof SdkDrawerBackdrop>, "className"> & { className?: string };
@@ -33,7 +34,15 @@ export type DrawerCloseProps = Omit<ComponentProps<typeof SdkDrawerClose>, "clas
 };
 
 export function Drawer(props: DrawerProps) {
-  return <SdkDrawer {...props} />;
+  const onOpenChange = useSheetSound({
+    open: props.open,
+    defaultOpen: props.defaultOpen,
+    onOpenChange: props.onOpenChange as (
+      open: boolean,
+      details?: { reason?: string; canceled?: boolean },
+    ) => void,
+  });
+  return <SdkDrawer {...props} onOpenChange={onOpenChange as DrawerProps["onOpenChange"]} />;
 }
 
 export function DrawerTrigger({ variant = "secondary", size = "md", className, render, ...props }: DrawerTriggerProps) {

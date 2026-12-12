@@ -21,6 +21,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  SoundToggle,
   Text,
   Tooltip,
   TooltipContent,
@@ -29,6 +30,7 @@ import {
 } from "@/ui";
 import { PenNameLink } from "@/features/people";
 import { truncateWords } from "../reading/format";
+import { useNotificationSounds } from "./notification-sounds";
 import { SignInDialog } from "./sign-in-dialog";
 
 function threadLabel(thread: Thread | undefined): string {
@@ -198,6 +200,7 @@ export function AppHeader(): ReactNode {
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
   const [signInOpen, setSignInOpen] = useState(false);
+  useNotificationSounds();
 
   const wordsLeft = wordsLeftToday(me);
 
@@ -211,13 +214,17 @@ export function AppHeader(): ReactNode {
           Stitched Thoughts
         </Link>
         {!ready ? null : me === null ? (
-          <Button variant="quiet" className="min-h-11 shrink-0" onClick={() => setSignInOpen(true)}>
-            sign in
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <SoundToggle className="size-11 shrink-0" />
+            <Button variant="quiet" className="min-h-11 shrink-0" onClick={() => setSignInOpen(true)}>
+              sign in
+            </Button>
+          </div>
         ) : (
           <div className="flex min-w-0 shrink-0 items-center gap-4">
             <SpoolMeter wordsLeft={wordsLeft} />
             <div className="flex shrink-0 items-center gap-1">
+              <SoundToggle className="size-11 shrink-0" />
               <NotificationsButton />
               <Menu
                 onAction={(value) => {

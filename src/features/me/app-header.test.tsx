@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
 import type { ClientState, Me, Notification, Thread } from "@/domain/types";
-import { Toaster } from "@/ui";
+import { SoundProvider, Toaster } from "@/ui";
 import { AppHeader } from "./index";
 
 afterEach(() => {
@@ -123,9 +123,11 @@ function makeClient(initial: ClientState) {
 function renderHeader(client: StitchedClient) {
   return render(
     <StitchedProvider client={client}>
-      <Toaster>
-        <AppHeader />
-      </Toaster>
+      <SoundProvider>
+        <Toaster>
+          <AppHeader />
+        </Toaster>
+      </SoundProvider>
     </StitchedProvider>,
   );
 }

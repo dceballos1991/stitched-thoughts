@@ -15,6 +15,7 @@ import {
   ResponsiveDialogClose,
   ResponsiveDialogContent,
   ResponsiveDialogTitle,
+  useSoundOptional,
   useToast,
 } from "@/ui";
 
@@ -47,6 +48,7 @@ function serverCopy(code: StitchedErrorCode, raw: string): string {
 export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolean) => void }): ReactNode {
   const client = useClient();
   const toast = useToast();
+  const sound = useSoundOptional();
   const inputId = useId();
   const errorId = `${inputId}-error`;
   const [name, setName] = useState("");
@@ -86,10 +88,12 @@ export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolea
     void client
       .signIn({ penName: trimmed })
       .then(() => {
+        sound?.play("signin");
         handleOpenChange(false);
         toast(`welcome, ${trimmed}.`);
       })
       .catch((error: unknown) => {
+        /* The field error explains the failure on screen, so no error sound. */
         setFailed(errorCode(error));
       })
       .finally(() => {

@@ -5,7 +5,7 @@
 // it row for the opener, composer). Meta, title, stitch text, links and the
 // composer all share the column's left edge (the tabs/intro edge); the seam,
 // knots and stitch numbers hang outside that edge to the left.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Bookmark } from "lucide-react";
 import { canKnot, visibleStitches } from "@/domain/rules";
@@ -20,6 +20,7 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
   Toggle,
+  useSoundOptional,
   useToast,
 } from "@/ui";
 import { StitchComposer } from "@/features/compose";
@@ -91,6 +92,7 @@ function hasTitle(thread: Thread): boolean {
 function KeepToggle({ thread }: { thread: Thread }) {
   const client = useClient();
   const toast = useToast();
+  const sound = useSoundOptional();
   const me = useStitched((state) => state.me);
   if (me === null) {
     return null;
@@ -102,9 +104,10 @@ function KeepToggle({ thread }: { thread: Thread }) {
       variant="icon"
       pressed={kept}
       className="shrink-0"
-      onPressedChange={async () => {
+      onPressedChange={async (next) => {
         try {
           await client.toggleKeep(thread.id);
+          sound?.play(next ? "keep.on" : "keep.off");
         } catch (error) {
           toast(errorToastCopy(error));
         }
@@ -180,6 +183,7 @@ function CardThread({ thread }: { thread: Thread }) {
 function KnotButton({ thread }: { thread: Thread }) {
   const client = useClient();
   const toast = useToast();
+  const sound = useSoundOptional();
   const [open, setOpen] = useState(false);
 
   return (
@@ -197,6 +201,7 @@ function KnotButton({ thread }: { thread: Thread }) {
             onClick={async () => {
               try {
                 await client.knot(thread.id);
+                sound?.play("thread.knot");
                 setOpen(false);
               } catch (error) {
                 toast(errorToastCopy(error));
@@ -213,7 +218,32 @@ function KnotButton({ thread }: { thread: Thread }) {
 
 function FullThread({ thread }: { thread: Thread }) {
   const client = useClient();
+  const sound = useSoundOptional();
   const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
+
+  /* Opening a thread lifts a fresh sheet (docs/SOUND.md). Keyed on the
+     pathname rather than mount: the router cache keeps a visited thread
+     mounted, so revisiting it must still sound. Publishing a new thread
+     already plays thread.open, and the engine coalesces the navigation
+     that follows it. Reading window.location (not usePathname) keeps
+     this header-adjacent tree out of prerender blocking. */
+  const openedRef = useRef<string | null>(null);
+  /* Forgotten on hide/unmount (the router cache hides visited pages
+     rather than unmounting them), so showing the thread again sounds. */
+  useEffect(() => {
+    openedRef.current = null;
+    return () => {
+      openedRef.current = null;
+    };
+  }, [thread.id]);
+  useEffect(() => {
+    const path = window.location.pathname;
+    if (openedRef.current === path) {
+      return;
+    }
+    openedRef.current = path;
+    sound?.play("thread.open");
+  });
   const visible = visibleStitches(thread, me);
   const stitches = visible.map((stitch, index) => ({ stitch, index }));
   const titled = hasTitle(thread);

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countWords, threadColors, visibleStitches } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import type { StitchedClient } from "@/data/client";
-import { Button, Popover, PopoverContent, useMediaQuery, useToast } from "@/ui";
+import { Button, Popover, PopoverContent, useMediaQuery, useSoundOptional, useToast, type ThreadIndex } from "@/ui";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { ago, errorToastCopy, wordsLabel, type DisplayStitch } from "./format";
 import { KnotMark } from "./knot-mark";
@@ -51,6 +51,7 @@ export function ThreadBody({
   // article re-arms it (flows#17) instead of waiting for a fresh mouseenter.
   const rearmRef = useRef(false);
   const toast = useToast();
+  const sound = useSoundOptional();
   // The margin note needs ~300px of page margin: only wide enough viewports
   // get it; everywhere else the note sits below the stitch instead. Beside
   // the knot it stops clear of the knot and its number (mr-14 below).
@@ -146,6 +147,7 @@ export function ThreadBody({
     >
       {stitches.map(({ stitch: original, index }) => {
         const color = colors.get(original.hand) ?? 1;
+        const threadIndex = Math.min(6, Math.max(1, Math.round(color))) as ThreadIndex;
         const isActive = active === index;
         const isDimmed = active !== null && !isActive;
         // Tier 1 (thread hovered, nothing active) lights the whole seam;
@@ -305,6 +307,18 @@ export function ThreadBody({
                 {...(isActive ? { "data-active": "true" } : {})}
                 className="group absolute -top-2 -left-3 z-20 flex size-11 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none sm:-left-6"
                 onClick={() => togglePin(index)}
+                onPointerEnter={(event) => {
+                  /* Brush the knot: mouse only (never a touch scroll), and
+                     focus-only under reduced motion (docs/SOUND.md). The
+                     engine enforces the same gates and per-knot lockout. */
+                  if (event.pointerType !== "mouse" || sound?.focusOnlyHover) {
+                    return;
+                  }
+                  sound?.play("knot.hover", { thread: threadIndex, via: "hover" });
+                }}
+                onFocus={() => {
+                  sound?.play("knot.hover", { thread: threadIndex, keyboardFocus: true, via: "focus" });
+                }}
               >
                 <KnotMark
                   revealed={seamLit}
