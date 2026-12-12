@@ -621,6 +621,61 @@ anonymous stitches). The simulator panel's strands group — "someone stitches w
 i write" — stitches the loom thread's newest open end, so a composer aimed there
 collides on publish, for trying the choice by hand.
 
+## Strands — composer, card and bell (ST3, shipped)
+
+Binding plan item 5 and 6, on the ST0 contract above and the founder's card rework
+(title → excerpt → one footer meta row → actions → faint tag row). No new tokens,
+no new `src/ui` primitives, no new sounds.
+
+**The composer aims.** The stitch composer captures the stitch the writer is
+continuing when it opens on a thread — the default strand's end as first read —
+and carries it as `afterStitchId` on every publish. A stitch landing from another
+hand while they write never moves that aim silently; it re-aims only on the
+writer's own publish and on an explicit collision choice. The gate (`canAddStitch`
+with a target) and the word limit read along the aim's strand: caps are per
+strand, so on a split thread the room is the aim path's room under the 500-word
+cap, and the limit reason says so in words — "this strand has room for 10 more
+words." — while an unsplit thread keeps its "this thread has room…" copy exactly.
+
+**The collision moment.** Publishing onto a stitch that gained an unseen
+continuation answers `thread-moved`, and the composer opens a quiet panel in
+place — never a modal, never a toast — above the still-editable draft:
+"someone stitched while you wrote.", their stitch in serif with its hand-colour
+knot and a byline (pen name, or "anonymous", with its word count),
+"your words are kept below.", then two stacked choices of equal weight:
+"add mine after theirs." and "start a strand from where i was." Nothing is
+auto-picked and nothing publishes until a choice is pressed; the writer may
+edit their words first. Both choices retry with the same `clientMutationId` —
+after the last unseen stitch, or as a sibling continuation of the stitch they
+were on. A second move refreshes the panel (the strand choice still starts
+from where the writer was); a refusal such as `strand-limit` toasts in words
+and the panel stays for the other choice. A `thread-moved` verdict carrying
+no stitches (the wire loses the payload until plan 19) falls back to the
+quiet toast "someone stitched while you wrote. your words are kept." and the
+draft is kept either way.
+
+**The card footer.** A split thread's card footer meta gains its strand count
+after the hands — "story · 1 hand · 3 strands. · 1d ago" — in the founder's one
+footer row, while the card body and counts stay the default strand's (ST0):
+"read all 6 stitches." counts within the strand shown. An unsplit card says
+nothing about strands and reads exactly as before.
+
+**The bell speaks for the path.** Notifications already follow the strand at
+fan-out (ST0: a stitch notifies writers on its own path only); the row's copy
+now says which path too. A stitch that is its parent's first continuation
+"continued:" as before; a sibling that split the thread away reads
+"started a strand:". The row quotes only the notice's own stitch behind its
+hand-colour rule, named or "someone" exactly as before, and lands on
+`?s=<that strand's end stitch>#new` — the reader arrives on the strand the
+notice is about (ST2 consumes `?s=`; until it lands the parameter is inert).
+Your-move lines are unchanged: their heads are derived server/sim-side (ST4)
+and the line itself carries no path claim.
+
+**Handoffs.** The aim capture point is where ST2's chosen strand plugs in:
+today the composer aims at the default strand, and when the thread page
+carries `?s=`, the aim follows the strand the writer is reading. Captures:
+`docs/shots/st3-card-*.png`, `docs/shots/st3-collision-*.png`.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).
 

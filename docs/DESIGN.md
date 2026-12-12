@@ -307,12 +307,13 @@ this contract. What is pinned here for them:
 
 - **Vocabulary.** "strand" and "split" only, in code and copy — never branch, fork or
   tree (binding rules; the git-graph look is explicitly refused). UI copy stays
-  lowercase with terminal periods. Shipped copy so far, in
+  lowercase with terminal periods. Shipped copy, in
   `src/features/compose/controls.tsx`: "this thread already has three strands." and
-  "that stitch already continues two ways." for the two split-limit gates, and the
-  `thread-moved` fallback "someone stitched while you wrote. your words are kept."
-  (ST3's collision sheet owns the real choice copy: "add mine after theirs." /
-  "start a strand from where i was." per the binding plan.)
+  "that stitch already continues two ways." for the two split-limit gates, the
+  `thread-moved` fallback "someone stitched while you wrote. your words are kept.",
+  and the collision panel's own lines (ST3): "someone stitched while you wrote." /
+  "your words are kept below." / "add mine after theirs." /
+  "start a strand from where i was."
 - **Feed card contract.** A card shows the default strand (most recent stitch's
   strand): slice, stitch/word/char counts and snippets are that path's; `handCount`
   stays whole-thread. The card carries `strands`, `strandCount` and
@@ -324,6 +325,40 @@ this contract. What is pinned here for them:
   per-thread first-appearance — no strand gets a hue of its own.
 - **Simulator panel.** The strands group ("someone stitches while i write") is sim
   chrome only, styled by the existing panel kit like every other group.
+
+## Strands — composer, card and bell (ST3)
+
+- **Collision panel** (`CollisionPanel` in `src/features/compose/controls.tsx`): a
+  quiet sheet in the composer (`bg-paper-raised`, hairline `border-rule`,
+  `rounded-xs`, `shadow-sheet`, `p-4`) above the still-editable draft — never a
+  modal. Heading mono `text-ui` with `role="status"` ("someone stitched while
+  you wrote."); each unseen stitch stands with its hand-colour knot
+  (`KnotMark` revealed inside `data-thread`, from `threadColors`), its words in
+  serif `text-piece text-ink-soft`, and a mono `text-meta` byline ("joost v. ·
+  5 words" / "anonymous · 13 words"). "your words are kept below." in mono
+  `text-meta`, then the two choices stacked full-width at equal weight (both
+  secondary, `gap-2`). Disabled while publishing or the draft is empty. No
+  sound/token: the panel explains in words, so no `error` token plays.
+- **Aim and strand-aware limit** (`StitchComposer`): the captured aim
+  (`afterStitchId`, default strand end at open, re-aimed only by the writer's
+  own publish or a collision choice) feeds `canAddStitch(thread, me, "word",
+  aim)` and the limit — aim-path room under `LIMITS.word.thread` via
+  `threadWords({ stitches: strandOf(...) })`. `stitchLimitReason` gained a
+  `roomLabel` ("thread" default, "strand" on a split thread):
+  "this strand has room for 10 more words." An open collision keeps the
+  composer standing even if the aim strand closed meanwhile.
+- **Card footer meta** (`CardFooter` in thread-view, label from
+  `strandsLabel` in format.ts): "3 strands." joins the one footer row after
+  the hands part, only when the thread has split; unsplit cards unchanged.
+  The body slice and "read all N stitches." stay the default strand's (ST0).
+- **Bell rows** (`NotificationRow` in app-header; helpers in format.ts):
+  path-only verb — "continued:" for a parent's first continuation,
+  "started a strand:" for a sibling — with actor/quote/colour rules unchanged,
+  and the landing gains `?s=<strand end>#new` (`strandEndForStitch`: the
+  strand ending at the stitch, else the first-created strand through it) so
+  ST2's reader arrives on the notice's own path. No new tokens, no new
+  `src/ui` primitives; every part is existing kit over tokens. Captures:
+  `docs/shots/st3-*.png`.
 
 ## Founder feedback round — chips, cards, the bell (ui1)
 

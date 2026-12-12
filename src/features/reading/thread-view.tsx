@@ -34,7 +34,7 @@ import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
 import { WallSheet } from "./wall-sheet";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel } from "./format";
 
 export function MetaLine({
   thread,
@@ -158,7 +158,8 @@ export function CardTitle({ threadId, title }: { threadId: string; title: string
 
 /**
  * The card's one footer row (ui1): quiet meta at the left — form, hands,
- * the seed when the thread used it, time, then knotted / an outside
+ * the strand count when the thread has split ("3 strands.", ST3), the
+ * seed when the thread used it, time, then knotted / an outside
  * language / the daily-line origin when they apply — and at the right
  * the card action ("read all 4 stitches." when the slice is cut, else
  * "read the whole thread"), "add a stitch" secondary beside it (or the
@@ -190,9 +191,11 @@ export function CardFooter({
   const visible = visibleStitches(thread, me);
   const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
+  const strands = strandsLabel(thread);
   const parts: string[] = [
     FORM_LABELS[thread.form],
     handsLabel({ ...thread, stitches: visible }),
+    ...(strands !== null ? [strands] : []),
     ...(thread.seed !== null && thread.seed !== "" ? [`seed: ${thread.seed}`] : []),
     when,
     ...(thread.knottedAt !== null ? ["knotted"] : []),
