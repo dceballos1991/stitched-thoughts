@@ -3846,3 +3846,68 @@ no live model API calls):
 - `TEST_DB_PORT=54520 npm run test:db` exit 0 (348 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
 - `next build` exit 0.
+
+## ux apply — cross-package requests
+
+From ua-header (files outside its Owns list; exact changes):
+
+1. **F34 language line above the feed tabs** — `src/features/reading/feed.tsx`,
+   directly above `<Tabs defaultValue="open">` (line ~244), render only when
+   `state.readLanguages.length > 0` (`languageName` is exported from
+   `@/domain/rules`):
+   ```tsx
+   {state.readLanguages.length > 0 ? (
+     <p className="mb-2 font-mono text-meta text-ink-faint">
+       {`showing ${state.readLanguages.map((code) => languageName(code).toLowerCase()).join(", ")}. `}
+       <Link href="/me#languages" className="inline-flex min-h-11 items-center underline-offset-4 decoration-rule-strong hover:text-ink hover:underline">
+         change.
+       </Link>
+     </p>
+   ) : null}
+   ```
+   (owner to adapt the state variable name in scope; wording per ruling R10.)
+2. **UXME-17 your-move verb** — `src/features/reading/format.ts`,
+   `yourMoveTextForLabel`: replace `added to` with `continued`, keeping the
+   ellipsis guard:
+   ```ts
+   return label.endsWith("...") ? `${actor} continued ${label}` : `${actor} continued ${label}.`;
+   ```
+3. **UXME-18 your-move label quoting** — `src/features/reading/feed.tsx`
+   your-move links (lines ~210-240): render the label quoted in serif italic
+   instead of bare lowercased prose. Split `yourMoveTextForLabel` in
+   `format.ts` so the feed composes JSX, e.g. a new exported
+   `yourMoveParts(actor, label)` returning `{ actor, label, truncated }`
+   (label lowercased, `truncated` = ends with `...`), then in feed.tsx:
+   ```tsx
+   <span>{`${parts.actor} continued `}</span>
+   <span className="font-serif italic">{`"${parts.label}"`}</span>
+   {!parts.truncated ? <span>.</span> : null}
+   ```
+   Keep the whole-row `min-h-11` link unchanged otherwise.
+4. **UXME-33 tab focus** — `src/ui/tabs.tsx`, `TabsTab` className: append
+   `focus-visible:-outline-offset-2` (the same inset hug ua-header applied
+   to the header icon buttons, F39) so the global offset ring no longer
+   collides with the tab underline. The skip-link half is done in
+   `src/app/(app)/layout.tsx` (`focus:top-16`).
+5. **F40 dark hairlines/texture** — `src/styles/tokens.css`, dark block:
+   `--st-rule: oklch(0.92 0.014 88 / 0.14);` → `/ 0.20`, and add a dark
+   `--st-texture-paper` override (same two layers as `:root`) with the dot
+   layer strengthened (`fill-opacity='0.045'` → `'0.1'`). `--st-rule-strong`
+   is untouched, so the ≥3:1 indicator check is unaffected.
+6. **R6 kit candidates + export** — `src/ui/index.ts` line ~292:
+   `export { SoundBellIcon } from "./icons/sound-bell";` →
+   `export { SoundBellIcon, SoundChimeIcon, SoundFurinIcon, SoundSpeakerIcon, type SoundIconProps } from "./icons/sound-bell";`
+   Then in `src/app/kit/page.tsx` Sound section, after the three-states row,
+   render the three candidates at `size-4` (muted/on/music each) labelled
+   "a chime one tube" / "b speaker (chosen)" / "c furin strip" — ua-header
+   shot exactly this temporarily and reverted it; shots are in
+   `ux/apply/ua-header/sound-candidates-*.png`.
+7. **UXME-29 DESIGN.md toast sentence** — `docs/DESIGN.md` toast bullet:
+   replace "below wide they sit top-centre just under the header" with
+   "below wide they sit bottom-centre above the safe-area gutter
+   (bottom-4, column-capped), never as a top banner over the header".
+   Placement code is done in `src/ui/toast.tsx`.
+8. **UXME-31 /me anchors** — `src/features/me/profile.tsx`: give the
+   kept-days and hand sections `id="kept"` / `id="hand"` on their `Section`
+   (mirroring `id="languages"` at profile.tsx:594). ua-header's account
+   menu already links to `/me#kept` and `/me#hand`.

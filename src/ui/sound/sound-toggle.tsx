@@ -46,8 +46,12 @@ export function SoundToggle({ className }: { className?: string }) {
     <Menu>
       <MenuTrigger
         render={
-          <IconButton variant="quiet" className={className} aria-label={`sound: ${SOUND_CHOICE_LABELS[setting]}`}>
-            <SoundBellIcon muted={setting === "off"} music={setting === "music"} aria-hidden="true" />
+          <IconButton
+            variant="quiet"
+            className={`${className ?? ""} focus-visible:-outline-offset-2`}
+            aria-label={`sound: ${SOUND_CHOICE_LABELS[setting]}`}
+          >
+            <SoundBellIcon muted={setting === "off"} music={setting === "music"} className="size-5" aria-hidden="true" />
           </IconButton>
         }
       />

@@ -57,7 +57,7 @@ async function fire(user: ReturnType<typeof userEvent.setup>): Promise<void> {
 }
 
 describe("Toaster placement (flows#3)", () => {
-  it("below wide: top-centre just under the header, never over the wordmark", async () => {
+  it("below wide: bottom-centre, clear of the header and the spool (UXME-29)", async () => {
     stubMatchMedia(false);
     const user = userEvent.setup();
     render(
@@ -66,9 +66,11 @@ describe("Toaster placement (flows#3)", () => {
       </Toaster>,
     );
     await fire(user);
-    expect(region().className).toContain("top-16");
+    expect(region().className).toContain("bottom-4");
     expect(region().className).toContain("left-1/2");
-    expect(region().getAttribute("data-side")).toBe("top");
+    expect(region().className).toContain("max-w-column");
+    expect(region().className).not.toContain("top-16");
+    expect(region().getAttribute("data-side")).toBe("bottom");
   });
 
   it("at wide: bottom-right, outside the centred column", async () => {
@@ -87,7 +89,7 @@ describe("Toaster placement (flows#3)", () => {
     expect(region().getAttribute("data-side")).toBe("bottom");
   });
 
-  it("while a dialog is open (below wide): offset to the bottom so its title stays clear", async () => {
+  it("while a dialog is open (below wide): stays bottom-centre above the scrim, title clear", async () => {
     stubMatchMedia(false);
     const user = userEvent.setup();
     function Harness() {
@@ -113,7 +115,8 @@ describe("Toaster placement (flows#3)", () => {
       </Toaster>,
     );
     await fire(user);
-    expect(region().className).toContain("top-16");
+    expect(region().className).toContain("bottom-4");
+    expect(region().className).not.toContain("top-16");
 
     await user.click(screen.getByRole("button", { name: "open sheet" }));
     expect(await screen.findByText("share this thread.")).toBeTruthy();
@@ -122,9 +125,12 @@ describe("Toaster placement (flows#3)", () => {
     expect(region().getAttribute("data-side")).toBe("bottom");
     expect(screen.getByText("stitched.")).toBeTruthy();
 
+    /* Closing the sheet keeps the same bottom placement (UXME-29):
+       geometry no longer swings between top and bottom. */
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(region().className).toContain("top-16"));
-    expect(region().getAttribute("data-side")).toBe("top");
+    await waitFor(() => expect(region().className).toContain("bottom-4"));
+    expect(region().className).not.toContain("top-16");
+    expect(region().getAttribute("data-side")).toBe("bottom");
   });
 
   it("an explicit side keeps the old centred placement", async () => {

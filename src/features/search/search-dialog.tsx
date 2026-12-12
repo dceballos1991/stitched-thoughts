@@ -16,6 +16,7 @@ import {
   ResponsiveDialogClose,
   ResponsiveDialogContent,
   ResponsiveDialogTitle,
+  useIsNarrow,
 } from "@/ui";
 import { SearchPanel } from "./search-panel";
 
@@ -53,15 +54,22 @@ export function SearchDialog({
     onOpenChange(next);
   };
 
+  const narrow = useIsNarrow();
   return (
     <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
-      <ResponsiveDialogContent>
+      {/* F-13: the phone drawer holds a stable three-quarter band while
+          open (results scroll inside it) instead of resizing on every
+          keystroke; the wide sheet stays content-height under its
+          dvh cap, with the panel scrolling inside the same wrapper so
+          tall result sets never push the title off-screen. */}
+      <ResponsiveDialogContent className={narrow ? "h-3/4 max-h-dvh" : undefined}>
         <div className="flex items-start justify-between gap-3">
           <ResponsiveDialogTitle>search</ResponsiveDialogTitle>
           <ResponsiveDialogClose variant="quiet" size="sm">
             close
           </ResponsiveDialogClose>
         </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <SearchPanel
           query={query}
           onQueryChange={setQuery}
@@ -78,6 +86,7 @@ export function SearchDialog({
             }
           }}
         />
+        </div>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   );
@@ -107,13 +116,16 @@ export function SearchEntry(): ReactNode {
         return;
       }
       const target = event.target as HTMLElement | null;
-      // Never layer the search sheet over an open dialog (code#17): a
-      // dialog that already claimed the key, focus inside a dialog, or
-      // any open dialog in the document all stand the shortcut down.
-      if (target !== null && typeof target.closest === "function" && target.closest('[role="dialog"]') !== null) {
-        return;
-      }
-      if (document.querySelector('[role="dialog"]') !== null) {
+      // Never layer the search sheet over an open dialog (code#17):
+      // any dialog still open in the document stands the shortcut
+      // down. A dialog in its closing state (data-ending-style during
+      // the exit, or aria-hidden) no longer counts (F-25), so "/"
+      // right after Escape-close opens again instead of dying for
+      // ~300ms with no feedback.
+      const anyOpenDialog = [...document.querySelectorAll('[role="dialog"]')].some(
+        (el) => !el.hasAttribute("data-ending-style") && el.getAttribute("aria-hidden") !== "true",
+      );
+      if (anyOpenDialog) {
         return;
       }
       if (
@@ -137,11 +149,14 @@ export function SearchEntry(): ReactNode {
       <IconButton
         aria-label="search"
         variant="quiet"
-        className="-ml-1 size-11 shrink-0 sm:ml-0"
+        className="-ml-2 size-11 shrink-0 focus-visible:-outline-offset-2 sm:ml-0 sm:w-auto sm:gap-1.5 sm:px-2"
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
         <Search className="size-4" aria-hidden="true" />
+        <span aria-hidden="true" className="hidden font-mono text-micro text-ink-faint sm:inline">
+          /
+        </span>
       </IconButton>
       <SearchDialog open={open} onOpenChange={setOpen} />
     </>

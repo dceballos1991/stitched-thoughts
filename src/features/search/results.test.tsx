@@ -7,6 +7,7 @@ import type { HandMark, Me, SearchResults, SearchThreadResult } from "@/domain/t
 import {
   HighlightedText,
   ResultsGroups,
+  SearchStartPoints,
   flatRowIds,
   resultCountText,
   scopeLineFor,
@@ -221,6 +222,26 @@ describe("search result rows", () => {
     expect(row.textContent).toContain("Harbour lights");
     expect(row.textContent).not.toContain("moth");
     expect(row.textContent).not.toContain("—");
+  });
+
+  it("names the matched tag on a tag-only row, and sets the heading larger than the snippet (F-26)", () => {
+    const result = searchThread({ heading: "Harbour lights" });
+    renderGroups({ writers: [], tags: [], threads: [result] }, { query: "#harbour" });
+    const row = screen.getByRole("option");
+    expect(row.textContent).toContain("#harbour");
+    expect(row.querySelector(".text-title")).toBeTruthy();
+
+    cleanup();
+    renderGroups({ writers: [], tags: [], threads: [result] }, { query: "harbour" });
+    expect(screen.getByRole("option").textContent).not.toContain("#harbour");
+  });
+
+  it("gives the start-point buttons 44px touch targets (F-12)", () => {
+    render(<SearchStartPoints seed="glove" tags={["night shift"]} onPick={() => {}} />);
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.className).toContain("min-h-11");
+      expect(button.className).toContain("inline-flex");
+    }
   });
 
   it("marks the matched words with a quiet wash, not yellow", () => {

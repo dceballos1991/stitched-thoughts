@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, Check, User } from "lucide-react";
+import { Bell, Check } from "lucide-react";
 import { useClient, useNotificationsPage, useStitched } from "@/data/provider";
 import { SPOOL_WORDS, keptToday, threadColors, visibleStitches, wordsLeftToday } from "@/domain/rules";
 import type { Me, Notification, Stitch, Thread } from "@/domain/types";
@@ -12,6 +12,8 @@ import {
   IconButton,
   Menu,
   MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuItemIndicator,
   MenuRadioGroup,
@@ -29,9 +31,6 @@ import {
   SOUND_CHOICE_LABELS,
   SoundToggle,
   Text,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   useSoundOptional,
   useToast,
   type SoundSetting,
@@ -156,9 +155,8 @@ function NotificationRow({
             <span className="font-serif italic">{`"${lead.text}${lead.hasMore ? "..." : ""}"`}</span>
           ) : null}
         </span>
-        <span className="mt-0.5 block font-mono text-meta text-ink-faint">
-          {label} · <span className="whitespace-nowrap">{when}</span>
-        </span>
+        <span className="mt-0.5 block font-mono text-meta text-ink-faint">{label}</span>
+        <span className="block font-mono text-meta text-ink-faint">{when}</span>
       </Link>
     );
   }
@@ -196,8 +194,11 @@ function NotificationRow({
         <span className="block font-mono text-ui text-ink">
           {categorySentence ?? `${label} was hidden by a steward.`}
         </span>
-        <span className="mt-0.5 block font-mono text-meta text-ink-faint">
-          {categorySentence ? `${label} · ${when}` : when}
+        {categorySentence ? (
+          <span className="mt-0.5 block font-mono text-meta text-ink-faint">{label}</span>
+        ) : null}
+        <span className={`${categorySentence ? "" : "mt-0.5 "}block font-mono text-meta text-ink-faint`}>
+          {when}
         </span>
       </Link>
     );
@@ -216,45 +217,60 @@ function NotificationRow({
       <span className="block font-mono text-ui text-ink">
         {`${actor} invited you to add a stitch`}
       </span>
-      <span className="mt-0.5 block font-mono text-meta text-ink-faint">
-        {label} · <span className="whitespace-nowrap">{when}</span>
-      </span>
+      <span className="mt-0.5 block font-mono text-meta text-ink-faint">{label}</span>
+      <span className="block font-mono text-meta text-ink-faint">{when}</span>
     </Link>
   );
 }
 
-function spoolTooltip(wordsLeft: number): string {
-  return wordsLeft === 1 ? "1 word left today" : `${wordsLeft} words left today`;
-}
-
 /**
- * The spool: a quiet meter of the words left today. No control, just a
- * reading — deliberately not a tab stop; the valuetext ("N words left
- * today") carries the meaning, and the track drops away below `sm` so
- * the header fits phone widths.
+ * The spool (R7): always readable without a hover — below `sm` the
+ * number carries its unit ("77 words."), at `sm` and up the track sits
+ * beside a visible "words left" caption — and tapping it explains the
+ * spool in a popover (touch reaches taps, never tooltips). The meter's
+ * valuetext stays the screen-reader reading.
  */
 function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
+  const unit = wordsLeft === 1 ? "word" : "words";
   return (
-    <Tooltip>
-      <TooltipTrigger
+    <Popover>
+      <PopoverTrigger
         render={
-          <Meter
-            value={wordsLeft}
-            max={SPOOL_WORDS}
-            format={(value) => `${value}`}
-            getValueLabel={(value) => (value === 1 ? "1 word left today" : `${value} words left today`)}
-            aria-label="words left today"
-            className={wordsLeft === 0 ? "shrink-0 gap-1 text-ink-faint sm:gap-2" : "shrink-0 gap-1 sm:gap-2"}
+          <Button
+            type="button"
+            variant="quiet"
+            aria-label={`your spool. ${wordsLeft} ${unit} left today.`}
+            className="min-h-11 shrink-0 px-1 hover:no-underline focus-visible:-outline-offset-2"
           >
-            <MeterValue />
-            <MeterTrack className="hidden sm:block">
-              <MeterIndicator />
-            </MeterTrack>
-          </Meter>
+            <span className="font-mono text-micro tracking-normal text-ink sm:hidden">
+              {`${wordsLeft} ${unit}.`}
+            </span>
+            <Meter
+              value={wordsLeft}
+              max={SPOOL_WORDS}
+              format={(value) => `${value}`}
+              getValueLabel={(value) => (value === 1 ? "1 word left today" : `${value} words left today`)}
+              aria-label="words left today"
+              className={wordsLeft === 0 ? "hidden shrink-0 gap-3 text-ink-faint sm:flex" : "hidden shrink-0 gap-3 sm:flex"}
+            >
+              <MeterValue />
+              <MeterTrack>
+                <MeterIndicator />
+              </MeterTrack>
+            </Meter>
+            <span className="hidden font-mono text-micro text-ink-faint sm:inline">words left</span>
+          </Button>
         }
       />
-      <TooltipContent sideOffset={6}>{spoolTooltip(wordsLeft)}</TooltipContent>
-    </Tooltip>
+      <PopoverContent variant="plain" align="end" sideOffset={8} className="w-64">
+        <div className="flex flex-col gap-2">
+          <PopoverTitle className="font-mono text-micro text-ink-soft">words left today.</PopoverTitle>
+          <Text variant="ui" className="text-ink-soft">
+            {`${wordsLeft} ${unit} left today. a new spool arrives at midnight, and reading is free.`}
+          </Text>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -312,9 +328,10 @@ function NotificationsButton(): ReactNode {
   }, [client, visible, threadsById]);
   const unreadCount = notifications.filter((notification) => !notification.read).length;
   const hasUnread = unreadCount > 0;
-  /* One vermilion mark in the header (code#14): while today's seal dot
-     shows beside the spool, the bell dot stands down; the unread count
-     stays in the button's aria-label. */
+  /* One vermilion mark in the header (code#14, UXME-07): while today's
+     seal dot shows beside the spool, the bell's dot goes ink instead of
+     vermilion, so unread stays glanceable on kept days without a
+     second seal-coloured mark. The count stays in the aria-label. */
   const sealShows = me !== null && keptToday(me, now);
 
   const handleOpenChange = (next: boolean) => {
@@ -333,20 +350,27 @@ function NotificationsButton(): ReactNode {
           <IconButton
             aria-label={hasUnread ? `notifications, ${unreadCount} unread` : "notifications"}
             variant="quiet"
-            className="relative size-11 shrink-0"
+            className="relative size-11 shrink-0 focus-visible:-outline-offset-2"
           >
             <Bell className="size-4" aria-hidden="true" />
-            {hasUnread && !sealShows ? (
-              <span aria-hidden="true" className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-seal" />
+            {hasUnread ? (
+              <span
+                aria-hidden="true"
+                className={`absolute right-2.5 top-2.5 size-1.5 rounded-full ${sealShows ? "bg-ink" : "bg-seal"}`}
+              />
             ) : null}
           </IconButton>
         }
       />
-      <PopoverContent variant="plain" align="end" sideOffset={8} className="w-80">
+      <PopoverContent variant="plain" align="end" sideOffset={8} className="w-88">
         <div className="flex flex-col gap-2">
           <PopoverTitle className="font-mono text-micro text-ink-soft">notifications</PopoverTitle>
           {visible.length === 0 ? (
-            <Text variant="meta">nothing yet.</Text>
+            <div className="border-t border-rule pt-2">
+              <Text variant="ui" className="text-ink-soft">
+                nothing yet. stitches, knots, and invites land here.
+              </Text>
+            </div>
           ) : (
             <>
               <ul className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
@@ -413,10 +437,13 @@ export function AppHeader(): ReactNode {
       {/* Below sm the right padding steps down (flows#7): signed in, the
           cluster otherwise runs flush to the 320px edge with no breathing
           room; at sm and up the header keeps its full padding. */}
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-1 pl-10 pr-2 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-0 pl-10 pr-1 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
+        {/* Below sm the wordmark wraps to two stacked lines at the same
+            text-ui size (R8) instead of shrinking or pushing the
+            signed-in cluster off a 320px header (UXME-30). */}
         <Link
           href="/"
-          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-meta text-ink sm:text-title"
+          className="flex min-h-11 max-w-16 flex-wrap items-center font-serif text-ui text-ink focus-visible:-outline-offset-2 sm:max-w-none sm:flex-nowrap sm:whitespace-nowrap sm:text-title"
         >
           Stitched Thoughts
         </Link>
@@ -437,10 +464,10 @@ export function AppHeader(): ReactNode {
                 data-seal-dot=""
                 role="img"
                 aria-label="today is kept."
-                className="size-2 shrink-0 rounded-full bg-seal"
+                className="ml-0.5 size-2 shrink-0 rounded-full bg-seal sm:ml-0"
               />
             ) : null}
-            <div className="flex shrink-0 items-center gap-0 sm:gap-1">
+            <div className="flex shrink-0 items-center gap-0 sm:gap-2">
               <span className="hidden sm:inline-flex">
                 <SoundToggle className="size-11 shrink-0" />
               </span>
@@ -461,23 +488,29 @@ export function AppHeader(): ReactNode {
                   }
                 }}
               >
-                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-11 shrink-0 px-1 sm:px-2">
-                  <span className="hidden max-w-32 truncate sm:block">{me.penName}</span>
-                  <User className="size-4 sm:hidden" strokeWidth={1.5} aria-hidden="true" />
+                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-11 shrink-0 px-0.5 focus-visible:-outline-offset-2 sm:px-2">
+                  <span className="max-w-12 truncate sm:max-w-32">{me.penName}</span>
                 </MenuTrigger>
                 <MenuContent align="end" sideOffset={8}>
+                  <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
                   <MenuItem render={<Link href="/me" />}>your page</MenuItem>
+                  <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
+                  <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
                   <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
-                  <MenuRadioGroup value={soundSetting} onValueChange={(next) => chooseSound(next as SoundSetting)}>
-                    {(["off", "sounds", "music"] as SoundSetting[]).map((choice) => (
-                      <MenuRadioItem key={choice} value={choice}>
-                        <MenuItemIndicator>
-                          <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                        </MenuItemIndicator>
-                        {SOUND_CHOICE_LABELS[choice]}
-                      </MenuRadioItem>
-                    ))}
-                  </MenuRadioGroup>
+                  <MenuSeparator />
+                  <MenuGroup>
+                    <MenuGroupLabel className="sm:hidden">sound</MenuGroupLabel>
+                    <MenuRadioGroup value={soundSetting} onValueChange={(next) => chooseSound(next as SoundSetting)}>
+                      {(["off", "sounds", "music"] as SoundSetting[]).map((choice) => (
+                        <MenuRadioItem key={choice} value={choice}>
+                          <MenuItemIndicator>
+                            <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                          </MenuItemIndicator>
+                          {SOUND_CHOICE_LABELS[choice]}
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuGroup>
                   <MenuSeparator />
                   <MenuItem value="sign-out">sign out</MenuItem>
                 </MenuContent>
