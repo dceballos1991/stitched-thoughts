@@ -236,6 +236,7 @@ describe("SignInDialog", () => {
           {
             id: "s1",
             threadId: "t1",
+            parentStitchId: null,
             hand: "h1",
             signature: "named",
             penName: "marrow",
@@ -244,6 +245,7 @@ describe("SignInDialog", () => {
             createdAt: "2026-12-11T10:00:00",
           },
         ],
+        strands: [{ endStitchId: "s1", length: 1, knotted: false }],
       },
     ]);
     renderDialog(client, () => {});

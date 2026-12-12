@@ -57,6 +57,7 @@ const HERON_MARK: HandMark = {
 function stitch(partial: Partial<Stitch> & { id: string }): Stitch {
   return {
     threadId: "card-1",
+    parentStitchId: null,
     hand: "hand-1",
     signature: "anonymous",
     penName: null,
@@ -89,16 +90,19 @@ const knottedThread: Thread = {
     }),
     stitch({
       id: "c2",
+      parentStitchId: "c1",
       hand: "hand-2",
       text: "A quiet anonymous reply.",
     }),
     stitch({
       id: "c3",
+      parentStitchId: "c2",
       signature: "named",
       penName: "moth light",
       text: "Moth light signs without ink.",
     }),
   ],
+  strands: [{ endStitchId: "c3", length: 3, knotted: true }],
 };
 
 const card = feedCardForThread(knottedThread, knottedThread.stitches);

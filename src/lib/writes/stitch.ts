@@ -17,6 +17,7 @@ import { setWriterGuc } from "@/lib/auth/require-writer";
 import { StitchedError } from "@/data/errors";
 import {
   countForText,
+  deriveStrands,
   hasForbiddenControls,
   LIMITS,
   openBucketForCount,
@@ -215,6 +216,25 @@ async function buildThreadInTx(
     .filter((stitch) => stitch.signature === "named" && stitch.hand_mark_id !== null)
     .map((stitch) => stitch.hand_mark_id as string);
   const marks = await fetchHandMarksById(tx, pinIds);
+  const knottedAt = thread.knotted_at === null ? null : isoMinute(thread.knotted_at);
+  /* Strands (ST0): no parent column until plan 19 lands — parents
+     degrade to the linear chain (previous visible stitch) exactly as
+     the daily-line head degrades to null until plan 18. */
+  const stitches: Stitch[] = visible.map((stitch, index) => ({
+    id: stitch.id,
+    threadId: thread.id,
+    parentStitchId: index === 0 ? null : (visible[index - 1]?.id ?? null),
+    hand: stitch.hand_id,
+    signature: stitch.signature as Signature,
+    penName: stitch.display_pen_name,
+    isMine: callerHandId !== null && stitch.hand_id === callerHandId,
+    handMark:
+      stitch.signature === "named" && stitch.hand_mark_id !== null
+        ? (marks.get(stitch.hand_mark_id) ?? null)
+        : null,
+    text: stitch.text,
+    createdAt: isoMinute(stitch.created_at),
+  }));
   return {
     id: thread.id,
     form: thread.form as Form,
@@ -226,22 +246,10 @@ async function buildThreadInTx(
     dailyLineId: null,
     dailyLineHead: null,
     createdAt: isoMinute(thread.created_at),
-    knottedAt: thread.knotted_at === null ? null : isoMinute(thread.knotted_at),
+    knottedAt,
     keptByMe: keptRows.length > 0,
-    stitches: visible.map((stitch) => ({
-      id: stitch.id,
-      threadId: thread.id,
-      hand: stitch.hand_id,
-      signature: stitch.signature as Signature,
-      penName: stitch.display_pen_name,
-      isMine: callerHandId !== null && stitch.hand_id === callerHandId,
-      handMark:
-        stitch.signature === "named" && stitch.hand_mark_id !== null
-          ? (marks.get(stitch.hand_mark_id) ?? null)
-          : null,
-      text: stitch.text,
-      createdAt: isoMinute(stitch.created_at),
-    })),
+    stitches,
+    strands: deriveStrands({ stitches, knottedAt }),
   };
 }
 
@@ -261,9 +269,21 @@ async function buildStitchInTx(
     const marks = await fetchHandMarksById(tx, [row.hand_mark_id]);
     handMark = marks.get(row.hand_mark_id) ?? null;
   }
+  // Strands (ST0): linear degradation until plan 19 — the previous
+  // stitch by seq is the parent (the opening, seq 1, has none).
+  let parentStitchId: string | null = null;
+  if (row.seq > 1) {
+    const prevRows = (await tx`
+      select id from stitches
+      where thread_id = ${row.thread_id} and seq = ${row.seq - 1} limit 1`) as unknown as {
+      id: string;
+    }[];
+    parentStitchId = prevRows[0]?.id ?? null;
+  }
   return {
     id: row.id,
     threadId: row.thread_id,
+    parentStitchId,
     hand: row.hand_id,
     signature: row.signature as Signature,
     penName: row.display_pen_name,
@@ -617,9 +637,21 @@ async function publishTx(
       const marks = await fetchHandMarksById(tx, [handMarkId]);
       handMark = marks.get(handMarkId) ?? null;
     }
+    // Strands (ST0): linear degradation until plan 19 — a stitch-mode
+    // publish continues the previous stitch by seq; an opening none.
+    let parentStitchId: string | null = null;
+    if (params.mode === "stitch" && seq > 1) {
+      const prevRows = (await tx`
+        select id from stitches
+        where thread_id = ${threadId} and seq = ${seq - 1} limit 1`) as unknown as {
+        id: string;
+      }[];
+      parentStitchId = prevRows[0]?.id ?? null;
+    }
     const stitch: Stitch = {
       id: stitchId,
       threadId,
+      parentStitchId,
       hand: callerHand,
       signature: params.signature,
       penName: displayPenName,
@@ -731,6 +763,11 @@ export type AddStitchInput = {
   text: string;
   signature: Signature;
   clientMutationId: string;
+  // Strands (ST0): accepted on the seam now; the publish transaction
+  // ignores them (linear seq append) until plan 19 implements
+  // parent links, collision and split gates server-side.
+  afterStitchId?: string | null;
+  startStrand?: boolean;
 };
 
 /** addStitch core: burst + daily allow, text rules, publish tx. */

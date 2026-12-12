@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedCard } from "@/domain/types";
 import type { HandMark, Me, Thread } from "@/domain/types";
 import type { PollResponse } from "@/lib/notifications/poll-service";
+import { deriveStrands } from "@/domain/rules";
 import { StitchedError } from "./errors";
 import {
   createMemoryDraftStore,
@@ -35,7 +36,7 @@ function makeMe(overrides: Partial<Me> = {}): Me {
 }
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
+  const base: Thread = {
     id: "thread-1",
     form: "fragment",
     title: null,
@@ -51,6 +52,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
       {
         id: "stitch-1",
         threadId: "thread-1",
+        parentStitchId: null,
         hand: "hand-1",
         signature: "named",
         penName: "marrow",
@@ -59,7 +61,18 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
         createdAt: "2026-06-10T11:00:00.000Z",
       },
     ],
+    strands: [],
     ...overrides,
+  };
+  const stitches = base.stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: overrides.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 
@@ -103,6 +116,9 @@ function cardWithMark(overrides: Partial<FeedCard> = {}): FeedCard {
     tags: [],
     dailyLineId: null,
     dailyLineHead: null,
+    strands: [{ endStitchId: "s3", length: 3, knotted: true }],
+    strandCount: 1,
+    defaultStrandEndId: "s3",
     stitchCount: 3,
     wordCount: 9,
     charCount: 27,
@@ -113,9 +129,9 @@ function cardWithMark(overrides: Partial<FeedCard> = {}): FeedCard {
     openingSnippet: null,
     bucket: "just-opened",
     visibleStitches: [
-      { id: "s1", text: "one two three", signature: "named", penName: "marrow", isMine: false, handMarkId: "mark-1", colorSeq: 0 },
-      { id: "s2", text: "four five six", signature: "anonymous", penName: null, isMine: false, handMarkId: null, colorSeq: 1 },
-      { id: "s3", text: "seven eight nine", signature: "named", penName: "marrow", isMine: false, handMarkId: "mark-1", colorSeq: 0 },
+      { id: "s1", parentStitchId: null, text: "one two three", signature: "named", penName: "marrow", isMine: false, handMarkId: "mark-1", colorSeq: 0 },
+      { id: "s2", parentStitchId: "s1", text: "four five six", signature: "anonymous", penName: null, isMine: false, handMarkId: null, colorSeq: 1 },
+      { id: "s3", parentStitchId: "s2", text: "seven eight nine", signature: "named", penName: "marrow", isMine: false, handMarkId: "mark-1", colorSeq: 0 },
     ],
     ...overrides,
   };
@@ -176,6 +192,7 @@ function makeTransport(state: FakeState): HttpTransport & { calls: string[] } {
           {
             id: "stitch-open",
             threadId: "opened-1",
+            parentStitchId: null,
             hand: "hand-1",
             signature: input.signature,
             penName: "marrow",
@@ -188,6 +205,7 @@ function makeTransport(state: FakeState): HttpTransport & { calls: string[] } {
     addStitch: async (input) => ({
       id: "stitch-new",
       threadId: input.threadId,
+      parentStitchId: input.afterStitchId ?? "stitch-1",
       hand: "hand-1",
       signature: input.signature,
       penName: "marrow",
@@ -441,6 +459,46 @@ describe("http client", () => {
     expect(mapTransportError(new Error("boom")).code).toBe("unknown");
   });
 
+  it("thread-moved keeps its unseen stitches across the transport (ST0)", async () => {
+    const unseen = [
+      {
+        id: "stitch-2",
+        threadId: "thread-1",
+        parentStitchId: "stitch-1",
+        hand: "hand-1",
+        signature: "named" as const,
+        penName: "marrow",
+        isMine: false,
+        text: "the quiet ferry holds another sentence",
+        createdAt: NOW,
+      },
+    ];
+    const mapped = mapTransportError(
+      Object.assign(new Error("moved"), { code: "thread-moved", newStitches: unseen }),
+    );
+    expect(mapped.code).toBe("thread-moved");
+    expect(mapped.newStitches?.map((stitch) => stitch.id)).toEqual(["stitch-2"]);
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: makeThread(), stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    transport.addStitch = async () => {
+      throw new StitchedError("thread-moved", "someone stitched while you wrote", {
+        newStitches: unseen,
+      });
+    };
+    const error: unknown = await client
+      .addStitch({
+        threadId: "thread-1",
+        text: "my kept draft words stay",
+        signature: "named",
+        clientMutationId: "mutation-moved",
+        afterStitchId: "stitch-1",
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StitchedError);
+    expect((error as StitchedError).newStitches?.[0]?.parentStitchId).toBe("stitch-1");
+  });
+
   it("retry reuses the same clientMutationId", async () => {
     const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: makeThread(), stats: null };
     const { client, transport } = makeClient(state);
@@ -454,6 +512,7 @@ describe("http client", () => {
       return {
         id: "stitch-retry",
         threadId: input.threadId,
+        parentStitchId: input.afterStitchId ?? "stitch-1",
         hand: "hand-1",
         signature: input.signature,
         penName: "marrow",

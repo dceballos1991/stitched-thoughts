@@ -4,17 +4,24 @@ import { StitchedError } from "@/data/errors";
 import type { ClientState, DailyLine, DailyWallCard, Draft, DraftKey, Form, HandId, HandMark, InviteCandidate, Me, Notification, PublicStats, Signature, Stitch, Thread } from "@/domain/types";
 import {
   DAILY_WALL_MAX,
+  MAX_CONTINUATIONS_PER_STITCH,
   MAX_STITCHES_PER_HAND,
+  MAX_STRANDS_PER_THREAD,
   STITCH_MAX_GRAPHEMES,
   TAG_MAX,
+  THREAD_MAX_STITCHES,
   THREAD_MAX_WORDS,
   browserReadLanguages,
   canAddStitch,
   canInvite,
   canKnot,
+  childrenMap,
   countForText,
   countWords,
   dailyLineShard,
+  defaultStrand,
+  deriveStrands,
+  descendantStitches,
   detectLanguage,
   feedCardForThread,
   followingFeed,
@@ -29,12 +36,14 @@ import {
   normalizeReadLanguages,
   normalizeTag,
   openFeed,
+  parentIdOf,
   penNameSkeleton,
   primaryLanguageSubtag,
   publicStats as computePublicStats,
   spoolLeftToday,
+  strandOf,
+  strandPaths,
   threadUnits,
-  threadWords,
   validatePenName,
   validateTags,
   validateTitle,
@@ -51,17 +60,20 @@ import { SEED_GLOSSES } from "./seed/glosses";
 import { INCOMING, OPENINGS } from "./seed/incoming";
 import { dailyLineForDate, resolveDailyLine } from "./seed/daily-lines";
 
-export const SIM_STORAGE_KEY = "st-sim-v7";
-export const SIM_BACKUP_KEY = "st-sim-v7-backup";
-export const SIM_QUARANTINE_KEY = "st-sim-v7-quarantine";
+export const SIM_STORAGE_KEY = "st-sim-v8";
+export const SIM_BACKUP_KEY = "st-sim-v8-backup";
+export const SIM_QUARANTINE_KEY = "st-sim-v8-quarantine";
 
 /**
- * The keys v4/v5/v6 payloads actually live under (code#3): a pre-upgrade
- * browser holds `st-sim-v6`/`st-sim-v5`/`st-sim-v4` (+ backups), never
- * the v7 keys, so the loader reads them as a fallback chain and clears
- * them once a legacy payload has been re-persisted as v7.
+ * The keys v4–v7 payloads actually live under (code#3): a pre-upgrade
+ * browser holds `st-sim-v7`…`st-sim-v4` (+ backups), never the v8
+ * keys, so the loader reads them as a fallback chain and clears them
+ * once a legacy payload has been re-persisted as v8.
  */
 const LEGACY_STORAGE_KEYS = [
+  "st-sim-v7",
+  "st-sim-v7-backup",
+  "st-sim-v7-quarantine",
   "st-sim-v6",
   "st-sim-v6-backup",
   "st-sim-v6-quarantine",
@@ -99,6 +111,8 @@ export type SimClient = Omit<StitchedClient, "saveDraft" | "discardDraft"> & {
   setAutoActivity(on: boolean): void;
   isAutoActivityOn(): boolean;
   stitchLatestMineNow(): boolean;
+  /** Strands (ST0): someone stitches the maximal seed thread while the reader writes, so their next publish collides (`thread-moved`). */
+  stitchWhileIWriteNow(): boolean;
   stitchOpenedThreadNow(): boolean;
   inviteMeNow(): boolean;
   newThreadArrivesNow(): boolean;
@@ -158,11 +172,17 @@ type InternalStitch = Omit<Stitch, "handMark"> & {
 type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
 /* Stored threads never carry the head words: `dailyLineHead` is derived
    from the line table at serve time (see `dailyLineHeadFor`), so copies
-   cannot drift and a past day's head still resolves. Internal threads also
+   cannot drift and a past day's head still resolves. Strands are the
+   same (ST0): `Thread.strands` derives from parent links here plus
+   `knottedStrandEndIds`, the end stitches whose strand knotted while
+   the thread stayed open, and is never stored. Internal threads also
    carry `keptByMe` for shape compatibility with the domain helpers;
    snapshots always recompute it from the reader's keeps, so the stored
    value is never read. */
-type InternalThread = Omit<Thread, "stitches" | "dailyLineHead"> & { stitches: InternalStitch[] };
+type InternalThread = Omit<Thread, "stitches" | "dailyLineHead" | "strands"> & {
+  stitches: InternalStitch[];
+  knottedStrandEndIds?: string[];
+};
 type InternalState = Omit<ClientState, "threads" | "me"> & {
   threads: InternalThread[];
   me: InternalMe | null;
@@ -210,7 +230,7 @@ type Identity = { me: Me; notifications: Notification[]; day: string };
 type SentInvite = { threadId: string; penName: string; invitedBy: string; at: string };
 
 type StoredSim = {
-  version: 7;
+  version: 8;
   state: InternalState;
   seq: number;
   dayOffsetDays: number;
@@ -226,6 +246,8 @@ const BLOCK_MESSAGES: Record<string, string> = {
   "twice-in-row": "cannot add a stitch twice in a row",
   "max-per-hand": "already two stitches by this hand in this thread",
   "no-words": "no words left today",
+  "strand-limit": "this thread already has three strands",
+  "continuation-limit": "that stitch already continues two ways",
 };
 
 const FORMS: Form[] = ["story", "poem", "lyric", "fragment"];
@@ -470,9 +492,36 @@ function dailyLineHeadFor(thread: InternalThread): string | null {
   return resolveDailyLine(thread.dailyLineId)?.text ?? null;
 }
 
-/** A stored thread as the domain rules read it: head derived, never stored. */
+/** Whether one strand path is at its cap (ST0; rules §4/§5) — the sim's mirror of the domain rule. */
+function pathAtCap(path: readonly { text: string }[]): boolean {
+  if (path.length >= THREAD_MAX_STITCHES) return true;
+  const holder = { stitches: path };
+  return (
+    threadUnits(holder, "word") >= LIMITS.word.thread ||
+    threadUnits(holder, "char") >= LIMITS.char.thread
+  );
+}
+
+/** Record every capped strand's end as knotted (a strand knots at its cap, rules §5). */
+function markCapKnottedEnds(thread: InternalThread): void {
+  const capped = strandPaths(thread)
+    .filter((path) => pathAtCap(path))
+    .flatMap((path) => {
+      const end = path[path.length - 1];
+      return end === undefined ? [] : [end.id];
+    });
+  if (capped.length === 0) return;
+  thread.knottedStrandEndIds = [...new Set([...(thread.knottedStrandEndIds ?? []), ...capped])];
+}
+
+/** A stored thread as the domain rules read it: head and strands derived, never stored. */
 function serveThread(thread: InternalThread): Thread {
-  return { ...thread, dailyLineHead: dailyLineHeadFor(thread) };
+  const { knottedStrandEndIds, ...rest } = thread;
+  return {
+    ...rest,
+    dailyLineHead: dailyLineHeadFor(thread),
+    strands: deriveStrands(thread, knottedStrandEndIds ?? []),
+  };
 }
 
 function toSnapshot(
@@ -503,7 +552,10 @@ function toSnapshot(
       createdAt: thread.createdAt,
       knottedAt: thread.knottedAt,
       keptByMe: internal.me !== null && internal.me.keeps.includes(thread.id),
-      stitches: thread.stitches.map((stitch) => {
+      /* Strands (ST0): derived from parent links plus the per-strand
+         knot store, exactly as the head derives from its line id. */
+      strands: deriveStrands(thread, thread.knottedStrandEndIds ?? []),
+      stitches: thread.stitches.map((stitch, index) => {
         const base = {
           id: stitch.id,
           threadId: stitch.threadId,
@@ -513,6 +565,7 @@ function toSnapshot(
           isMine: internal.me !== null && stitch.ownerPenName === internal.me.penName,
           text: stitch.text,
           createdAt: stitch.createdAt,
+          parentStitchId: parentIdOf(thread.stitches, index),
         };
         if (stitch.signature === "anonymous") {
           return base;
@@ -555,7 +608,8 @@ function searchThreads(internal: InternalState): Thread[] {
     createdAt: thread.createdAt,
     knottedAt: thread.knottedAt,
     keptByMe: internal.me !== null && internal.me.keeps.includes(thread.id),
-    stitches: thread.stitches.map((stitch) => {
+    strands: deriveStrands(thread, thread.knottedStrandEndIds ?? []),
+    stitches: thread.stitches.map((stitch, index) => {
       const base: Stitch = {
         id: stitch.id,
         threadId: stitch.threadId,
@@ -565,6 +619,7 @@ function searchThreads(internal: InternalState): Thread[] {
         isMine: myName !== null && stitch.ownerPenName === myName,
         text: stitch.text,
         createdAt: stitch.createdAt,
+        parentStitchId: parentIdOf(thread.stitches, index),
       };
       if (stitch.signature === "anonymous") {
         return base;
@@ -585,7 +640,11 @@ function buildSeedState(now: Date): InternalState {
     const threadId = randomId("thread");
     const handByWriter = new Map<string, HandId>();
     let cursor = now.getTime() - seedThread.openedHoursAgo * 3_600_000;
-    const stitches: InternalStitch[] = seedThread.stitches.map((seedStitch) => {
+    // Strands (ST0): ids are minted up front so a stitch can name the
+    // stitch it continues (`parentIndex`; absent = the previous stitch,
+    // the opening continues none).
+    const stitchIds = seedThread.stitches.map(() => randomId("stitch"));
+    const stitches: InternalStitch[] = seedThread.stitches.map((seedStitch, stitchIndex) => {
       cursor += seedStitch.minutesAfterPrevious * 60_000;
       let hand = handByWriter.get(seedStitch.by);
       if (hand === undefined) {
@@ -598,7 +657,7 @@ function buildSeedState(now: Date): InternalState {
         handMarks[fakeMark.id] = fakeMark;
       }
       return {
-        id: randomId("stitch"),
+        id: stitchIds[stitchIndex] ?? randomId("stitch"),
         threadId,
         hand,
         signature,
@@ -608,6 +667,12 @@ function buildSeedState(now: Date): InternalState {
         ownerPenName: seedStitch.by,
         text: seedStitch.text,
         createdAt: truncateToMinute(new Date(cursor)).toISOString(),
+        parentStitchId:
+          stitchIndex === 0
+            ? null
+            : seedStitch.parentIndex !== undefined
+              ? (stitchIds[seedStitch.parentIndex] ?? null)
+              : (stitchIds[stitchIndex - 1] ?? null),
       };
     });
     const thread: InternalThread = {
@@ -621,8 +686,15 @@ function buildSeedState(now: Date): InternalState {
       createdAt: stitches[0]?.createdAt ?? truncateToMinute(now).toISOString(),
       knottedAt: null,
       keptByMe: false,
+      knottedStrandEndIds: (seedThread.knottedStrandIndexes ?? []).flatMap((index) => {
+        const id = stitchIds[index];
+        return id === undefined ? [] : [id];
+      }),
       stitches,
     };
+    // A strand at its cap knotted while the seed was growing; a seed
+    // knotted outright (or full on every strand) knots the thread.
+    markCapKnottedEnds(thread);
     if (seedThread.knotted || isFull(thread)) {
       thread.knottedAt = stitches[stitches.length - 1]?.createdAt ?? thread.createdAt;
     }
@@ -862,23 +934,64 @@ function migrateState(raw: unknown): InternalState | null {
     const resolvedLine = resolveDailyLine(thread.dailyLineId);
     /* The head words are derived at serve time and never stored: any
        stored copy a hostile or older payload carries is dropped here,
-       so the snapshot alone decides what a head reads. */
+       so the snapshot alone decides what a head reads. Strands
+       (v8, ST0) derive the same way: a stored `strands` projection is
+       dropped, parent links are backfilled below, and the per-strand
+       knot store keeps only ids that are still strand ends. */
     const storedThread = { ...thread };
     delete storedThread.dailyLineHead;
+    delete storedThread.strands;
+    const rawStitches: unknown[] = thread.stitches;
+    const stitchIdAt = (index: number): string | null => {
+      const entry = rawStitches[index];
+      return isRecord(entry) && typeof entry.id === "string" ? entry.id : null;
+    };
+    const stitches = rawStitches.map((stitch, index) => {
+      if (!isRecord(stitch)) return stitch;
+      const { handMark, ...rest } = stitch;
+      const embedded = registerEmbedded(handMark);
+      // Pre-strand payloads carry no parent: backfill the linear chain
+      // (previous stitch). A recorded parent survives only when it
+      // names an earlier stitch of this thread; the opening has none.
+      const recordedParent =
+        typeof rest.parentStitchId === "string" ? rest.parentStitchId : null;
+      const earlierIds = new Set(
+        rawStitches.slice(0, index).flatMap((entry) => {
+          const id = isRecord(entry) && typeof entry.id === "string" ? entry.id : null;
+          return id === null ? [] : [id];
+        }),
+      );
+      const parentStitchId =
+        index === 0
+          ? null
+          : recordedParent !== null && earlierIds.has(recordedParent)
+            ? recordedParent
+            : stitchIdAt(index - 1);
+      return {
+        ...rest,
+        parentStitchId,
+        handMarkRef: embedded ?? (typeof rest.handMarkRef === "string" ? rest.handMarkRef : null),
+      };
+    });
+    const parentIds = new Set(
+      stitches.flatMap((entry) =>
+        isRecord(entry) && typeof entry.parentStitchId === "string" ? [entry.parentStitchId] : [],
+      ),
+    );
+    const knottedStrandEndIds = (Array.isArray(thread.knottedStrandEndIds)
+      ? thread.knottedStrandEndIds.filter((entry): entry is string => typeof entry === "string")
+      : []
+    ).filter((id) => {
+      const exists = stitches.some((entry) => isRecord(entry) && entry.id === id);
+      return exists && !parentIds.has(id);
+    });
     return {
       ...storedThread,
       tags,
       lang,
       dailyLineId: resolvedLine !== null ? resolvedLine.id : null,
-      stitches: thread.stitches.map((stitch) => {
-        if (!isRecord(stitch)) return stitch;
-        const { handMark, ...rest } = stitch;
-        const embedded = registerEmbedded(handMark);
-        return {
-          ...rest,
-          handMarkRef: embedded ?? (typeof rest.handMarkRef === "string" ? rest.handMarkRef : null),
-        };
-      }),
+      knottedStrandEndIds,
+      stitches,
     };
   });
   let me: unknown = raw.me ?? null;
@@ -1243,6 +1356,13 @@ function isValidState(value: unknown): value is InternalState {
     ) {
       return false;
     }
+    if (
+      thread.knottedStrandEndIds !== undefined &&
+      (!Array.isArray(thread.knottedStrandEndIds) ||
+        thread.knottedStrandEndIds.some((entry) => typeof entry !== "string"))
+    ) {
+      return false;
+    }
     for (const stitch of thread.stitches) {
       if (!isRecord(stitch)) return false;
       if (typeof stitch.id !== "string" || typeof stitch.hand !== "string") return false;
@@ -1252,6 +1372,11 @@ function isValidState(value: unknown): value is InternalState {
         stitch.handMarkRef !== null &&
         typeof stitch.handMarkRef !== "string"
       ) {
+        return false;
+      }
+      // Strands (v8): migrated state always carries a parent link;
+      // anything else is not a shape this version writes.
+      if (stitch.parentStitchId !== null && typeof stitch.parentStitchId !== "string") {
         return false;
       }
     }
@@ -1442,7 +1567,7 @@ export function createSimClient(): SimClient {
       let payload: string;
       try {
         const stored: StoredSim = {
-          version: 7,
+          version: 8,
           state,
           seq,
           dayOffsetDays,
@@ -1509,7 +1634,8 @@ export function createSimClient(): SimClient {
         parsed.version !== 4 &&
         parsed.version !== 5 &&
         parsed.version !== 6 &&
-        parsed.version !== 7
+        parsed.version !== 7 &&
+        parsed.version !== 8
       ) {
         return null;
       }
@@ -1546,7 +1672,7 @@ export function createSimClient(): SimClient {
         }
       }
       return {
-        version: 7,
+        version: 8,
         state: migrated,
         seq: typeof parsed.seq === "number" ? parsed.seq : 10_000,
         dayOffsetDays: typeof parsed.dayOffsetDays === "number" ? parsed.dayOffsetDays : 0,
@@ -1563,13 +1689,13 @@ export function createSimClient(): SimClient {
   /*
    * Load with a safety net (perf#3, code#3): a valid main payload rotates
    * into the backup key; an unreadable main is quarantined verbatim. The
-   * fallback chain then runs v7 backup, v6 main and backup, v5 and v4 —
-   * the keys those versions actually live under — and only when
+   * fallback chain then runs v8 backup, v7 main and backup, v6, v5 and
+   * v4 — the keys those versions actually live under — and only when
    * nothing anywhere parses is a fresh seed started, each recovery step
    * reported through the persistence handler, never silently reseeded.
-   * A legacy winner rides back clean (no notice when no v7 key existed at
+   * A legacy winner rides back clean (no notice when no v8 key existed at
    * all: that is an ordinary upgrade); hydrate clears the legacy keys
-   * once the migrated state is persisted as v7.
+   * once the migrated state is persisted as v8.
    */
   function loadPersisted(): {
     stored: StoredSim | null;
@@ -1588,6 +1714,8 @@ export function createSimClient(): SimClient {
     const hadCurrent = mainRaw !== null || storageGet(SIM_BACKUP_KEY) !== null;
     const candidates: readonly { key: string; legacy: boolean }[] = [
       { key: SIM_BACKUP_KEY, legacy: false },
+      { key: "st-sim-v7", legacy: true },
+      { key: "st-sim-v7-backup", legacy: true },
       { key: "st-sim-v6", legacy: true },
       { key: "st-sim-v6-backup", legacy: true },
       { key: "st-sim-v5", legacy: true },
@@ -1781,6 +1909,41 @@ export function createSimClient(): SimClient {
     }
   }
 
+  /** Strands (ST0): whether every strand of the thread is knotted (rules §5). */
+  function allStrandsKnotted(thread: InternalThread): boolean {
+    const strands = deriveStrands(thread, thread.knottedStrandEndIds ?? []);
+    return strands.length > 0 && strands.every((strand) => strand.knotted);
+  }
+
+  /**
+   * Strands (ST0): the ends a stitch can still continue — strand ends
+   * neither knotted nor at cap — most recently published first. The
+   * ambient writers stitch the newest open end, which on an unsplit
+   * thread is simply the last stitch, as before.
+   */
+  function openStrandEnds(
+    thread: InternalThread,
+  ): { end: InternalStitch; path: InternalStitch[] }[] {
+    if (thread.knottedAt !== null) return [];
+    const knottedEnds = new Set(thread.knottedStrandEndIds ?? []);
+    const indexOf = new Map(thread.stitches.map((stitch, index) => [stitch.id, index]));
+    return strandPaths(thread)
+      .flatMap((path) => {
+        const end = path[path.length - 1];
+        if (end === undefined || knottedEnds.has(end.id) || pathAtCap(path)) return [];
+        return [{ end: end as InternalStitch, path: path as InternalStitch[] }];
+      })
+      .sort(
+        (a, b) =>
+          (indexOf.get(b.end.id) ?? -1) - (indexOf.get(a.end.id) ?? -1),
+      );
+  }
+
+  /** Strands (ST0, rules §7): whether `penName` wrote anywhere on this stitch's path. */
+  function pathHasOwner(thread: InternalThread, stitchId: string, penName: string): boolean {
+    return strandOf(thread, stitchId).some((stitch) => stitch.ownerPenName === penName);
+  }
+
   // ---------- fake writers ----------
 
   function handOfWriter(thread: InternalThread, penName: string): HandId | null {
@@ -1790,14 +1953,17 @@ export function createSimClient(): SimClient {
     return null;
   }
 
-  function pickWriter(target: InternalState, thread: InternalThread): string | null {
-    const last = thread.stitches[thread.stitches.length - 1];
+  function pickWriter(
+    target: InternalState,
+    thread: InternalThread,
+    parent: InternalStitch,
+  ): string | null {
     const myName = target.me?.penName ?? null;
     const candidates = WRITERS.map((writer) => writer.penName).filter((penName) => {
       if (penName === myName) return false;
       const hand = handOfWriter(thread, penName);
-      if (hand !== null && last !== undefined && hand === last.hand) return false;
-      if (last !== undefined && last.ownerPenName === penName) return false;
+      if (hand !== null && hand === parent.hand) return false;
+      if (parent.ownerPenName === penName) return false;
       if (hand !== null) {
         const count = thread.stitches.filter((stitch) => stitch.hand === hand).length;
         if (count >= MAX_STITCHES_PER_HAND) return false;
@@ -1808,11 +1974,16 @@ export function createSimClient(): SimClient {
     return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
   }
 
-  function pickIncomingText(thread: InternalThread): string | null {
+  function pickIncomingText(
+    thread: InternalThread,
+    path: readonly { text: string }[],
+  ): string | null {
     const pool = INCOMING.filter((entry) => entry.form === thread.form);
     if (pool.length === 0) return null;
     const used = new Set(thread.stitches.map((stitch) => stitch.text));
-    const total = threadWords(thread);
+    // Strands (ST0): the word cap is per strand now (rules §4), so an
+    // incoming line must fit the path it would extend, not the thread.
+    const total = path.reduce((sum, stitch) => sum + countWords(stitch.text), 0);
     const fitsIn = (entries: typeof pool): typeof pool =>
       entries.filter(
         (entry) =>
@@ -1832,15 +2003,19 @@ export function createSimClient(): SimClient {
     thread: InternalThread,
     forcedPenName?: string,
   ): boolean {
-    if (thread.knottedAt !== null || isFull(thread)) return false;
+    if (thread.knottedAt !== null) return false;
+    // Strands (ST0): the stitch continues the newest open strand end;
+    // a thread whose every strand is capped or knotted has none.
+    const openEnd = openStrandEnds(thread)[0];
+    if (openEnd === undefined) return false;
+    const parent = openEnd.end;
     let penName: string | null;
     if (forcedPenName !== undefined) {
       // An invited writer stitches only under the same rules as any hand:
-      // never twice in a row, and at most two stitches in the thread.
-      const last = thread.stitches[thread.stitches.length - 1];
-      if (last !== undefined && last.ownerPenName === forcedPenName) return false;
+      // never twice in a row along the path, at most two in the thread.
+      if (parent.ownerPenName === forcedPenName) return false;
       const forcedHand = handOfWriter(thread, forcedPenName);
-      if (forcedHand !== null && last !== undefined && forcedHand === last.hand) return false;
+      if (forcedHand !== null && forcedHand === parent.hand) return false;
       if (
         forcedHand !== null &&
         thread.stitches.filter((stitch) => stitch.hand === forcedHand).length >=
@@ -1851,10 +2026,10 @@ export function createSimClient(): SimClient {
       if (target.me !== null && target.me.penName === forcedPenName) return false;
       penName = forcedPenName;
     } else {
-      penName = pickWriter(target, thread);
+      penName = pickWriter(target, thread, parent);
     }
     if (penName === null) return false;
-    const text = pickIncomingText(thread);
+    const text = pickIncomingText(thread, openEnd.path);
     if (text === null) return false;
     let hand = handOfWriter(thread, penName);
     let signature: Signature | null = null;
@@ -1879,12 +2054,16 @@ export function createSimClient(): SimClient {
       ownerPenName: penName,
       text,
       createdAt: stampIso(target.now),
+      parentStitchId: parent.id,
     };
     thread.stitches.push(stitch);
-    if (target.me !== null && threadHasMine(thread, target.me.penName)) {
+    // Strands (ST0, rules §7): a stitch notifies writers on its own
+    // path only — in the sim, that is me, when I wrote on this path.
+    if (target.me !== null && pathHasOwner(thread, stitch.id, target.me.penName)) {
       pushNotification(target, "stitched", thread.id, stitch.penName, stitch.id);
     }
-    if (isFull(thread)) {
+    markCapKnottedEnds(thread);
+    if (allStrandsKnotted(thread)) {
       thread.knottedAt = stampIso(target.now);
       maybeNotifyKnotted(target, thread, penName);
     }
@@ -1928,6 +2107,7 @@ export function createSimClient(): SimClient {
       createdAt: stampIso(target.now),
       knottedAt: null,
       keptByMe: false,
+      knottedStrandEndIds: [],
       stitches: [
         {
           id: randomId("stitch"),
@@ -1940,6 +2120,7 @@ export function createSimClient(): SimClient {
           ownerPenName: penName,
           text: opening.text,
           createdAt: stampIso(target.now),
+          parentStitchId: null,
         },
       ],
     });
@@ -2362,6 +2543,7 @@ export function createSimClient(): SimClient {
         ownerPenName: me.penName,
         text,
         createdAt: stampIso(draft.now),
+        parentStitchId: null,
       };
       const thread: InternalThread = {
         id: threadId,
@@ -2374,6 +2556,7 @@ export function createSimClient(): SimClient {
         createdAt: stampIso(draft.now),
         knottedAt: null,
         keptByMe: false,
+        knottedStrandEndIds: [],
         stitches: [stitch],
       };
       draft.threads.push(thread);
@@ -2389,9 +2572,11 @@ export function createSimClient(): SimClient {
     },
 
     async addStitch(input) {
-      const { threadId, text, signature, clientMutationId } = input;
+      const { threadId, text, signature, clientMutationId, afterStitchId, startStrand } = input;
       // Retry safety (plan 04, E6): an already-published mutation
       // returns its stitch before any other check, no double debit.
+      // A `thread-moved` verdict records no mutation, so the composer's
+      // resolved retry with the same key publishes normally (ST0).
       const priorStitch = state.mutationIds?.[clientMutationId];
       if (priorStitch?.startsWith("stitch:")) {
         const stitchId = priorStitch.slice("stitch:".length);
@@ -2403,16 +2588,66 @@ export function createSimClient(): SimClient {
       const draft = freshDraft();
       const me = requireMe(draft);
       const thread = findThread(draft, threadId);
-      const snapThread = snapshotThread(draft, thread);
-      const check = canAddStitch(snapThread, me);
-      if (!check.ok) {
-        throw new StitchedError(check.reason, BLOCK_MESSAGES[check.reason] ?? check.reason);
-      }
       const mine = thread.stitches.find((stitch) => stitch.ownerPenName === me.penName);
       if (mine && mine.signature !== signature) {
         throw new StitchedError("not-allowed", "signature is locked for this thread");
       }
-      const counted = validateStitchWords(text, me, snapThread);
+      // Strands (ST0): resolve the stitch being continued. An explicit
+      // `afterStitchId` must belong to this thread; omitted/null means
+      // the default strand's end, the tail a strand-unaware caller
+      // writes to.
+      const explicitAfter = afterStitchId !== undefined && afterStitchId !== null;
+      let target: InternalStitch | undefined;
+      if (explicitAfter) {
+        target = thread.stitches.find((stitch) => stitch.id === afterStitchId);
+        if (target === undefined) {
+          throw new StitchedError("not-found", "that stitch is not in this thread");
+        }
+      } else {
+        const endId = defaultStrand(thread)[defaultStrand(thread).length - 1]?.id;
+        target =
+          endId === undefined
+            ? undefined
+            : thread.stitches.find((stitch) => stitch.id === endId);
+        if (target === undefined) {
+          throw new StitchedError("not-found", "thread not found");
+        }
+      }
+      const snapThread = snapshotThread(draft, thread);
+      const targetChildren = childrenMap(thread).get(target.id) ?? [];
+      // Collision is never silent (rules §2): the writer continued a
+      // stitch that has since gained a continuation. It verdicts
+      // before the targeted gates below, so the choice always reaches
+      // the writer (an "add mine after theirs" retry then meets the
+      // ordinary gates on its new target); the draft is the caller's,
+      // nothing publishes, nothing debits.
+      if (explicitAfter && !startStrand && targetChildren.length > 0) {
+        throw new StitchedError("thread-moved", "someone stitched while you wrote", {
+          newStitches: descendantStitches(snapThread, target.id),
+        });
+      }
+      const check = canAddStitch(snapThread, me, "word", target.id);
+      if (!check.ok) {
+        throw new StitchedError(check.reason, BLOCK_MESSAGES[check.reason] ?? check.reason);
+      }
+      // Split limits (rules §3), in publish order: a stitch takes at
+      // most 2 continuations; a sibling publish takes the thread to
+      // at most 3 strands.
+      if (targetChildren.length >= MAX_CONTINUATIONS_PER_STITCH) {
+        throw new StitchedError(
+          "continuation-limit",
+          BLOCK_MESSAGES["continuation-limit"] ?? "continuation-limit",
+        );
+      }
+      if (targetChildren.length > 0 && strandPaths(thread).length >= MAX_STRANDS_PER_THREAD) {
+        throw new StitchedError("strand-limit", BLOCK_MESSAGES["strand-limit"] ?? "strand-limit");
+      }
+      // Word room reads the target's path (rules §4): validate against
+      // a thread carrying only that path's stitches.
+      const counted = validateStitchWords(text, me, {
+        ...snapThread,
+        stitches: strandOf(snapThread, target.id),
+      });
       let hand = mine?.hand ?? null;
       if (hand === null) {
         hand = randomId("hand");
@@ -2428,12 +2663,16 @@ export function createSimClient(): SimClient {
         ownerPenName: me.penName,
         text,
         createdAt: stampIso(draft.now),
+        parentStitchId: target.id,
       };
       thread.stitches.push(stitch);
       recordPublish(me, counted, signature);
       recordMutation(draft, clientMutationId, `stitch:${stitch.id}`);
       markReadUpTo(me, thread.id, stitch.id);
-      if (isFull(thread)) {
+      // Per-strand knots (rules §5): a strand reaching its cap knots
+      // alone; the thread knots when every strand has.
+      markCapKnottedEnds(thread);
+      if (allStrandsKnotted(thread)) {
         thread.knottedAt = stampIso(draft.now);
         maybeNotifyKnotted(draft, thread, me.penName);
       }
@@ -2446,15 +2685,26 @@ export function createSimClient(): SimClient {
       return returned;
     },
 
-    async knot(threadId) {
+    async knot(threadId, endStitchId) {
       const draft = freshDraft();
       const me = requireMe(draft);
       const thread = findThread(draft, threadId);
-      if (!canKnot(snapshotThread(draft, thread), me)) {
-        throw new StitchedError("not-allowed", "cannot knot this thread");
+      const snapThread = snapshotThread(draft, thread);
+      if (!canKnot(snapThread, me, endStitchId)) {
+        throw new StitchedError("not-allowed", "cannot knot this strand");
       }
-      thread.knottedAt = stampIso(draft.now);
-      maybeNotifyKnotted(draft, thread, me.penName);
+      // Strands (ST0): knot the named strand, else the default strand;
+      // the thread knots only when its last open strand knots (§5).
+      const endId =
+        endStitchId ?? defaultStrand(snapThread)[defaultStrand(snapThread).length - 1]?.id;
+      if (endId === undefined) {
+        throw new StitchedError("not-allowed", "cannot knot this strand");
+      }
+      thread.knottedStrandEndIds = [...new Set([...(thread.knottedStrandEndIds ?? []), endId])];
+      if (allStrandsKnotted(thread)) {
+        thread.knottedAt = stampIso(draft.now);
+        maybeNotifyKnotted(draft, thread, me.penName);
+      }
       commit(draft);
     },
 
@@ -2944,7 +3194,7 @@ export function createSimClient(): SimClient {
       scheduleInviteTimer();
       persist();
       if (legacy) {
-        // The migrated state now lives under the v7 keys (code#3); the
+        // The migrated state now lives under the v8 keys (code#3); the
         // legacy copies must not resurrect as a second, older world.
         for (const key of LEGACY_STORAGE_KEYS) {
           try {
@@ -2979,6 +3229,9 @@ export function createSimClient(): SimClient {
         globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
         globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
         globalThis.localStorage?.removeItem(SIM_QUARANTINE_KEY);
+        globalThis.localStorage?.removeItem("st-sim-v7");
+        globalThis.localStorage?.removeItem("st-sim-v7-backup");
+        globalThis.localStorage?.removeItem("st-sim-v7-quarantine");
         globalThis.localStorage?.removeItem("st-sim-v6");
         globalThis.localStorage?.removeItem("st-sim-v6-backup");
         globalThis.localStorage?.removeItem("st-sim-v6-quarantine");
@@ -3056,6 +3309,80 @@ export function createSimClient(): SimClient {
       return true;
     },
 
+    stitchWhileIWriteNow() {
+      // Strands (ST0): someone stitches while the reader writes — one
+      // stitch onto the newest open end of the maximal seed thread, so
+      // a composer aimed at that end collides (`thread-moved`) on
+      // publish. Falls back to any open split thread, then any open
+      // thread, under the same rules as any ambient stitch.
+      const draft = clone(state);
+      applyNow(draft);
+      const thread =
+        draft.threads.find(
+          (entry) => entry.title === "What the Loom Kept" && entry.knottedAt === null,
+        ) ??
+        draft.threads.find((entry) => entry.knottedAt === null && strandPaths(entry).length > 1) ??
+        draft.threads.find((entry) => entry.knottedAt === null && entry.stitches.length > 0);
+      if (thread === undefined) return false;
+      const openEnd = openStrandEnds(thread)[0];
+      if (openEnd === undefined) return false;
+      const parent = openEnd.end;
+      const candidates = ["joost v.", "marrow", "sabel", "otto brunn", "wren adler"].filter(
+        (penName) => {
+          if (draft.me !== null && penName === draft.me.penName) return false;
+          if (parent.ownerPenName === penName) return false;
+          const hand = handOfWriter(thread, penName);
+          if (hand !== null && hand === parent.hand) return false;
+          if (
+            hand !== null &&
+            thread.stitches.filter((stitch) => stitch.hand === hand).length >=
+              MAX_STITCHES_PER_HAND
+          ) {
+            return false;
+          }
+          return true;
+        },
+      );
+      const penName = candidates[0];
+      if (penName === undefined) return false;
+      const lines = [
+        "i tied off the loose warp while the shed was quiet, and left the knot where your hands would find it.",
+        "the warp sang once, softly, when the wind came through the shed door.",
+        "i left the shuttle where her hand would expect it, mid-row, waiting.",
+      ];
+      const text = lines[thread.stitches.length % lines.length] ?? lines[0];
+      if (text === undefined) return false;
+      const existingHand = handOfWriter(thread, penName);
+      const signature: Signature =
+        existingHand === null
+          ? "named"
+          : (thread.stitches.find((stitch) => stitch.hand === existingHand)?.signature ?? "named");
+      const stitch: InternalStitch = {
+        id: randomId("stitch"),
+        threadId: thread.id,
+        hand: existingHand ?? randomId("hand"),
+        signature,
+        penName: signature === "named" ? penName : null,
+        isMine: false,
+        handMarkRef: pinnedMarkRef(draft, signature, fakeHandMarkFor(penName)),
+        ownerPenName: penName,
+        text,
+        createdAt: stampIso(draft.now),
+        parentStitchId: parent.id,
+      };
+      thread.stitches.push(stitch);
+      if (draft.me !== null && pathHasOwner(thread, stitch.id, draft.me.penName)) {
+        pushNotification(draft, "stitched", thread.id, stitch.penName, stitch.id);
+      }
+      markCapKnottedEnds(thread);
+      if (allStrandsKnotted(thread)) {
+        thread.knottedAt = stampIso(draft.now);
+        maybeNotifyKnotted(draft, thread, penName);
+      }
+      commit(draft);
+      return true;
+    },
+
     stitchOpenedThreadNow() {
       if (state.me === null) return false;
       const reads = state.me.lastReadStitchIds ?? {};
@@ -3117,6 +3444,11 @@ export function createSimClient(): SimClient {
       applyNow(draft);
       const thread = draft.threads.find((entry) => entry.id === picked.id);
       if (!thread) return false;
+      // The panel knots the whole thread: every current strand end.
+      thread.knottedStrandEndIds = strandPaths(thread).flatMap((path) => {
+        const end = path[path.length - 1];
+        return end === undefined ? [] : [end.id];
+      });
       thread.knottedAt = stampIso(draft.now);
       maybeNotifyKnotted(draft, thread, null);
       commit(draft);

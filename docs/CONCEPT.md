@@ -26,9 +26,9 @@ Microcopy: quiet, plain, lowercase-friendly, no exclamation marks, no unearned p
 **Q1 Spool.** Words, **100 per day**, resets at local midnight, no rollover/banking/buying. One pool for opening and stitching.
 Each stitch **1–50 words**. Reading is always free. *(100 beats 150/200: it must work on a bad day.)*
 
-**Q2 Threads.** Linear, no forks. Opener picks a **form**: Story · Poem · Lyric · Fragment (default Fragment), locked.
+**Q2 Threads.** A thread can split into **strands** (strands round, below; it began linear, no forks). Opener picks a **form**: Story · Poem · Lyric · Fragment (default Fragment), locked.
 Optional **title** by the opener, max 6 words, locked; without one, the opening words stand in (italic).
-Max **8 stitches or 500 words** → auto-knots (round 3, decision 1; was 10). The opener may **knot it** after 3+ stitches.
+Per strand: max **8 stitches or 500 words** → that strand knots (round 3, decision 1; was 10). The opener may **knot a strand** after its 3+ stitches; the thread itself knots when every strand has.
 *(Title kept optional: it makes the timeline beautiful in serif without adding blank-page friction.)*
 
 **Q3 Stitching.** Instant, no approval, no editing or deleting anyone's stitch (yours included, once published).
@@ -246,7 +246,7 @@ pre-v6 keeps were never stored anywhere: their public kept counts genuinely rest
 while threads-stitched carries over. Seed corpus: all 27 original
 threads carry tags (two were trimmed to the 8-stitch cap), plus 8 new non-English threads — es ×2,
 fr ×2, pt, ja, de, ko — with tags in their language, openings detected as their stated language;
-35 threads in all (12 knotted). Ambient openings (18, six non-English) carry tags and language;
+37 threads in all (12 knotted; the last two are the strand seeds below). Ambient openings (18, six non-English) carry tags and language;
 ambient stitches (52, twelve non-English) prefer the thread's language and fall back to any.
 
 **Tags, language and the meta line (WP1, shipped).** The new-thread summary line now carries the tags —
@@ -567,6 +567,57 @@ backend daily-line support, HTTP mode degrades quietly by design: snapshots carr
 (the today block shows the seed only), threads and feed cards serve null line fields, any
 line id opens headless, and no wall crosses the seam. The conformance suite's HTTP-arm daily
 rows assert exactly that degradation; the sim arm keeps the full D-50 rows.
+
+## Strands — the core contract (ST0, landed)
+
+Binding rules and plan: `docs/plans/strands-rules.md` and `docs/plans/strands-plan.md`
+(copies of the strands round brief); ADR D-52 in `docs/backend/00-decisions.md`. ST0
+lands the contract, domain rules and simulator only — no surface draws a split yet
+(ST1–ST3), and the backend follows in plan 19 (`docs/backend/19-strands.md`).
+
+**What a strand is.** Every stitch records the stitch it continues (`parentStitchId`;
+the opening has none). A strand is the path from the opening to an end stitch;
+`Thread.strands` lists every end in creation order (the original strand first, then
+each split's strand by when its first stitch published), and a stitch's number in the
+reading column is its depth on its strand — the shared prefix keeps its numbers.
+A writer always continues the stitch they were reading: publishing after a stitch
+that has since gained an unseen continuation is never silent — it returns
+`thread-moved` carrying the new stitches, spends nothing, and keeps the draft; the
+writer then adds theirs after the new end or starts a strand from where they were.
+
+**Limits, all per strand unless said otherwise.** At most 3 strands per thread;
+a stitch takes at most 2 continuations; deliberately splitting offers itself only
+on a stitch that already has a continuation (`canSplitFrom` — otherwise nothing
+shows). Caps are per strand: 8 stitches or 500 words (1500 graphemes in char mode)
+along the path. Never twice-in-row along the path (you cannot continue your own
+stitch, wherever it sits); max 2 stitches per hand still counts the whole thread.
+Knots are per strand: a strand knots at its cap or by the opener (after 3+ stitches
+on that strand); the thread is knotted only when every strand is, and an open feed
+keeps a thread while any strand is open. A stitch notifies writers on its own path
+only. Hands, colours, the colophon and kept days stay per thread. The reading
+default — and the feed card's shown strand, slice and counts — is the strand with
+the most recent stitch; strands are ordered by creation, never by popularity, and
+nothing here is a score, a vote or a leaderboard. Copy vocabulary is "strand" and
+"split" only.
+
+**The seam.** `addStitch` gains `afterStitchId` (omitted = the default strand's end)
+and `startStrand`; `knot(threadId, endStitchId?)` knots one strand (the default when
+omitted). Publish order, pinned by tests: mutation retry, signature lock, collision,
+targeted gates, split limits (`strand-limit`, `continuation-limit`), word room.
+Helpers (`src/domain/strands.ts`): `strandOf`, `strandPaths`, `strandDepth`,
+`defaultStrand`, `deriveStrands`, `childrenMap`, `descendantStitches`,
+`sharedPrefixLength`, `parentIdOf`; `canSplitFrom` sits with the other gates in
+`rules.ts`. Until plan 19, the HTTP/backend arm degrades linearly by design (parents
+derived by sequence, one strand per thread) exactly as the daily line did before
+plan 18; the sim carries the full strand behaviour, and the conformance suite's
+strand rows run must-match on both arms over the shared seam.
+
+**Simulator.** Storage v8 (`st-sim-v8`): older payloads migrate with linear parent
+backfill. Two new seeds: "The Letter Box on Mill Lane" (2 strands of 4) and
+"What the Loom Kept" (3 strands of 8/6/6, the 8-stitch strand knotted, mixed hands,
+anonymous stitches). The simulator panel's strands group — "someone stitches while
+i write" — stitches the loom thread's newest open end, so a composer aimed there
+collides on publish, for trying the choice by hand.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).

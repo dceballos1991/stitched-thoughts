@@ -50,14 +50,23 @@ export async function openThread(
 }
 
 export async function addStitch(
-  input: { threadId: string; text: string; signature: Signature; clientMutationId: string },
+  input: {
+    threadId: string;
+    text: string;
+    signature: Signature;
+    clientMutationId: string;
+    // Strands (ST0): carried to the core, which ignores them until
+    // plan 19 (see AddStitchInput in lib/writes/stitch).
+    afterStitchId?: string | null;
+    startStrand?: boolean;
+  },
   headers?: Headers,
 ): Promise<Stitch> {
   return addStitchCore(input, await writeDeps(headers));
 }
 
-export async function knot(threadId: string, headers?: Headers): Promise<void> {
-  await knotCore(threadId, await writeDeps(headers));
+export async function knot(threadId: string, endStitchId?: string, headers?: Headers): Promise<void> {
+  await knotCore(threadId, await writeDeps(headers), endStitchId);
 }
 
 export async function invite(

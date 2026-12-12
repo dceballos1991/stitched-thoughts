@@ -1,6 +1,32 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
 import type { ClientState, FeedCard, HandMark, Me, MyStats, PublicStats, SearchScope, Stitch, Thread, HandId, WriterProfile } from "./types";
 import { LIMITS, unitForText, type CountUnit } from "./script-limits";
+import {
+  MAX_CONTINUATIONS_PER_STITCH,
+  MAX_STRANDS_PER_THREAD,
+  childrenMap,
+  defaultStrand,
+  deriveStrands,
+  parentIdOf,
+  strandOf,
+  strandPaths,
+} from "./strands";
+
+// The strand graph helpers (strands round, ST0) live in strands.ts;
+// re-exported here so every domain import keeps one home.
+export {
+  MAX_CONTINUATIONS_PER_STITCH,
+  MAX_STRANDS_PER_THREAD,
+  childrenMap,
+  defaultStrand,
+  deriveStrands,
+  descendantStitches,
+  parentIdOf,
+  sharedPrefixLength,
+  strandDepth,
+  strandOf,
+  strandPaths,
+} from "./strands";
 
 // The per-script config and its pure helpers live in script-limits.ts
 // (plan 04); re-exported here so every counting import has one home.
@@ -17,7 +43,20 @@ export const TITLE_MAX_WORDS = 6;
 export const FREEZES_PER_MONTH = 2;
 export const THREAD_COLORS = 6;
 
-export type StitchBlock = "signed-out" | "knotted" | "twice-in-row" | "max-per-hand" | "no-words";
+export type StitchBlock =
+  | "signed-out"
+  | "knotted"
+  | "twice-in-row"
+  | "max-per-hand"
+  | "no-words"
+  // Strands round (ST0, D-52): publish-time split gates (rules §3).
+  // `strand-limit` — the thread already has its 3 strands, so a new
+  // sibling continuation would create a fourth. `continuation-limit`
+  // — the stitch being continued already has 2 continuations. The
+  // composer never predicts these (canSplitFrom hides the split door
+  // instead); they surface from the publish attempt itself.
+  | "strand-limit"
+  | "continuation-limit";
 
 function hasLetterOrDigit(token: string): boolean {
   return /[\p{L}\p{N}]/u.test(token);
@@ -255,30 +294,83 @@ export function myHand(thread: Thread): HandId | null {
   return null;
 }
 
-export function isFull(thread: { stitches: readonly { text: string }[] }): boolean {
-  // Mixed-unit threads cap each mode independently: 500 words of
-  // word-mode stitches and 1500 graphemes of char-mode stitches, with
-  // no conversion between the pools.
+/**
+ * Whether one strand path is at its cap (strands round, ST0; rules
+ * §4): 8 stitches on the path, or a counting mode's units along the
+ * path at that mode's thread cap — 500 words of word-mode stitches,
+ * 1500 graphemes of char-mode stitches, each mode independent with no
+ * conversion between pools. A strand at its cap knots (rules §5).
+ */
+function pathAtCap(path: readonly Stitch[]): boolean {
+  if (path.length >= THREAD_MAX_STITCHES) return true;
+  const holder = { stitches: path };
   return (
-    thread.stitches.length >= THREAD_MAX_STITCHES ||
-    threadUnits(thread, "word") >= LIMITS.word.thread ||
-    threadUnits(thread, "char") >= LIMITS.char.thread
+    threadUnits(holder, "word") >= LIMITS.word.thread ||
+    threadUnits(holder, "char") >= LIMITS.char.thread
   );
 }
 
+/**
+ * Whether a thread can take no further stitch at any strand end:
+ * every strand path is at its cap (strands round, ST0). On an unsplit
+ * thread this is exactly the pre-strand whole-thread cap. A thread
+ * with one capped strand and one open strand is not full — it stays
+ * in the open feed while any strand is open (rules §5). Note a
+ * capped strand knots, so a thread whose every strand is capped is
+ * also knotted; `isFull` stays the pure cap question callers ask.
+ */
+export function isFull(thread: { stitches: readonly Stitch[] }): boolean {
+  const paths = strandPaths(thread);
+  return paths.length > 0 && paths.every((path) => pathAtCap(path));
+}
+
+/**
+ * Whether I may continue a stitch here, and why not (strands round,
+ * ST0). Without `afterStitchId` the target is the default strand's
+ * end — the stitch a composer with no strand state writes to, as
+ * before. With one, every rule reads along that stitch's path:
+ * twice-in-row is continuing my own stitch wherever it sits (rules
+ * §3), the caps are the path's caps (§4), and a knotted strand end
+ * refuses while its sibling strands stay open. Splitting from a
+ * stitch with a knotted continuation downstream is not refused here:
+ * the new strand diverges at the target and does not extend the
+ * knotted end. The split limits themselves (`strand-limit`,
+ * `continuation-limit`) and `thread-moved` are publish-time verdicts
+ * of the client, never predicted here. An unknown target stitch
+ * reads as `knotted` — there is nothing to continue.
+ */
 export function canAddStitch(
   thread: Thread,
   me: Me | null,
   unit: CountUnit = "word",
+  afterStitchId?: string | null,
 ): { ok: true } | { ok: false; reason: StitchBlock } {
   if (me === null) {
     return { ok: false, reason: "signed-out" };
   }
-  if (thread.knottedAt !== null || isFull(thread)) {
+  if (thread.knottedAt !== null) {
     return { ok: false, reason: "knotted" };
   }
-  const last = thread.stitches[thread.stitches.length - 1];
-  if (last !== undefined && last.isMine) {
+  const fallbackPath = afterStitchId === undefined || afterStitchId === null ? defaultStrand(thread) : null;
+  const targetId = afterStitchId ?? fallbackPath?.[fallbackPath.length - 1]?.id ?? null;
+  const target =
+    targetId === null
+      ? undefined
+      : thread.stitches.find((stitch) => stitch.id === targetId);
+  if (target === undefined) {
+    return { ok: false, reason: "knotted" };
+  }
+  const targetIsEnd = (childrenMap(thread).get(target.id) ?? []).length === 0;
+  if (targetIsEnd) {
+    const strand = deriveStrands(thread).find((entry) => entry.endStitchId === target.id);
+    if (strand?.knotted === true) {
+      return { ok: false, reason: "knotted" };
+    }
+  }
+  if (pathAtCap(strandOf(thread, target.id))) {
+    return { ok: false, reason: "knotted" };
+  }
+  if (target.isMine) {
     return { ok: false, reason: "twice-in-row" };
   }
   let myStitches = 0;
@@ -296,7 +388,46 @@ export function canAddStitch(
   return { ok: true };
 }
 
-export function canKnot(thread: Thread, me: Me | null): boolean {
+/**
+ * Whether `me` may deliberately split from `stitchId` — the quiet
+ * "start a strand from here." door (rules §3; plan §4: shown only
+ * then, otherwise nothing). Every condition is a publish gate the
+ * door predicts: signed in; the thread still open; the stitch exists
+ * and already has a continuation (below the 2-continuation cap);
+ * fewer than 3 strands, so the sibling would not create a fourth;
+ * the stitch is not mine (twice-in-row along the path); and I have
+ * fewer than 2 stitches in the whole thread. Deliberately not
+ * predicted: spool and word room, which depend on the words not yet
+ * written and are the publish attempt's to refuse. That the strand
+ * through the stitch later knotted downstream does not hide the
+ * door: the new strand diverges here and never extends that end.
+ */
+export function canSplitFrom(thread: Thread, stitchId: string, me: Me | null): boolean {
+  if (me === null || thread.knottedAt !== null) return false;
+  const stitch = thread.stitches.find((entry) => entry.id === stitchId);
+  if (stitch === undefined || stitch.isMine) return false;
+  const continuations = childrenMap(thread).get(stitchId) ?? [];
+  if (continuations.length === 0 || continuations.length >= MAX_CONTINUATIONS_PER_STITCH) {
+    return false;
+  }
+  if (strandPaths(thread).length >= MAX_STRANDS_PER_THREAD) return false;
+  let myStitches = 0;
+  for (const entry of thread.stitches) {
+    if (entry.isMine) myStitches += 1;
+  }
+  return myStitches < MAX_STITCHES_PER_HAND;
+}
+
+/**
+ * Whether the opener may knot a strand (strands round, ST0; rules
+ * §5). Without `endStitchId` the target is the default strand — the
+ * strand the thread page shows — keeping the pre-strand behaviour on
+ * an unsplit thread (its only strand, at 3+ stitches). With one, the
+ * named strand must be a strand end, still open, and at least
+ * KNOT_MIN_STITCHES long. Knotting the last open strand knots the
+ * thread; knotting one strand leaves the others open.
+ */
+export function canKnot(thread: Thread, me: Me | null, endStitchId?: string): boolean {
   if (me === null) {
     return false;
   }
@@ -304,10 +435,20 @@ export function canKnot(thread: Thread, me: Me | null): boolean {
   if (opening === undefined || !opening.isMine) {
     return false;
   }
-  if (thread.knottedAt !== null || isFull(thread)) {
+  if (thread.knottedAt !== null) {
     return false;
   }
-  return thread.stitches.length >= KNOT_MIN_STITCHES;
+  const path =
+    endStitchId === undefined ? defaultStrand(thread) : strandOf(thread, endStitchId);
+  const end = path[path.length - 1];
+  if (end === undefined) return false;
+  if (endStitchId !== undefined && (childrenMap(thread).get(end.id) ?? []).length > 0) {
+    return false;
+  }
+  const strand = deriveStrands(thread).find((entry) => entry.endStitchId === end.id);
+  if (strand?.knotted === true) return false;
+  if (path.length < KNOT_MIN_STITCHES || pathAtCap(path)) return false;
+  return true;
 }
 
 /** hand -> 1..6, in order of first stitch, cycling after 6 */
@@ -546,9 +687,12 @@ export function validatePenName(
 }
 /**
  * Units allowed in the next stitch of one counting mode: the mode's
- * per-stitch cap, my remaining spool in that mode, and the thread's
- * remaining room in that mode — whichever binds, floored at 0. The
- * default word mode keeps existing callers unchanged.
+ * per-stitch cap, my remaining spool in that mode, and the room left
+ * on the strand the next stitch would extend — the default strand,
+ * which is where a composer with no strand state writes — in that
+ * mode, whichever binds, floored at 0 (strands round, ST0: caps are
+ * per strand, rules §4). The default word mode keeps existing
+ * callers unchanged; on an unsplit thread the room is the thread's.
  */
 export function stitchWordLimit(thread: Thread, me: Me | null, unit: CountUnit = "word"): number {
   return Math.max(
@@ -556,7 +700,7 @@ export function stitchWordLimit(thread: Thread, me: Me | null, unit: CountUnit =
     Math.min(
       LIMITS[unit].stitch,
       spoolLeftToday(me, unit),
-      LIMITS[unit].thread - threadUnits(thread, unit),
+      LIMITS[unit].thread - threadUnits({ stitches: defaultStrand(thread) }, unit),
     ),
   );
 }
@@ -675,15 +819,20 @@ export function openBucketForCount(count: number): OpenBucket {
 
 /**
  * One feed card assembled from a thread over its per-viewer visible
- * stitches (the caller applies blocks/hidden filtering first): every
- * count, snippet and the bounded slice derive from that same visible
- * set. Slice stitches carry their hand's first-appearance colour rank
- * (0–5 over the full visible thread), never a raw hand id. No
- * keep count and no rank ever appear on a card.
+ * stitches (the caller applies blocks/hidden filtering first): the
+ * strand shape, the whole-thread hand count and the bucket derive
+ * from that same visible set. The card shows the default strand
+ * (strands round, ST0; rules §11): its bounded slice and its
+ * stitch/word/char counts are that path's, so "+ N more" reads
+ * within the strand shown, while `handCount` stays the whole visible
+ * thread's (hands are per thread, rules §6) and colour ranks are
+ * first-appearance over the full visible thread (0–5), never raw
+ * hand ids. The bucket keeps its whole-visible-count thresholds:
+ * it is internal ordering plumbing, never shown. No keep count and
+ * no rank ever appear on a card. On an unsplit thread the default
+ * strand is the thread and every value is as before.
  */
 export function feedCardForThread(thread: Thread, visible: readonly Stitch[]): FeedCard {
-  let wordCount = 0;
-  let charCount = 0;
   const hands = new Set<HandId>();
   const colorByHand = new Map<HandId, number>();
   for (const stitch of visible) {
@@ -691,6 +840,13 @@ export function feedCardForThread(thread: Thread, visible: readonly Stitch[]): F
     if (!colorByHand.has(stitch.hand)) {
       colorByHand.set(stitch.hand, colorByHand.size % THREAD_COLORS);
     }
+  }
+  const visibleThread = { stitches: visible };
+  const strands = deriveStrands({ stitches: visible, knottedAt: thread.knottedAt, strands: thread.strands });
+  const shownPath = defaultStrand(visibleThread);
+  let wordCount = 0;
+  let charCount = 0;
+  for (const stitch of shownPath) {
     const counted = countForText(stitch.text);
     if (counted.unit === "word") {
       wordCount += counted.units;
@@ -698,8 +854,10 @@ export function feedCardForThread(thread: Thread, visible: readonly Stitch[]): F
       charCount += counted.units;
     }
   }
-  const sliceCount = cardSliceCount(visible.map((stitch) => stitch.text));
-  const first = visible[0];
+  const sliceCount = cardSliceCount(shownPath.map((stitch) => stitch.text));
+  const indexInVisible = new Map(visible.map((stitch, index) => [stitch.id, index]));
+  const first = shownPath[0];
+  const shownEnd = shownPath[shownPath.length - 1];
   const last = visible[visible.length - 1];
   return {
     id: thread.id,
@@ -710,17 +868,21 @@ export function feedCardForThread(thread: Thread, visible: readonly Stitch[]): F
     tags: [...thread.tags],
     dailyLineId: thread.dailyLineId ?? null,
     dailyLineHead: thread.dailyLineHead ?? null,
-    stitchCount: visible.length,
+    strands,
+    strandCount: strands.length,
+    defaultStrandEndId: shownEnd?.id ?? null,
+    stitchCount: shownPath.length,
     wordCount,
     charCount,
     handCount: hands.size,
     knottedAt: thread.knottedAt,
     lastStitchAt: last?.createdAt ?? thread.createdAt,
-    lastSnippet: last === undefined ? null : cardSnippet(last.text),
+    lastSnippet: shownEnd === undefined ? null : cardSnippet(shownEnd.text),
     openingSnippet: first === undefined ? null : cardSnippet(first.text),
     bucket: openBucketForCount(visible.length),
-    visibleStitches: visible.slice(0, sliceCount).map((stitch) => ({
+    visibleStitches: shownPath.slice(0, sliceCount).map((stitch) => ({
       id: stitch.id,
+      parentStitchId: parentIdOf(visible, indexInVisible.get(stitch.id) ?? -1),
       text: stitch.text,
       signature: stitch.signature,
       penName: stitch.penName,

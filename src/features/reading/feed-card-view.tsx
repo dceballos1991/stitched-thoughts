@@ -48,9 +48,13 @@ export function threadFromCard(
     createdAt: card.lastStitchAt,
     knottedAt: card.knottedAt,
     keptByMe: me?.keeps.includes(card.id) ?? false,
+    /* Strands (ST0): the card's strands ride through unchanged — the
+       slice is the default strand (ST3 draws the split shape). */
+    strands: card.strands.map((strand) => ({ ...strand })),
     stitches: card.visibleStitches.map((stitch) => ({
       id: stitch.id,
       threadId: card.id,
+      parentStitchId: stitch.parentStitchId,
       hand: `card-hand-${stitch.colorSeq}`,
       signature: stitch.signature,
       penName: stitch.penName,

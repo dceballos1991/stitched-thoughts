@@ -6,6 +6,7 @@ import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
 import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import { Toaster } from "@/ui";
 import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import { SignInDialog } from "@/features/me/sign-in-dialog";
@@ -144,6 +145,7 @@ function makeStitch(overrides: Partial<Stitch>): Stitch {
   return {
     id: "s-other",
     threadId: "t1",
+    parentStitchId: null,
     hand: "hand-other",
     signature: "named",
     penName: "heron",
@@ -167,7 +169,7 @@ function myStitch(overrides: Partial<Stitch> = {}): Stitch {
 }
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
+  const base: Thread = {
     id: "t1",
     form: "fragment",
     title: null,
@@ -180,7 +182,18 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches: [makeStitch({})],
+    strands: [],
     ...overrides,
+  };
+  const stitches = base.stitches.map((stitch, index) =>
+    index === 0 || stitch.parentStitchId !== null
+      ? stitch
+      : { ...stitch, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: overrides.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 

@@ -13,6 +13,7 @@ import type { StitchedClient } from "@/data/client";
 import { errorCode } from "@/data/errors";
 import {
   countWords,
+  deriveStrands,
   feedCardForThread,
   localDate,
   openFeed,
@@ -71,7 +72,7 @@ function simTransport(sim: SimClient): HttpTransport {
     suggestTags: (prefix) => sim.suggestTags(prefix),
     openThread: (input) => sim.openThread(input),
     addStitch: (input) => sim.addStitch(input),
-    knot: (threadId) => sim.knot(threadId),
+    knot: (threadId, endStitchId) => sim.knot(threadId, endStitchId),
     invite: (input) => sim.invite(input),
     toggleKeep: (threadId) => sim.toggleKeep(threadId),
     toggleFollow: (penName) => sim.toggleFollow(penName),
@@ -346,6 +347,214 @@ for (const arm of arms) {
       await client.knot(thread.id);
       const knotted = client.getSnapshot().threads.find((entry) => entry.id === thread.id);
       expect(knotted?.knottedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/);
+    });
+
+    it("strands: parent links record the continued stitch and Thread.strands projects unsplit then split", async () => {
+      const { client } = await signedIn(arm);
+      const backdoor = arm.backdoor(client);
+      const thread = await openMine(client, words(3));
+      const opening = thread.stitches[0];
+      expect(opening?.parentStitchId).toBeNull();
+      expect(thread.strands).toEqual([{ endStitchId: opening?.id, length: 1, knotted: false }]);
+      expect(backdoor.stitchLatestMineNow()).toBe(true);
+      const afterFake = await client.fetchThread(thread.id);
+      const fake = afterFake?.stitches[1];
+      expect(fake?.parentStitchId).toBe(opening?.id);
+      expect(afterFake?.strands).toEqual([{ endStitchId: fake?.id, length: 2, knotted: false }]);
+      const mine = await client.addStitch({
+        threadId: thread.id,
+        text: words(4),
+        signature: "named",
+        clientMutationId: nextMutationId(),
+        afterStitchId: fake?.id ?? "",
+      });
+      expect(mine.parentStitchId).toBe(fake?.id);
+      // A second writer deliberately splits from the fake stitch.
+      await backdoor.signOut();
+      await backdoor.signIn({ penName: "conf_other" });
+      const split = await backdoor.addStitch({
+        threadId: thread.id,
+        text: words(4),
+        signature: "named",
+        clientMutationId: nextMutationId(),
+        afterStitchId: fake?.id ?? "",
+        startStrand: true,
+      });
+      expect(split.parentStitchId).toBe(fake?.id);
+      const splitThread = await client.fetchThread(thread.id);
+      expect(splitThread?.strands).toEqual([
+        { endStitchId: mine.id, length: 3, knotted: false },
+        { endStitchId: split.id, length: 3, knotted: false },
+      ]);
+    });
+
+    it("strands: thread-moved carries the unseen stitches, spends nothing, and the retargeted retry publishes after them", async () => {
+      const { client } = await signedIn(arm);
+      const backdoor = arm.backdoor(client);
+      const thread = await openMine(client, words(3));
+      const openingId = thread.stitches[0]?.id ?? "";
+      expect(backdoor.stitchLatestMineNow()).toBe(true);
+      expect(backdoor.stitchLatestMineNow()).toBe(true);
+      const grown = await client.fetchThread(thread.id);
+      const unseen = grown?.stitches.slice(1) ?? [];
+      const wordsBefore = client.getSnapshot().me?.wordsUsedToday;
+      const mutationId = nextMutationId();
+      const error: unknown = await client
+        .addStitch({
+          threadId: thread.id,
+          text: words(4),
+          signature: "named",
+          clientMutationId: mutationId,
+          afterStitchId: openingId,
+        })
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ code: "thread-moved" });
+      expect((error as { newStitches?: { id: string }[] }).newStitches?.map((stitch) => stitch.id)).toEqual(
+        unseen.map((stitch) => stitch.id),
+      );
+      expect(client.getSnapshot().me?.wordsUsedToday).toBe(wordsBefore);
+      expect((await client.fetchThread(thread.id))?.stitches).toHaveLength(3);
+      const lastUnseen = unseen[unseen.length - 1];
+      const mine = await client.addStitch({
+        threadId: thread.id,
+        text: words(4),
+        signature: "named",
+        clientMutationId: mutationId,
+        afterStitchId: lastUnseen?.id ?? "",
+      });
+      expect(mine.parentStitchId).toBe(lastUnseen?.id);
+    });
+
+    it("strands: continuation-limit and strand-limit refuse a third continuation and a fourth strand", async () => {
+      const { client } = await signedIn(arm);
+      const backdoor = arm.backdoor(client);
+      const thread = await openMine(client, words(3));
+      const opening = thread.stitches[0]?.id ?? "";
+      const asWriter = async (penName: string, afterStitchId: string, startStrand = false) => {
+        await backdoor.signOut();
+        await backdoor.signIn({ penName });
+        return backdoor.addStitch({
+          threadId: thread.id,
+          text: words(4),
+          signature: "named",
+          clientMutationId: nextMutationId(),
+          afterStitchId,
+          startStrand,
+        });
+      };
+      const a = await asWriter("conf_w1", opening);
+      await asWriter("conf_w2", opening, true);
+      const c = await asWriter("conf_w3", a.id);
+      await asWriter("conf_w4", a.id, true);
+      await expect(asWriter("conf_w5", opening, true)).rejects.toMatchObject({
+        code: "continuation-limit",
+      });
+      const cont = await asWriter("conf_w6", c.id);
+      await expect(asWriter("conf_w7", c.id, true)).rejects.toMatchObject({
+        code: "strand-limit",
+      });
+      const fetched = await client.fetchThread(thread.id);
+      expect(fetched?.strands).toHaveLength(3);
+      expect(fetched?.stitches).toHaveLength(6);
+      expect(cont.parentStitchId).toBe(c.id);
+    });
+
+    it("strands: a capped strand knots alone and knotting the last open strand knots the thread", async () => {
+      const { client } = await signedIn(arm);
+      const backdoor = arm.backdoor(client);
+      const thread = await openMine(client, words(3));
+      const opening = thread.stitches[0]?.id ?? "";
+      const viaBackdoor = async (penName: string, afterStitchId: string, startStrand = false) => {
+        await backdoor.signOut();
+        await backdoor.signIn({ penName });
+        return backdoor.addStitch({
+          threadId: thread.id,
+          text: words(4),
+          signature: "named",
+          clientMutationId: nextMutationId(),
+          afterStitchId,
+          startStrand,
+        });
+      };
+      const a = await viaBackdoor("conf_w1", opening);
+      await backdoor.signOut();
+      await backdoor.signIn({ penName: "conf_tester" });
+      const b = await client.addStitch({
+        threadId: thread.id,
+        text: words(4),
+        signature: "named",
+        clientMutationId: nextMutationId(),
+        afterStitchId: a.id,
+      });
+      const c = await viaBackdoor("conf_w2", b.id);
+      const d = await viaBackdoor("conf_w1", c.id);
+      const x = await viaBackdoor("conf_w3", c.id, true);
+      const e = await viaBackdoor("conf_w2", d.id);
+      const f = await viaBackdoor("conf_w3", e.id);
+      const g = await viaBackdoor("conf_w4", f.id);
+      const capped = await client.fetchThread(thread.id);
+      expect(capped?.knottedAt).toBeNull();
+      expect(capped?.strands).toEqual([
+        { endStitchId: g.id, length: 8, knotted: true },
+        { endStitchId: x.id, length: 5, knotted: false },
+      ]);
+      // The opener knots the last open strand (restore my hand first:
+      // the setup writers signed the backdoor sim in and out).
+      await backdoor.signOut();
+      await backdoor.signIn({ penName: "conf_tester" });
+      await client.knot(thread.id, x.id);
+      const whole = await client.fetchThread(thread.id);
+      expect(whole?.knottedAt).not.toBeNull();
+      expect(whole?.strands.every((strand) => strand.knotted)).toBe(true);
+    });
+
+    it("strands: the feed card shows the default strand and counts strands, hands per thread", async () => {
+      const { client } = await signedIn(arm);
+      const backdoor = arm.backdoor(client);
+      const thread = await openMine(client, words(3));
+      const opening = thread.stitches[0]?.id ?? "";
+      expect(backdoor.stitchLatestMineNow()).toBe(true);
+      const grown = await client.fetchThread(thread.id);
+      const fake = grown?.stitches[1];
+      await client.addStitch({
+        threadId: thread.id,
+        text: words(4),
+        signature: "named",
+        clientMutationId: nextMutationId(),
+        afterStitchId: fake?.id ?? "",
+      });
+      await backdoor.signOut();
+      await backdoor.signIn({ penName: "conf_other" });
+      const split = await backdoor.addStitch({
+        threadId: thread.id,
+        text: words(4),
+        signature: "named",
+        clientMutationId: nextMutationId(),
+        afterStitchId: fake?.id ?? "",
+        startStrand: true,
+      });
+      let cursor: string | undefined;
+      let card: Awaited<ReturnType<typeof client.fetchFeedPage>>["cards"][number] | undefined;
+      for (let page = 0; page < 12 && !card; page += 1) {
+        const result = await client.fetchFeedPage("open", cursor);
+        card = result.cards.find((entry) => entry.id === thread.id);
+        if (result.nextCursor === null) break;
+        cursor = result.nextCursor;
+      }
+      expect(card, "the split thread reaches a feed card").toBeDefined();
+      expect(card?.strandCount).toBe(2);
+      expect(card?.defaultStrandEndId).toBe(split.id);
+      expect(card?.stitchCount).toBe(3);
+      expect(card?.visibleStitches.map((stitch) => stitch.id)).toEqual([
+        opening,
+        fake?.id,
+        split.id,
+      ]);
+      expect(card?.visibleStitches.map((stitch) => stitch.parentStitchId)).toEqual([
+        null,
+        opening,
+        fake?.id,
+      ]);
     });
 
     it("setHandMark pins on future named stitches, clears with null, and rejects invalid marks as invalid-hand-mark", async () => {
@@ -940,6 +1149,26 @@ type GoldenFile = {
     lastSnippet: string | null;
     dailyLineId: string | null;
     dailyLineHead: string | null;
+    // Strands round (ST0): the default-strand projection of the card.
+    strands: Thread["strands"];
+    strandCount: number;
+    defaultStrandEndId: string | null;
+  };
+  strandCard: {
+    threadId: string;
+    visibleStitchIds: string[];
+    visibleParentIds: (string | null)[];
+    colorSeqs: number[];
+    handCount: number;
+    stitchCount: number;
+    wordCount: number;
+    charCount: number;
+    bucket: string;
+    openingSnippet: string | null;
+    lastSnippet: string | null;
+    strands: Thread["strands"];
+    strandCount: number;
+    defaultStrandEndId: string | null;
   };
   dailyCard: {
     threadId: string;
@@ -968,6 +1197,7 @@ function goldenStitch(
   return {
     id: `${threadId}-s${goldenSeq}`,
     threadId,
+    parentStitchId: null,
     hand,
     signature: "anonymous",
     penName: null,
@@ -978,7 +1208,15 @@ function goldenStitch(
   };
 }
 
-function goldenThread(id: string, stitches: Stitch[], overrides: Partial<Thread> = {}): Thread {
+function goldenThread(id: string, input: Stitch[], overrides: Partial<Thread> = {}): Thread {
+  // Strands (ST0): an unparented fixture stitch continues the previous
+  // one (the linear chain the fixture means); explicit parents stand.
+  const stitches = input.map((stitch, index) =>
+    index === 0 || stitch.parentStitchId !== null
+      ? stitch
+      : { ...stitch, parentStitchId: input[index - 1]?.id ?? null },
+  );
+  const knottedAt = overrides.knottedAt ?? null;
   return {
     id,
     form: "fragment",
@@ -993,7 +1231,29 @@ function goldenThread(id: string, stitches: Stitch[], overrides: Partial<Thread>
     keptByMe: false,
     stitches,
     ...overrides,
+    strands: overrides.strands ?? deriveStrands({ stitches, knottedAt }),
   };
+}
+
+/**
+ * The strand golden case (ST0): a two-strand thread kept out of the
+ * shared fixture (and its cross-client order) so plan 06's server
+ * parity over `golden.threads` is untouched. Publish order: s1 s2 s3
+ * trunk, s4 first child of s3, s5 second child of s3, s6 under s4.
+ */
+function goldenStrandThread(): Thread {
+  const at = (minute: number): string =>
+    `2026-06-01T09:${String(minute).padStart(2, "0")}:00.000Z`;
+  const text = (prefix: string, n: number): string =>
+    Array.from({ length: n }, (_, k) => `${prefix}${k}`).join(" ");
+  return goldenThread("g-split", [
+    goldenStitch("g-split", "hand-a", text("a", 10), at(0), { id: "g-split-s1", parentStitchId: null }),
+    goldenStitch("g-split", "hand-b", text("b", 10), at(1), { id: "g-split-s2", parentStitchId: "g-split-s1" }),
+    goldenStitch("g-split", "hand-c", text("c", 10), at(2), { id: "g-split-s3", parentStitchId: "g-split-s2" }),
+    goldenStitch("g-split", "hand-d", text("d", 10), at(3), { id: "g-split-s4", parentStitchId: "g-split-s3" }),
+    goldenStitch("g-split", "hand-e", text("e", 5), at(4), { id: "g-split-s5", parentStitchId: "g-split-s3" }),
+    goldenStitch("g-split", "hand-f", text("f", 10), at(5), { id: "g-split-s6", parentStitchId: "g-split-s4" }),
+  ]);
 }
 
 function goldenFixture(): { me: Me; threads: Thread[]; now: string } {
@@ -1169,6 +1429,9 @@ describe("golden vectors", () => {
       lastSnippet: card.lastSnippet,
       dailyLineId: card.dailyLineId,
       dailyLineHead: card.dailyLineHead,
+      strands: card.strands,
+      strandCount: card.strandCount,
+      defaultStrandEndId: card.defaultStrandEndId,
     }).toEqual({
       handCount: golden.cardSlice.handCount,
       stitchCount: golden.cardSlice.stitchCount,
@@ -1179,6 +1442,47 @@ describe("golden vectors", () => {
       lastSnippet: golden.cardSlice.lastSnippet,
       dailyLineId: golden.cardSlice.dailyLineId,
       dailyLineHead: golden.cardSlice.dailyLineHead,
+      strands: golden.cardSlice.strands,
+      strandCount: golden.cardSlice.strandCount,
+      defaultStrandEndId: golden.cardSlice.defaultStrandEndId,
+    });
+  });
+
+  it("FeedCard strand golden case: default strand slice, whole-thread hands (ST0)", () => {
+    const thread = goldenStrandThread();
+    expect(thread.id).toBe(golden.strandCard.threadId);
+    const card = feedCardForThread(thread, thread.stitches);
+    expect(card.visibleStitches.map((stitch) => stitch.id)).toEqual(
+      golden.strandCard.visibleStitchIds,
+    );
+    expect(card.visibleStitches.map((stitch) => stitch.parentStitchId)).toEqual(
+      golden.strandCard.visibleParentIds,
+    );
+    expect(card.visibleStitches.map((stitch) => stitch.colorSeq)).toEqual(
+      golden.strandCard.colorSeqs,
+    );
+    expect({
+      handCount: card.handCount,
+      stitchCount: card.stitchCount,
+      wordCount: card.wordCount,
+      charCount: card.charCount,
+      bucket: card.bucket,
+      openingSnippet: card.openingSnippet,
+      lastSnippet: card.lastSnippet,
+      strands: card.strands,
+      strandCount: card.strandCount,
+      defaultStrandEndId: card.defaultStrandEndId,
+    }).toEqual({
+      handCount: golden.strandCard.handCount,
+      stitchCount: golden.strandCard.stitchCount,
+      wordCount: golden.strandCard.wordCount,
+      charCount: golden.strandCard.charCount,
+      bucket: golden.strandCard.bucket,
+      openingSnippet: golden.strandCard.openingSnippet,
+      lastSnippet: golden.strandCard.lastSnippet,
+      strands: golden.strandCard.strands,
+      strandCount: golden.strandCard.strandCount,
+      defaultStrandEndId: golden.strandCard.defaultStrandEndId,
     });
   });
 
@@ -1225,6 +1529,7 @@ describe("search perf guard", () => {
         stitches: [0, 1, 2].map((s) => ({
           id: `perf-${i}-s${s}`,
           threadId: `perf-${i}`,
+          parentStitchId: s === 0 ? null : `perf-${i}-s${s - 1}`,
           hand: `hand-${i}-${s}`,
           signature: "anonymous" as const,
           penName: null,
@@ -1232,6 +1537,7 @@ describe("search perf guard", () => {
           text: `the quiet ferry ${s} holds another ordinary sentence number ${i}`,
           createdAt: "2026-06-01T12:00:00.000Z",
         })),
+        strands: [{ endStitchId: `perf-${i}-s2`, length: 3, knotted: false }],
       });
     }
     threads.push({
@@ -1250,6 +1556,7 @@ describe("search perf guard", () => {
         {
           id: "needle-s1",
           threadId: "needle",
+          parentStitchId: null,
           hand: "hand-needle",
           signature: "anonymous",
           penName: null,
@@ -1258,6 +1565,7 @@ describe("search perf guard", () => {
           createdAt: "2026-06-01T12:00:00.000Z",
         },
       ],
+      strands: [{ endStitchId: "needle-s1", length: 1, knotted: false }],
     });
     const started = performance.now();
     const results = runSearch(threads, { q: "harbourmst" }, []);

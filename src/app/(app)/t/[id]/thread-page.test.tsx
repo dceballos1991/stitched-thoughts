@@ -35,6 +35,7 @@ const thread: Thread = {
     {
       id: "s1",
       threadId: "t-1",
+      parentStitchId: null,
       hand: "hand-1",
       signature: "anonymous",
       penName: null,
@@ -43,6 +44,7 @@ const thread: Thread = {
       createdAt: NOW,
     },
   ],
+  strands: [{ endStitchId: "s1", length: 1, knotted: false }],
 };
 
 const me: Me = {
@@ -180,6 +182,7 @@ describe("ThreadPage readiness", () => {
           text: "the harbour lights were still on",
         },
       ],
+      strands: [{ endStitchId: "s-u1", length: 1, knotted: false }],
     };
     renderPage(makeState({ threads: [untitled] }), "t-2");
     await waitFor(() => {

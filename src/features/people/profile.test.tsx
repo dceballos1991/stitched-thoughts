@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
 import type { ClientState, Me, PublicStats, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import { Toaster } from "@/ui";
 import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import { ProfilePage } from "./profile";
@@ -74,6 +75,7 @@ function stitch(
 ): Thread["stitches"][number] {
   return {
     threadId: "t",
+    parentStitchId: null,
     hand: "h-moth",
     signature: "named",
     penName: "moth",
@@ -85,7 +87,7 @@ function stitch(
 }
 
 function makeThread(id: string, partial: Partial<Thread> = {}): Thread {
-  return {
+  const base: Thread = {
     id,
     form: "story",
     title: `Thread ${id}`,
@@ -98,7 +100,18 @@ function makeThread(id: string, partial: Partial<Thread> = {}): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches: [stitch({ id: `${id}-s1`, threadId: id, text: "Moth opens here." })],
+    strands: [],
     ...partial,
+  };
+  const stitches = base.stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: partial.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 

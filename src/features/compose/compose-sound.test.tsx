@@ -92,6 +92,7 @@ function makeThread(): Thread {
       {
         id: "s-other",
         threadId: "t1",
+        parentStitchId: null,
         hand: "hand-other",
         signature: "named",
         penName: "heron",
@@ -100,6 +101,7 @@ function makeThread(): Thread {
         createdAt: NOW,
       },
     ],
+    strands: [{ endStitchId: "s-other", length: 1, knotted: false }],
   };
 }
 
@@ -348,6 +350,7 @@ describe("publish sounds", () => {
       knottedAt: null,
       keptByMe: false,
       stitches: [{ ...opening, text: "word ".repeat(459).trim() }],
+      strands: [{ endStitchId: opening.id, length: 1, knotted: false }],
     };
     const client = makeFakeClient(makeState({ threads: [thread] }));
     renderComposer(client, thread);

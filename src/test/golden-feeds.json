@@ -40,7 +40,15 @@
           "penName": "golden a",
           "isMine": false,
           "text": "the harbour at dawn",
-          "createdAt": "2026-06-09T09:00:00.000Z"
+          "createdAt": "2026-06-09T09:00:00.000Z",
+          "parentStitchId": null
+        }
+      ],
+      "strands": [
+        {
+          "endStitchId": "g-just-1-s1",
+          "length": 1,
+          "knotted": false
         }
       ]
     },
@@ -65,7 +73,8 @@
           "penName": "golden a",
           "isMine": false,
           "text": "first light over the pier",
-          "createdAt": "2026-06-09T09:00:00.000Z"
+          "createdAt": "2026-06-09T09:00:00.000Z",
+          "parentStitchId": null
         },
         {
           "id": "g-just-2-s3",
@@ -75,7 +84,15 @@
           "penName": null,
           "isMine": false,
           "text": "second hands answer quietly",
-          "createdAt": "2026-06-09T10:00:00.000Z"
+          "createdAt": "2026-06-09T10:00:00.000Z",
+          "parentStitchId": "g-just-2-s2"
+        }
+      ],
+      "strands": [
+        {
+          "endStitchId": "g-just-2-s3",
+          "length": 2,
+          "knotted": false
         }
       ]
     },
@@ -100,7 +117,8 @@
           "penName": "golden a",
           "isMine": false,
           "text": "morning ferry crosses slowly",
-          "createdAt": "2026-06-08T09:00:00.000Z"
+          "createdAt": "2026-06-08T09:00:00.000Z",
+          "parentStitchId": null
         },
         {
           "id": "g-move-1-s5",
@@ -110,7 +128,8 @@
           "penName": null,
           "isMine": false,
           "text": "gulls follow the wake home",
-          "createdAt": "2026-06-08T10:00:00.000Z"
+          "createdAt": "2026-06-08T10:00:00.000Z",
+          "parentStitchId": "g-move-1-s4"
         },
         {
           "id": "g-move-1-s6",
@@ -120,7 +139,15 @@
           "penName": "golden a",
           "isMine": false,
           "text": "the pier lights blink twice",
-          "createdAt": "2026-06-08T11:00:00.000Z"
+          "createdAt": "2026-06-08T11:00:00.000Z",
+          "parentStitchId": "g-move-1-s5"
+        }
+      ],
+      "strands": [
+        {
+          "endStitchId": "g-move-1-s6",
+          "length": 3,
+          "knotted": false
         }
       ]
     },
@@ -145,7 +172,8 @@
           "penName": "golden a",
           "isMine": false,
           "text": "quiet water under the bridge",
-          "createdAt": "2026-06-08T09:00:00.000Z"
+          "createdAt": "2026-06-08T09:00:00.000Z",
+          "parentStitchId": null
         },
         {
           "id": "g-move-2-s8",
@@ -155,7 +183,8 @@
           "penName": "golden c",
           "isMine": false,
           "text": "海は港の外で待ち続けた",
-          "createdAt": "2026-06-08T10:00:00.000Z"
+          "createdAt": "2026-06-08T10:00:00.000Z",
+          "parentStitchId": "g-move-2-s7"
         },
         {
           "id": "g-move-2-s9",
@@ -165,7 +194,8 @@
           "penName": null,
           "isMine": false,
           "text": "a slow bell counts the hour",
-          "createdAt": "2026-06-08T11:00:00.000Z"
+          "createdAt": "2026-06-08T11:00:00.000Z",
+          "parentStitchId": "g-move-2-s8"
         },
         {
           "id": "g-move-2-s10",
@@ -175,7 +205,15 @@
           "penName": "golden a",
           "isMine": false,
           "text": "the tide turns at midnight",
-          "createdAt": "2026-06-08T12:00:00.000Z"
+          "createdAt": "2026-06-08T12:00:00.000Z",
+          "parentStitchId": "g-move-2-s9"
+        }
+      ],
+      "strands": [
+        {
+          "endStitchId": "g-move-2-s10",
+          "length": 4,
+          "knotted": false
         }
       ]
     },
@@ -200,7 +238,8 @@
           "penName": "golden a",
           "isMine": false,
           "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24",
-          "createdAt": "2026-06-09T09:00:00.000Z"
+          "createdAt": "2026-06-09T09:00:00.000Z",
+          "parentStitchId": null
         },
         {
           "id": "g-near-1-s12",
@@ -210,7 +249,8 @@
           "penName": null,
           "isMine": false,
           "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24",
-          "createdAt": "2026-06-09T10:00:00.000Z"
+          "createdAt": "2026-06-09T10:00:00.000Z",
+          "parentStitchId": "g-near-1-s11"
         },
         {
           "id": "g-near-1-s13",
@@ -220,7 +260,8 @@
           "penName": "golden c",
           "isMine": false,
           "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19",
-          "createdAt": "2026-06-09T11:00:00.000Z"
+          "createdAt": "2026-06-09T11:00:00.000Z",
+          "parentStitchId": "g-near-1-s12"
         },
         {
           "id": "g-near-1-s14",
@@ -230,7 +271,8 @@
           "penName": "golden a",
           "isMine": false,
           "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19",
-          "createdAt": "2026-06-09T12:00:00.000Z"
+          "createdAt": "2026-06-09T12:00:00.000Z",
+          "parentStitchId": "g-near-1-s13"
         },
         {
           "id": "g-near-1-s15",
@@ -240,7 +282,8 @@
           "penName": null,
           "isMine": false,
           "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14",
-          "createdAt": "2026-06-09T13:00:00.000Z"
+          "createdAt": "2026-06-09T13:00:00.000Z",
+          "parentStitchId": "g-near-1-s14"
         },
         {
           "id": "g-near-1-s16",
@@ -250,7 +293,15 @@
           "penName": null,
           "isMine": false,
           "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9",
-          "createdAt": "2026-06-09T14:00:00.000Z"
+          "createdAt": "2026-06-09T14:00:00.000Z",
+          "parentStitchId": "g-near-1-s15"
+        }
+      ],
+      "strands": [
+        {
+          "endStitchId": "g-near-1-s16",
+          "length": 6,
+          "knotted": false
         }
       ]
     },
@@ -275,7 +326,8 @@
           "penName": "golden a",
           "isMine": false,
           "text": "old harbour songs at dusk",
-          "createdAt": "2026-06-05T09:00:00.000Z"
+          "createdAt": "2026-06-05T09:00:00.000Z",
+          "parentStitchId": null
         },
         {
           "id": "g-near-2-s18",
@@ -285,7 +337,8 @@
           "penName": null,
           "isMine": false,
           "text": "salt on the rope ladder",
-          "createdAt": "2026-06-05T10:00:00.000Z"
+          "createdAt": "2026-06-05T10:00:00.000Z",
+          "parentStitchId": "g-near-2-s17"
         },
         {
           "id": "g-near-2-s19",
@@ -295,7 +348,8 @@
           "penName": "golden a",
           "isMine": false,
           "text": "the ferry horn answers",
-          "createdAt": "2026-06-06T09:00:00.000Z"
+          "createdAt": "2026-06-06T09:00:00.000Z",
+          "parentStitchId": "g-near-2-s18"
         },
         {
           "id": "g-near-2-s20",
@@ -305,7 +359,8 @@
           "penName": "golden c",
           "isMine": false,
           "text": "nets dry on the harbour wall",
-          "createdAt": "2026-06-06T10:00:00.000Z"
+          "createdAt": "2026-06-06T10:00:00.000Z",
+          "parentStitchId": "g-near-2-s19"
         },
         {
           "id": "g-near-2-s21",
@@ -315,7 +370,15 @@
           "penName": null,
           "isMine": false,
           "text": "last light on still water",
-          "createdAt": "2026-06-07T12:00:00.000Z"
+          "createdAt": "2026-06-07T12:00:00.000Z",
+          "parentStitchId": "g-near-2-s20"
+        }
+      ],
+      "strands": [
+        {
+          "endStitchId": "g-near-2-s21",
+          "length": 5,
+          "knotted": false
         }
       ]
     },
@@ -340,7 +403,8 @@
           "penName": "golden a",
           "isMine": false,
           "text": "a finished little story",
-          "createdAt": "2026-06-09T09:00:00.000Z"
+          "createdAt": "2026-06-09T09:00:00.000Z",
+          "parentStitchId": null
         },
         {
           "id": "g-knotted-s23",
@@ -350,7 +414,8 @@
           "penName": null,
           "isMine": false,
           "text": "it ends where it began",
-          "createdAt": "2026-06-09T10:00:00.000Z"
+          "createdAt": "2026-06-09T10:00:00.000Z",
+          "parentStitchId": "g-knotted-s22"
         },
         {
           "id": "g-knotted-s24",
@@ -360,7 +425,15 @@
           "penName": "golden a",
           "isMine": false,
           "text": "the knot holds fast",
-          "createdAt": "2026-06-09T11:00:00.000Z"
+          "createdAt": "2026-06-09T11:00:00.000Z",
+          "parentStitchId": "g-knotted-s23"
+        }
+      ],
+      "strands": [
+        {
+          "endStitchId": "g-knotted-s24",
+          "length": 3,
+          "knotted": true
         }
       ]
     },
@@ -385,7 +458,8 @@
           "penName": null,
           "isMine": false,
           "text": "full thread stitch 0",
-          "createdAt": "2026-06-09T09:00:00.000Z"
+          "createdAt": "2026-06-09T09:00:00.000Z",
+          "parentStitchId": null
         },
         {
           "id": "g-full-s26",
@@ -395,7 +469,8 @@
           "penName": null,
           "isMine": false,
           "text": "full thread stitch 1",
-          "createdAt": "2026-06-09T10:00:00.000Z"
+          "createdAt": "2026-06-09T10:00:00.000Z",
+          "parentStitchId": "g-full-s25"
         },
         {
           "id": "g-full-s27",
@@ -405,7 +480,8 @@
           "penName": null,
           "isMine": false,
           "text": "full thread stitch 2",
-          "createdAt": "2026-06-09T11:00:00.000Z"
+          "createdAt": "2026-06-09T11:00:00.000Z",
+          "parentStitchId": "g-full-s26"
         },
         {
           "id": "g-full-s28",
@@ -415,7 +491,8 @@
           "penName": null,
           "isMine": false,
           "text": "full thread stitch 3",
-          "createdAt": "2026-06-09T12:00:00.000Z"
+          "createdAt": "2026-06-09T12:00:00.000Z",
+          "parentStitchId": "g-full-s27"
         },
         {
           "id": "g-full-s29",
@@ -425,7 +502,8 @@
           "penName": null,
           "isMine": false,
           "text": "full thread stitch 4",
-          "createdAt": "2026-06-09T13:00:00.000Z"
+          "createdAt": "2026-06-09T13:00:00.000Z",
+          "parentStitchId": "g-full-s28"
         },
         {
           "id": "g-full-s30",
@@ -435,7 +513,8 @@
           "penName": null,
           "isMine": false,
           "text": "full thread stitch 5",
-          "createdAt": "2026-06-09T14:00:00.000Z"
+          "createdAt": "2026-06-09T14:00:00.000Z",
+          "parentStitchId": "g-full-s29"
         },
         {
           "id": "g-full-s31",
@@ -445,7 +524,8 @@
           "penName": null,
           "isMine": false,
           "text": "full thread stitch 6",
-          "createdAt": "2026-06-09T15:00:00.000Z"
+          "createdAt": "2026-06-09T15:00:00.000Z",
+          "parentStitchId": "g-full-s30"
         },
         {
           "id": "g-full-s32",
@@ -455,7 +535,15 @@
           "penName": null,
           "isMine": false,
           "text": "full thread stitch 7",
-          "createdAt": "2026-06-09T16:00:00.000Z"
+          "createdAt": "2026-06-09T16:00:00.000Z",
+          "parentStitchId": "g-full-s31"
+        }
+      ],
+      "strands": [
+        {
+          "endStitchId": "g-full-s32",
+          "length": 8,
+          "knotted": false
         }
       ]
     }
@@ -488,7 +576,16 @@
     "openingSnippet": "w0 w1 w2 w3 w4 w5...",
     "lastSnippet": "w0 w1 w2 w3 w4 w5...",
     "dailyLineId": null,
-    "dailyLineHead": null
+    "dailyLineHead": null,
+    "strands": [
+      {
+        "endStitchId": "g-near-1-s16",
+        "length": 6,
+        "knotted": false
+      }
+    ],
+    "strandCount": 1,
+    "defaultStrandEndId": "g-near-1-s16"
   },
   "dailyCard": {
     "threadId": "g-just-1",
@@ -497,5 +594,50 @@
     "stitchCount": 1,
     "wordCount": 4,
     "charCount": 0
+  },
+  "strandCard": {
+    "threadId": "g-split",
+    "visibleStitchIds": [
+      "g-split-s1",
+      "g-split-s2",
+      "g-split-s3",
+      "g-split-s4",
+      "g-split-s6"
+    ],
+    "visibleParentIds": [
+      null,
+      "g-split-s1",
+      "g-split-s2",
+      "g-split-s3",
+      "g-split-s4"
+    ],
+    "colorSeqs": [
+      0,
+      1,
+      2,
+      3,
+      5
+    ],
+    "handCount": 6,
+    "stitchCount": 5,
+    "wordCount": 50,
+    "charCount": 0,
+    "bucket": "nearly-knotted",
+    "openingSnippet": "a0 a1 a2 a3 a4 a5...",
+    "lastSnippet": "f0 f1 f2 f3 f4 f5...",
+    "strands": [
+      {
+        "endStitchId": "g-split-s6",
+        "length": 5,
+        "knotted": false
+      },
+      {
+        "endStitchId": "g-split-s5",
+        "length": 4,
+        "knotted": false
+      }
+    ],
+    "strandCount": 2,
+    "defaultStrandEndId": "g-split-s6"
   }
 }

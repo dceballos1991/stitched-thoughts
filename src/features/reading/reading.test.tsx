@@ -6,6 +6,7 @@ import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
 import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { ClientState, HandMark, Me, Stitch, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { Toaster } from "@/ui";
 import { Feed } from "./feed";
@@ -109,6 +110,7 @@ function hoursAgo(hours: number): string {
 function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
   return {
     threadId: "open-1",
+    parentStitchId: null,
     hand: "hand-1",
     signature: "anonymous",
     penName: null,
@@ -120,7 +122,7 @@ function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
 }
 
 function makeThread(partial: Partial<Thread> & { id: string }): Thread {
-  return {
+  const base: Thread = {
     form: "story",
     title: null,
     seed: null,
@@ -132,7 +134,18 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches: [],
+    strands: [],
     ...partial,
+  };
+  const stitches = base.stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: partial.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 

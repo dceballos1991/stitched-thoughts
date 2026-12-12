@@ -6,6 +6,7 @@
 // beside their surfaces.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Stitch, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import { createSimClient, SIM_STORAGE_KEY, type SimClient } from "./client";
 import { runSearch } from "./search";
 
@@ -33,6 +34,7 @@ const words = (count: number): string =>
 function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
   return {
     threadId: "t",
+    parentStitchId: null,
     hand: "hand-x",
     signature: "anonymous",
     penName: null,
@@ -44,7 +46,7 @@ function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
 }
 
 function makeThread(partial: Partial<Thread> & { id: string }): Thread {
-  return {
+  const base: Thread = {
     form: "fragment",
     title: null,
     seed: null,
@@ -56,7 +58,18 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches: [],
+    strands: [],
     ...partial,
+  };
+  const stitches = base.stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: partial.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 

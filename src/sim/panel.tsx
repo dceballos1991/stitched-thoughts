@@ -224,6 +224,17 @@ export function SimPanel() {
               />
             </PanelGroup>
             <Separator />
+            <PanelGroup title="strands">
+              <PanelButton
+                label="someone stitches while i write"
+                shortLabel="stitches while i write"
+                onClick={runBoolean(
+                  () => client.stitchWhileIWriteNow(),
+                  "no thread to stitch.",
+                )}
+              />
+            </PanelGroup>
+            <Separator />
             <PanelGroup title="time">
               <PanelButton
                 label="skip to tomorrow"

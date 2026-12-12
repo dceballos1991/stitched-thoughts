@@ -44,6 +44,9 @@ function makeCard(id: string): FeedCard {
     tags: [],
     dailyLineId: null,
     dailyLineHead: null,
+    strands: [],
+    strandCount: 1,
+    defaultStrandEndId: null,
     stitchCount: 1,
     wordCount: 3,
     charCount: 0,
@@ -74,6 +77,7 @@ function makeThread(): Thread {
       {
         id: "stitch-1",
         threadId: "thread-1",
+        parentStitchId: null,
         hand: "hand-1",
         signature: "named",
         penName: "marrow",
@@ -82,6 +86,7 @@ function makeThread(): Thread {
         createdAt: "2026-06-10T11:00:00.000Z",
       },
     ],
+    strands: [{ endStitchId: "stitch-1", length: 1, knotted: false }],
   };
 }
 

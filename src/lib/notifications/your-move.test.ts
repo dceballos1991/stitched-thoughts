@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { unseenStitches } from "@/domain/rules";
+import { deriveStrands, unseenStitches } from "@/domain/rules";
 import type { Me, Stitch, Thread } from "@/domain/types";
 import {
   deriveYourMoveHeads,
@@ -13,6 +13,7 @@ function stitch(overrides: Partial<Stitch> = {}): Stitch {
   return {
     id: `stitch-${seq}`,
     threadId: "thread-1",
+    parentStitchId: null,
     hand: "hand-other",
     signature: "anonymous",
     penName: null,
@@ -23,7 +24,12 @@ function stitch(overrides: Partial<Stitch> = {}): Stitch {
   };
 }
 
-function domainThread(stitches: Stitch[]): Thread {
+function domainThread(input: Stitch[]): Thread {
+  const stitches = input.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: input[index - 1]?.id ?? null },
+  );
   return {
     id: "thread-1",
     form: "fragment",
@@ -37,6 +43,7 @@ function domainThread(stitches: Stitch[]): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches,
+    strands: deriveStrands({ stitches, knottedAt: null }),
   };
 }
 

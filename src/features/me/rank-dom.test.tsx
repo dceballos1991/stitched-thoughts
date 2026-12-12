@@ -73,6 +73,11 @@ function makeMe(overrides: Partial<Me> = {}): Me {
 }
 
 function rankedThread(id: string, stitches: Thread["stitches"]): Thread {
+  const chained = stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: stitches[index - 1]?.id ?? null },
+  );
   return {
     id,
     form: "story",
@@ -85,7 +90,14 @@ function rankedThread(id: string, stitches: Thread["stitches"]): Thread {
     createdAt: "2026-12-10T09:00:00",
     knottedAt: null,
     keptByMe: false,
-    stitches,
+    stitches: chained,
+    strands: [
+      {
+        endStitchId: chained[chained.length - 1]?.id ?? "",
+        length: chained.length,
+        knotted: false,
+      },
+    ],
   };
 }
 
@@ -131,6 +143,7 @@ describe("no rank reaches the DOM (privacy F4)", () => {
       {
         id: "t-ranked-s1",
         threadId: "t-ranked",
+        parentStitchId: null,
         hand: "h-moth",
         signature: "named",
         penName: "moth",
@@ -157,6 +170,7 @@ describe("no rank reaches the DOM (privacy F4)", () => {
       {
         id: "t-mine-s1",
         threadId: "t-mine",
+        parentStitchId: null,
         hand: "h-mine",
         signature: "anonymous",
         penName: null,

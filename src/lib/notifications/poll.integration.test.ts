@@ -481,15 +481,16 @@ describeDb("plan 08 poll (integration)", () => {
 
     // Domain parity on the same fixture (all bucket-closed at RELEASED).
     const domainStitches: DomainStitch[] = [
-      { id: stitchIds[0] as string, threadId, hand: hands.get("viewer") as string, signature: "anonymous", penName: null, isMine: true, text: openingText, createdAt: "2026-06-10T08:00:00.000Z" },
-      { id: stitchIds[1] as string, threadId, hand: hands.get("named") as string, signature: "named", penName: "marrow", isMine: false, text: "marrow two words follow now friend", createdAt: "2026-06-10T09:59:00.000Z" },
-      { id: stitchIds[2] as string, threadId, hand: hands.get("anon") as string, signature: "anonymous", penName: null, isMine: false, text: "quiet anonymous words arrive here", createdAt: "2026-06-10T10:00:00.000Z" },
+      { id: stitchIds[0] as string, threadId, parentStitchId: null, hand: hands.get("viewer") as string, signature: "anonymous", penName: null, isMine: true, text: openingText, createdAt: "2026-06-10T08:00:00.000Z" },
+      { id: stitchIds[1] as string, threadId, parentStitchId: stitchIds[0] as string, hand: hands.get("named") as string, signature: "named", penName: "marrow", isMine: false, text: "marrow two words follow now friend", createdAt: "2026-06-10T09:59:00.000Z" },
+      { id: stitchIds[2] as string, threadId, parentStitchId: stitchIds[1] as string, hand: hands.get("anon") as string, signature: "anonymous", penName: null, isMine: false, text: "quiet anonymous words arrive here", createdAt: "2026-06-10T10:00:00.000Z" },
     ];
     const domainThread: DomainThread = {
       id: threadId, form: "fragment", title: null, seed: null, tags: [],
       lang: "en", dailyLineId: null, dailyLineHead: null,
       createdAt: "2026-06-10T08:00:00.000Z", knottedAt: null,
       keptByMe: false, stitches: domainStitches,
+      strands: [{ endStitchId: stitchIds[2] as string, length: 3, knotted: false }],
     };
     const domainMe: DomainMe = {
       id: viewer.userId, penName: "move viewer", claimed: true,

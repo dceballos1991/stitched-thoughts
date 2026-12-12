@@ -39,6 +39,7 @@ import * as handmarkActions from "@/lib/handmarks/actions";
 import * as claimActions from "@/lib/auth/claim-action";
 import * as sessionActions from "@/lib/auth/sessions";
 import type { PollResponse } from "@/lib/notifications/poll-service";
+import { deriveStrands } from "@/domain/rules";
 
 export type { SignInGateContextValue };
 
@@ -46,9 +47,10 @@ type BellRowShape = PollResponse["notifications"][number];
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   "signed-out", "knotted", "twice-in-row", "max-per-hand", "no-words",
+  "strand-limit", "continuation-limit",
   "empty", "too-long", "thread-full", "title-too-long",
   "invalid-pen-name", "invalid-tags", "not-found", "not-allowed",
-  "rate-limited", "offline", "invalid-hand-mark", "unknown",
+  "rate-limited", "offline", "invalid-hand-mark", "thread-moved", "unknown",
 ]);
 
 /**
@@ -63,6 +65,16 @@ export function mapTransportError(error: unknown): StitchedError {
   if (status === 429) return new StitchedError("rate-limited");
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "string" && KNOWN_CODES.has(code)) {
+    // Strands (ST0): a `thread-moved` verdict carries its unseen
+    // stitches across the transport when the error object does; the
+    // sim-backed and same-process arms preserve them verbatim. The
+    // real Server Action wire is ST4's to shape (plan 19).
+    const newStitches = (error as { newStitches?: unknown } | null)?.newStitches;
+    if (code === "thread-moved" && Array.isArray(newStitches)) {
+      return new StitchedError("thread-moved", code, {
+        newStitches: newStitches as Stitch[],
+      });
+    }
     return new StitchedError(code as StitchedErrorCode);
   }
   const message = error instanceof Error ? error.message : "";
@@ -183,8 +195,8 @@ export type HttpTransport = {
   search(query: SearchQuery): Promise<SearchResults>;
   suggestTags(prefix: string): Promise<string[]>;
   openThread(input: Parameters<typeof mutationActions.openThread>[0]): Promise<Thread>;
-  addStitch(input: { threadId: string; text: string; signature: Stitch["signature"]; clientMutationId: string }): Promise<Stitch>;
-  knot(threadId: string): Promise<void>;
+  addStitch(input: { threadId: string; text: string; signature: Stitch["signature"]; clientMutationId: string; afterStitchId?: string | null; startStrand?: boolean }): Promise<Stitch>;
+  knot(threadId: string, endStitchId?: string): Promise<void>;
   invite(input: { threadId: string; penName: string }): Promise<void>;
   toggleKeep(threadId: string): Promise<void>;
   toggleFollow(penName: string): Promise<void>;
@@ -225,7 +237,7 @@ export function defaultHttpTransport(): HttpTransport {
     suggestTags: (prefix) => readActions.suggestTags(prefix),
     openThread: (input) => mutationActions.openThread(input),
     addStitch: (input) => mutationActions.addStitch(input),
-    knot: (threadId) => mutationActions.knot(threadId),
+    knot: (threadId, endStitchId) => mutationActions.knot(threadId, endStitchId),
     invite: (input) => mutationActions.invite(input),
     toggleKeep: (threadId) => mutationActions.toggleKeep(threadId),
     toggleFollow: (penName) => mutationActions.toggleFollow(penName),
@@ -729,12 +741,21 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       const stitch = await guard(() => transport.addStitch(input));
       const cached = threadCache.get(input.threadId);
       if (cached && !cached.stitches.some((s) => s.id === stitch.id)) {
-        threadCache.set(cached.id, {
+        const merged = {
           ...cached,
           stitches: [...cached.stitches, stitch].sort((a, b) =>
             a.createdAt === b.createdAt
               ? 0
               : a.createdAt.localeCompare(b.createdAt),
+          ),
+        };
+        // Strands (ST0): recompute the strand shape over the merged
+        // stitches, keeping the knotted ends the cache already knew.
+        threadCache.set(cached.id, {
+          ...merged,
+          strands: deriveStrands(
+            merged,
+            cached.strands.filter((strand) => strand.knotted).map((strand) => strand.endStitchId),
           ),
         });
         notify(["threads"]);
@@ -743,8 +764,8 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       return stitch;
     },
 
-    async knot(threadId) {
-      await guard(() => transport.knot(threadId));
+    async knot(threadId, endStitchId) {
+      await guard(() => transport.knot(threadId, endStitchId));
       await refetchThreadIntoCache(threadId);
     },
 

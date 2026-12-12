@@ -21,11 +21,11 @@
 // sets the session-token-hash GUC transaction-locally (D-04/E21).
 // Signed-out viewers make zero definer calls. No payload selects
 // timezone, threads.keep_count, rank_score, or rank_band (R9/P2).
-import { feedCardForThread, normalizeReadLanguages } from "@/domain/rules";
+import { deriveStrands, feedCardForThread, normalizeReadLanguages } from "@/domain/rules";
 import { setWriterGuc } from "@/lib/auth/require-writer";
 import { truncateToMinute } from "@/lib/time";
 import { getDbClientFromEnv } from "@/db/client";
-import type { FeedCard, Form, HandMark, Signature, Thread } from "@/domain/types";
+import type { FeedCard, Form, HandMark, Signature, Stitch, Thread } from "@/domain/types";
 import type { Sql, TransactionSql } from "postgres";
 
 export type SqlExec = Sql | TransactionSql;
@@ -382,6 +382,23 @@ export async function assembleFeedCards(
   const cards: FeedCard[] = [];
   for (const { thread, visible, tags } of prepared) {
     const myHand = myHands.get(thread.id);
+    const knottedAt = thread.knotted_at === null ? null : isoMinute(thread.knotted_at);
+    /* Strands (ST0): linear degradation until plan 19 (see overlay). */
+    const stitches: Stitch[] = visible.map((stitch, index) => ({
+      id: stitch.id,
+      threadId: thread.id,
+      parentStitchId: index === 0 ? null : (visible[index - 1]?.id ?? null),
+      hand: stitch.hand_id,
+      signature: stitch.signature as Signature,
+      penName: stitch.display_pen_name,
+      isMine: myHand !== undefined && stitch.hand_id === myHand,
+      handMark:
+        stitch.signature === "named" && stitch.hand_mark_id !== null
+          ? (marks.get(stitch.hand_mark_id) ?? null)
+          : null,
+      text: stitch.text,
+      createdAt: isoMinute(stitch.created_at),
+    }));
     const domainThread: Thread = {
       id: thread.id,
       form: thread.form as Form,
@@ -393,22 +410,10 @@ export async function assembleFeedCards(
       dailyLineId: null,
       dailyLineHead: null,
       createdAt: isoMinute(thread.created_at),
-      knottedAt: thread.knotted_at === null ? null : isoMinute(thread.knotted_at),
+      knottedAt,
       keptByMe: false,
-      stitches: visible.map((stitch) => ({
-        id: stitch.id,
-        threadId: thread.id,
-        hand: stitch.hand_id,
-        signature: stitch.signature as Signature,
-        penName: stitch.display_pen_name,
-        isMine: myHand !== undefined && stitch.hand_id === myHand,
-        handMark:
-          stitch.signature === "named" && stitch.hand_mark_id !== null
-            ? (marks.get(stitch.hand_mark_id) ?? null)
-            : null,
-        text: stitch.text,
-        createdAt: isoMinute(stitch.created_at),
-      })),
+      stitches,
+      strands: deriveStrands({ stitches, knottedAt }),
     };
     cards.push(feedCardForThread(domainThread, domainThread.stitches));
   }

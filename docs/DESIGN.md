@@ -297,3 +297,29 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Composer**: the write-first gate wraps the existing publish without changing the
   sheet; the held draft carries the pinned line id, and a landed line opening still
   offers the share slip before navigation. No new tokens or `src/ui` primitives.
+
+## Strands contract (strands round, ST0)
+
+ST0 ships no surface: no new tokens, no new `src/ui` primitives, no new sounds. The
+diagram, fork chooser and collision sheet are ST1–ST3, built on the existing kit over
+this contract. What is pinned here for them:
+
+- **Vocabulary.** "strand" and "split" only, in code and copy — never branch, fork or
+  tree (binding rules; the git-graph look is explicitly refused). UI copy stays
+  lowercase with terminal periods. Shipped copy so far, in
+  `src/features/compose/controls.tsx`: "this thread already has three strands." and
+  "that stitch already continues two ways." for the two split-limit gates, and the
+  `thread-moved` fallback "someone stitched while you wrote. your words are kept."
+  (ST3's collision sheet owns the real choice copy: "add mine after theirs." /
+  "start a strand from where i was." per the binding plan.)
+- **Feed card contract.** A card shows the default strand (most recent stitch's
+  strand): slice, stitch/word/char counts and snippets are that path's; `handCount`
+  stays whole-thread. The card carries `strands`, `strandCount` and
+  `defaultStrandEndId` (D-52); rendering the "3 strands." meta is ST3's. Unsplit
+  cards read exactly as before.
+- **Reading contract for ST1–ST3.** `Thread.strands` is creation-ordered and stable
+  while strands grow; a stitch's number is its depth on its strand; the URL names
+  the chosen strand by its end stitch (`?s=<endStitchId>`, ST2). Colours stay
+  per-thread first-appearance — no strand gets a hue of its own.
+- **Simulator panel.** The strands group ("someone stitches while i write") is sim
+  chrome only, styled by the existing panel kit like every other group.

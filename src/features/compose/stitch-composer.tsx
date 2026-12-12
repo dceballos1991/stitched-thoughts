@@ -439,6 +439,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const draftStitch: Stitch = {
     id: "draft-readback",
     threadId: thread.id,
+    parentStitchId: thread.stitches[thread.stitches.length - 1]?.id ?? null,
     hand: mine?.hand ?? "hand-readback",
     signature,
     penName: signature === "named" ? (me?.penName ?? null) : null,

@@ -1,5 +1,6 @@
 // Clients reject with StitchedError; the UI maps codes to copy (never shows `message`).
 import type { StitchBlock } from "@/domain/rules";
+import type { Stitch } from "@/domain/types";
 
 export type StitchedErrorCode =
   | StitchBlock
@@ -14,12 +15,28 @@ export type StitchedErrorCode =
   | "rate-limited"
   | "offline"
   | "invalid-hand-mark"
+  // Strands round (ST0, D-52): the stitch the writer was continuing
+  // gained a continuation they had not seen (rules §2). Carries the
+  // unseen stitches so the composer can offer its two choices; the
+  // draft is untouched and nothing was published or debited.
+  | "thread-moved"
   | "unknown";
 
 export class StitchedError extends Error {
-  constructor(public readonly code: StitchedErrorCode, message?: string) {
+  public readonly code: StitchedErrorCode;
+  /**
+   * Strands collision (rules §2): the stitches that landed under the
+   * stitch the writer was continuing while they wrote, in publish
+   * order. Present only on a `thread-moved` error; the last of them
+   * is the end "add mine after theirs" would continue.
+   */
+  public readonly newStitches?: Stitch[];
+
+  constructor(code: StitchedErrorCode, message?: string, payload?: { newStitches?: Stitch[] }) {
     super(message ?? code);
     this.name = "StitchedError";
+    this.code = code;
+    this.newStitches = payload?.newStitches;
   }
 }
 

@@ -180,6 +180,10 @@ export const STITCH_BLOCK_COPY: Record<StitchBlock, string> = {
   "twice-in-row": "you wrote last — wait for another hand.",
   "max-per-hand": "your two stitches are in.",
   "no-words": "no words left today — back tomorrow.",
+  // Strands (ST0): publish-time split gates; the composer surfaces
+  // them in words if a race lands there despite canSplitFrom.
+  "strand-limit": "this thread already has three strands.",
+  "continuation-limit": "that stitch already continues two ways.",
 };
 
 export const NO_WORDS_COPY = STITCH_BLOCK_COPY["no-words"];
@@ -205,6 +209,11 @@ export const COMPOSE_ERROR_COPY: Record<StitchedErrorCode, string> = {
   "rate-limited": "slow down a moment, then try again.",
   offline: "you appear to be offline.",
   "invalid-hand-mark": "that hand mark does not work. try drawing it again.",
+  // Strands (ST0): shown only if the collision sheet (ST3) cannot
+  // take the error; the draft itself is never lost either way.
+  "thread-moved": "someone stitched while you wrote. your words are kept.",
+  "strand-limit": STITCH_BLOCK_COPY["strand-limit"],
+  "continuation-limit": STITCH_BLOCK_COPY["continuation-limit"],
   unknown: "something went wrong. try again.",
 };
 

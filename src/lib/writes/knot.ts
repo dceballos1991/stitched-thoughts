@@ -15,7 +15,14 @@ import {
 import { asStitchedError } from "./errors-map";
 import { invalidateThreads as defaultInvalidateThreads } from "@/lib/reads/invalidate";
 
-export async function knotCore(threadId: string, deps: WriteDeps): Promise<void> {
+export async function knotCore(
+  threadId: string,
+  deps: WriteDeps,
+  // Strands (ST0): named-strand knots arrive with plan 19; until then
+  // every knot ties the whole thread, as before.
+  _endStitchId?: string,
+): Promise<void> {
+  void _endStitchId;
   const route = "knot-thread";
   try {
     await recordBurstAttempt(deps, "publish-burst");

@@ -159,10 +159,12 @@ export type StitchedClient = {
    */
   fetchFeedPage(kind: FeedKind, cursor?: string): Promise<FeedPage>;
   /**
-   * The whole thread (at most 8 stitches, in order) with the viewer
-   * overlay applied. Block filtering of the display list stays
-   * client-side (D-10): the body text itself is public thread text.
-   * Null when the thread is not found or not visible to this reader.
+   * The whole thread (at most 8 stitches per strand, at most 3
+   * strands, in publish order with parent links and the strand
+   * projection carried on `Thread.strands`) with the viewer overlay
+   * applied. Block filtering of the display list stays client-side
+   * (D-10): the body text itself is public thread text. Null when
+   * the thread is not found or not visible to this reader.
    */
   fetchThread(id: string): Promise<Thread | null>;
   /** One writer's profile page of feed cards; null profile when not found. */
@@ -223,9 +225,51 @@ export type StitchedClient = {
    * attempt sequence and reuses it on retry, and a retry with the same
    * key returns the existing stitch with no double spool debit before
    * any other check runs.
+   *
+   * Strands (ST0, D-52; binding rules §1–§4): `afterStitchId` is the
+   * stitch the writer was continuing — the end of the strand they
+   * were reading, or the stitch a deliberate split starts from. The
+   * published stitch records it as `parentStitchId`. Omitted or null
+   * continues the default strand's end (the strand with the most
+   * recent stitch), which is what a strand-unaware caller means by
+   * "the tail"; strand-aware composers always pass it. Two verdicts
+   * guard a publish whose target has moved:
+   *
+   * - Collision is never silent (§2): when `afterStitchId` already
+   *   has a continuation and `startStrand` is not set, the publish
+   *   rejects with a `thread-moved` StitchedError carrying
+   *   `newStitches` — everything that landed under that stitch,
+   *   unseen, in publish order. Nothing is published and no spool is
+   *   spent; the draft stays. The composer then retries with the
+   *   same `clientMutationId` either after the last new stitch
+   *   ("add mine after theirs.", the writer may edit first) or with
+   *   the original `afterStitchId` plus `startStrand: true`
+   *   ("start a strand from where i was.").
+   * - Split limits (§3): a publish that would give a stitch a third
+   *   continuation rejects `continuation-limit`; one that would
+   *   create a fourth strand rejects `strand-limit`. A deliberate
+   *   split sets `startStrand: true` with `afterStitchId` at a stitch
+   *   that already has a continuation; the flag is meaningless (and
+   *   harmless) at a stitch with none.
+   *
+   * Caps are per strand (§4): the path to `afterStitchId` holds at
+   * most 8 stitches and the per-mode thread caps, or the publish
+   * rejects `thread-full` (word room) / reports the strand knotted
+   * through the usual gates. Twice-in-row reads along the target's
+   * path — continuing my own stitch is refused wherever it sits —
+   * while max-per-hand stays per whole thread (§4, unchanged).
    */
-  addStitch(input: { threadId: string; text: string; signature: Signature; clientMutationId: string }): Promise<Stitch>;
-  knot(threadId: string): Promise<void>;
+  addStitch(input: { threadId: string; text: string; signature: Signature; clientMutationId: string; afterStitchId?: string | null; startStrand?: boolean }): Promise<Stitch>;
+  /**
+   * Knot a strand (ST0, D-52; rules §5). `endStitchId` names the
+   * strand by its end; omitted knots the default strand — on an
+   * unsplit thread, the thread, exactly as before. Knotting the last
+   * open strand knots the thread (`knottedAt` set, knotted
+   * notification); knotting one strand of several closes only that
+   * strand and notifies nobody. Only the opener knots, and only a
+   * strand of 3+ stitches (see `canKnot`).
+   */
+  knot(threadId: string, endStitchId?: string): Promise<void>;
   /** invite a pen name to continue a thread you're in; they get an "invited" notification */
   invite(input: { threadId: string; penName: string }): Promise<void>;
 

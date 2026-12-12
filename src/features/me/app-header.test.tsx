@@ -5,6 +5,7 @@ import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
 import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { ClientState, Me, Notification, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import { SoundProvider, Toaster } from "@/ui";
 import { AppHeader } from "./index";
 
@@ -56,7 +57,7 @@ function makeMe(overrides: Partial<Me> = {}): Me {
 }
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
+  const base: Thread = {
     id: "t1",
     form: "story",
     title: "Harbour lights",
@@ -72,6 +73,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
       {
         id: "s1",
         threadId: "t1",
+        parentStitchId: null,
         hand: "h1",
         signature: "named",
         penName: "late_ferry",
@@ -80,7 +82,18 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
         createdAt: "2026-12-10T09:00:00",
       },
     ],
+    strands: [],
     ...overrides,
+  };
+  const stitches = base.stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: overrides.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 
@@ -208,6 +221,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s1",
           threadId: "t1",
+          parentStitchId: null,
           hand: "h1",
           signature: "named",
           penName: "late_ferry",
@@ -218,6 +232,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s2",
           threadId: "t1",
+          parentStitchId: "s1",
           hand: "h2",
           signature: "named",
           penName: "moth",
@@ -258,6 +273,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s1",
           threadId: "t1",
+          parentStitchId: null,
           hand: "h1",
           signature: "named",
           penName: "late_ferry",
@@ -268,6 +284,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s2",
           threadId: "t1",
+          parentStitchId: "s1",
           hand: "h2",
           signature: "named",
           penName: "moth",
@@ -296,8 +313,8 @@ describe("AppHeader notifications", () => {
       title: "Night train",
       knottedAt: "2026-12-11T08:00:00",
       stitches: [
-        { id: "s1", threadId: "t2", hand: "h1", signature: "named", penName: "moth", isMine: false, text: "We left at dawn.", createdAt: "2026-12-10T09:00:00" },
-        { id: "s2", threadId: "t2", hand: "h2", signature: "anonymous", penName: null, isMine: false, text: "The platform was empty.", createdAt: "2026-12-10T10:00:00" },
+        { id: "s1", threadId: "t2", parentStitchId: null, hand: "h1", signature: "named", penName: "moth", isMine: false, text: "We left at dawn.", createdAt: "2026-12-10T09:00:00" },
+        { id: "s2", threadId: "t2", parentStitchId: "s1", hand: "h2", signature: "anonymous", penName: null, isMine: false, text: "The platform was empty.", createdAt: "2026-12-10T10:00:00" },
       ],
     });
     const knotted: Notification = {
@@ -322,6 +339,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s1",
           threadId: "t1",
+          parentStitchId: null,
           hand: "h1",
           signature: "named",
           penName: "late_ferry",
@@ -332,6 +350,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s2",
           threadId: "t1",
+          parentStitchId: "s1",
           hand: "h2",
           signature: "anonymous",
           penName: null,
@@ -384,6 +403,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s1",
           threadId: "t1",
+          parentStitchId: null,
           hand: "h1",
           signature: "named",
           penName: "late_ferry",
@@ -394,6 +414,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s2",
           threadId: "t1",
+          parentStitchId: "s1",
           hand: "h2",
           signature: "named",
           penName: "moth",
@@ -404,6 +425,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s3",
           threadId: "t1",
+          parentStitchId: "s2",
           hand: "h3",
           signature: "anonymous",
           penName: null,
@@ -433,9 +455,9 @@ describe("AppHeader notifications", () => {
       title: "Night train",
       knottedAt: "2026-12-11T08:00:00",
       stitches: [
-        { id: "s1", threadId: "t2", hand: "h1", signature: "named", penName: "moth", isMine: false, text: "We left at dawn.", createdAt: "2026-12-10T09:00:00" },
-        { id: "s2", threadId: "t2", hand: "h2", signature: "anonymous", penName: null, isMine: false, text: "The platform was empty.", createdAt: "2026-12-10T10:00:00" },
-        { id: "s3", threadId: "t2", hand: "h1", signature: "named", penName: "moth", isMine: false, text: "Then the whistle came.", createdAt: "2026-12-10T11:00:00" },
+        { id: "s1", threadId: "t2", parentStitchId: null, hand: "h1", signature: "named", penName: "moth", isMine: false, text: "We left at dawn.", createdAt: "2026-12-10T09:00:00" },
+        { id: "s2", threadId: "t2", parentStitchId: "s1", hand: "h2", signature: "anonymous", penName: null, isMine: false, text: "The platform was empty.", createdAt: "2026-12-10T10:00:00" },
+        { id: "s3", threadId: "t2", parentStitchId: "s2", hand: "h1", signature: "named", penName: "moth", isMine: false, text: "Then the whistle came.", createdAt: "2026-12-10T11:00:00" },
       ],
     });
     const knotted: Notification = {
@@ -462,6 +484,7 @@ describe("AppHeader notifications", () => {
         {
           id: "s9",
           threadId: "t9",
+          parentStitchId: null,
           hand: "h9",
           signature: "named",
           penName: "moth",
