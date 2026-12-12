@@ -1384,3 +1384,128 @@ walks `nextCursor` as shipped. 16 — fold 0006's two GRANTs into
 isolation patterns above (stitch_count=8 except where the tag
 freeze guard reads the column — there use word_count at cap;
 never delete `"user"` rows other suites' global jobs read).
+
+## 10 moderation-safety-stewards
+
+Shipped: `src/lib/moderation/queue.ts` (grouped open-report queue;
+weights 0/1/2/3 by reporter account-age bucket `0-7d|8-30d|31-365d|
+365d+`, tiers `new` at weight 0, `established` ≤2, `trusted` ≥3 —
+a Sybil burst of new accounts weights 0 and stays `new` below one
+established report; steward DTO is exactly the seven plan fields),
+`actions.ts` cores (`hideStitch`, `hideThread`, `hideHandMark`,
+`dismissReports`, owner-only `unhideStitch`/`unhideThread`/
+`banWriter`/`unbanWriter`/`setWriterRole`, `getReportReporters`),
+`reveal-client.ts` (`revealWriter` on its own moderator pool,
+`validateRevealReason`, SQLSTATE mapping, founder alert via plan
+12 mailer post-commit), `safety-content.ts` (incl. the v1
+`REPORT_REASON_CODES = ["unspecified"]` list) and
+`legal-content.ts` (subprocessors/regions verbatim, plan 09
+retention table, D-47 disclosures), the public
+`/safety` `/privacy` `/terms` pages, and the steward/owner-gated
+`/admin/moderation` queue page + client (tiers/buckets only,
+stewards-cannot-reveal notice, reason required to enable
+hide/dismiss, owner-only reporter view). Verification:
+`npm ci` clean; `npm run check` exit 0 (typecheck + lint zero
+warnings + tokens + 1195 unit tests, incl. 20 new plan-10 unit
+tests); `TEST_DB_PORT=54210 npm run test:db` green twice
+consecutively (14 files, 189 tests, incl. 17 new moderation
+integration cases run as `app_moderator` via SET LOCAL ROLE);
+Playwright `e2e/10-moderation/moderation.spec.ts` 4 passed
+against a manual dev server + throwaway Postgres on 54210 with a
+real `app_moderator` LOGIN (hide exercised end-to-end through
+Server Action → moderator pool → DB asserts); no-env production
+build exit 0 (`/safety` `/privacy` `/terms` static). No server or
+cluster left running; simulator untouched and still the default
+provider; no tokens or env vars added. Acceptance grep: the
+`MODERATOR_DATABASE_URL` literal appears only in
+`reveal-client.ts` (plus plan 01's frozen `env.ts` declaration);
+`actions.ts` imports the pool factory from there and holds its
+own separate `max: 1` pool.
+
+Deviations and interpretations (smallest sound choices):
+
+- **`actions.ts` holds deps-first cores; the admin page binds them
+  as Server Actions** (plan 05's cores/wrappers split) because
+  Owns has no wrapper file and a `"use server"` file cannot export
+  the unit-testable cores. Each inline action re-resolves the
+  writer via `requireWriter` per call; role checks are layered
+  (app pre-check before any DB touch, definer re-check in SQL for
+  `set_writer_status`/`set_writer_role`/`notify_writer_of_hide`).
+- **`hideHandMark` runs two transactions.** The moderator tx sets
+  `hand_marks.deleted_at` + reports + `moderation_actions` + audit
+  (plan order), then plan 11's `clearMarkPins` nulls pins under
+  the runtime login post-commit: 02b's grant matrix gives
+  `app_moderator` no `UPDATE(hand_mark_id)`, so one shared tx
+  cannot execute under the moderator login. Loaders exclude
+  `deleted_at` marks in between (11's belt-and-braces), so no
+  reader sees a pin to a hidden mark.
+- **Hide actions the target's open reports** (`status='actioned'`,
+  minute `decided_at`) in the hide tx, and `dismissReports` sets
+  `dismissed` — the plan names the dismiss half explicitly; the
+  hide half is the reading that keeps decided reports aging under
+  plan 09's 90-day reporter-link purge and the queue honest.
+- **`unhideStitch` on the opening stitch also clears
+  `threads.hidden_at`** (the pair opening-hide set together), and
+  `unhideThread` clears both columns; each writes only its own
+  `moderation_actions` action per the CHECK shape.
+- **Ban/unban/unhide write `moderation_actions` + audit only, no
+  notification** — D-31's "same audit pattern" is the binding half;
+  no definer exists to notify for these, and none was invented.
+- **`src/proxy.ts` added (outside Owns)** for the admin
+  `Cache-Control: private, no-store` stamp: response headers are
+  read-only from Server Components in Next 16. Verified live:
+  the framework then forces `Cache-Control: no-store` on this
+  dynamic page (stricter than the pair), so the Playwright spec
+  asserts that security property. 14b may fold this into
+  `next.config.ts` headers and delete the proxy. No
+  `force-dynamic` either (Cache Components rejects the export,
+  plan 13 finding); the page is dynamic via `headers()` inside a
+  `Suspense` boundary — without the boundary the client tree
+  never hydrates (found by e2e probe; sign-in page pattern).
+- **Reveal has no UI control in v1** (the plan's queue UI spec
+  carries only the stewards-cannot-reveal notice): `revealWriter`
+  takes an explicit caller `{userId, sessionTokenHash, role}`,
+  so a future owner console wires `requireWriter` into it. Same
+  for `banWriter`/`unbanWriter`/`setWriterRole`/`unhide*`/
+  `hideThread`/`hideHandMark` cores: API-complete, no buttons
+  beyond hide/dismiss/reporters in the shipped queue client.
+- **Cap test tops today up to 5 with owner-seeded audit rows.**
+  The audit table is immutable and the cap is global; the
+  invariants suite shares this database and inserts its own
+  reveal row. Seeded cap 5 + today-count manipulation is the
+  only literal way to reach "the 6th reveal is denied" — see the
+  17 note below.
+- **Playwright adaptations:** the thread page is still
+  sim-backed until 14a, so the hidden state is asserted in the DB
+  plus queue-row disappearance (thread-body visibility is 06's
+  tested predicate). The dev server must be reached as
+  `http://localhost:<port>`, not `127.0.0.1`: Turbopack's HMR
+  websocket upgrade is rejected from the 127.0.0.1 origin
+  (`ERR_INVALID_HTTP_RESPONSE`) and hydration silently never
+  happens. Manual-server env must also carry
+  `DATABASE_MIGRATION_URL` (spec seeding) and a real
+  `app_moderator` LOGIN + `MODERATOR_DATABASE_URL`.
+
+Later plans must know:
+- 14a/14b: `/safety` `/privacy` `/terms` are live static pages but
+  **nothing links to them yet** (AppHeader/footer live in
+  `src/features/*`, 14b's surface); the admin queue page is a
+  DB-backed server component outside the facade, with Server
+  Action props passed to `queue-client.tsx`. Legal-request
+  contact line in `legal-content.ts` is a founder-step placeholder
+  for counsel's final text (README step 9).
+- 14b: `src/proxy.ts` (matcher `/admin/:path*`) may be folded into
+  the `next.config.ts` headers edit; the admin page is the
+  `force-dynamic` equivalent you already plan for search — use
+  the Suspense pattern from the sign-in/admin pages, or the
+  client tree silently never hydrates.
+- 16: `src/proxy.ts` exists at the repo root of `src/`; the
+  no-env production build was verified with it in place.
+- 17: shared-DB reveal interference — the daily cap counts every
+  suite's audit rows today, and plan 10's cap fixture tops today
+  to 5 with immutable rows; keep reveal suites' cap assertions
+  count-relative. E2E sign-in cohort cap is 5 signups/day/IP
+  (`cohort-signup-ip`): e2e specs sharing one IP + one DB must
+  budget magic-link sign-ins or clear `rate_limit_windows` rows
+  as the owner. Manual dev-server Playwright must use the
+  `localhost` origin (above) or client JS never hydrates.
