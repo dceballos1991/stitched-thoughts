@@ -1726,3 +1726,91 @@ regeneration, review sweep dry-runs before `SWEEP_APPLY=1`, and
 confirm `NEON_OWNER_ROLE_NAME` matches the Neon owner role
 (default `neondb_owner`). Simulator untouched and still the
 default provider; a no-env production build still succeeds.
+
+## wave 3 integration
+
+Post-merge audit for plans 10/15/16 on `be/wave3` (merges of
+895ccbf, 6141737, 17d1e55). Verdict: no cross-plan stub or local
+copy survived the merges that this wave can swap — every recorded
+swap either landed inside its own plan branch or points at 14a/
+14b/17/founder work that does not exist yet. Detail:
+
+- **10 -> 11 (`clearMarkPins`):** already a static import
+  (`actions.ts`); the two-transaction form stands and is the only
+  form the 02b grant matrix allows (`app_moderator` holds no
+  `UPDATE(hand_mark_id)`, so the moderator tx sets `deleted_at`
+  and plan 11's `clearMarkPins(markId, tx)` nulls pins under the
+  runtime login post-commit; loaders exclude `deleted_at` marks
+  in between). The merged integration case and the Playwright
+  hide flow both pass against it — no change.
+- **10 -> 12/13/06/08:** no local copies to swap. `reveal-client.ts`
+  imports plan 12's `createResendMailer` statically and the
+  `Mailer` type from plan 03's contract; moderation actions call
+  plan 13's `audit(tx, ...)`, plan 06's invalidate defaults, and
+  plan 08's `threadLabel` (wave-2b single source). The
+  `MODERATOR_DATABASE_URL` literal still appears only in
+  `reveal-client.ts` plus plan 01's `env.ts` declaration. Plan
+  10's `RETENTION_ROWS` match plan 09's table verbatim (content
+  tests pin the numbers); plan 16's DEPLOY.md retention table
+  carries the same numbers for the rows it lists.
+- **15 -> 14a swaps: deliberately NOT applied.** The local
+  `SignInGateContext` carrier, the `transferHeldDraft` body, and
+  the `SoundProvider accountId` wiring in `src/app/providers.tsx`
+  all swap against 14a's `@/data/provider` value + draft store,
+  which do not exist yet (14a is wave 4). Applying them now is
+  impossible without building 14a; they remain 14a's, exactly as
+  plan 15 recorded. Gates compile against 04's imported
+  `SignInGateContextValue` and the merged suites pass as-is.
+- **16 baseline fold: already done by plan 16.** 0006's two
+  DELETE grants (`email_log`, `job_runs` for `app_runtime`) are
+  folded into `drizzle-custom/0004_app_runtime_role.sql` and
+  0006 is deleted; no `drizzle/` baseline regeneration was
+  needed (custom-SQL fold only, D-27). Verified below against
+  fresh clusters applying 0001-0005.
+- **`src/proxy.ts` (plan 10, outside Owns) retained** for the
+  admin no-store stamp; folding it into `next.config.ts` headers
+  stays 14b's recorded option. The no-env build registers it as
+  the Proxy middleware with no conflict against plan 16's
+  `vercel.json`.
+- One integrator edit: `e2e/10-moderation/moderation.spec.ts`
+  header corrected to the localhost origin (its own build-notes
+  deviation; the 127.0.0.1 instruction left client JS
+  unhydrated). Comment only.
+
+Verification (this tree): `npm ci` clean; `npm run
+check:migrations` ok (one baseline, `0000_gray_blade.sql`);
+plan-16 script tests 12 green (`npx vitest run --config
+scripts/vitest.config.ts`); `npm run check` exit 0 (typecheck +
+lint zero warnings + tokens + 1214 unit tests passed, 188
+skipped; the Vite-config and jsdom-canvas notices are the
+pre-existing plan-01 tooling notices, identical on base);
+`TEST_DB_PORT=54022 npm run test:db` green twice consecutively
+(14 files, 189 tests, incl. plan 10's 17 moderation cases — the
+shared-DB reveal-cap interference plan 10 flagged for 17 did
+not fire in either run); no-env production build
+`env -i HOME=$HOME PATH=$PATH NODE_ENV=production npx next
+build` exit 0 (`/safety` `/privacy` `/terms` static, admin
+partial-prerender behind the proxy; the Better Auth
+default-secret notice during page-data collection is
+non-fatal and pre-existing since plan 03); Playwright 10
+passed, 5 skipped (the two plan-03 and three plan-15 fixmes
+awaiting 14b) against a manual dev server + throwaway Postgres
+on 54022 with a real `app_moderator` LOGIN. No server or
+cluster left running (ports 3100/54022 free); simulator
+untouched and still the default provider.
+
+Later plans must know: 14a — plan 15's three swaps are still
+yours verbatim (gate hook import, `transferHeldDraft` body ->
+draft-store transfer, `SoundProvider accountId` bridge in
+`providers.tsx`). 14b — nothing links to `/safety` `/privacy`
+`/terms` yet; `src/proxy.ts` fold is optional; unfixme the five
+Playwright specs. 17 — keep reveal cap assertions
+count-relative (plan 10's note stands; merged suite green twice
+here), budget e2e magic-link sign-ins under the 5/day/IP cohort
+cap, use the localhost origin for manual servers (plan 03's
+claim-flow spec header still says 127.0.0.1 — stale), and run
+the real Neon PITR drill + real preview cycle per DEPLOY.md
+(still founder-account-blocked, not passed here). Founder — CI
+secret inventory and sweep dry-run review per DEPLOY.md; no
+baseline regeneration happened this wave, so no
+`schema-template` recreate is owed.

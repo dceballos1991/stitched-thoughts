@@ -16,7 +16,9 @@ import postgres from "postgres";
 // Run against a manual dev server (external-server mode):
 // DATABASE_URL (app_runtime), DATABASE_MIGRATION_URL (owner, this
 // spec's seeding), MODERATOR_DATABASE_URL (app_moderator LOGIN),
-// BETTER_AUTH_URL=http://127.0.0.1:3100, BETTER_AUTH_SECRET,
+// BETTER_AUTH_URL=http://localhost:3100 (the localhost origin, not
+// 127.0.0.1: Turbopack HMR rejects the 127 origin and client JS never
+// hydrates — see plan 10 build-notes), BETTER_AUTH_SECRET,
 // MAIL_TRANSPORT=fake, FAKE_MAIL_OUTBOX_FILE, EMAIL_HMAC_KEY,
 // FEED_ORDER_SECRET set; TURNSTILE_SECRET_KEY unset.
 
