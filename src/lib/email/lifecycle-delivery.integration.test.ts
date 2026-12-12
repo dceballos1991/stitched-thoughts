@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbClient, type StitchedDbClient } from "@/db/client";
 import { DEFAULT_EMAIL_PREFERENCES } from "@/domain/rules";
 import type { EmailPreferences } from "@/domain/types";
+import { seedEntryForDate } from "@/jobs/seed-words";
 import { dailyLineForSpoolDay } from "@/lib/daily-line";
 import { parseEnv, type Env } from "@/lib/env";
 import { truncateToMinute } from "@/lib/time";
@@ -132,6 +133,40 @@ describeDb("plan 21 lifecycle delivery seams against local Postgres", () => {
               'seed lead words here', 'a thread label', 2, null,
               '2026-05-30T09:00:00.000Z')
     `;
+    return threadId;
+  }
+
+  // An open thread with `hands` distinct hands and sentinel stitch
+  // text that must never reach a letter. last_stitch_at is set very
+  // old so the fixture wins its stretch against other suites' rows.
+  async function makeDoorThread(opts: {
+    form: string;
+    bucket: string;
+    hands: number;
+  }): Promise<string> {
+    const threadId = randomUUID();
+    const openerHandId = randomUUID();
+    MY_THREADS.add(threadId);
+    await own.sql`
+      INSERT INTO threads
+        (id, form, title, lang, seed_word, opener_hand_id,
+         stitch_count, bucket, last_stitch_at)
+      VALUES (${threadId}, ${opts.form}, null, 'en', null, ${openerHandId},
+              ${opts.hands}, ${opts.bucket},
+              '2026-01-05T08:00:00.000Z'::timestamptz)
+    `;
+    for (let i = 0; i < opts.hands; i += 1) {
+      await own.sql`
+        INSERT INTO stitches
+          (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+           display_pen_name, hand_mark_id, text, word_count,
+           grapheme_count, count_unit, created_at, hidden_at)
+        VALUES (${randomUUID()}, ${threadId},
+                ${i === 0 ? openerHandId : randomUUID()}, null, ${i + 1},
+                'anonymous', null, null, 'door sentinel stitch words',
+                4, 26, 'word', '2026-01-05T08:00:00.000Z', null)
+      `;
+    }
     return threadId;
   }
 
@@ -360,5 +395,102 @@ describeDb("plan 21 lifecycle delivery seams against local Postgres", () => {
       SELECT status FROM email_send_queue WHERE dedupe_key = ${dedupeKey}
     ` as unknown as { status: string }[];
     expect(rows[0]?.status).toBe("queued");
+  });
+
+  it("weekly line letter carries the seed entry and described doors, text-free", async () => {
+    const calls: FakeCall[] = [];
+    const writer = await makeWriter({
+      prefs: { lineCadence: "weekly", lineWindow: "morning" },
+    });
+    const storyDoor = await makeDoorThread({
+      form: "story",
+      bucket: "just-opened",
+      hands: 3,
+    });
+    const poemDoor = await makeDoorThread({
+      form: "poem",
+      bucket: "moving",
+      hands: 1,
+    });
+    const lyricDoor = await makeDoorThread({
+      form: "lyric",
+      bucket: "nearly-knotted",
+      hands: 5,
+    });
+
+    const enqueued = await enqueueLifecycleMail({
+      sql: app.sql,
+      ownerSql: own.sql,
+      env: envOf(),
+      now: () => NOW,
+    });
+    expect(enqueued.lineQueued ?? 0).toBeGreaterThan(0);
+    await drainLifecycleMail({
+      sql: app.sql,
+      ownerSql: own.sql,
+      env: envOf(),
+      now: () => new Date("2026-06-01T07:00:00Z"),
+      deliver: delivery(calls),
+      hmacKey: TEST_KEY,
+    });
+    const call = calls.find((c) => c.subject === "today's line.");
+    expect(call).toBeDefined();
+    // The spool day's seed entry rides the letter (word + gloss).
+    const seed = seedEntryForDate("en", new Date(Date.UTC(2026, 5, 1)));
+    expect(seed).not.toBeNull();
+    expect(call!.text).toContain(seed!.word);
+    expect(call!.text).toContain(seed!.gloss);
+    // Three described doors: form + hand count + still open, deep
+    // links carrying thread ids only — never stitch text or names.
+    expect(call!.text).toContain(`/t/${storyDoor}`);
+    expect(call!.text).toContain(`/t/${poemDoor}`);
+    expect(call!.text).toContain(`/t/${lyricDoor}`);
+    expect(call!.text).toContain("a story, 3 hands, still open.");
+    expect(call!.text).toContain("a poem, 1 hand, still open.");
+    expect(call!.text).toContain("a lyric, 5 hands, still open.");
+    expect(call!.text).not.toContain("door sentinel stitch words");
+    // The recipient's pen name never rides the letter (their own id
+    // appears only inside their footer unsubscribe/preference links).
+    expect(call!.text).not.toContain(`pen-${writer.userId}`);
+    MY_DEDUPES.push(call!.idempotencyKey);
+  });
+
+  it("daily line letter carries the seed entry and no doors", async () => {
+    const calls: FakeCall[] = [];
+    const writer = await makeWriter({
+      prefs: { lineCadence: "daily", lineWindow: "morning" },
+    });
+    const door = await makeDoorThread({
+      form: "story",
+      bucket: "just-opened",
+      hands: 2,
+    });
+    const dedupeKey = `lifecycle:line-letter:${writer.hmac}:2026-06-02`;
+    MY_DEDUPES.push(dedupeKey);
+    await own.sql`
+      INSERT INTO email_send_queue
+        (id, user_id, stream, template_key, dedupe_key, scheduled_for,
+         status, attempts, created_at)
+      VALUES (${randomUUID()}, ${writer.userId}, 'line', 'line-letter',
+              ${dedupeKey}, '2026-06-02T05:00:00.000Z'::timestamptz,
+              'queued', 0, '2026-06-02T05:00:00.000Z'::timestamptz)
+    `;
+    await drainLifecycleMail({
+      sql: app.sql,
+      ownerSql: own.sql,
+      env: envOf(),
+      now: () => new Date("2026-06-02T07:00:00Z"),
+      deliver: delivery(calls),
+      hmacKey: TEST_KEY,
+    });
+    const call = calls.find((c) => c.subject === "today's line.");
+    expect(call).toBeDefined();
+    const seed = seedEntryForDate("en", new Date(Date.UTC(2026, 5, 2)));
+    expect(seed).not.toBeNull();
+    expect(call!.text).toContain(seed!.word);
+    expect(call!.text).toContain(seed!.gloss);
+    expect(call!.text).not.toContain("still open");
+    expect(call!.text).not.toContain(door);
+    MY_DEDUPES.push(call!.idempotencyKey);
   });
 });

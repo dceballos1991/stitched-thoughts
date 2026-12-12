@@ -5014,3 +5014,108 @@ Verification (one dev server, port 4580, sim mode; stopped after):
 Left: UXME-34 (audit http-mode /me sections before sign-off — no code, by
 design absent in sim); backend support for server-side first-page
 exclusion (seam + client filtering landed; plan-18-style server work).
+
+## lifecycle integration
+
+Branch `life/all` finished against the UX-pass main: `origin/main`
+merged (one append-vs-append conflict in this file, unioned — both
+tails kept; no package-lock change, so no `npm ci`). With the merge,
+every lifecycle surface (WP-A…WP-S + WP-D centre) now sits on the
+post-UX tree.
+
+Real sends now match the growth previews (`growth/letters/`):
+`src/lib/email/lifecycle-delivery.ts` builds the line letter fresh
+at drain with the spool day's seed entry — word plus one-line gloss
+from `seedEntryForDate` (src/jobs/seed-words.ts), reader languages
+by primary subtag with the English shelf as launch fallback — in
+place of the old `gloss: null`. Weekly (Monday spool day) letters
+add up to three described doors (`loadWeeklyDoors` + pure
+`pickWeeklyDoors`): open, visible threads in the reader's languages,
+one per life stretch in the dailyDoors rotation order,
+longest-waiting first; each descriptor carries only the allowlisted
+form (story/poem/lyric/fragment; anything else reads as no form),
+a distinct-hand count, and the still-open state — never a name,
+title, or stitch text. Daily letters carry no doors. The
+mine-last exclusion is not available in the drain context (shared
+pool client, no session GUC for the `my_hand` definer); the opener
+block exclusion rides public `thread_blocks`. Tests:
+`lifecycle-delivery.test.ts` (seed resolution, door pick, adapter
+wiring against a fake mailer) plus weekly/daily drain cases in
+`lifecycle-delivery.integration.test.ts` (seed word + gloss present,
+door descriptions present, sentinel stitch text and writer id
+absent; daily has no doors).
+
+Sim-mode browser check (dev server port 4620, `NEXT_PUBLIC_ENABLE_SIM=1`,
+headless Chromium, shots in `stitched-workers/growth/int2-shots/`):
+/me shows the letters preferences — cadence starts `off` per the
+frozen G1 rule (no stream is ever preselected; weekly is the
+presented gentle default in the centre copy and the claim offer),
+daily is one tap away with the morning/evening window picker
+appearing once a cadence is on (no window preselected), and saving
+works (toast "your letters are saved.", persists across reload).
+The simulator panel's "letters sent" outbox shows the queued daily
+line letter ("queued for today, morning · not sent", inert deep
+link). No page errors; the only console output was the repeated CSP
+report-only directive notice (pre-existing config). Note: use
+`localhost`, not 127.0.0.1 — Next blocks the dev HMR origin for
+127.0.0.1 and the app never hydrates.
+
+Env switches (all off by default; unset master = recorded no-ops,
+consent ledger and preference centre keep working, transactional
+mail unaffected):
+
+- `LIFECYCLE_EMAIL_ENABLED` — master switch; only `1` sends.
+- Per-stream: `LIFECYCLE_LINE_ENABLED`, `LIFECYCLE_DIGEST_ENABLED`,
+  `LIFECYCLE_INVITES_ENABLED`, `LIFECYCLE_BOUND_MONTH_ENABLED`,
+  `LIFECYCLE_PRODUCT_NOTES_ENABLED` — `0` disables one stream.
+- `LIFECYCLE_FROM` — defaults in code to the placeholder
+  `letters@mail.stitchedthoughts.com` (G3) until DNS alignment.
+- `LIFECYCLE_REPLY_TO`, `LIFECYCLE_POSTAL_ADDRESS` — required to
+  send; missing refuses loudly (WP-C retries, then parks).
+- `LIFECYCLE_LOCALES` — defaults `en` (G5); es/ja stay refused
+  until native sign-off.
+- `LIFECYCLE_CRON_GRANULARITY` — stays `daily` until Vercel Pro
+  funds hourly buckets (G4).
+- `LIFECYCLE_TOKEN_SECRET` — ≥32 random chars, distinct per
+  environment (unsubscribe/preference tokens).
+- Shared mail plumbing: `MAIL_TRANSPORT` (`fake` for previews;
+  unset + production Resend key in prod), `RESEND_API_KEY`,
+  `RESEND_WEBHOOK_SECRET`, `EMAIL_HMAC_KEY`; prod fail-closed set
+  already requires `DATABASE_URL`, `BETTER_AUTH_SECRET`,
+  `CRON_SECRET`. `DATABASE_MIGRATION_URL` enables the owner
+  fallback (dormant writers with no live session; cohorts report
+  refuses to run without it).
+
+Crons (all daily in `vercel.json`; no schedule may depend on the
+granularity env):
+
+- `/api/cron/lifecycle-enqueue` — `15 0 * * *`: selects due
+  per-timezone windows, inserts `email_send_queue` rows (digest
+  rows via WP-E's builder).
+- `/api/cron/lifecycle-send` — `45 0 * * *`: drains due rows under
+  the one-per-writer-per-day cap through WP-B's mailer via the
+  delivery adapter; also kicked opportunistically via `after()`.
+- `/api/cron/cohorts` — `30 1 * * *`: nightly cohorts report on
+  the owner connection (aggregates only, cell-suppressed <20).
+
+Founder steps before first real send:
+
+1. Align the sending domain in Resend + DNS (SPF/DKIM/DMARC for
+   the `LIFECYCLE_FROM` domain; verify the domain in Resend).
+2. Point the Resend webhook at `/api/webhooks/resend` and set
+   `RESEND_WEBHOOK_SECRET` (bounce/complaint classification feeds
+   the suppression list and the stream pause brakes).
+3. Set in the host env: `LIFECYCLE_EMAIL_ENABLED=1`,
+   `LIFECYCLE_FROM` (real aligned sender), `LIFECYCLE_REPLY_TO`,
+   `LIFECYCLE_POSTAL_ADDRESS`, `LIFECYCLE_TOKEN_SECRET` (fresh
+   random, per environment), and `DATABASE_MIGRATION_URL` for the
+   owner fallback; confirm `CRON_SECRET` is set (crons refuse
+   without it).
+4. Create the `app_moderator` LOGIN member and insert
+   `restricted.reveal_hmac_key` (README/02b steps — unrelated to
+   lifecycle mail but required for moderation reveal).
+5. Confirm the three lifecycle crons appear in the host's cron
+   list, run one enqueue + send cycle in staging against a test
+   writer with weekly + morning ticked, and check the queued
+   letter, `email_log` row, unsubscribe link, and suppression path
+   before enabling any per-stream switch beyond the master.

@@ -1,4 +1,6 @@
 import type { Sql } from "postgres";
+import { primaryLanguageSubtag } from "@/domain/rules";
+import { seedEntryForDate, type SeedWordEntry } from "@/jobs/seed-words";
 import { dailyLineForSpoolDay } from "@/lib/daily-line";
 import type { Env } from "@/lib/env";
 import {
@@ -14,6 +16,7 @@ import {
   type LifecycleContent,
   type LifecycleTemplateBase,
   type LifecycleTemplateKey,
+  type LineLetterDoor,
 } from "./templates";
 import { loadDigestLines } from "@/lib/notifications/digest";
 
@@ -62,6 +65,134 @@ function returnVariant(dedupeKey: string): "day14" | "day30" {
   return dedupeKey.includes(":d30:") ? "day30" : "day14";
 }
 
+/** Canonical thread forms a weekly door may name (the threads.form
+ * CHECK allowlist; the template drops anything else again). */
+export const LINE_DOOR_FORMS = ["story", "poem", "lyric", "fragment"] as const;
+
+/** At most three doors ride the weekly letter (plan 21 freeze). */
+export const LINE_DOOR_MAX = 3;
+
+/** Candidate rows read per weekly letter before the stretch pick. */
+const DOOR_FETCH_LIMIT = 30;
+
+const DOOR_BUCKETS = ["just-opened", "moving", "nearly-knotted"] as const;
+
+/**
+ * The spool day's seed entry for the letter, from the same server
+ * table the seed job reads (src/jobs/seed-words.ts) — word plus its
+ * one-line gloss, as the growth previews render it. Reader languages
+ * are tried by primary subtag in order; the shelf is English-only at
+ * launch, so English is the final fallback (the app's daily seed is
+ * the English shelf for every reader until more shelves land).
+ * Null only for an unparsable spool day.
+ */
+export function seedEntryForSpoolDay(
+  spoolDay: string,
+  readLanguages: readonly string[],
+): SeedWordEntry | null {
+  const date = new Date(`${spoolDay}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  const tried = new Set<string>();
+  for (const raw of readLanguages) {
+    const lang = primaryLanguageSubtag(raw);
+    if (lang === "" || tried.has(lang)) continue;
+    tried.add(lang);
+    const entry = seedEntryForDate(lang, date);
+    if (entry) return entry;
+  }
+  return tried.has("en") ? null : seedEntryForDate("en", date);
+}
+
+export type WeeklyDoorCandidate = {
+  threadId: string;
+  form: string | null;
+  hands: number | null;
+  bucket: string | null;
+};
+
+/**
+ * Pick the weekly doors from candidates ordered longest-waiting
+ * first: one thread per life stretch (the stored bucket), in the
+ * dailyDoors rotation order, at most three — the email twin of the
+ * product door pick. Descriptors are text-free by construction:
+ * the form survives only through the allowlist (anything else reads
+ * as no form), hands are a bare count, and no name or stitch text
+ * field exists to carry.
+ */
+export function pickWeeklyDoors(
+  candidates: readonly WeeklyDoorCandidate[],
+): LineLetterDoor[] {
+  const doors: LineLetterDoor[] = [];
+  const used = new Set<string>();
+  for (const bucket of DOOR_BUCKETS) {
+    const pick = candidates.find(
+      (c) => c.bucket === bucket && !used.has(c.threadId),
+    );
+    if (!pick) continue;
+    used.add(pick.threadId);
+    doors.push({
+      threadId: pick.threadId,
+      form: (LINE_DOOR_FORMS as readonly string[]).includes(pick.form ?? "")
+        ? pick.form
+        : null,
+      hands: pick.hands,
+    });
+    if (doors.length >= LINE_DOOR_MAX) break;
+  }
+  return doors;
+}
+
+/**
+ * Weekly door candidates from public tables on the shared pool
+ * client (no session GUC in the drain context, so my_hand-based
+ * mine-last exclusion is unavailable here; an own-last thread can
+ * ride as a door, which costs a true "still open" line at worst).
+ * Open and visible only, below the whole-thread stitch cap, in the
+ * reader's languages (empty reads every language, the domain rule),
+ * opener hand not blocked by the recipient. Longest-waiting first.
+ */
+async function loadWeeklyDoors(
+  sql: Sql,
+  input: LifecycleDeliveryInput,
+): Promise<LineLetterDoor[]> {
+  const primaries = [
+    ...new Set(
+      input.readLanguages
+        .map((lang) => primaryLanguageSubtag(lang))
+        .filter((lang) => lang !== ""),
+    ),
+  ];
+  const rows = (await sql`
+    SELECT t.id AS thread_id, t.form, t.bucket,
+           (SELECT count(DISTINCT s.hand_id)::int FROM stitches s
+             WHERE s.thread_id = t.id AND s.hidden_at IS NULL) AS hands
+    FROM threads t
+    WHERE t.knotted_at IS NULL AND t.hidden_at IS NULL
+      AND t.stitch_count < 24
+      AND (${primaries.length === 0}
+           OR split_part(lower(t.lang), '-', 1) = ANY(${primaries}::text[]))
+      AND NOT EXISTS (
+        SELECT 1 FROM thread_blocks tb
+        WHERE tb.thread_id = t.id AND tb.blocker_id = ${input.userId}
+          AND tb.hand_id = t.opener_hand_id)
+    ORDER BY t.last_stitch_at ASC, t.id ASC
+    LIMIT ${DOOR_FETCH_LIMIT}
+  `) as unknown as {
+    thread_id: string;
+    form: string | null;
+    bucket: string | null;
+    hands: number | null;
+  }[];
+  return pickWeeklyDoors(
+    rows.map((r) => ({
+      threadId: r.thread_id,
+      form: r.form,
+      hands: r.hands,
+      bucket: r.bucket,
+    })),
+  );
+}
+
 export function createLifecycleDelivery(
   deps: LifecycleDeliveryDeps,
 ): LifecycleDelivery {
@@ -91,12 +222,22 @@ export function createLifecycleDelivery(
           throw new Error("lifecycle line letter has no line for its spool day.");
         }
         const weekday = new Date(`${input.spoolDay}T00:00:00Z`).getUTCDay();
+        const cadence = weekday === 1 ? "weekly" : "daily";
+        // Real sends match the growth previews: the spool day's seed
+        // entry (word + gloss) rides every line letter, and weekly
+        // letters add up to three described doors. Daily letters
+        // carry no doors.
+        const seed = seedEntryForSpoolDay(input.spoolDay, input.readLanguages);
+        const doors =
+          cadence === "weekly" ? await loadWeeklyDoors(sql, input) : [];
         return {
           template: "line-letter",
-          cadence: weekday === 1 ? "weekly" : "daily",
+          cadence,
           lineText: line.text,
           dailyLineId: line.id,
-          gloss: null,
+          seedWord: seed?.word ?? null,
+          seedGloss: seed?.gloss ?? null,
+          ...(doors.length > 0 ? { doors } : {}),
         };
       }
       case "thread-digest": {
