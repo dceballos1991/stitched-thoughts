@@ -251,12 +251,19 @@ export {
 
 export { SoundProvider, useSound, useSoundOptional, type SoundApi } from "./sound/provider";
 export { SoundToggle } from "./sound/sound-toggle";
-export { renderSoundOffline } from "./sound/engine";
+export {
+  renderSoundOffline,
+  renderBrushOffline,
+  type BrushKeyframe,
+  type BrushVoiceHandle,
+} from "./sound/engine";
 export type { MusicHandle } from "./sound/music";
 export {
   SOUND_EVENTS,
+  type BrushVoiceParams,
   type SoundName,
   type SoundPlayOptions,
   type SoundSetting,
   type ThreadIndex,
+  type VoiceName,
 } from "@/styles/sound-tokens";

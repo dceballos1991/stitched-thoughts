@@ -23,12 +23,18 @@ import {
   type SoundName,
   type SoundPlayOptions,
   type SoundSetting,
+  type VoiceName,
 } from "@/styles/sound-tokens";
 import { useMediaQuery } from "../media-query";
-import { SoundEngine } from "./engine";
+import { SoundEngine, type BrushVoiceHandle } from "./engine";
 
 export interface SoundApi {
   play(name: SoundName, opts?: SoundPlayOptions): boolean;
+  /**
+   * Start a continuous voice (hand.brush) and drive it with update().
+   * Null where silence is required, or while a brush voice already runs.
+   */
+  startVoice(name: VoiceName): BrushVoiceHandle | null;
   setting: SoundSetting;
   setSetting(setting: SoundSetting): void;
   musicDuck(reason: "typing" | "sheet", active: boolean): void;
@@ -140,6 +146,18 @@ export function SoundProvider({ children }: { children: ReactNode }) {
     [getEngine],
   );
 
+  const startVoice = useCallback(
+    (name: VoiceName): BrushVoiceHandle | null => {
+      const engine = getEngine();
+      if (!engine) {
+        return null;
+      }
+      engine.setFocusOnlyHover(reducedRef.current);
+      return engine.startVoice(name);
+    },
+    [getEngine],
+  );
+
   const musicDuck = useCallback((reason: "typing" | "sheet", active: boolean) => {
     engineRef.current?.musicDuck(reason, active);
   }, []);
@@ -151,6 +169,7 @@ export function SoundProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SoundApi>(
     () => ({
       play,
+      startVoice,
       setting,
       setSetting,
       musicDuck,
@@ -158,7 +177,7 @@ export function SoundProvider({ children }: { children: ReactNode }) {
       focusOnlyHover: reducedMotion,
       reducedMotion,
     }),
-    [play, setting, setSetting, musicDuck, musicEvent, reducedMotion],
+    [play, startVoice, setting, setSetting, musicDuck, musicEvent, reducedMotion],
   );
 
   return <SoundContext.Provider value={value}>{children}</SoundContext.Provider>;

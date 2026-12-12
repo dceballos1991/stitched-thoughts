@@ -9,11 +9,13 @@
 */
 import {
   AUTOKNOT_PLUCK_HZ,
+  BRUSH_VOICE,
   KNOT_BODY_HZ,
   RANDOMIZATION,
   SOUND_TOKENS,
   THREAD_PITCHES,
   snapToDorian,
+  type BrushVoiceParams,
   type SoundName,
   type SoundPlayOptions,
 } from "@/styles/sound-tokens";
@@ -350,7 +352,255 @@ export function playRecipe(
       tone({ freq: snapToDorian(700), attackMs: 1, decayMs: 30, gainDb: -4 });
       noise({ type: "highpass", freq: pct(2400, 10), q: 1, attackMs: 1, decayMs: 40, gainDb: -3 });
       break;
+    /* The hand pad: dipped, pooling, lifted. The drawing itself is the brush voice. */
+    case "hand.dip":
+      tone({ freq: pct(900, 8), freqEnd: pct(600, 10), glideMs: 90, attackMs: 5, decayMs: 110, gainDb: -6 });
+      noise({ type: "lowpass", freq: pct(900, 15), q: 0.8, attackMs: 4, decayMs: 90, gainDb: -10 });
+      break;
+    case "hand.pool":
+      noise({ type: "lowpass", freq: pct(500, 12), q: 0.9, attackMs: 320, decayMs: 480, gainDb: -4 });
+      noise({ type: "bandpass", freq: pct(300, 15), q: 1.2, attackMs: 340, decayMs: 460, gainDb: -9 });
+      break;
+    case "hand.lift":
+      noise({ type: "bandpass", freq: pct(2200, 12), freqEnd: pct(700, 15), q: 1.3, glideMs: 80, attackMs: 3, decayMs: 80 });
+      noise({ type: "highpass", freq: pct(3000, 10), q: 0.9, attackMs: 2, decayMs: 35, gainDb: -8 });
+      break;
     default:
       break;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* The brush voice: a wet brush dragged over dry paper, continuously. */
+/* ------------------------------------------------------------------ */
+
+/** Handle for a running continuous voice. update() after stop() is a no-op. */
+export interface BrushVoiceHandle {
+  update(params: BrushVoiceParams, atTime?: number): void;
+  stop(atTime?: number): void;
+}
+
+/*
+  Pre-rendered loop for the brush: pink-ish noise (a few one-pole layers)
+  with a breath of raw white for grain, peak-normalised, ends crossfaded
+  so the loop never clicks. Made once per context, like the noise buffer.
+*/
+const brushBuffers = new WeakMap<BaseAudioContext, AudioBuffer>();
+
+function brushBuffer(ctx: BaseAudioContext): AudioBuffer {
+  const cached = brushBuffers.get(ctx);
+  if (cached) {
+    return cached;
+  }
+  const length = Math.floor(ctx.sampleRate * BRUSH_VOICE.bufferDurationS);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  let b3 = 0;
+  let peak = 0;
+  for (let i = 0; i < length; i += 1) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99765 * b0 + white * 0.099046;
+    b1 = 0.963 * b1 + white * 0.296516;
+    b2 = 0.57 * b2 + white * 0.35225;
+    b3 = -0.99 * b3 + white * 1.976;
+    const pink = (b0 + b1 + b2 + b3) * 0.11;
+    const sample = pink * 0.85 + white * 0.18;
+    data[i] = sample;
+    peak = Math.max(peak, Math.abs(sample));
+  }
+  const scale = peak > 0 ? 0.85 / peak : 1;
+  for (let i = 0; i < length; i += 1) {
+    data[i] *= scale;
+  }
+  /* Crossfade the tail into the head so the loop wraps without a click. */
+  const fade = Math.min(2048, Math.floor(length / 8));
+  for (let i = 0; i < fade; i += 1) {
+    const t = i / fade;
+    const head = data[i];
+    const tail = data[length - fade + i];
+    data[i] = head * t + tail * (1 - t);
+    data[length - fade + i] = tail * t + head * (1 - t);
+  }
+  brushBuffers.set(ctx, buffer);
+  return buffer;
+}
+
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+interface BrushTargets {
+  mainGain: number;
+  bandHz: number;
+  wetHz: number;
+  dragGain: number;
+  dragHz: number;
+  tickRate: number;
+  tickLevel: number;
+}
+
+/** Map drawing state to voice targets. Still means silent, however wet the brush. */
+function brushTargets(params: BrushVoiceParams): BrushTargets {
+  const speed = Math.max(0, Number.isFinite(params.speed) ? (params.speed as number) : 0);
+  const pressure = clamp01(Number.isFinite(params.pressure) ? (params.pressure as number) : 0.6);
+  const load = clamp01(Number.isFinite(params.load) ? (params.load as number) : 1);
+  const speedT = clamp01(speed / BRUSH_VOICE.speedRef);
+  const curve = Math.pow(speedT, 0.55);
+  const rawActivity = clamp01(speed / BRUSH_VOICE.activityRef);
+  const activity = rawActivity * rawActivity * (3 - 2 * rawActivity);
+  return {
+    mainGain: dbToLin(lerp(BRUSH_VOICE.gainMinDb, BRUSH_VOICE.gainCeilingDb, curve)) * activity,
+    bandHz: lerp(BRUSH_VOICE.bandMinHz, BRUSH_VOICE.bandMaxHz, curve),
+    wetHz: lerp(BRUSH_VOICE.wetLowMinHz, BRUSH_VOICE.wetLowMaxHz, curve),
+    dragGain:
+      dbToLin(BRUSH_VOICE.dragMaxDb) * activity * (0.35 + 0.65 * pressure) * (1 - 0.65 * curve),
+    dragHz: lerp(BRUSH_VOICE.dragMaxHz, BRUSH_VOICE.dragMinHz, curve),
+    tickRate:
+      BRUSH_VOICE.tickMaxPerSec * Math.pow(speedT, 0.7) * (0.25 + 0.75 * (1 - load)) * activity,
+    tickLevel: 0.4 + 0.6 * activity,
+  };
+}
+
+/**
+ * Start the wet-brush voice into dest (the UI bus), dry and centred.
+ * update() follows speed/pressure/load with ~40 ms smoothing; stop()
+ * fades fast and releases every node. atTime is the audio clock, used by
+ * the offline render to lay a scripted curve ahead of time.
+ */
+export function startBrushVoice(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  startAt?: number,
+): BrushVoiceHandle {
+  const t0 = startAt ?? ctx.currentTime;
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(1, t0);
+  out.connect(dest);
+
+  const band = ctx.createBiquadFilter();
+  band.type = "bandpass";
+  band.frequency.setValueAtTime(BRUSH_VOICE.bandMinHz, t0);
+  band.Q.setValueAtTime(BRUSH_VOICE.bandQ, t0);
+  const wet = ctx.createBiquadFilter();
+  wet.type = "lowpass";
+  wet.frequency.setValueAtTime(BRUSH_VOICE.wetLowMinHz, t0);
+  wet.Q.setValueAtTime(0.7, t0);
+  const mainGain = ctx.createGain();
+  mainGain.gain.setValueAtTime(0, t0);
+  band.connect(wet);
+  wet.connect(mainGain);
+  mainGain.connect(out);
+
+  const source = ctx.createBufferSource();
+  source.buffer = brushBuffer(ctx);
+  source.loop = true;
+  source.playbackRate.value = 1 + (Math.random() * 2 - 1) * 0.02;
+  source.connect(band);
+  source.start(t0, Math.random() * 1.5);
+
+  const dragFilter = ctx.createBiquadFilter();
+  dragFilter.type = "bandpass";
+  dragFilter.frequency.setValueAtTime(BRUSH_VOICE.dragMaxHz, t0);
+  dragFilter.Q.setValueAtTime(BRUSH_VOICE.dragQ, t0);
+  const dragGain = ctx.createGain();
+  dragGain.gain.setValueAtTime(0, t0);
+  dragFilter.connect(dragGain);
+  dragGain.connect(out);
+
+  const dragSource = ctx.createBufferSource();
+  dragSource.buffer = brushBuffer(ctx);
+  dragSource.loop = true;
+  dragSource.playbackRate.value = 0.94 + (Math.random() * 2 - 1) * 0.02;
+  dragSource.connect(dragFilter);
+  dragSource.start(t0, 0.7 + Math.random());
+
+  let stopped = false;
+  let nextTickAt = t0 + 0.06;
+  let targets: BrushTargets = brushTargets({ speed: 0 });
+
+  const disconnectAll = (): void => {
+    for (const node of [source, band, wet, mainGain, dragSource, dragFilter, dragGain, out] as AudioNode[]) {
+      try {
+        node.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+  };
+  source.onended = disconnectAll;
+
+  const tick = (at: number): void => {
+    const src = ctx.createBufferSource();
+    src.buffer = brushBuffer(ctx);
+    src.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.setValueAtTime(
+      lerp(BRUSH_VOICE.tickHighpassMinHz, BRUSH_VOICE.tickHighpassMaxHz, Math.random()),
+      at,
+    );
+    hp.Q.setValueAtTime(0.8, at);
+    const env = ctx.createGain();
+    const peakDb = lerp(BRUSH_VOICE.tickMinDb, BRUSH_VOICE.tickMaxDb, Math.random());
+    const peak = dbToLin(peakDb) * targets.tickLevel;
+    const durS = 0.003 + Math.random() * 0.003;
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(peak, at + 0.001);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + durS);
+    src.connect(hp);
+    hp.connect(env);
+    env.connect(out);
+    src.start(at, Math.random() * 1.8);
+    src.stop(at + durS + 0.02);
+  };
+
+  const update = (params: BrushVoiceParams, atTime?: number): void => {
+    if (stopped) {
+      return;
+    }
+    const t = atTime ?? ctx.currentTime;
+    targets = brushTargets(params);
+    mainGain.gain.setTargetAtTime(targets.mainGain, t, BRUSH_VOICE.gainSmoothingS);
+    dragGain.gain.setTargetAtTime(targets.dragGain, t, BRUSH_VOICE.gainSmoothingS);
+    band.frequency.setTargetAtTime(targets.bandHz, t, BRUSH_VOICE.filterSmoothingS);
+    wet.frequency.setTargetAtTime(targets.wetHz, t, BRUSH_VOICE.filterSmoothingS);
+    dragFilter.frequency.setTargetAtTime(targets.dragHz, t, BRUSH_VOICE.filterSmoothingS);
+    /* Bristle ticks: a randomized sparse stream, scheduled a little ahead. */
+    const horizon = t + BRUSH_VOICE.tickLookaheadS;
+    let guard = 0;
+    while (nextTickAt < horizon && guard < 12) {
+      guard += 1;
+      if (targets.tickRate < 0.05) {
+        nextTickAt = horizon;
+        break;
+      }
+      const at = Math.max(nextTickAt, t);
+      tick(at);
+      const gap = Math.min(1.2, Math.max(0.025, -Math.log(1 - Math.random()) / targets.tickRate));
+      nextTickAt = at + gap;
+    }
+  };
+
+  const stop = (atTime?: number): void => {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    const t = atTime ?? ctx.currentTime;
+    out.gain.setTargetAtTime(0, t, 0.035);
+    try {
+      source.stop(t + 0.25);
+    } catch {
+      // already stopped
+    }
+    try {
+      dragSource.stop(t + 0.25);
+    } catch {
+      // already stopped
+    }
+  };
+
+  return { update, stop };
 }

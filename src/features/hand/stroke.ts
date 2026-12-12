@@ -79,7 +79,7 @@ export function densifyPoints(points: CapturedPoint[]): CapturedPoint[] {
 }
 const POOL_MAX_RADIUS = 6.8;
 /** Mark units of (speed-adjusted) travel that drain a full nib. */
-const INK_RANGE = 900;
+export const INK_RANGE = 900;
 
 /** Deterministic 0..1 hash, so starved gaps repeat identically everywhere. */
 function hash01(n: number): number {

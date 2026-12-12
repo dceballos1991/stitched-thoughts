@@ -11,6 +11,7 @@ class FakeParam {
   linearRampToValueAtTime = vi.fn();
   exponentialRampToValueAtTime = vi.fn();
   setTargetAtTime = vi.fn();
+  cancelScheduledValues = vi.fn();
 }
 
 class FakeNode {

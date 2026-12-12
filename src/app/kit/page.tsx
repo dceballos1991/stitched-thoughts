@@ -69,6 +69,7 @@ import {
   TooltipArrow,
   TooltipContent,
   TooltipTrigger,
+  renderBrushOffline,
   renderSoundOffline,
   useSound,
   useToast,
@@ -153,12 +154,40 @@ export default function KitPage() {
 
 type SoundWindow = Window & {
   __stRenderSound?: (name: string, thread?: number) => Promise<AudioBuffer>;
+  __stRenderBrush?: () => Promise<AudioBuffer>;
   __stSoundEvents?: string[];
 };
 
+/* The brush demo sweep: slow drag, fast hiss back to slow, ink drying on the way. */
+const BRUSH_DEMO_MS = 3000;
+const BRUSH_DEMO_RENDER_S = 3.6;
+function brushDemoSpeed(phase: number): number {
+  return 40 + 290 * (0.5 - 0.5 * Math.cos(phase * Math.PI * 2));
+}
+function brushDemoKeyframes() {
+  const frames: { t: number; speed: number; pressure: number; load: number }[] = [];
+  for (let t = 0; t <= 3.0001; t += 0.25) {
+    const phase = t / 3;
+    frames.push({ t, speed: brushDemoSpeed(phase), pressure: 0.65, load: 1 - 0.6 * phase });
+  }
+  return frames;
+}
+
 function SoundSection() {
-  const { play, setting, setSetting } = useSound();
+  const { play, startVoice, setting, setSetting } = useSound();
   const timers = useRef<number[]>([]);
+  const brushDemoRef = useRef<{ stop: () => void; interval: number } | null>(null);
+  const [brushDemoOn, setBrushDemoOn] = useState(false);
+
+  const stopBrushDemo = () => {
+    const demo = brushDemoRef.current;
+    if (demo) {
+      window.clearInterval(demo.interval);
+      demo.stop();
+      brushDemoRef.current = null;
+    }
+    setBrushDemoOn(false);
+  };
 
   /* scripts/sound-check.mjs drives offline renders through this hook. */
   useEffect(() => {
@@ -166,13 +195,46 @@ function SoundSection() {
     w.__stSoundEvents = [...SOUND_EVENTS];
     w.__stRenderSound = (name, thread) =>
       renderSoundOffline(name as SoundName, { thread: thread as ThreadIndex | undefined, force: true });
+    w.__stRenderBrush = () => renderBrushOffline(brushDemoKeyframes(), BRUSH_DEMO_RENDER_S);
     return () => {
       delete w.__stRenderSound;
+      delete w.__stRenderBrush;
       delete w.__stSoundEvents;
       timers.current.forEach((id) => window.clearTimeout(id));
       timers.current = [];
+      const demo = brushDemoRef.current;
+      if (demo) {
+        window.clearInterval(demo.interval);
+        demo.stop();
+        brushDemoRef.current = null;
+      }
     };
   }, []);
+
+  const toggleBrushDemo = () => {
+    if (brushDemoRef.current) {
+      stopBrushDemo();
+      return;
+    }
+    if (setting === "off") {
+      setSetting("sounds");
+    }
+    const voice = startVoice("hand.brush");
+    if (!voice) {
+      return;
+    }
+    const startedAt = performance.now();
+    const interval = window.setInterval(() => {
+      const phase = (performance.now() - startedAt) / BRUSH_DEMO_MS;
+      if (phase >= 1) {
+        stopBrushDemo();
+        return;
+      }
+      voice.update({ speed: brushDemoSpeed(phase), pressure: 0.65, load: 1 - 0.6 * phase });
+    }, 50);
+    brushDemoRef.current = { stop: () => voice.stop(), interval };
+    setBrushDemoOn(true);
+  };
 
   const audition = (name: SoundName, opts?: SoundPlayOptions) => {
     if (setting === "off") {
@@ -244,6 +306,19 @@ function SoundSection() {
       <Text variant="meta">
         Every event in the SOUND.md map. Buttons audition at once; rendered WAVs sit in docs/shots/sounds.
       </Text>
+
+      <div className="flex flex-col gap-2">
+        <Text variant="micro">hand.brush voice</Text>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant={brushDemoOn ? "secondary" : "primary"} size="sm" onClick={toggleBrushDemo}>
+            {brushDemoOn ? "stop brush demo" : "brush demo"}
+          </Button>
+        </div>
+        <Text variant="meta">
+          A wet brush on dry paper, drawn live: speed sweeps slow to fast and back over three seconds while the
+          ink load falls. hand.dip, hand.pool and hand.lift sit in the grid above.
+        </Text>
+      </div>
     </div>
   );
 }

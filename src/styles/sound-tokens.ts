@@ -137,6 +137,9 @@ export const AUTOKNOT_PLUCK_HZ = midiToHz(76);
   minIntervalMs is the per-name rate limit after coalescing.
 */
 export type SoundName =
+  | "hand.dip"
+  | "hand.pool"
+  | "hand.lift"
   | "type.letter"
   | "type.space"
   | "type.punct"
@@ -184,6 +187,9 @@ export interface SoundToken {
 }
 
 export const SOUND_TOKENS: Record<SoundName, SoundToken> = {
+  "hand.dip": { gainDb: -19, sendDb: null, priority: 45, minIntervalMs: 250, durationS: 0.35 },
+  "hand.pool": { gainDb: -24, sendDb: -34, priority: 30, minIntervalMs: 900, durationS: 1.1 },
+  "hand.lift": { gainDb: -18, sendDb: null, priority: 40, minIntervalMs: 200, durationS: 0.4 },
   "type.letter": { gainDb: -16, sendDb: -34, priority: 20, minIntervalMs: 110, durationS: 0.4 },
   "type.space": { gainDb: -13, sendDb: -34, priority: 20, minIntervalMs: 120, durationS: 0.45 },
   "type.punct": { gainDb: -18, sendDb: -34, priority: 20, minIntervalMs: 90, durationS: 0.35 },
@@ -218,6 +224,9 @@ export const SOUND_TOKENS: Record<SoundName, SoundToken> = {
 
 /** Every event name in the map, in SOUND.md order. */
 export const SOUND_EVENTS: readonly SoundName[] = [
+  "hand.dip",
+  "hand.pool",
+  "hand.lift",
   "type.letter",
   "type.space",
   "type.punct",
@@ -269,3 +278,56 @@ export interface SoundPlayOptions {
    */
   force?: boolean;
 }
+
+/*
+  Continuous voices (docs/SOUND.md, docs/HAND-MARK.md). A voice is not a
+  one-shot: startVoice("hand.brush") returns a handle the caller drives
+  with update() while drawing and ends with stop(). At most one brush
+  voice sounds at a time, dry, centred (mono-safe), and never louder
+  than the ceiling below.
+*/
+export type VoiceName = "hand.brush";
+
+/** Live drawing state handed to a continuous voice on every move. */
+export interface BrushVoiceParams {
+  /** pointer speed in mark units per second (the stroke scale: ~330 is fast) */
+  speed?: number;
+  /** pen pressure 0..1 when the device reports it; omit for velocity-only input */
+  pressure?: number;
+  /** ink load on the nib, 0..1 (1 freshly dipped) */
+  load?: number;
+}
+
+/* Wet brush on dry paper: all values of the hand.brush recipe. */
+export const BRUSH_VOICE = {
+  /* speed (mark units/s) read as fully fast, and speed read as clearly moving */
+  speedRef: 330,
+  activityRef: 28,
+  /* voice gain re the UI bus as speed rises; after the filters, peaks land ≈ -26 dBFS */
+  gainMinDb: -25,
+  gainCeilingDb: -12,
+  /* bandpass centre opens with speed: slow dark drag to fast thin hiss */
+  bandMinHz: 700,
+  bandMaxHz: 2600,
+  bandQ: 0.9,
+  /* gentle lowpass for wetness, opening with speed */
+  wetLowMinHz: 2000,
+  wetLowMaxHz: 5600,
+  /* low drag body: filtered noise that follows pressure at slow speeds */
+  dragMinHz: 200,
+  dragMaxHz: 380,
+  dragQ: 0.8,
+  dragMaxDb: -24,
+  /* bristle ticks: sparse highpassed clicks, more as the nib dries */
+  tickMaxPerSec: 15,
+  tickMinDb: -32,
+  tickMaxDb: -24,
+  tickHighpassMinHz: 3200,
+  tickHighpassMaxHz: 5000,
+  /* ~40 ms gain smoothing; filters a touch slower; ticks scheduled ahead */
+  gainSmoothingS: 0.04,
+  filterSmoothingS: 0.06,
+  tickLookaheadS: 0.15,
+  /* seconds of pre-rendered grainy pink-ish noise in the looped source */
+  bufferDurationS: 2,
+} as const;

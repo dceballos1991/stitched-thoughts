@@ -7,13 +7,15 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { HandMark } from "@/domain/types";
-import { Button, IconButton, Text, useSound } from "@/ui";
+import { Button, IconButton, Text, useSound, type BrushVoiceHandle, type SoundName } from "@/ui";
 import { HandMarkView } from "./hand-mark-view";
 import {
+  INK_RANGE,
   MARK_HEIGHT,
   MARK_WIDTH,
   MAX_DRAW_MS,
   MAX_STROKES,
+  POOL_HOLD_MS,
   buildHandMark,
   isMeaningfulMark,
   polygonToSmoothPath,
@@ -84,8 +86,11 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
   const currentRef = useRef<{ points: CapturedPoint[]; startLoad: number } | null>(null);
   const activePointerRef = useRef<number | null>(null);
   const loadRef = useRef(1);
-  const lastScratchRef = useRef(0);
-  const scratchDistRef = useRef(0);
+  const brushVoiceRef = useRef<BrushVoiceHandle | null>(null);
+  const lastMoveAtRef = useRef(0);
+  const lastSpeedRef = useRef(0);
+  const drainRef = useRef(0);
+  const poolPlayedRef = useRef(false);
   const tickRef = useRef<number | null>(null);
   const [dryingIndex, setDryingIndex] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
@@ -116,20 +121,58 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
     }
   };
 
-  const playSafe = (name: "type.letter" | "type.space" | "type.punct") => {
+  const playSafe = (name: SoundName) => {
     try {
       sound?.play(name);
     } catch {
-      // No engine, no worry: the pad is silent in tests and embeds.
+      // No engine, no worry: the pad is silent in embeds.
     }
   };
 
-  const finishStroke = (finalPoint?: CapturedPoint) => {
+  const loadNow = (): number =>
+    clamp((currentRef.current?.startLoad ?? loadRef.current) - drainRef.current, 0.02, 1);
+
+  const stopBrush = () => {
+    try {
+      brushVoiceRef.current?.stop();
+    } catch {
+      // A stopped voice stays stopped; the pad carries on regardless.
+    }
+    brushVoiceRef.current = null;
+  };
+
+  const startBrush = (pressure?: number) => {
+    stopBrush();
+    try {
+      brushVoiceRef.current = sound?.startVoice("hand.brush") ?? null;
+    } catch {
+      brushVoiceRef.current = null;
+    }
+    try {
+      brushVoiceRef.current?.update({ speed: 0, pressure, load: loadRef.current });
+    } catch {
+      // Sound is welcome but never required.
+    }
+  };
+
+  const updateBrush = (speed: number, pressure?: number) => {
+    try {
+      brushVoiceRef.current?.update({ speed, pressure, load: loadNow() });
+    } catch {
+      // Sound is welcome but never required.
+    }
+  };
+
+  const finishStroke = (finalPoint?: CapturedPoint, liftSound = true) => {
     const cur = currentRef.current;
     const surface = surfaceRef.current;
     if (!cur) return;
     if (finalPoint) cur.points.push(finalPoint);
     stopTick();
+    stopBrush();
+    poolPlayedRef.current = false;
+    drainRef.current = 0;
+    lastSpeedRef.current = 0;
     const pointerId = activePointerRef.current;
     activePointerRef.current = null;
     currentRef.current = null;
@@ -154,7 +197,9 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
       ];
       loadRef.current = result.endInkLoad;
       setDryingIndex(doneRef.current.length - 1);
-      playSafe("type.space");
+      if (liftSound) {
+        playSafe("hand.lift");
+      }
     }
     if (surface && pointerId !== null) {
       try {
@@ -166,7 +211,13 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
     bump();
   };
 
-  useEffect(() => stopTick, []);
+  useEffect(
+    () => () => {
+      stopTick();
+      stopBrush();
+    },
+    [],
+  );
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (currentRef.current || activePointerRef.current !== null) return;
@@ -186,7 +237,11 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
     activePointerRef.current = event.pointerId;
     const points = coalesced(event, surface);
     currentRef.current = { points, startLoad: loadRef.current };
-    scratchDistRef.current = 0;
+    drainRef.current = 0;
+    lastSpeedRef.current = 0;
+    poolPlayedRef.current = false;
+    lastMoveAtRef.current = performance.now();
+    startBrush(points[points.length - 1]?.pressure);
     stopTick();
     tickRef.current = window.setInterval(() => {
       const cur = currentRef.current;
@@ -197,6 +252,14 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
       }
       const last = cur.points[cur.points.length - 1];
       const now = performance.now();
+      const stillFor = now - lastMoveAtRef.current;
+      // Held still long enough to pool: one soft bloom, once per stillness.
+      if (stillFor >= POOL_HOLD_MS && !poolPlayedRef.current) {
+        poolPlayedRef.current = true;
+        playSafe("hand.pool");
+      }
+      // A resting brush is silent: keep the voice at speed zero while still.
+      updateBrush(stillFor > 110 ? 0 : lastSpeedRef.current, last.pressure);
       // Holding still: feed stationary points so the pool can grow.
       if (now - last.t > 110) {
         cur.points.push({
@@ -218,18 +281,22 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
     const pts = coalesced(event, surface);
     if (pts.length === 0) return;
     const prev = cur.points[cur.points.length - 1];
-    scratchDistRef.current += Math.hypot(pts[pts.length - 1].x - prev.x, pts[pts.length - 1].y - prev.y);
+    const last = pts[pts.length - 1];
+    const stepDist = Math.hypot(last.x - prev.x, last.y - prev.y);
+    const dt = last.t - prev.t;
+    const instSpeed = dt > 0 ? (stepDist / dt) * 1000 : lastSpeedRef.current;
+    lastSpeedRef.current = lastSpeedRef.current * 0.55 + instSpeed * 0.45;
+    if (stepDist > 0.6) {
+      lastMoveAtRef.current = performance.now();
+      poolPlayedRef.current = false;
+    }
+    drainRef.current += (stepDist / INK_RANGE) * (1 + 1.2 * clamp(instSpeed / 330, 0, 1));
     cur.points.push(...pts);
     if (totalDrawnMs() >= MAX_DRAW_MS) {
       finishStroke();
       return;
     }
-    const now = event.timeStamp;
-    if (scratchDistRef.current >= 6 && now - lastScratchRef.current >= 130) {
-      lastScratchRef.current = now;
-      scratchDistRef.current = 0;
-      playSafe("type.letter");
-    }
+    updateBrush(lastSpeedRef.current, last.pressure);
     bump();
   };
 
@@ -237,17 +304,17 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
     if (event.pointerId !== activePointerRef.current) return;
     const surface = surfaceRef.current;
     const finalPoint = surface ? coalesced(event, surface)[0] : undefined;
-    finishStroke(finalPoint);
+    finishStroke(finalPoint, true);
   };
 
   const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerId !== activePointerRef.current) return;
-    finishStroke();
+    finishStroke(undefined, false);
   };
 
   const dip = () => {
     loadRef.current = 1;
-    playSafe("type.punct");
+    playSafe("hand.dip");
   };
 
   const undo = () => {
@@ -263,6 +330,10 @@ export function HandMarkPad({ onSave, onCancel, initial = null, penName = "" }: 
   const startOver = () => {
     if (currentRef.current) {
       stopTick();
+      stopBrush();
+      poolPlayedRef.current = false;
+      drainRef.current = 0;
+      lastSpeedRef.current = 0;
       currentRef.current = null;
       activePointerRef.current = null;
     }

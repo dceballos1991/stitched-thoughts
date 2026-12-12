@@ -14,7 +14,7 @@ Offered once, gently, right after your first **named** stitch ("sign your work? 
 - **Hold still ~450 ms** → ink pools into a capped, feathered blot that grows slightly for ~1 s.
 - **Lift** → edges dry first (a quick lighten from rim inward, ~600 ms).
 - Undo last stroke · start over · keep. Limits: ≤ 6 strokes, ≤ 8 s of drawing, minimum size. Wobble is kept — no smoothing beyond what removes jitter.
-- Sound: rate-limited nib scratch while moving (velocity-scaled), silence when still, a soft wet bloom when it pools, dry tick on lift.
+- Sound: a continuous wet-brush voice while drawing (speed, pressure and ink load shaped; silence when still), a dip blip at the inkwell, a soft bloom when it pools, a quiet swish on lift (docs/SOUND.md).
 
 ## Rendering
 Capture coalesced pointer events → variable-width outline polygon (stroke-to-outline, no deps) → store a normalised, quantised outline (~2–5 KB). While drawing: bare polygons (fast). On save: bake ONE fixed-seed filter (feTurbulence → feDisplacementMap → slight blur → component transfer) into a cached `<symbol>`; reuse via `<use>`. Always warm black ink (`text-ink`), never dye colours; dark mode = bone ink. Appears with a 900 ms draw-on replay (reduced motion: fade).

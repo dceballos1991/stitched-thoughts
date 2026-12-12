@@ -14,12 +14,16 @@ import {
   NOTIFY_COALESCE_MS,
   ROOM,
   SOUND_TOKENS,
+  type BrushVoiceParams,
   type SoundName,
   type SoundPlayOptions,
   type SoundSetting,
+  type VoiceName,
 } from "@/styles/sound-tokens";
 import { startMusic, type MusicHandle } from "./music";
-import { playRecipe } from "./recipes";
+import { playRecipe, startBrushVoice, type BrushVoiceHandle } from "./recipes";
+
+export type { BrushVoiceHandle };
 
 function dbToLin(db: number): number {
   return Math.pow(10, db / 20);
@@ -55,6 +59,11 @@ export class SoundScheduler {
 
   get hasGesture(): boolean {
     return this.gestureSeen;
+  }
+
+  /** The master gates shared by one-shots and continuous voices. */
+  isOpen(): boolean {
+    return this.enabled && this.gestureSeen && !this.hidden;
   }
 
   private keyFor(name: SoundName, opts: SoundPlayOptions): string {
@@ -183,6 +192,7 @@ export class SoundEngine {
   private setting: SoundSetting = "sounds";
   private focusOnlyHover = false;
   private disposed = false;
+  private activeBrushVoice: BrushVoiceHandle | null = null;
 
   private readonly gestureHandler = (): void => {
     this.unlock();
@@ -217,6 +227,7 @@ export class SoundEngine {
     this.setting = setting;
     this.scheduler.setEnabled(setting !== "off");
     if (setting === "off") {
+      this.stopBrushVoice();
       this.music?.stop(300);
       this.music = null;
       return;
@@ -255,6 +266,53 @@ export class SoundEngine {
       this.startMusicIfNeeded();
     }
     return true;
+  }
+
+  /**
+   * Start a continuous voice, or null where silence is required (setting
+   * off, hidden tab, no gesture yet, disposed) or a brush voice already
+   * sounds: at most one hand.brush voice at a time. The returned handle
+   * stops itself cleanly and frees the slot however it ends.
+   */
+  startVoice(name: VoiceName): BrushVoiceHandle | null {
+    if (this.disposed || this.activeBrushVoice !== null) {
+      return null;
+    }
+    if (!this.scheduler.isOpen()) {
+      return null;
+    }
+    if (!this.ctx || !this.graph) {
+      if (!this.unlock()) {
+        return null;
+      }
+    }
+    if (!this.ctx || !this.graph || this.ctx.state === "closed") {
+      return null;
+    }
+    if (this.ctx.state === "suspended") {
+      void this.ctx.resume().catch(() => {});
+    }
+    const inner = startBrushVoice(this.ctx, this.graph.uiBus);
+    const handle: BrushVoiceHandle = {
+      update: (params: BrushVoiceParams, atTime?: number) => inner.update(params, atTime),
+      stop: (atTime?: number) => {
+        if (this.activeBrushVoice === handle) {
+          this.activeBrushVoice = null;
+        }
+        inner.stop(atTime);
+      },
+    };
+    this.activeBrushVoice = handle;
+    this.devLog(`voice:${name}`);
+    return handle;
+  }
+
+  private stopBrushVoice(): void {
+    const voice = this.activeBrushVoice;
+    if (voice !== null) {
+      voice.stop();
+    }
+    this.activeBrushVoice = null;
   }
 
   /** Play one event. Returns whether it sounded. */
@@ -320,6 +378,9 @@ export class SoundEngine {
   private onVisibility(): void {
     const hidden = typeof document !== "undefined" ? document.hidden : false;
     this.scheduler.setHidden(hidden);
+    if (hidden) {
+      this.stopBrushVoice();
+    }
     this.music?.setHidden(hidden);
     if (!this.ctx) {
       return;
@@ -338,6 +399,7 @@ export class SoundEngine {
       document.removeEventListener("keydown", this.gestureHandler, { capture: true });
       document.removeEventListener("visibilitychange", this.visibilityHandler);
     }
+    this.stopBrushVoice();
     this.music?.stop(0);
     this.music = null;
     if (this.ctx) {
@@ -365,5 +427,38 @@ export async function renderSoundOffline(
   const ctx = new OfflineAudioContextCtor(2, Math.ceil(SOUND_TOKENS[name].durationS * sampleRate), sampleRate);
   const graph = buildGraph(ctx);
   playRecipe(ctx, graph.uiBus, graph.roomIn, name, opts, 0.05);
+  return ctx.startRendering();
+}
+
+/** One point on a scripted brush curve: drawing state at time t (seconds). */
+export interface BrushKeyframe {
+  t: number;
+  speed: number;
+  pressure?: number;
+  load?: number;
+}
+
+/**
+ * Render the brush voice offline through the same graph (buses, limiter,
+ * room) from a scripted speed curve. Used by scripts/sound-check.mjs to
+ * save and measure docs/shots/sounds/hand.brush.wav.
+ */
+export async function renderBrushOffline(
+  keyframes: readonly BrushKeyframe[],
+  durationS: number,
+): Promise<AudioBuffer> {
+  const OfflineAudioContextCtor = globalThis.OfflineAudioContext;
+  if (typeof OfflineAudioContextCtor === "undefined") {
+    throw new Error("renderBrushOffline needs OfflineAudioContext, which this environment lacks.");
+  }
+  const sampleRate = 44100;
+  const ctx = new OfflineAudioContextCtor(2, Math.ceil(durationS * sampleRate), sampleRate);
+  const graph = buildGraph(ctx);
+  const voice = startBrushVoice(ctx, graph.uiBus, 0);
+  voice.update({ speed: 0, pressure: 0.65, load: 1 }, 0);
+  for (const frame of keyframes) {
+    voice.update({ speed: frame.speed, pressure: frame.pressure, load: frame.load }, frame.t);
+  }
+  voice.stop(Math.max(0, durationS - 0.05));
   return ctx.startRendering();
 }

@@ -1,13 +1,33 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { HandMarkPad, type HandMarkDraft } from "./hand-mark-pad";
 import { buildHandMark } from "./stroke";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+/** A pointer event with an explicit clock, so measured speed is deterministic. */
+function dispatchPointer(
+  surface: HTMLElement,
+  type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+  x: number,
+  y: number,
+  t: number,
+  pointerId = 7,
+) {
+  const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+  Object.defineProperty(event, "pointerId", { value: pointerId });
+  Object.defineProperty(event, "pointerType", { value: "mouse" });
+  Object.defineProperty(event, "timeStamp", { value: t });
+  act(() => {
+    surface.dispatchEvent(event);
+  });
+}
 
 beforeEach(() => {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
@@ -135,6 +155,87 @@ describe("HandMarkPad", () => {
     render(<HandMarkPad onSave={() => {}} onCancel={() => {}} />);
     drawStroke(screen.getByTestId("hand-mark-pad"), 90);
     expect(keepButton().disabled).toBe(false);
+  });
+
+  it("drives the brush voice from the drawing and lifts quietly, with no nib scratch", () => {
+    const fake = makeFakeSound();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <HandMarkPad onSave={() => {}} onCancel={() => {}} />
+      </FakeSoundProvider>,
+    );
+    const surface = screen.getByTestId("hand-mark-pad");
+    const t0 = performance.now();
+    dispatchPointer(surface, "pointerdown", 60, 90, t0);
+    dispatchPointer(surface, "pointermove", 300, 124, t0 + 100);
+    dispatchPointer(surface, "pointermove", 540, 94, t0 + 200);
+
+    expect(fake.voices).toHaveLength(1);
+    expect(fake.voices[0].name).toBe("hand.brush");
+    const updates = fake.voices[0].updates;
+    expect(updates.length).toBeGreaterThanOrEqual(3);
+    expect(updates.some((u) => (u.speed ?? 0) > 100)).toBe(true);
+    for (const u of updates) {
+      expect(Number.isFinite(u.speed ?? 0)).toBe(true);
+      expect(u.load).toBeGreaterThanOrEqual(0.02);
+      expect(u.load).toBeLessThanOrEqual(1);
+    }
+    const loads = updates.map((u) => u.load ?? 1);
+    expect(loads[loads.length - 1]).toBeLessThan(loads[0]);
+
+    dispatchPointer(surface, "pointerup", 540, 94, t0 + 250);
+    expect(fake.voices[0].stopped).toBe(true);
+    expect(fake.names()).toEqual(["hand.lift"]);
+  });
+
+  it("stops the brush voice on cancel without a lift sound", () => {
+    const fake = makeFakeSound();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <HandMarkPad onSave={() => {}} onCancel={() => {}} />
+      </FakeSoundProvider>,
+    );
+    const surface = screen.getByTestId("hand-mark-pad");
+    const t0 = performance.now();
+    dispatchPointer(surface, "pointerdown", 60, 90, t0, 9);
+    dispatchPointer(surface, "pointermove", 300, 120, t0 + 100, 9);
+    dispatchPointer(surface, "pointercancel", 300, 120, t0 + 120, 9);
+    expect(fake.voices).toHaveLength(1);
+    expect(fake.voices[0].stopped).toBe(true);
+    expect(fake.names()).not.toContain("hand.lift");
+    expect(fake.names()).not.toContain("type.letter");
+  });
+
+  it("blips hand.dip on the inkwell and blooms hand.pool while held still", async () => {
+    const fake = makeFakeSound();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <HandMarkPad onSave={() => {}} onCancel={() => {}} />
+      </FakeSoundProvider>,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "dip the nib" }));
+    expect(fake.names()).toEqual(["hand.dip"]);
+
+    vi.useFakeTimers();
+    try {
+      const surface = screen.getByTestId("hand-mark-pad");
+      const t0 = performance.now();
+      dispatchPointer(surface, "pointerdown", 300, 100, t0, 4);
+      act(() => {
+        vi.advanceTimersByTime(700);
+      });
+      expect(fake.count("hand.pool")).toBe(1);
+      /* Still held: the bloom sounds once per stillness, not repeatedly. */
+      act(() => {
+        vi.advanceTimersByTime(700);
+      });
+      expect(fake.count("hand.pool")).toBe(1);
+      expect(fake.voices[0]?.updates.some((u) => u.speed === 0)).toBe(true);
+      dispatchPointer(surface, "pointerup", 300, 100, performance.now(), 4);
+      expect(fake.voices[0]?.stopped).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("previews the mark at colophon size while drawing", () => {

@@ -37,6 +37,10 @@ Source: three Muse persona proposals in `docs/sound/` (foley artist, cozy-game a
 | `error` | blocked action w/o on-screen explanation | Cloth Snag |
 | `signin` | interactive sign in | Wooden Key Turn |
 | `sound.on` / `sound.off` | toggling sound | Desk Switch Click |
+| `hand.dip` | inkwell tap on the hand pad | soft liquid blip: sine glide 900→600 Hz with lowpassed noise, very quiet |
+| `hand.pool` | ink pooling while the brush is held still | low filtered swell, ~0.8 s, barely there |
+| `hand.lift` | brush leaving the paper | short soft swish down in brightness, 80 ms |
+| `hand.brush` (voice, not a one-shot) | drawing a hand mark | continuous wet brush on dry paper: `startVoice("hand.brush")` → `{ update({ speed, pressure, load }), stop() }`; bandpass noise opening with speed, wet lowpass, pressure drag body, dry-brush crackle as load falls; dry, centred, ceiling ≈ −26 dBFS, silent when still, at most one voice |
 
 ## Music — "Dorian Room" (composer proposal, as written)
 Generative, never looped: D pedal (crossfading to A over minutes), soft FM middle voice, sine high voice; Markov walk over D Dorian colours (Dm add9, G6, Am7, Csus2); 1.2–3 notes/min with long silences; 10+ minute evolution; shared room. Reacts by withdrawing: ducks −7 dB and darkens while typing (release 1.4 s after last key), −3 dB under dialogs, a thread you're in gets knotted → F leaves the field for 45 s and a single B4 sounds. Hidden tab: suspend. Fades in 2.5 s.
