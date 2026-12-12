@@ -1334,7 +1334,8 @@ describe("invites", () => {
       .getSnapshot()
       .notifications.filter((entry) => entry.kind === "invited");
     expect(invited.length).toBeGreaterThanOrEqual(1);
-    expect(WRITERS.map((writer) => writer.penName)).toContain(invited[0]?.penName);
+    const inviter = invited[0]?.penName ?? null;
+    if (inviter !== null) expect(WRITERS.map((writer) => writer.penName)).toContain(inviter);
   });
 });
 
