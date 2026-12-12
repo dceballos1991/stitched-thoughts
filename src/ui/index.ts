@@ -234,3 +234,15 @@ export {
 } from "./toast";
 
 export { Separator, type SeparatorProps } from "./separator";
+
+export { SoundProvider, useSound, type SoundApi } from "./sound/provider";
+export { SoundToggle } from "./sound/sound-toggle";
+export { renderSoundOffline } from "./sound/engine";
+export type { MusicHandle } from "./sound/music";
+export {
+  SOUND_EVENTS,
+  type SoundName,
+  type SoundPlayOptions,
+  type SoundSetting,
+  type ThreadIndex,
+} from "@/styles/sound-tokens";
