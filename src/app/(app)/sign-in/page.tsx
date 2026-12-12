@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { SignInForm } from "@/features/me/sign-in-form";
+import { NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 
 // Sign-in landing (the form is a client island so the Turnstile
 // widget can supply its token; the dialog UI is plan 14b).
@@ -9,7 +10,8 @@ import { SignInForm } from "@/features/me/sign-in-form";
 // an address has an account.
 
 export const metadata: Metadata = {
-  title: "sign in · stitched thoughts",
+  title: "sign in",
+  robots: NOINDEX_ROBOTS,
 };
 
 type SignInPageProps = {

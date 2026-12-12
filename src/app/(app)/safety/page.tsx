@@ -5,7 +5,9 @@ import { SAFETY_INTRO, SAFETY_SECTIONS } from "@/lib/moderation/safety-content";
 // safety-content.ts data; no DB, no session, no client JS.
 
 export const metadata: Metadata = {
-  title: "safety · stitched thoughts",
+  title: "safety",
+  description: "how reporting and moderation work on stitched thoughts.",
+  alternates: { canonical: "/safety" },
 };
 
 export default function SafetyPage() {

@@ -2221,3 +2221,119 @@ publish (first pin), `invalidateHandMarks` in
 `invalidate.ts` is the entry point. Founder — nothing owed:
 no env, migration, or token changes; the lookup ships in
 the same deploy as the HTTP client.
+
+## seo-a
+
+Shipped (SEO-A routes & indexing, port 4482): root layout
+`generateMetadata` (metadataBase www S1, title template,
+mode-aware robots S2), per-route metadata on every app page
+(legal canonicals/descriptions; `/me`, `/search`, sign-in,
+continue, admin, kit always noindex), `robots.ts` (allow all,
+disallow only `/api/` + `/kit`, www sitemap), dynamic
+`sitemap.ts` (http only: home/legal, knotted visible threads
+with knot-day `lastmod` only, named writers, tags with ≥3
+knotted; sim/preview `[]`), `manifest.ts`, `icon.svg` +
+generated 180px `apple-icon.png` (favicon kept), thread and
+writer `generateMetadata` gated on the cached body / D-46
+predicate with SSR seeding in http mode (`initialThread` /
+`initialProfile`, signed-out overlay), `/tag/[tag]` hubs
+(http server-rendered, sim client island, ≥3 knotted to
+index, 0 knotted = 404, non-canonical slug 308), MetaLine
+tag links repointed to `/tag/<slug>`, h1s on all not-found
+pages + root `error.tsx`, and the `src/proxy.ts` widening
+below. New homes: `src/lib/seo/indexing.ts` (mode, locales,
+labels, robots) and `src/lib/reads/seo.ts` (sitemap/writer/
+tag loaders, app_runtime SELECTs only). No new tokens (the
+two manifest hexes carry `tokens-ok` mirrors of the layout
+viewport pair; proxy 404 body likewise), no `src/ui` change.
+Verification: `npm run check` exit 0 (1323 tests; sole
+warning is plan 01's pre-existing Vite CJS-config notice in
+untouched config files); `TEST_DB_PORT=54482 npm run
+test:db` green (24 files, 254 tests, incl. new
+`seo.integration.test.ts`); no-env production build curl
+suite 38/38 (noindex everywhere, empty sitemap, headers);
+http build + seeded local Postgres curl suite 68/68 +
+Playwright 15/15 on port 4482 (SSR text/lang/locale/canonical,
+real 404s, sitemap contents, tag gates, preview fence).
+Every server and Postgres started was stopped.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Real 404 status comes from the proxy, not the page.**
+  Measured: under Cache Components the prerendered shell
+  streams first, so page/metadata `notFound()` renders the
+  branded boundary and title but the HTTP status stays 200
+  (Next's loading docs call this the soft-404 case and point
+  at a pre-stream proxy check). `proxy.ts` therefore: slug-
+  checks `/tag` in both modes (pure URL logic, no DB);
+  in http mode only, one indexed SELECT each for `/t`
+  visibility, `/w` existence and tag knotted-count, skipped
+  for RSC navigations and fail-open on any DB error.
+  Simulator `/t` + `/w` keep the client boundary with a 200
+  first response (browser-local catalog cannot be known
+  server-side) but carry generic noindex heads and never echo
+  the URL segment. Proxy 404 bodies are minimal standalone
+  HTML (the layout shell never rendered); the in-app
+  not-found pages still serve RSC navigations.
+- **robots.txt disallows only `/api/` + `/kit`** (technical
+  P0-3 over privacy R4's longer disallow list) so the
+  noindex on `/me` etc. is actually seen; sim mode allows
+  crawling for the same reason (S2). Private-surface
+  `X-Robots-Tag` lives in the proxy (host-aware); SEO-C
+  should not duplicate the private-prefix stamps in
+  `next.config.ts` headers — the security-header set there
+  is still entirely C's.
+- **Thread description is the opening-words excerpt**
+  (technical P0-2/social R2) over privacy R2's generic-only
+  line: the opening is the product's own public label when
+  untitled, and no byline, hand, count or minute time ever
+  joins it (asserted in tests for named openings too).
+  `og:type` stays `website` (no article times/authors).
+- **Sitemap is dynamic per request** (no `'use cache'`):
+  hides/deletes must vanish immediately, and the mode
+  decision reads the host. Loaders are bounded at 5000;
+  adopt `generateSitemaps()` near that count. Sim returns
+  literally `[]` (S2 over technical P0-4's legal-only sim
+  sitemap). `localhost` http runs count as indexable (S2
+  read as mode + preview-host rule; canonicals always www).
+- **Tag hubs**: first page of 20 server-rendered, no
+  pagination and no counts anywhere (F9); ≥3 indexable per
+  S6 supersedes content R8's ≥1. Search-page tag rows keep
+  linking to search; only the reading meta line moved.
+- **Thread `lang` sits on the ThreadPage wrapper div**
+  (not the article) and `dir` is untouched — article-level
+  `lang`/`dir` is SEO-C Q5 and `thread-view.tsx` was kept
+  to the one-line MetaLine href change. Home feed is not
+  SSR-seeded (P0-1 names t/w only; Q4 is C's). Root layout
+  metadata reads headers per request, so legal pages are
+  ◐ PPR rather than static ○ (C Q9 may revisit).
+  `global-error.tsx` is likewise left to C's Q3.
+- **Search nonce**: verified absent from `<head>` in both
+  modes; Next's flight payload echoes the request URL
+  itself (framework behaviour, F10's disclosed log exposure
+  unchanged). No tag interpolates `q` anywhere.
+
+Later packages must know:
+- SEO-B: A emits no `og:image`/`twitter:image` anywhere —
+  your file conventions own them post-merge (per-thread
+  typographic image + root/profile fallbacks, `?v=` content
+  hash, hidden → 404 from the route itself; the proxy's
+  exact-path regexes ignore `/t/<id>/opengraph-image`
+  subpaths). On seo/a alone those URLs 404 generically
+  (verified) — please re-verify visible 200 PNG / hidden
+  404 after merge. Thread locale/title/description are
+  already in metadata; reuse the `thread:<id>` cache tag
+  for the share projection.
+- SEO-C: proxy owns X-Robots-Tag (private prefixes +
+  sim/preview hosts) and the pre-stream 404s above; add no
+  duplicate stamps in `next.config.ts`. Still yours:
+  security headers/CSP, `global-error.tsx`, theme-color/
+  fonts, `dir="rtl"` + article `lang` (wrapper `lang`
+  already SSR'd), DEPLOY.md removal workflow.
+- Integrator: after merge, re-run the http curl checks for
+  `/t/<id>/opengraph-image` (visible vs hidden) — the one
+  brief item this branch cannot exercise alone. Watch for
+  two timing flakes under parallel load (`sim caps
+  notifications`, sound music scheduling): both reproduced
+  on the clean tree / pass alone; final `npm run check`
+  above was green with them in tree.

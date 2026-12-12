@@ -65,8 +65,8 @@ export function MetaLine({
     { text: handsLabel({ ...thread, stitches: visible }) },
     ...thread.tags.map((tag) => ({
       text: `#${tag}`,
-      href: `/search?q=${encodeURIComponent(`#${tag}`)}`,
-      ariaLabel: `search #${tag}`,
+      href: `/tag/${encodeURIComponent(tag)}`,
+      ariaLabel: `open #${tag}`,
     })),
     ...(inReaderLanguages(thread, readLanguages) ? [] : [{ text: languageLabel(thread.lang) }]),
     linkTime

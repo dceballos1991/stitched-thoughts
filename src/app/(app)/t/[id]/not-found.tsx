@@ -2,13 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "this thread isn't here · stitched thoughts",
+  title: "this thread isn't here",
 };
 
 export default function ThreadNotFound() {
   return (
     <div>
-      <p className="font-serif text-display text-ink">this thread isn&apos;t here.</p>
+      <h1 className="font-serif text-display text-ink">this thread isn&apos;t here.</h1>
       <p className="mt-6">
         <Link
           href="/"

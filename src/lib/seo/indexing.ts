@@ -1,0 +1,214 @@
+// Indexing policy for crawlers and unfurlers (SEO-A, plan S1/S2/S4/S5).
+//
+// One decision drives every robots meta, the sitemap and the
+// X-Robots-Tag proxy stamp: the site is indexable only in http mode
+// off a preview host. Simulator mode (no backend env, the demo flag,
+// demo.*) and every *.vercel.app host are noindex everywhere; their
+// robots.txt still allows crawling so the noindex is seen, and the
+// sitemap returns no URLs. The canonical host is www (S1): the apex
+// 308s there, and metadataBase always points at it, so a local or
+// preview http run still declares canonical production URLs while
+// its own pages stay noindex through the preview rule.
+//
+// Nothing here may name a writer for anonymous work, carry a hand,
+// a count, a rank or a timestamp finer than the UTC day (PRIVACY
+// F13/F18). Thread titles and descriptions come from the public
+// thread body only: the thread's own title, else its opening words
+// — the same label the product itself shows (CONCEPT Q2).
+import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { resolveClientMode, type ClientModeEnv } from "@/data/client-mode";
+import { countWords, primaryLanguageSubtag } from "@/domain/rules";
+import type { PublicThreadBody } from "@/lib/reads/thread-body";
+
+export const SITE_URL = "https://www.stitchedthoughts.com";
+export const SITE_NAME = "stitched thoughts";
+export const SITE_DESCRIPTION = "a few words a day, stitched together.";
+
+export type IndexingMode = "index" | "noindex";
+
+export function isPreviewHost(host: string | null | undefined): boolean {
+  if (host === null || host === undefined) {
+    return false;
+  }
+  const name = host.split(":")[0]?.toLowerCase() ?? "";
+  return name.endsWith(".vercel.app");
+}
+
+export function resolveIndexing(
+  env: ClientModeEnv,
+  host?: string | null,
+): IndexingMode {
+  if (resolveClientMode(env, host) === "sim") {
+    return "noindex";
+  }
+  if (isPreviewHost(host)) {
+    return "noindex";
+  }
+  return "index";
+}
+
+/** Robots meta for a private or otherwise never-indexed surface. */
+export const NOINDEX_ROBOTS: NonNullable<Metadata["robots"]> = {
+  index: false,
+  follow: false,
+  googleBot: {
+    index: false,
+    follow: false,
+    noarchive: true,
+    nosnippet: true,
+    noimageindex: true,
+  },
+};
+
+/** Robots meta for a live public page. */
+export const INDEX_ROBOTS: NonNullable<Metadata["robots"]> = {
+  index: true,
+  follow: true,
+  googleBot: { index: true, follow: true, noarchive: true },
+};
+
+export function robotsFor(
+  mode: IndexingMode,
+  surface: "public" | "private",
+): NonNullable<Metadata["robots"]> {
+  if (surface === "private" || mode === "noindex") {
+    return NOINDEX_ROBOTS;
+  }
+  return INDEX_ROBOTS;
+}
+
+/**
+ * og:locale for a thread language primary subtag (S5: no hreflang
+ * between threads — one thread is one text in one language at one
+ * URL). "und" and unknown codes omit the tag.
+ */
+const LOCALES: Record<string, string> = {
+  en: "en_US",
+  es: "es_ES",
+  fr: "fr_FR",
+  pt: "pt_PT",
+  de: "de_DE",
+  it: "it_IT",
+  nl: "nl_NL",
+  ca: "ca_ES",
+  zh: "zh_CN",
+  ja: "ja_JP",
+  ko: "ko_KR",
+  ru: "ru_RU",
+  el: "el_GR",
+  ar: "ar_SA",
+  he: "he_IL",
+  hi: "hi_IN",
+  th: "th_TH",
+  pl: "pl_PL",
+  tr: "tr_TR",
+  uk: "uk_UA",
+  vi: "vi_VN",
+  id: "id_ID",
+  sv: "sv_SE",
+  cs: "cs_CZ",
+};
+
+export function localeForLang(lang: string): string | undefined {
+  const primary = primaryLanguageSubtag(lang);
+  return LOCALES[primary];
+}
+
+/** The lang attribute for thread content; undetermined omits it. */
+export function langAttr(lang: string): string | undefined {
+  const primary = primaryLanguageSubtag(lang);
+  return primary === "" || primary === "und" ? undefined : primary;
+}
+
+function countedWords(text: string, maxWords: number): { text: string; hasMore: boolean } {
+  if (maxWords <= 0) {
+    return { text: "", hasMore: countWords(text) > 0 };
+  }
+  let counted = 0;
+  for (const match of text.matchAll(/\S+/gu)) {
+    if (!/[\p{L}\p{N}]/u.test(match[0])) {
+      continue;
+    }
+    counted += 1;
+    if (counted === maxWords) {
+      const end = (match.index ?? 0) + match[0].length;
+      return { text: text.slice(0, end), hasMore: countWords(text) > maxWords };
+    }
+  }
+  return { text, hasMore: false };
+}
+
+/** The slice of a thread the label rule reads (body or hub row). */
+export type ThreadLabelSource = {
+  title: string | null;
+  stitches: { text: string }[];
+};
+
+/**
+ * A thread's display label over the public body: its title, else the
+ * opening's first six counted words (mirrors the reading label).
+ */
+export function threadBodyLabel(body: ThreadLabelSource): string {
+  if (body.title !== null && body.title !== "") {
+    return body.title;
+  }
+  const opening = body.stitches[0];
+  if (opening === undefined) {
+    return "";
+  }
+  const { text, hasMore } = countedWords(opening.text.trim(), 6);
+  return hasMore ? `${text}...` : text;
+}
+
+/**
+ * Meta description for a thread page: the opening words, folded and
+ * cut at a word boundary near 155 characters. The opening is already
+ * the public label when a thread has no title; no byline, hand or
+ * count ever joins it, so an anonymous opening names nobody.
+ */
+export function threadBodyDescription(body: PublicThreadBody): string {
+  const opening = body.stitches[0];
+  if (opening === undefined) {
+    return "a thread on stitched thoughts.";
+  }
+  const folded = opening.text.replace(/\s+/gu, " ").trim();
+  if (folded.length <= 155) {
+    return folded;
+  }
+  const cut = folded.slice(0, 155);
+  const boundary = cut.lastIndexOf(" ");
+  const trimmed = (boundary > 75 ? cut.slice(0, boundary) : cut).trim();
+  return `${trimmed}...`;
+}
+
+/**
+ * The indexing mode for the current request: host and env read
+ * per request (the same inputs the root layout's mode decision
+ * reads). Outside a request scope (prerender attempts in tests)
+ * the host reads as absent and env alone decides.
+ */
+export async function resolveRequestIndexing(): Promise<{
+  mode: IndexingMode;
+  host: string | null;
+}> {
+  let host: string | null = null;
+  try {
+    host = (await headers()).get("host");
+  } catch {
+    host = null;
+  }
+  const mode = resolveIndexing(
+    {
+      DATABASE_URL: process.env.DATABASE_URL,
+      NEXT_PUBLIC_ENABLE_SIM: process.env.NEXT_PUBLIC_ENABLE_SIM,
+    },
+    host,
+  );
+  return { mode, host };
+}
+
+/** UTC day precision only (YYYY-MM-DD); never a minute instant. */
+export function dayOf(iso: string): string {
+  return iso.slice(0, 10);
+}
