@@ -8,7 +8,7 @@ import { followingFeed, knottedFeed, openFeed, wordsLeftToday } from "@/domain/r
 import type { ClientState, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@/ui";
-import { NewThreadButton } from "@/features/compose";
+import { NewThreadPrompt } from "@/features/compose";
 import { SeedStrip } from "./seed-strip";
 import { ThreadView } from "./thread-view";
 
@@ -52,7 +52,7 @@ export function Feed(): React.ReactNode {
         <div className="mb-10 flex flex-col gap-1">
           <p className="font-serif text-title text-balance text-ink-soft">A few words a day.</p>
           <p className="font-serif text-title text-balance text-ink-soft">Continue someone’s thread.</p>
-          <p className="font-serif text-title text-balance text-ink-soft">…or start one for others to continue.</p>
+          <p className="font-serif text-title text-balance text-ink-soft">...or start one for others to continue.</p>
         </div>
       ) : null}
 
@@ -65,16 +65,16 @@ export function Feed(): React.ReactNode {
         </TabsList>
 
         <TabsPanel value="open">
+          <div className="mb-6">
+            <NewThreadPrompt />
+          </div>
           <SeedStrip />
           {open.length > 0 ? (
             <ThreadList threads={open} />
           ) : spoolSpent ? (
             <EmptyLine>Nothing open right now. No words left today.</EmptyLine>
           ) : (
-            <div className="flex flex-col items-start gap-4">
-              <EmptyLine>Nothing open right now. Start a thread.</EmptyLine>
-              <NewThreadButton variant="inline" />
-            </div>
+            <EmptyLine>Nothing open right now. Start a thread.</EmptyLine>
           )}
         </TabsPanel>
 

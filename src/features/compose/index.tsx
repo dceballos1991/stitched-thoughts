@@ -1,2 +1,2 @@
 export { StitchComposer } from "./stitch-composer";
-export { NewThreadButton } from "./new-thread-button";
+export { NewThreadButton, NewThreadPrompt } from "./new-thread-button";

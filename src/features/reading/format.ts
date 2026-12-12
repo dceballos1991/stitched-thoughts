@@ -104,7 +104,7 @@ export function openingWords(thread: Thread): string {
     return "";
   }
   const { text, hasMore } = truncateWords(opening.text.trim(), 6);
-  return hasMore ? `${text}…` : text;
+  return hasMore ? `${text}...` : text;
 }
 
 export type DisplayStitch = { stitch: Stitch; index: number };

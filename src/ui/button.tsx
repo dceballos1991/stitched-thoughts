@@ -31,7 +31,7 @@ const variantClasses: Record<ButtonVariant, string> = {
 };
 
 const baseClasses =
-  "inline-flex cursor-pointer items-center justify-center gap-2 rounded-xs font-mono transition-colors duration-calm ease-ink select-none data-pending:opacity-60";
+  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xs font-mono transition-colors duration-calm ease-ink select-none data-pending:opacity-60";
 
 export function buttonClassName(
   variant: ButtonVariant = "secondary",

@@ -17,17 +17,28 @@ import {
 import { composeErrorCopy, NO_WORDS_COPY, stitchLimitReason } from "./controls";
 import { NewThreadForm } from "./new-thread-form";
 
-/**
- * The "write" entry point used in the header and the empty feed; opens the
- * new-thread sheet (Dialog desktop, Drawer phone). The "seed" variant is the
- * seed strip's quiet start link; with `startWithSeed` the sheet opens with
- * "use today's seed" on.
+type EntryVariant = "header" | "inline" | "seed" | "prompt";
+
+/*
+ * The quiet serif prompt line at the top of the feed's Open tab, set like
+ * the composer placeholder on a hairline. Opens the new-thread sheet; at
+ * zero words left it is a still line naming the spool instead.
  */
-export function NewThreadButton({
+const PROMPT_LINE =
+  "min-h-11 w-full items-center pb-2 font-serif text-piece italic text-ink-faint";
+
+/**
+ * The "write" entry points (header, empty feed, seed strip, and the feed
+ * prompt); each opens the new-thread sheet (Dialog desktop, Drawer phone).
+ * The "seed" variant is the seed strip's quiet start link; with
+ * `startWithSeed` the sheet opens with "use today's seed" on. Signed out,
+ * every entry point opens the sign-in dialog instead.
+ */
+function NewThreadEntry({
   variant = "header",
   startWithSeed = false,
 }: {
-  variant?: "header" | "inline" | "seed";
+  variant?: EntryVariant;
   startWithSeed?: boolean;
 }): React.ReactNode {
   const client = useClient();
@@ -120,7 +131,25 @@ export function NewThreadButton({
 
   return (
     <>
-      {variant === "seed" ? (
+      {variant === "prompt" ? (
+        spoolEmpty ? (
+          <div className="border-b border-rule">
+            <p className={`flex ${PROMPT_LINE}`}>no words left today</p>
+          </div>
+        ) : (
+          <div className="border-b border-rule">
+            <Button
+              type="button"
+              variant="quiet"
+              aria-haspopup="dialog"
+              onClick={openSheet}
+              className={`${PROMPT_LINE} h-auto justify-start px-0 text-left hover:text-ink-soft hover:no-underline`}
+            >
+              start a thread...
+            </Button>
+          </div>
+        )
+      ) : variant === "seed" ? (
         <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
           {seed !== "" ? `start one on ${seed}` : "start one on today’s seed"}
         </Button>
@@ -148,4 +177,20 @@ export function NewThreadButton({
       </ResponsiveDialog>
     </>
   );
+}
+
+/** The header/empty-feed/seed-strip entry points into the new-thread sheet. */
+export function NewThreadButton({
+  variant = "header",
+  startWithSeed = false,
+}: {
+  variant?: "header" | "inline" | "seed";
+  startWithSeed?: boolean;
+}): React.ReactNode {
+  return <NewThreadEntry variant={variant} startWithSeed={startWithSeed} />;
+}
+
+/** The feed's quiet "start a thread..." prompt line (see PROMPT_LINE). */
+export function NewThreadPrompt(): React.ReactNode {
+  return <NewThreadEntry variant="prompt" />;
 }

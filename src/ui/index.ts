@@ -90,6 +90,7 @@ export {
   type ToggleGroupProps,
   type ToggleIconProps,
   type ToggleProps,
+  type ToggleVariant,
 } from "./toggle";
 
 export {

@@ -15,6 +15,7 @@ import type { StitchedClient } from "@/data/client";
 import { Button, Popover, PopoverContent, useMediaQuery, useToast } from "@/ui";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { ago, errorToastCopy, wordsLabel, type DisplayStitch } from "./format";
+import { KnotMark } from "./knot-mark";
 
 const POEM_FORMS = new Set(["poem", "lyric"]);
 
@@ -202,8 +203,17 @@ export function ThreadBody({
                     <FollowButton penName={original.penName} />
                   ) : null}
                 </div>
-                <p className="font-mono text-meta text-ink-faint">
-                  {`stitch ${index + 1} of ${total} · ${wordsLabel(words)} · ${when}`}
+                <p className="flex flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
+                  {[`stitch ${index + 1} of ${total}`, wordsLabel(words), when].map((part, partIndex, parts) => (
+                    <span key={partIndex} className="inline-flex items-center whitespace-nowrap">
+                      {part}
+                      {partIndex < parts.length - 1 ? (
+                        <span aria-hidden="true" className="mx-2">
+                          ·
+                        </span>
+                      ) : null}
+                    </span>
+                  ))}
                 </p>
                 {canAct ? (
                   <div className="flex items-center gap-4">
@@ -296,11 +306,9 @@ export function ThreadBody({
                 className="group absolute -top-2 -left-3 z-20 flex size-11 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none sm:-left-6"
                 onClick={() => togglePin(index)}
               >
-                <span
-                  aria-hidden="true"
-                  className={`size-2.5 rounded-full transition-colors duration-slow ease-ink group-focus-visible:outline-1 group-focus-visible:outline-ink group-focus-visible:outline-offset-2 ${
-                    seamLit ? "bg-thread" : "bg-rule-strong"
-                  }`}
+                <KnotMark
+                  revealed={seamLit}
+                  className="rounded-full group-focus-visible:outline-1 group-focus-visible:outline-ink group-focus-visible:outline-offset-2"
                 />
               </button>
               <span
@@ -347,7 +355,9 @@ export function ThreadBody({
           {thread.knottedAt !== null ? (
             <>
               <span className="absolute top-0 -left-3 h-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6" />
-              <span className="absolute top-3 -left-3 size-2.5 -translate-x-1/2 rounded-full bg-ink sm:-left-6" />
+              <span className="absolute top-2 -left-3 -translate-x-1/2 sm:-left-6">
+                <KnotMark variant="closing" />
+              </span>
             </>
           ) : (
             <>

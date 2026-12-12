@@ -8,16 +8,33 @@ import {
 } from "@ui-sdk/react/toggle";
 import { cx } from "./cx";
 
-export type ToggleProps = Omit<ComponentProps<typeof SdkToggle>, "className"> & { className?: string };
+export type ToggleVariant = "default" | "icon";
+
+export type ToggleProps = Omit<ComponentProps<typeof SdkToggle>, "className"> & {
+  variant?: ToggleVariant;
+  className?: string;
+};
 export type ToggleGroupProps = Omit<ComponentProps<typeof SdkToggleGroup>, "className"> & { className?: string };
 export type ToggleIconProps = Omit<ComponentProps<typeof SdkToggleIcon>, "className"> & { className?: string };
 
-export function Toggle({ className, ...props }: ToggleProps) {
+/*
+ * "default" presses ink-filled (bg-ink, paper label). "icon" leaves the
+ * button's background and border unchanged when pressed, so only the glyph
+ * inside it can fill (e.g. a kept bookmark) — the press never floods.
+ */
+const variantClasses: Record<ToggleVariant, string> = {
+  default:
+    "data-pressed:border-ink data-pressed:bg-ink data-pressed:text-paper data-pressed:hover:text-paper",
+  icon: "",
+};
+
+export function Toggle({ variant = "default", className, ...props }: ToggleProps) {
   return (
     <SdkToggle
       {...props}
       className={cx(
-        "inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-xs border border-transparent px-3 font-mono text-ui text-ink-soft transition-colors duration-calm ease-ink select-none pointer-coarse:h-11 hover:bg-ink-ghost hover:text-ink data-disabled:text-ink-faint data-pressed:border-ink data-pressed:bg-ink data-pressed:text-paper data-pressed:hover:text-paper",
+        "inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-xs border border-transparent px-3 font-mono text-ui text-ink-soft transition-colors duration-calm ease-ink select-none pointer-coarse:h-11 hover:bg-ink-ghost hover:text-ink data-disabled:text-ink-faint",
+        variantClasses[variant],
         className,
       )}
     />

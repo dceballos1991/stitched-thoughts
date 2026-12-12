@@ -411,7 +411,17 @@ describe("Feed tabs", () => {
     renderWith(makeState({ me: null }), <Feed />);
     expect(screen.getByText("A few words a day.")).toBeTruthy();
     expect(screen.getByText("Continue someone’s thread.")).toBeTruthy();
-    expect(screen.getByText("…or start one for others to continue.")).toBeTruthy();
+    expect(screen.getByText("...or start one for others to continue.")).toBeTruthy();
+  });
+
+  it("shows the start-a-thread prompt at the top of the Open tab", () => {
+    renderWith(makeState(), <Feed />);
+    expect(screen.getByRole("button", { name: "start a thread..." })).toBeTruthy();
+  });
+
+  it("shows the start-a-thread prompt signed out too (it opens sign-in)", () => {
+    renderWith(makeState({ me: null }), <Feed />);
+    expect(screen.getByRole("button", { name: "start a thread..." })).toBeTruthy();
   });
 
   it("hides the Following tab when signed out", () => {
@@ -458,7 +468,7 @@ describe("the seed strip", () => {
 
     const row = screen.getByRole("link", { name: /word1 word2/ });
     expect(row.getAttribute("href")).toBe("/t/seed-1");
-    expect(row.textContent).toContain("word12…");
+    expect(row.textContent).toContain("word12...");
     expect(row.textContent).toContain("2 hands");
     expect(row.textContent).not.toContain("word13");
   });
@@ -473,7 +483,7 @@ describe("the seed strip", () => {
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     expect(within(dialog).getByText("tide")).toBeTruthy();
 
-    await user.type(within(dialog).getByPlaceholderText("begin the thread…"), "from the tide");
+    await user.type(within(dialog).getByPlaceholderText("begin the thread..."), "from the tide");
     await user.click(within(dialog).getByRole("button", { name: "open thread", hidden: true }));
 
     expect(client.openThread).toHaveBeenCalledWith(
@@ -582,6 +592,17 @@ describe("ThreadView card", () => {
     await waitFor(() => expect(keep.getAttribute("aria-pressed")).toBe("true"));
   });
 
+  it("fills only the bookmark icon when kept, never the button", () => {
+    renderWith(makeState({ me: makeMe({ keeps: ["open-1"] }) }), <ThreadView thread={openThread} variant="card" />);
+
+    const keep = screen.getByRole("button", { name: "Keep" });
+    expect(keep.getAttribute("aria-pressed")).toBe("true");
+    expect(keep.className).not.toContain("data-pressed:bg-ink");
+    expect(keep.className).not.toContain("data-pressed:border-ink");
+    const glyph = keep.querySelector("svg");
+    expect(glyph?.getAttribute("fill")).toBe("currentColor");
+  });
+
   it("hides keep when signed out", () => {
     renderWith(makeState({ me: null }), <ThreadView thread={openThread} variant="card" />);
     expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();
@@ -671,6 +692,26 @@ describe("the reveal", () => {
     expect(document.querySelector('[data-seam-ending="knotted"]')).toBeTruthy();
   });
 
+  it("draws each stitch knot as a solid disc with a paper spiral and halo", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+
+    const knot = document.querySelector('[data-knot="1"] svg[data-knot-mark="stitch"]');
+    expect(knot).toBeTruthy();
+    expect(knot?.querySelector("circle.fill-current")).toBeTruthy();
+    expect(knot?.querySelector("path.stroke-paper")).toBeTruthy();
+    expect(knot?.querySelectorAll("circle.stroke-paper")).toHaveLength(1);
+  });
+
+  it("ends a knotted seam with the tied closing knot, loops and centre dot", () => {
+    renderWith(makeState(), <ThreadView thread={knottedThread} variant="full" />);
+
+    const closing = document.querySelector('[data-seam-ending="knotted"] svg[data-knot-mark="closing"]');
+    expect(closing).toBeTruthy();
+    expect(closing?.querySelectorAll("ellipse")).toHaveLength(2);
+    expect(closing?.querySelector("circle.fill-current")).toBeTruthy();
+    expect(closing?.querySelector("circle.fill-paper")).toBeTruthy();
+  });
+
   it("ignores a synthetic touch mouseenter, switches on a text tap, re-tapping settles", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
     const knot2 = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
@@ -678,20 +719,20 @@ describe("the reveal", () => {
     expect(article2).toBeTruthy();
 
     fireEvent.pointerEnter(article2 as HTMLElement, { pointerType: "touch" });
-    expect(screen.queryByText(/stitch 2 of 3 ·/)).toBeNull();
+    expect(screen.queryByText(/stitch 2 of 3/)).toBeNull();
 
     fireEvent.pointerEnter(article2 as HTMLElement, { pointerType: "mouse" });
-    expect(screen.getByText(/stitch 2 of 3 ·/)).toBeTruthy();
+    expect(screen.getByText(/stitch 2 of 3/)).toBeTruthy();
 
     const texts = document.querySelectorAll("[data-stitch-text]");
     fireEvent.pointerUp(texts[0] as HTMLElement, { pointerType: "touch" });
-    expect(screen.getByText(/stitch 1 of 3 ·/)).toBeTruthy();
+    expect(screen.getByText(/stitch 1 of 3/)).toBeTruthy();
 
     fireEvent.pointerUp(texts[1] as HTMLElement, { pointerType: "touch" });
-    expect(screen.getByText(/stitch 2 of 3 ·/)).toBeTruthy();
+    expect(screen.getByText(/stitch 2 of 3/)).toBeTruthy();
 
     fireEvent.click(knot2);
-    expect(screen.queryByText(/stitch 2 of 3 ·/)).toBeNull();
+    expect(screen.queryByText(/stitch 2 of 3/)).toBeNull();
   });
 
   it("re-arms the reveal on the next pointer move after Report", async () => {

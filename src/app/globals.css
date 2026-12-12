@@ -2,6 +2,11 @@
 @import "tailwindcss";
 @import "../styles/tokens.css";
 
+/* Above 1024px: the stitch composer footer sits on one row (see stitch-composer). */
+@theme {
+  --breakpoint-wide: 64.0625rem;
+}
+
 @utility bg-texture-paper {
   background-color: var(--st-paper);
   background-image: var(--st-texture-paper);

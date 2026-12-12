@@ -57,14 +57,14 @@ function SeedRow({ thread, me }: { thread: Thread; me: ThreadViewMe }) {
     opening === undefined
       ? { text: "", hasMore: false }
       : truncateWords(opening.text.trim(), 12);
-  const text = preview.hasMore ? `${preview.text}…` : preview.text;
+  const text = preview.hasMore ? `${preview.text}...` : preview.text;
   return (
     <Link
       href={`/t/${thread.id}`}
       className="flex min-h-11 items-baseline justify-between gap-4 py-2"
     >
       <span className="min-w-0 font-serif text-ui text-ink sm:text-piece">{text}</span>
-      <span className="shrink-0 font-mono text-meta text-ink-faint">
+      <span className="shrink-0 whitespace-nowrap font-mono text-meta text-ink-faint">
         {handsLabel({ ...thread, stitches: visible })}
       </span>
     </Link>
