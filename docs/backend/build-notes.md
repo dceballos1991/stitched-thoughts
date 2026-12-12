@@ -4020,3 +4020,59 @@ for the owning packages:
   "sign in to continue today's line." before the tap resolves. Needs the gate to
   know it was opened for the line; ua-home's hero/compact fixes do not cover the
   dialog copy.
+
+
+## ux apply — cross-package requests
+
+Package ua-card (owns `feed-card-view.tsx`, `thread-body.tsx`, `format.ts`,
+`knot-mark.tsx`). Verified live on port 4562 (sim mode). Exact changes
+needed in files ua-card does not own:
+
+1. **Feed `cv-auto` clips the side note, seam and knots (ux-feed F25, F27).**
+   `src/features/reading/feed.tsx:72`: remove `cv-auto` from the card
+   wrapper className (leave `"py-10 first:pt-4 last:pb-2"`); then delete the
+   now-unused `@utility cv-auto` in `src/app/globals.css:58` if no other
+   usage remains. Evidence: at 1280 the feed side note is in the DOM
+   (x16, display block) but invisible and `elementFromPoint` returns BODY;
+   removing the class live unclips it; a `contain: size layout style`
+   override does NOT fix it (tested). Do not raise the 1280 side-note
+   breakpoint: once unclipped the note fits with its left edge at 16px.
+2. **Sliced-card hands qualifier (ux-feed F18).** In `CardFooter`
+   (`src/features/reading/thread-view.tsx`, hands computed ~line 220):
+   when `handCountOverride` exceeds the slice's hand count
+   (`handsLabel` over the visible stitches), qualify the hands part —
+   split thread: `"N hands · first strand shown"`; unsplit slice:
+   `"N hands · part shown"` (copy to taste). Keep the whole-thread count
+   itself (ST0 contract). Verified live: "12 hands" over a 1-stitch slice.
+3. **Keep pinned on mobile (ux-feed F22; also steadies F24).** In
+   `CardFooter` (`thread-view.tsx` ~line 249): outer actions div
+   `flex flex-wrap` -> `flex flex-nowrap`, inner actions div add `min-w-0`.
+   Verified signed-in at 390: keep drops 48px alone to line two at the
+   left edge (read+add+keep ≈353px > 342px card width). No visible "keep"
+   word requested (would widen the row; icon + aria-label stand).
+4. **Tag target height (ux-feed F21).** Tag `Link` in `CardFooter`
+   (`thread-view.tsx` ~line 287): add `py-1` (fine-pointer height 18px ->
+   ~26px, WCAG 2.5.8 minimum 24px); keep `pointer-coarse:min-h-11`.
+5. **Card colophon (ux-feed F23; ux-thread F27 ragged half).** In
+   `ColophonEntry`/`Colophon` (`thread-view.tsx` ~lines 379-487): (a) give
+   the mark a fixed zone and bottom-align names — wrap the mark in
+   `flex h-10 items-end` (markless spacer becomes the same-height empty
+   zone instead of `h-6`) so all names share one baseline; (b) card
+   variant only: pass `className="w-14"` to `HandMarkView` (tailwind-merge
+   in `cx` overrides `w-18`) and add one faint line under "hands":
+   "named hands. anonymous hands leave no mark." Full and preview
+   variants unchanged.
+6. **Knotted-card share label (ux-feed F24).** `ShareButton` trigger
+   (`src/features/share/index.tsx` ~line 343, an icon-only `IconButton`):
+   add a visible "share" word beside the `Share2` icon — e.g. an optional
+   `label` prop rendering a quiet `Button` with icon + "share" (aria-label
+   stays "share this thread"), used at the knotted-card call sites.
+7. **Dark thread wash (ux-thread F28).** The active wash `bg-thread/8`
+   computes to 8% in both themes (dark measured oklab alpha 0.08), so
+   `--st-thread-wash` (9% light / 12% dark, `src/styles/tokens.css:36,65`)
+   is currently unused. Exact: set dark `--st-thread-wash` to `8%`; add to
+   `src/app/globals.css` `@utility bg-thread-wash { background-color:
+   color-mix(in oklab, var(--color-thread) var(--st-thread-wash),
+   transparent); }`; then `thread-body.tsx` line ~531 swaps `bg-thread/8`
+   -> `bg-thread-wash` (ua-card lands that one-line swap once the utility
+   exists; `/8` kept until then so standalone check passes).

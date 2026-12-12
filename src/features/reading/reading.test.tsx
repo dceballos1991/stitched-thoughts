@@ -969,14 +969,23 @@ describe("the reveal", () => {
     expect(knot?.querySelectorAll("circle.stroke-paper")).toHaveLength(1);
   });
 
-  it("ends a knotted seam with the tied closing knot, loops and centre dot", () => {
+  it("ends a knotted seam with a filled closing dot on a short tie", () => {
     renderWith(makeState(), <ThreadView thread={knottedThread} variant="full" />);
 
     const closing = document.querySelector('[data-seam-ending="knotted"] svg[data-knot-mark="closing"]');
     expect(closing).toBeTruthy();
-    expect(closing?.querySelectorAll("ellipse")).toHaveLength(2);
+    expect(closing?.querySelectorAll("ellipse")).toHaveLength(0);
     expect(closing?.querySelector("circle.fill-current")).toBeTruthy();
-    expect(closing?.querySelector("circle.fill-paper")).toBeTruthy();
+    expect(closing?.querySelector("path.stroke-current")).toBeTruthy();
+  });
+
+  it("hugs the knot focus ring to the disc instead of the hit area", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+
+    const knot = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
+    expect(knot.className).toContain("focus-visible:outline-none");
+    const mark = knot.querySelector('svg[data-knot-mark="stitch"]');
+    expect(mark?.getAttribute("class")).toContain("group-focus-visible:-outline-offset-4");
   });
 
   it("ignores a synthetic touch mouseenter, switches on a text tap, re-tapping settles", () => {
@@ -1000,6 +1009,20 @@ describe("the reveal", () => {
 
     fireEvent.click(knot2);
     expect(screen.queryByText(/stitch 2 of 3/)).toBeNull();
+  });
+
+  it("centres the stitch on pin so the below-stitch note opens in view", () => {
+    const centred = vi.fn();
+    Element.prototype.scrollIntoView = centred as typeof Element.prototype.scrollIntoView;
+    try {
+      renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+      fireEvent.click(screen.getByRole("button", { name: "stitch 2 of 3 by moth light" }));
+      expect(screen.getByText(/stitch 2 of 3/)).toBeTruthy();
+      expect(centred).toHaveBeenCalledTimes(1);
+      expect(centred).toHaveBeenCalledWith({ block: "center" });
+    } finally {
+      Element.prototype.scrollIntoView = () => {};
+    }
   });
 
   it("re-arms the reveal on the next pointer move after Report", async () => {
