@@ -822,6 +822,39 @@ gains no field and no card payload changes shape. Reason: colophon
 marks are product-visible on knotted cards (sim parity), and only
 the lookup keeps the frozen projection frozen while serving them.
 
+**D-53 AI moderation: two refusal codes, a system actor, observe before enforce.**
+Plan 20 (`docs/backend/20-ai-moderation.md`; binding policy and rulings
+M1–M10 in `docs/moderation/plan.md`, prompt and 440-item eval in
+`docs/moderation/`) adds automated moderation behind one provider seam.
+Error codes: `not-a-stitch` ("this one doesn't read as a stitch yet. your
+words are kept.") for a corroborated tier-1 reject — confidence ≥ 0.9,
+reason in {keyboard mash, spam, near-duplicate repeat}, deterministic
+corroboration fired — and `second-read` ("this one is waiting for a second
+read. your words are kept.") for the plan's one unpublished state,
+quarantine of suspected legal-floor content (erotic content involving
+minors, credible threat or doxxing of a real person, targeted harassment
+of an identifiable real person) pending a priority tier-2 read.
+Reusing `not-allowed` for rejects is rejected (its copy accuses;
+classifier reasons are never shown to writers). The AI acts as a **system
+actor**: `moderation_actions.actor_id` NULL with `actor_kind='ai'`,
+authority from the moderator login and the `ai_notify_writer_of_hide`
+definer arm only (D-04 shape; never a forged steward session or a
+caller-supplied flag). AI hides are **provisional** — any steward may
+reverse one, audited — while a human-made hide stays owner-only to
+reverse (D-31 unchanged for human hides; the losing position, "every AI
+hide needs steward confirmation before it takes effect", is rejected in
+favour of provisional-and-reversible with a stitch-first queue). Modes:
+production runs `MODERATION_MODE=observe` (verdicts, attempts, and jobs
+recorded, suggested to stewards, nothing rejected/quarantined/hidden
+automatically) until the held-out eval gate passes on the test split;
+`enforce` then activates reject, quarantine, and hide. Absent mode ⇒
+observe. Reason: a reasonless terminal reject with no second-read path
+punishes exactly the writers the policy protects (second-language,
+dialect, testimony, short-form), forged steward authority breaks the
+restricted-schema guarantees, and an un-gated enforce launch cannot prove
+its false-reject bound — so the codes keep the draft, the actor stays
+honest, and observe earns enforce.
+
 ## Decision index
 
 | ADR | Subject | Plans |
@@ -839,6 +872,7 @@ the lookup keeps the frozen projection frozen while serving them.
 | D-49 | Red-team launch gate | 01, 17 |
 | D-50 | Daily line contract additions | 05, 06, 18 |
 | D-51 | Hand-mark lookup read (additive) | 06, 10, 11, 14a, 14b, 14c |
+| D-53 | AI moderation codes, system actor, observe/enforce | 05, 08, 09, 10, 20 |
 
 
 
