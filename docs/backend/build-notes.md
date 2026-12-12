@@ -3897,3 +3897,121 @@ TEST_DB_PORT=54540, harness-stopped):
 - `npm run check` exit 0, zero warnings (1745 passed, 296 skipped).
 - `TEST_DB_PORT=54540 npm run test:db` exit 0 (355 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
+
+## lifecycle WP-D
+
+Plan 21 WP-D shipped (preference centre + claim offer + server
+surface), on top of WP-A's frozen ledger. No mail sends anywhere
+in this package; the master switch stays off by default and the
+centre works with it unset (G2). No tokens added, no env changes,
+no schema changes.
+
+Server (`src/app/api/me/preferences/`, WP-D owns): `core.ts` is the
+single implementation — strict zod validation
+(`parseEmailPreferences`), save-body parsing that accepts only
+`preference-centre`/`claim` sources (`unsubscribe-link`/`one-click`
+are refused; WP-F owns those), Accept-Language primary-subtag
+locale, grant-HMAC resolution through `my_email` in-tx with the
+WP-A ledger fallback, diffs routed only through WP-A
+`setPreferences`, and one `preference_changed` aggregate per
+changed stream (WP-G's event; emitted best-effort, never failing a
+committed save). `route.ts` serves the same core over HTTP:
+`GET` reads, `PUT` saves (canonical), `POST` is the same handler
+for the claim hook's plain fetch. Session-derived writer only via
+`requireWriter`; no writer id is accepted from a caller. Errors
+map to JSON like `/api/me/export`: 401 signed-out / 403
+not-allowed / 400 invalid-preferences / 500 unknown, always
+private + no-store.
+
+UI (`src/features/letters/`, NEW folder): `LetterPreferences`
+(the /me centre: line cadence + window, digest, invites, bound
+month, product notes, pause-for-a-month/resume; unticked defaults
+everywhere; weekly ticked default on opting into the line, no
+window preselected; travelling/timezone, quiet-hours, text-free,
+and no-login-withdrawal lines in copy) and `ClaimLettersOffer`
+(controlled claim-screen pair: line + digest, separate unticked
+checkboxes, never bundled with terms/age). Pure helpers in
+`prefs.ts` (`pauseForAMonth`, `claimPreferencesToSave`,
+`isDefaultEmailPreferences`, ...). Both ride `@/ui` primitives and
+the client seam only, so the simulator shows the same centre over
+WP-A's in-memory stub.
+
+INTEGRATOR — exact one-line /me mount (in
+`src/features/me/profile.tsx`, signed-in return; add the import
+with the other feature imports and the element directly before
+`<SafetyLinks />`):
+
+```tsx
+import { LetterPreferences } from "@/features/letters";
+…
+<LetterPreferences />
+```
+
+INTEGRATOR — claim-screen hook (the claim dialog is in
+`src/features/me/**`, deliberately untouched here; HttpSignInDialog
+in `sign-in-dialog.tsx`): add state with the other claim fields,
+`const [letters, setLetters] = useState<EmailPreferences>({ ...DEFAULT_EMAIL_PREFERENCES });`
+(import `DEFAULT_EMAIL_PREFERENCES` from `@/domain/rules`), render
+`<ClaimLettersOffer value={letters} onChange={setLetters} />`
+after the languages block and before `<TurnstileWidget />` (import
+from `@/features/letters`), then in `submitClaim`'s success path,
+after `claimPenName` resolves:
+
+```ts
+const toSave = claimPreferencesToSave(letters);
+if (!isDefaultEmailPreferences(toSave)) {
+  void client.setEmailPreferences(toSave).catch(() => undefined);
+}
+```
+
+That seam call works in both arms (sim stub included) and stamps
+source `preference-centre`. For a truthful ledger `claim` source
+on the http dialog only, swap the call for
+`fetch("/api/me/preferences", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ prefs: toSave, source: "claim" }) })`.
+Letters never block a claim; a ticked line with no chosen window
+saves as off (`claimPreferencesToSave`), never a guessed window.
+
+Deviations (smallest sound choices):
+
+- **Component lives in `src/features/letters/**`, not the plan's
+  `src/features/me/*`.** A parallel UX package is editing
+  `src/features/me/**` on this wave; WP-D touched nothing there
+  (including the claim dialog — hook above instead). The plan's
+  claim-screen exclusivity is preserved by the hook contract.
+- **WP-A interim actions re-homed.** `src/data/actions.ts`
+  `get/setEmailPreferences` now delegate to the shared core (the
+  route and the actions can never diverge); signatures unchanged,
+  and `http-client.ts` needs NO integrator rewiring — it still
+  binds `mutationActions`. One behaviour change: validation
+  failures on the action path map to `StitchedError("unknown")`
+  (the centre pre-validates; backstop only), and locale now comes
+  from Accept-Language instead of WP-A's hardcoded `en`.
+- **New server rule:** a line cadence on requires a chosen window
+  (400 invalid-preferences on the route). WP-A's `setPreferences`
+  still permits null-window grants for other callers; the centre
+  and claim offer simply never produce one.
+- **Analytics kinds for WP-G:** `preference_changed {kind}` with
+  kind = stream name (`line` including window-only changes),
+  plus `paused`/`resumed` for pause changes. Until WP-G's
+  allowlist merges, the emission is cast and the validation throw
+  is swallowed in the core, so saves never fail on it.
+- **Pause is +30 local days**, computed client-side as a
+  `YYYY-MM-DD` local spool day and validated as a real calendar
+  date server-side; an elapsed pause reads as not paused and
+  touches no ledger row.
+
+Verification (no dev server started; Postgres 54574 via
+TEST_DB_PORT, harness-stopped; nothing listening on 4574/54574
+after):
+
+- `npm ci` exit 0.
+- `npm run typecheck` exit 0; `npm run lint` exit 0, zero
+  warnings; `npm run check:tokens` ok.
+- `npm run check` exit 0, zero warnings (1766 passed, 301
+  skipped; +21 WP-D unit tests: centre, claim offer, prefs, core
+  validation).
+- `TEST_DB_PORT=54574 npm run test:db` exit 0 (31 files, 360
+  passed; +5 WP-D integration tests over the core: ledger
+  grant/withdraw sources, kinds, windowless-line refusal writes
+  nothing, pause-only save leaves the ledger untouched).
+- `npm run check:migrations` exit 0 (one baseline, untouched).
