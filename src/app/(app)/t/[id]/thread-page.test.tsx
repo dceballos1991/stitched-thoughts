@@ -74,6 +74,7 @@ function renderPage(state: ClientState, id: string) {
     block: vi.fn(async () => {}),
     report: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
+    setHandMark: vi.fn(async () => {}),
   };
   return render(
     <StitchedProvider client={client}>

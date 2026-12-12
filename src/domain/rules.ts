@@ -1,5 +1,5 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
-import type { ClientState, Me, Thread, HandId, WriterProfile } from "./types";
+import type { ClientState, HandMark, Me, Thread, HandId, WriterProfile } from "./types";
 
 export const SPOOL_WORDS = 100;
 export const STITCH_MAX_WORDS = 50;
@@ -344,14 +344,32 @@ function isNamedBy(stitch: Thread["stitches"][number], penName: string): boolean
   return stitch.signature === "named" && stitch.penName === penName;
 }
 
+/**
+ * The writer's current hand mark: for me, my active mark; for anyone else,
+ * the mark pinned on their newest named stitch. Anonymous stitches never
+ * contribute a mark, even if one is wrongly set on them.
+ */
+function currentHandMark(
+  state: ClientState,
+  isMe: boolean,
+  newestNamed: { at: number; handMark: HandMark | null } | null,
+): HandMark | null {
+  if (isMe) {
+    return state.me?.handMark ?? null;
+  }
+  return newestNamed?.handMark ?? null;
+}
+
 /** null if the pen name has no named stitches and isn't me */
 export function writerProfile(state: ClientState, penName: string): WriterProfile | null {
   const isMe = state.me !== null && state.me.penName === penName;
   let namedStitchCount = 0;
+  let newestNamed: { at: number; handMark: HandMark | null } | null = null;
   const matched: { thread: Thread; latestNamedAt: number }[] = [];
   for (const thread of state.threads) {
     let latestNamedAt: number | null = null;
     let threadNamedCount = 0;
+    let threadNewest: { at: number; handMark: HandMark | null } | null = null;
     for (const stitch of thread.stitches) {
       if (!isNamedBy(stitch, penName)) {
         continue;
@@ -361,10 +379,19 @@ export function writerProfile(state: ClientState, penName: string): WriterProfil
       if (latestNamedAt === null || at > latestNamedAt) {
         latestNamedAt = at;
       }
+      if (threadNewest === null || at >= threadNewest.at) {
+        threadNewest = { at, handMark: stitch.handMark ?? null };
+      }
     }
     if (latestNamedAt !== null && !openingBlocked(thread, state.me)) {
       namedStitchCount += threadNamedCount;
       matched.push({ thread, latestNamedAt });
+      if (
+        threadNewest !== null &&
+        (newestNamed === null || threadNewest.at >= newestNamed.at)
+      ) {
+        newestNamed = threadNewest;
+      }
     }
   }
   if (!isMe && namedStitchCount === 0) {
@@ -388,7 +415,31 @@ export function writerProfile(state: ClientState, penName: string): WriterProfil
     isFollowing: state.me !== null && state.me.following.includes(penName),
     threads: matched.map((entry) => entry.thread),
     namedStitchCount,
+    handMark: currentHandMark(state, isMe, newestNamed),
   };
+}
+
+/**
+ * The closing colophon of a thread: every named hand in order of first
+ * appearance, each with the hand mark pinned on that writer's last named
+ * stitch in the thread (null when they had no mark then). Writers who only
+ * ever stitched anonymously here contribute nothing — no entry, no gap —
+ * and an anonymous stitch never contributes a mark, even if one is wrongly
+ * set on it.
+ */
+export function colophon(thread: Thread): { penName: string; handMark: HandMark | null }[] {
+  const order: string[] = [];
+  const lastPin = new Map<string, HandMark | null>();
+  for (const stitch of thread.stitches) {
+    if (stitch.signature !== "named" || stitch.penName === null) {
+      continue;
+    }
+    if (!lastPin.has(stitch.penName)) {
+      order.push(stitch.penName);
+    }
+    lastPin.set(stitch.penName, stitch.handMark ?? null);
+  }
+  return order.map((penName) => ({ penName, handMark: lastPin.get(penName) ?? null }));
 }
 
 /** any participant (signed in, has a stitch in it) may invite while the thread is open */

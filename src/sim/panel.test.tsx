@@ -91,7 +91,7 @@ describe("SimPanel", () => {
     for (const heading of ["identity", "world", "time", "settings"]) {
       expect(screen.getByText(heading)).toBeTruthy();
     }
-    expect(screen.getAllByText("sign in first")).toHaveLength(5);
+    expect(screen.getAllByText("sign in first")).toHaveLength(6);
     const stitchRow = screen.getByText("someone stitches my thread").closest("button");
     expect((stitchRow as HTMLButtonElement).disabled).toBe(true);
 
@@ -99,5 +99,19 @@ describe("SimPanel", () => {
     expect(screen.queryByText("sign in first")).toBeNull();
     const enabledRow = screen.getByText("someone stitches my thread").closest("button");
     expect((enabledRow as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("clears my hand mark", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /simulator/i }));
+    fireEvent.click(screen.getByText("sign in as a random pen name"));
+    await client.setHandMark({
+      width: 200,
+      height: 70,
+      strokes: [[10, 10, 60, 10, 60, 30, 10, 30]],
+    });
+    expect(client.getSnapshot().me?.handMark).not.toBeNull();
+    fireEvent.click(screen.getByText("clear my hand mark"));
+    expect(client.getSnapshot().me?.handMark ?? null).toBeNull();
   });
 });

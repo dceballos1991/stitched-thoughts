@@ -1,7 +1,7 @@
 // Fake in-memory StitchedClient for local testing. Deleted with src/sim one day.
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
-import type { ClientState, Form, HandId, Me, Notification, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, Form, HandId, HandMark, Me, Notification, Signature, Stitch, Thread } from "@/domain/types";
 import {
   MAX_STITCHES_PER_HAND,
   STITCH_MAX_WORDS,
@@ -17,12 +17,13 @@ import {
   validatePenName,
   wordsLeftToday,
 } from "@/domain/rules";
+import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS } from "./seed/threads";
 import { WRITERS } from "./seed/writers";
 import { SEED_WORDS } from "./seed/seeds";
 import { INCOMING, OPENINGS } from "./seed/incoming";
 
-export const SIM_STORAGE_KEY = "st-sim-v3";
+export const SIM_STORAGE_KEY = "st-sim-v4";
 
 export type SimClient = StitchedClient & {
   hydrate(): void;
@@ -87,7 +88,7 @@ type Identity = { me: Me; notifications: Notification[]; day: string };
 type SentInvite = { threadId: string; penName: string; invitedBy: string; at: string };
 
 type StoredSim = {
-  version: 3;
+  version: 4;
   state: InternalState;
   seq: number;
   dayOffsetDays: number;
@@ -142,7 +143,11 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-/** Snapshot threads hide ownership and derive isMine for the signed-in identity. */
+/**
+ * Snapshot threads hide ownership and derive isMine for the signed-in
+ * identity. Anonymous stitches never carry a hand mark in a snapshot —
+ * not even a field — whatever internal state (or crafted storage) holds.
+ */
 function toSnapshot(internal: InternalState): ClientState {
   const me = internal.me;
   return {
@@ -155,16 +160,25 @@ function toSnapshot(internal: InternalState): ClientState {
       seed: thread.seed,
       createdAt: thread.createdAt,
       knottedAt: thread.knottedAt,
-      stitches: thread.stitches.map((stitch) => ({
-        id: stitch.id,
-        threadId: stitch.threadId,
-        hand: stitch.hand,
-        signature: stitch.signature,
-        penName: stitch.penName,
-        isMine: me !== null && stitch.ownerPenName === me.penName,
-        text: stitch.text,
-        createdAt: stitch.createdAt,
-      })),
+      stitches: thread.stitches.map((stitch) => {
+        const base = {
+          id: stitch.id,
+          threadId: stitch.threadId,
+          hand: stitch.hand,
+          signature: stitch.signature,
+          penName: stitch.penName,
+          isMine: me !== null && stitch.ownerPenName === me.penName,
+          text: stitch.text,
+          createdAt: stitch.createdAt,
+        };
+        if (stitch.signature === "anonymous") {
+          return base;
+        }
+        return {
+          ...base,
+          handMark: stitch.handMark ? clone(stitch.handMark) : null,
+        };
+      }),
     })),
     notifications: clone(internal.notifications),
     seed: internal.seed,
@@ -188,13 +202,16 @@ function buildSeedState(now: Date): InternalState {
         hand = `hand-seed-${threadIndex + 1}-${handSeq}`;
         handByWriter.set(seedStitch.by, hand);
       }
+      const signature: Signature = seedStitch.anonymous ? "anonymous" : "named";
+      const fakeMark = signature === "named" ? fakeHandMarkFor(seedStitch.by) : null;
       return {
         id: `stitch-seed-${threadIndex + 1}-${stitchIndex + 1}`,
         threadId,
         hand,
-        signature: seedStitch.anonymous ? "anonymous" : "named",
+        signature,
         penName: seedStitch.anonymous ? null : seedStitch.by,
         isMine: false,
+        handMark: fakeMark ? clone(fakeMark) : undefined,
         ownerPenName: seedStitch.by,
         text: seedStitch.text,
         createdAt: new Date(cursor).toISOString(),
@@ -261,6 +278,84 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** Light shape check for a hand mark arriving from storage (ours or crafted). */
+function isHandMarkShape(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.width === "number" &&
+    typeof value.height === "number" &&
+    Array.isArray(value.strokes)
+  );
+}
+
+// ---------- hand mark validation ----------
+
+const HAND_MARK_MAX_STROKES = 6;
+const HAND_MARK_MAX_SERIALIZED_BYTES = 12 * 1024;
+const HAND_MARK_MIN_WIDTH = 10;
+const HAND_MARK_MIN_HEIGHT = 5;
+const HAND_MARK_MAX_SIDE = 2000;
+const HAND_MARK_MAX_ASPECT = 20;
+
+/**
+ * A drawn hand mark must be a sensible, bounded drawing: at most six
+ * outline strokes inside a sane box, at most 12 KB serialised. Anything
+ * else is "not-allowed" — clearing (null) is always allowed.
+ */
+function validateHandMarkInput(mark: Omit<HandMark, "id" | "createdAt">): void {
+  const fail = (message: string): never => {
+    throw new StitchedError("not-allowed", message);
+  };
+  if (!isRecord(mark)) fail("hand mark must be an object");
+  const { width, height, strokes } = mark;
+  if (
+    typeof width !== "number" ||
+    !Number.isFinite(width) ||
+    width < HAND_MARK_MIN_WIDTH ||
+    width > HAND_MARK_MAX_SIDE
+  ) {
+    fail("hand mark box width is out of range");
+  }
+  if (
+    typeof height !== "number" ||
+    !Number.isFinite(height) ||
+    height < HAND_MARK_MIN_HEIGHT ||
+    height > HAND_MARK_MAX_SIDE
+  ) {
+    fail("hand mark box height is out of range");
+  }
+  if (width / height > HAND_MARK_MAX_ASPECT || height / width > HAND_MARK_MAX_ASPECT) {
+    fail("hand mark box shape is out of range");
+  }
+  if (!Array.isArray(strokes) || strokes.length < 1 || strokes.length > HAND_MARK_MAX_STROKES) {
+    fail(`a hand mark has between 1 and ${HAND_MARK_MAX_STROKES} strokes`);
+  }
+  for (const stroke of strokes) {
+    if (!Array.isArray(stroke) || stroke.length < 6 || stroke.length % 2 !== 0) {
+      fail("each hand mark stroke needs at least three outline points");
+    }
+    for (let i = 0; i < stroke.length; i += 1) {
+      const value = stroke[i];
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        fail("hand mark points must be finite numbers");
+      }
+      const limit = i % 2 === 0 ? width : height;
+      if (value < -0.05 || value > limit + 0.05) {
+        fail("hand mark points must lie inside its box");
+      }
+    }
+  }
+  let serializedBytes: number;
+  try {
+    serializedBytes = new TextEncoder().encode(JSON.stringify(mark)).length;
+  } catch {
+    return fail("hand mark cannot be serialised");
+  }
+  if (serializedBytes > HAND_MARK_MAX_SERIALIZED_BYTES) {
+    fail("hand mark is too large");
+  }
+}
+
 function isValidState(value: unknown): value is InternalState {
   if (!isRecord(value)) return false;
   if (typeof value.now !== "string" || typeof value.ready !== "boolean") return false;
@@ -270,6 +365,9 @@ function isValidState(value: unknown): value is InternalState {
     if (!isRecord(me) || typeof me.penName !== "string") return false;
     if (!Array.isArray(me.keptDates) || !Array.isArray(me.blockedHands)) return false;
     if (!Array.isArray(me.following) || !Array.isArray(me.keeps)) return false;
+    if (me.handMark !== undefined && me.handMark !== null && !isHandMarkShape(me.handMark)) {
+      return false;
+    }
   }
   for (const thread of value.threads) {
     if (!isRecord(thread) || !Array.isArray(thread.stitches)) return false;
@@ -278,6 +376,13 @@ function isValidState(value: unknown): value is InternalState {
       if (!isRecord(stitch)) return false;
       if (typeof stitch.id !== "string" || typeof stitch.hand !== "string") return false;
       if (typeof stitch.text !== "string") return false;
+      if (
+        stitch.handMark !== undefined &&
+        stitch.handMark !== null &&
+        !isHandMarkShape(stitch.handMark)
+      ) {
+        return false;
+      }
     }
   }
   return true;
@@ -337,7 +442,7 @@ export function createSimClient(): SimClient {
   function persist(): void {
     try {
       const stored: StoredSim = {
-        version: 3,
+        version: 4,
         state,
         seq,
         dayOffsetDays,
@@ -357,7 +462,7 @@ export function createSimClient(): SimClient {
       const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<StoredSim>;
-      if (parsed.version !== 3 || !isValidState(parsed.state)) {
+      if (parsed.version !== 4 || !isValidState(parsed.state)) {
         return null;
       }
       const invites = Array.isArray(parsed.invites)
@@ -371,7 +476,7 @@ export function createSimClient(): SimClient {
           )
         : [];
       return {
-        version: 3,
+        version: 4,
         state: parsed.state,
         seq: typeof parsed.seq === "number" ? parsed.seq : 10_000,
         dayOffsetDays: typeof parsed.dayOffsetDays === "number" ? parsed.dayOffsetDays : 0,
@@ -428,6 +533,14 @@ export function createSimClient(): SimClient {
       throw new StitchedError("no-words", "not enough words left today");
     }
     return words;
+  }
+
+  /**
+   * The hand mark version a new stitch pins: the writer's current mark for
+   * named stitches, nothing at all for anonymous ones — ever.
+   */
+  function pinnedMark(signature: Signature, mark: HandMark | null | undefined): HandMark | undefined {
+    return signature === "named" && mark ? clone(mark) : undefined;
   }
 
   function recordPublish(me: Me, words: number, signature: Signature): void {
@@ -559,6 +672,7 @@ export function createSimClient(): SimClient {
       signature,
       penName: signature === "named" ? penName : null,
       isMine: false,
+      handMark: pinnedMark(signature, fakeHandMarkFor(penName)),
       ownerPenName: penName,
       text,
       createdAt: target.now,
@@ -602,6 +716,7 @@ export function createSimClient(): SimClient {
           signature,
           penName: signature === "named" ? penName : null,
           isMine: false,
+          handMark: pinnedMark(signature, fakeHandMarkFor(penName)),
           ownerPenName: penName,
           text: opening.text,
           createdAt: target.now,
@@ -823,6 +938,7 @@ export function createSimClient(): SimClient {
           keptDates: [],
           wordsUsedToday: 0,
           lastSignature: null,
+          handMark: null,
           following: [],
           keeps: [],
           blockedHands: [],
@@ -877,6 +993,7 @@ export function createSimClient(): SimClient {
         signature,
         penName: signature === "named" ? me.penName : null,
         isMine: true,
+        handMark: pinnedMark(signature, me.handMark),
         ownerPenName: me.penName,
         text,
         createdAt: draft.now,
@@ -924,6 +1041,7 @@ export function createSimClient(): SimClient {
         signature,
         penName: signature === "named" ? me.penName : null,
         isMine: true,
+        handMark: pinnedMark(signature, me.handMark),
         ownerPenName: me.penName,
         text,
         createdAt: draft.now,
@@ -1043,6 +1161,36 @@ export function createSimClient(): SimClient {
         ...entry,
         read: true,
       }));
+      commit(draft);
+    },
+
+    async setHandMark(mark) {
+      const draft = freshDraft();
+      const me = requireMe(draft);
+      if (mark === null) {
+        // Clearing is the one retroactive act: the mark leaves my profile
+        // and every stitch of mine, going forward and already written.
+        me.handMark = null;
+        for (const thread of draft.threads) {
+          for (const stitch of thread.stitches) {
+            if (stitch.ownerPenName === me.penName) {
+              stitch.handMark = null;
+            }
+          }
+        }
+        commit(draft);
+        return;
+      }
+      validateHandMarkInput(mark);
+      // Redoing never rewrites the past: past stitches keep the version
+      // they pinned; only future named stitches pin this new one.
+      me.handMark = {
+        id: `handmark-${nextSeq()}`,
+        width: mark.width,
+        height: mark.height,
+        strokes: clone(mark.strokes),
+        createdAt: draft.now,
+      };
       commit(draft);
     },
 

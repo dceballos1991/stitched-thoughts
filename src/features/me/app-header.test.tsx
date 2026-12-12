@@ -116,6 +116,7 @@ function makeClient(initial: ClientState) {
       };
       notify();
     }),
+    setHandMark: vi.fn(async () => {}),
   };
   return client;
 }

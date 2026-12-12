@@ -1,0 +1,30 @@
+# Hand marks (signatures) — decided 2026-12-11
+
+Founder idea: authors sign their work by drawing with touch/mouse; SVG ink; holding still bleeds ink; whimsical, not DocuSign; maybe sign once and it's used everywhere; redo anytime.
+Source: 5-persona Muse debate, two rounds (`docs/hand-mark/`). Opus decisions below are binding.
+
+## What it is
+A **hand mark**: your pen name, initials or a doodle drawn in ink. One active mark per account, optional forever, redo anytime (unlimited). Never at sign-up, never required.
+Offered once, gently, right after your first **named** stitch ("sign your work? you can make a hand mark — it appears when people look closer."), and always available on /me ("your hand").
+
+## The pad (the ritual)
+- Borderless washi slip (paper-raised + texture), ~ 3:1, previewed at colophon size beneath.
+- **Dip first**: tap the small inkwell to load the nib (first stroke is darkest); ink runs out over a stroke: width/darkness fall with distance since the dip.
+- **Velocity**: slow = wide and dark, fast = thin and starved ("flying white"); real pressure overrides when the device reports it.
+- **Hold still ~450 ms** → ink pools into a capped, feathered blot that grows slightly for ~1 s.
+- **Lift** → edges dry first (a quick lighten from rim inward, ~600 ms).
+- Undo last stroke · start over · keep. Limits: ≤ 6 strokes, ≤ 8 s of drawing, minimum size. Wobble is kept — no smoothing beyond what removes jitter.
+- Sound: rate-limited nib scratch while moving (velocity-scaled), silence when still, a soft wet bloom when it pools, dry tick on lift.
+
+## Rendering
+Capture coalesced pointer events → variable-width outline polygon (stroke-to-outline, no deps) → store a normalised, quantised outline (~2–5 KB). While drawing: bare polygons (fast). On save: bake ONE fixed-seed filter (feTurbulence → feDisplacementMap → slight blur → component transfer) into a cached `<symbol>`; reuse via `<use>`. Always warm black ink (`text-ink`), never dye colours; dark mode = bone ink. Appears with a 900 ms draw-on replay (reduced motion: fade).
+
+## Where it appears
+1. **Colophon** (the screenshot moment): when a thread is knotted, under its closing knot, the named hands' marks in order of first appearance (each the version pinned at that writer's last named stitch in the thread), small, ink only. Anonymous writers contribute nothing — no gap, no ghost.
+2. **Profile** (/w/<pen name> and /me): large specimen.
+3. **Stitch note**: tapping the knot of a NAMED stitch shows that stitch's pinned mark beside the byline, drawing itself in.
+4. **Share card**: optional checkbox "include hand marks" (off by default).
+Never: anonymous stitches (no mark, id, hash or payload field), seam, seal, feeds, notifications, invites.
+
+## Rules
+Each stitch pins the mark version current when it was written; redo never changes the past (knotted colophons frozen). Deleting your mark removes it everywhere going forward and from your profile (past stitches keep nothing — deletion is the one retroactive action). Report on a mark hides it for you immediately (moderation queue = backend later).

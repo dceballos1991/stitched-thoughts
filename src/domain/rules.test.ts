@@ -1,11 +1,12 @@
 process.env.TZ = "America/New_York";
 
 import { describe, expect, it } from "vitest";
-import type { ClientState, Me, Stitch, Thread } from "./types";
+import type { ClientState, HandMark, Me, Stitch, Thread } from "./types";
 import {
   canAddStitch,
   canInvite,
   canKnot,
+  colophon,
   countWords,
   followingFeed,
   inviteCandidates,
@@ -91,6 +92,20 @@ function otherStitches(n: number): Stitch[] {
 
 function words(n: number): string {
   return Array.from({ length: n }, () => "word").join(" ");
+}
+
+let markSeq = 0;
+
+function makeHandMark(overrides: Partial<HandMark> = {}): HandMark {
+  markSeq += 1;
+  return {
+    id: `mark-${markSeq}`,
+    width: 200,
+    height: 70,
+    strokes: [[0, 0, 10, 0, 10, 10]],
+    createdAt: "2026-06-01T12:00:00Z",
+    ...overrides,
+  };
 }
 
 describe("countWords", () => {
@@ -958,6 +973,7 @@ describe("writerProfile", () => {
       isFollowing: false,
       threads: [],
       namedStitchCount: 0,
+      handMark: null,
     });
   });
 
@@ -1014,6 +1030,183 @@ describe("writerProfile", () => {
     });
     writerProfile(state, "alice");
     expect(state.threads.map((thread) => thread.id)).toEqual(["older", "newest"]);
+  });
+
+  it("returns my own active hand mark for me, and null before I draw one", () => {
+    const mark = makeHandMark();
+    const noMark = makeState({ me: makeMe({ penName: "me" }) });
+    expect(writerProfile(noMark, "me")?.handMark).toBeNull();
+    const withMark = makeState({ me: makeMe({ penName: "me", handMark: mark }) });
+    expect(writerProfile(withMark, "me")?.handMark).toBe(mark);
+    // My profile mark is my active one, not whatever an old stitch pinned.
+    const pinned = makeHandMark();
+    const state = makeState({
+      me: makeMe({ penName: "me", handMark: mark }),
+      threads: [
+        makeThread("t", [
+          makeStitch({
+            signature: "named",
+            penName: "me",
+            hand: "hand-me",
+            handMark: pinned,
+            createdAt: "2026-06-05T12:00:00Z",
+          }),
+        ]),
+      ],
+    });
+    expect(writerProfile(state, "me")?.handMark).toBe(mark);
+  });
+
+  it("returns the mark pinned on another writer's newest named stitch", () => {
+    const olderMark = makeHandMark();
+    const newestMark = makeHandMark();
+    const state = makeState({
+      threads: [
+        makeThread("older-thread", [
+          makeStitch({
+            signature: "named",
+            penName: "alice",
+            hand: "hand-alice",
+            handMark: olderMark,
+            createdAt: "2026-06-05T12:00:00Z",
+          }),
+        ]),
+        makeThread("newer-thread", [
+          makeStitch({
+            signature: "named",
+            penName: "alice",
+            hand: "hand-alice-2",
+            handMark: newestMark,
+            createdAt: "2026-06-08T12:00:00Z",
+          }),
+          makeStitch({ hand: "other", createdAt: "2026-06-09T12:00:00Z" }),
+        ]),
+      ],
+    });
+    expect(writerProfile(state, "alice")?.handMark).toBe(newestMark);
+  });
+
+  it("returns null handMark for another writer whose newest named stitch pinned none", () => {
+    const state = makeState({
+      threads: [
+        makeThread("t", [
+          makeStitch({
+            signature: "named",
+            penName: "alice",
+            hand: "hand-alice",
+            handMark: makeHandMark(),
+            createdAt: "2026-06-05T12:00:00Z",
+          }),
+          makeStitch({
+            signature: "named",
+            penName: "alice",
+            hand: "hand-alice",
+            handMark: null,
+            createdAt: "2026-06-08T12:00:00Z",
+          }),
+        ]),
+      ],
+    });
+    expect(writerProfile(state, "alice")?.handMark).toBeNull();
+  });
+
+  it("never takes a profile hand mark from an anonymous stitch, even if one is wrongly set", () => {
+    const stray = makeHandMark();
+    const state = makeState({
+      threads: [
+        makeThread("t", [
+          makeStitch({
+            signature: "named",
+            penName: "alice",
+            hand: "hand-alice",
+            createdAt: "2026-06-05T12:00:00Z",
+          }),
+          makeStitch({
+            signature: "anonymous",
+            penName: "alice",
+            hand: "anon-hand",
+            handMark: stray,
+            createdAt: "2026-06-09T12:00:00Z",
+          }),
+        ]),
+      ],
+    });
+    // Alice's newest NAMED stitch pinned no mark; the newer anonymous one never counts.
+    expect(writerProfile(state, "alice")?.handMark).toBeNull();
+  });
+});
+
+describe("colophon", () => {
+  const named = (penName: string, overrides: Partial<Stitch> = {}) =>
+    makeStitch({ signature: "named", penName, hand: `hand-${penName}`, ...overrides });
+
+  it("lists named hands in order of first appearance with their last pinned mark", () => {
+    const aliceFirst = makeHandMark();
+    const aliceLast = makeHandMark();
+    const bobMark = makeHandMark();
+    const thread = makeThread("t", [
+      named("alice", { handMark: aliceFirst }),
+      makeStitch({ hand: "anon-a" }),
+      named("bob", { handMark: bobMark }),
+      named("alice", { handMark: aliceLast }),
+      named("carol"),
+    ]);
+    expect(colophon(thread)).toEqual([
+      { penName: "alice", handMark: aliceLast },
+      { penName: "bob", handMark: bobMark },
+      { penName: "carol", handMark: null },
+    ]);
+  });
+
+  it("excludes anonymous-only hands entirely, with no gap or ghost entry", () => {
+    const thread = makeThread("t", [
+      makeStitch({ hand: "anon-a" }),
+      named("alice"),
+      makeStitch({ hand: "anon-b", createdAt: "2026-06-02T12:00:00Z" }),
+    ]);
+    expect(colophon(thread)).toEqual([{ penName: "alice", handMark: null }]);
+  });
+
+  it("never lets an anonymous stitch contribute a mark, even if one is wrongly set on it", () => {
+    const stray = makeHandMark();
+    const aliceMark = makeHandMark();
+    const thread = makeThread("t", [
+      named("alice", { handMark: aliceMark }),
+      // Wrongly carrying a mark: anonymous, so it must not replace alice's pin.
+      makeStitch({ hand: "hand-alice", signature: "anonymous", penName: null, handMark: stray }),
+      // Wrongly carrying both a pen name and a mark: still anonymous, still nothing.
+      makeStitch({
+        hand: "anon-hand",
+        signature: "anonymous",
+        penName: "mallory",
+        handMark: stray,
+      }),
+    ]);
+    expect(colophon(thread)).toEqual([{ penName: "alice", handMark: aliceMark }]);
+  });
+
+  it("uses the pin from the writer's last named stitch, even when it is null", () => {
+    const thread = makeThread("t", [
+      named("alice", { handMark: makeHandMark() }),
+      named("bob"),
+      named("alice", { handMark: null }),
+    ]);
+    expect(colophon(thread)).toEqual([
+      { penName: "alice", handMark: null },
+      { penName: "bob", handMark: null },
+    ]);
+  });
+
+  it("is empty for a thread with no stitches and for an anonymous-only thread", () => {
+    expect(colophon(makeThread("t", []))).toEqual([]);
+    expect(
+      colophon(
+        makeThread("t", [
+          makeStitch({ hand: "a" }),
+          makeStitch({ hand: "b", handMark: makeHandMark() }),
+        ]),
+      ),
+    ).toEqual([]);
   });
 });
 
