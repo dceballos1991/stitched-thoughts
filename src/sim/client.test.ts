@@ -928,6 +928,11 @@ describe("identity switching", () => {
     expect(kept.length).toBeGreaterThanOrEqual(15);
     expect(kept.length).toBeLessThanOrEqual(21);
     expect(kept).not.toContain(localDate(client.getSnapshot().now));
+    /* UXME-09: the live counts agree with the fabricated dates. */
+    const stats = await client.getMyStats();
+    expect(stats.threadsStitched).toBeGreaterThan(0);
+    expect(stats.namedStitches).toBeGreaterThan(0);
+    expect(stats.anonymousStitches).toBeGreaterThan(0);
   });
 });
 

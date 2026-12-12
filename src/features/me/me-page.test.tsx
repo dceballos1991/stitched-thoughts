@@ -166,12 +166,13 @@ describe("KeptDays calendar", () => {
     expect(kept.className).toContain("rounded-full");
 
     const frozen = mark(container, "2026-12-02");
-    expect(frozen.className).toContain("border-ink-soft");
+    expect(frozen.className).toContain("border-ink");
+    expect(frozen.className).not.toContain("border-ink-soft");
     expect(frozen.className).not.toContain("bg-ink");
 
     const missed = mark(container, "2026-12-03");
     expect(missed.className).toContain("h-px");
-    expect(missed.className).toContain("bg-ink-soft");
+    expect(missed.className).toContain("bg-rule-strong");
     expect(missed.className).not.toContain("rounded-full");
 
     const future = mark(container, "2026-12-04");
@@ -200,6 +201,26 @@ describe("KeptDays calendar", () => {
     render(<KeptDays month={month} today="2026-12-05" />);
     expect(screen.getByText("W")).toBeTruthy();
     expect(screen.getByText("F")).toBeTruthy();
+  });
+
+  it("leaves days before the account existed blank (R3)", () => {
+    const { container } = render(
+      <KeptDays month={month} today="2026-12-05" fromDate="2026-12-03" />,
+    );
+    expect(container.querySelector('[data-date="2026-12-01"]')).toBeNull();
+    expect(container.querySelector('[data-date="2026-12-02"]')).toBeNull();
+    expect(container.querySelector('[data-date="2026-12-03"]')).not.toBeNull();
+  });
+
+  it("keeps the legend available behind its disclosure", async () => {
+    const user = userEvent.setup();
+    render(<KeptDays month={month} today="2026-12-05" />);
+    const toggle = screen.getByRole("button", { name: "what the marks mean." });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/a dot is a kept day/)).toBeTruthy();
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/a dot is a kept day/)).toBeNull();
   });
 });
 
@@ -231,13 +252,16 @@ describe("MePage", () => {
       </StitchedProvider>,
     );
     expect(screen.getByRole("heading", { name: "late_ferry" })).toBeTruthy();
-    expect(screen.getByText("10 days in a row · 10 kept days")).toBeTruthy();
-    expect(screen.getByText("2 freezes left this month")).toBeTruthy();
-    /* The legend retires once a day has been kept. */
-    expect(screen.queryByText(/a dot is a kept day/)).toBeNull();
+    /* R3: kept-days count only; no streak language anywhere. */
+    expect(screen.getByText("10 kept days.")).toBeTruthy();
+    expect(screen.queryByText(/in a row/)).toBeNull();
+    expect(screen.getByText("2 freezes left this month.")).toBeTruthy();
+    /* The legend stays available after the first kept day. */
+    expect(screen.getByText(/a dot is a kept day/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "what the marks mean." })).toBeTruthy();
   });
 
-  it("hides the run under two days and legends the grid until the first kept day", () => {
+  it("shows no streak language for a fresh account and legends the grid", () => {
     const { client } = makeClient(
       baseState({ me: makeMe({ keptDates: [], following: [], keeps: [] }) }),
     );
@@ -248,7 +272,7 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    expect(screen.getByText("0 kept days")).toBeTruthy();
+    expect(screen.getByText("0 kept days.")).toBeTruthy();
     expect(screen.queryByText(/in a row/)).toBeNull();
     expect(
       screen.getByText(/a dot is a kept day\. a hollow ring is a freeze, a day quietly bridged\. a dash is a day not kept\./),
@@ -269,9 +293,9 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    expect(screen.getByText("1 kept day")).toBeTruthy();
+    expect(screen.getByText("1 kept day.")).toBeTruthy();
     expect(screen.queryByText(/in a row/)).toBeNull();
-    expect(screen.queryByText(/a dot is a kept day/)).toBeNull();
+    expect(screen.getByText(/a dot is a kept day/)).toBeTruthy();
   });
 
   it("seals today when today is kept", () => {
@@ -287,7 +311,7 @@ describe("MePage", () => {
     );
     const today = container.querySelector('[data-date="2026-12-11"]');
     expect(today?.className).toContain("bg-seal");
-    expect(screen.getByText("3 days in a row · 3 kept days")).toBeTruthy();
+    expect(screen.getByText("3 kept days.")).toBeTruthy();
   });
 
   it("lists your threads and kept threads as cards", async () => {
@@ -336,7 +360,7 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const section = screen.getByText("your hand").closest("section");
+    const section = screen.getByRole("heading", { name: "your hand" }).closest("section");
     if (section === null) throw new Error("missing your hand section");
     expect(within(section).getByText("no hand mark yet. draw one if you like — it shows beside your named stitches.")).toBeTruthy();
     expect(within(section).queryByRole("img")).toBeNull();
@@ -371,10 +395,10 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const section = screen.getByText("your hand").closest("section");
+    const section = screen.getByRole("heading", { name: "your hand" }).closest("section");
     if (section === null) throw new Error("missing your hand section");
     const img = within(section).getByRole("img", { name: "late_ferry's hand mark" });
-    expect(img.getAttribute("class")).toContain("w-48");
+    expect(img.getAttribute("class")).toContain("w-32");
     expect(within(section).queryByText(/no hand mark yet/)).toBeNull();
 
     const user = userEvent.setup();
@@ -587,7 +611,7 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const section = screen.getByText("languages i read").closest("section");
+    const section = screen.getByRole("heading", { name: "languages i read" }).closest("section");
     if (section === null) throw new Error("missing languages section");
     expect(section.id).toBe("languages");
     expect(within(section).getByRole("checkbox", { name: "english" }).getAttribute("aria-checked")).toBe("true");
@@ -599,7 +623,7 @@ describe("MePage", () => {
     expect(setReadLanguages).toHaveBeenLastCalledWith([]);
   });
 
-  it("shows the languages control signed out, and saves through the client", async () => {
+  it("shows the languages control signed out behind its disclosure, and saves through the client", async () => {
     const { client, setReadLanguages } = makeClient(
       baseState({ me: null, readLanguages: ["en"] }),
     );
@@ -610,9 +634,14 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const section = screen.getByText("languages i read").closest("section");
-    if (section === null) throw new Error("missing signed-out languages section");
+    /* UXME-12: closed by default signed out; the disclosure opens it. */
+    const toggle = screen.getByRole("button", { name: "languages i read" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("checkbox", { name: "french" })).toBeNull();
     const user = userEvent.setup();
+    await user.click(toggle);
+    const section = toggle.closest("section");
+    if (section === null) throw new Error("missing signed-out languages section");
     await user.click(within(section).getByRole("checkbox", { name: "french" }));
     expect(setReadLanguages).toHaveBeenCalledWith(["en", "fr"]);
   });

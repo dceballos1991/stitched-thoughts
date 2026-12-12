@@ -91,9 +91,19 @@ export function HandMarkDialog({
       <ResponsiveDialogContent>
         <ResponsiveDialogTitle>{offer ? "a hand mark, if you like." : "your hand mark"}</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
-          {offer
-            ? "draw your pen name, your initials, or a small mark — or type your initials below and have one made. it appears beside your named stitches, on your page, and in the colophon under the closing knot. hold still to let the ink pool."
-            : "draw your name, initials, or a small mark. hold still to let the ink pool. or focus the pad and use the arrow keys to move the nib — space lays ink, enter lifts the stroke. or type your initials below and have a mark made for you."}
+          {offer ? (
+            "draw your pen name, your initials, or a small mark — or type your initials below and have one made. it appears beside your named stitches, on your page, and in the colophon under the closing knot. hold still to let the ink pool."
+          ) : (
+            <>
+              {/* UXME-24: the keyboard sentence rests only where a
+                  fine pointer can use it; touch phones get one line. */}
+              {"draw your name, initials, or a small mark. hold still to let the ink pool."}
+              <span className="hidden pointer-fine:inline">
+                {" focus the pad and use the arrow keys to move the nib — space lays ink, enter lifts the stroke."}
+              </span>
+              {" or type your initials below and have a mark made for you."}
+            </>
+          )}
         </ResponsiveDialogDescription>
         <HandMarkPad
           onSave={save}

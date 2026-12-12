@@ -103,7 +103,7 @@ describe("SignInDialog", () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
     expect(
-      await screen.findByText("this is how named stitches are signed. you can always write anonymously."),
+      await screen.findByText("3 to 20 characters. this is how named stitches are signed. you can always write anonymously."),
     ).toBeTruthy();
   });
 

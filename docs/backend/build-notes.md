@@ -3846,3 +3846,65 @@ no live model API calls):
 - `TEST_DB_PORT=54520 npm run test:db` exit 0 (348 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
 - `next build` exit 0.
+
+## ux apply — cross-package requests
+
+Package ua-me (branch `ux/ua-me`) verified these assigned findings in
+code but the fix lives in a file outside its Owns list. Exact changes
+for the owning packages:
+
+- **UXME-23 (reading/feed)** — `src/features/reading/feed.tsx:309`:
+  change the following empty line copy from "follow a pen name from any
+  stitch to see their threads here." to "follow a pen name from a
+  stitch note to see their threads here." and append a quiet
+  `search writers` link to `/search` (min-h-11, underline at rest,
+  same classes as the other quiet links). Feed cards show no pen
+  names, so "from any stitch" names a place the reader has not found.
+- **F-30 (compose)** — `src/features/compose/new-thread-form.tsx`:
+  when the language chip is open, drop the duplicate `<FieldLabel>
+  language</FieldLabel>` (line 463; the open chip is the label, keep
+  an sr-only label if the Select needs one), change the Select
+  placeholder at line 466 from "undetermined" to "not detected yet",
+  and change the undetected chip label at line 336 from "language" to
+  "language · not detected" (ariaLabel at line 340 likewise:
+  "language, not detected. ...").
+- **F-01 (thread page / data provider)** — signed-out cold load and
+  reload of `/t/<id>` 404s (verified live): the pre-hydration http
+  shell client answers not-found before the simulator chunk lands,
+  and `src/app/(app)/t/[id]/thread-page.tsx` (~line 71,
+  `const missing = status === "not-found"`) throws irreversibly.
+  Fix either in thread-page.tsx by confirming missing only after a
+  `fetchThread` through the current client returns null with the
+  provider `ready` (the pattern ua-me landed for writer profiles in
+  `src/features/people/profile.tsx`), or in
+  `src/data/provider.tsx` `useThread`/`useProfilePage` by keying
+  hook state to the client instance so a client swap resets to
+  loading. The sim side is verified correct (`fetchThread` resolves
+  signed-out) and seed thread ids are deterministic under R9, so a
+  shared link resolves in any browser once the gate lands.
+- **UXME-11/F-31 remainder (gates)** — ua-me moved `<SoundOffer />`
+  below the hand section on /me (`src/features/me/profile.tsx`).
+  Remaining: `src/features/gates/sound-offer.tsx:57-67` demote the
+  "turn them on" button from `variant="primary"` to
+  `variant="secondary"` (size sm, "not now" stays quiet).
+- **UXME-14 remainder (sign-in page)** — ua-me rebuilt
+  `src/features/me/sign-in-form.tsx` from kit Field/Input/Button.
+  Remaining: `src/app/(app)/sign-in/page.tsx:37` heading
+  `font-serif text-piece` "sign in." → `text-title` to match the
+  dialog and page heads, and decide the canonical entry note (link
+  the page and the dialog modes in each mode).
+- **UXME-13 remainder (ui/button)** — ua-me strengthened the dialog's
+  disabled primary locally (`data-disabled:border-rule-strong`
+  className). For every surface, `src/ui/button.tsx` primary variant:
+  `data-disabled:border-rule` / `disabled:border-rule` →
+  `border-rule-strong`.
+- **R9 docs (concept)** — `docs/CONCEPT.md` simulator paragraph
+  (privacy F15, "all sim ids ... are random") now needs the seed
+  exception: seed thread/stitch/hand ids are deterministic
+  (`thread-seed-<seedKey>` etc., ruling R9); runtime-created ids stay
+  random. Stored worlds from before the ruling keep their old random
+  seed ids (seed-merge leaves stored threads untouched).
+- **UXME-34 (audit note, no code)** — the http-only /me sections
+  (timezone guard, sessions, passkeys) are absent in sim mode by
+  design; the finding asks only that whoever audits http mode shots
+  /me there before sign-off. No fake settings chrome shipped.

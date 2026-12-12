@@ -250,7 +250,7 @@ describe("ProfilePage", () => {
     expect(await screen.findByRole("button", { name: "following" })).toBeTruthy();
   });
 
-  it("is how others see your named work when it is you, and links to your page", async () => {
+  it("names your named work when it is you, and links to your page", async () => {
     const { client } = makeClient(
       makeState({
         me: makeMe({ penName: "moth" }),
@@ -265,7 +265,7 @@ describe("ProfilePage", () => {
     );
     renderPage(client, "moth");
 
-    expect(await screen.findByText(/this is how others see your named work/)).toBeTruthy();
+    expect(await screen.findByText(/this is your named work/)).toBeTruthy();
     const yourPage = screen.getByRole("link", { name: "your page" });
     expect(yourPage.getAttribute("href")).toBe("/me");
     expect(screen.queryByRole("button", { name: /follow/i })).toBeNull();
@@ -277,7 +277,9 @@ describe("ProfilePage", () => {
 
     expect(await screen.findByRole("heading", { name: "moth" })).toBeTruthy();
     expect(screen.queryByText(/0 named stitches · 0 threads/)).toBeNull();
-    expect(screen.getByText(/this is how others see your named work/)).toBeTruthy();
+    expect(screen.getByText(/this is your named work/)).toBeTruthy();
+    /* UXME-21: no mark yet invites one, anchored on /me. */
+    expect(screen.getByRole("link", { name: "make your hand mark" }).getAttribute("href")).toBe("/me#hand");
     expect(screen.getByText("no named stitches yet.")).toBeTruthy();
   });
 
@@ -336,7 +338,7 @@ describe("ProfilePage", () => {
     const { client } = makeClient(makeState({ threads: [thread] }));
     renderPage(client, "moth");
     const img = await screen.findByRole("img", { name: "moth's hand mark" });
-    expect(img.getAttribute("class")).toContain("w-48");
+    expect(img.getAttribute("class")).toContain("w-32");
   });
 
   it("shows no specimen when the writer has no hand mark", async () => {
