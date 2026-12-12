@@ -71,6 +71,7 @@ import { SEED_WORDS } from "./seed/seeds";
 import { SEED_GLOSSES } from "./seed/glosses";
 import { INCOMING, OPENINGS } from "./seed/incoming";
 import { dailyLineForDate, resolveDailyLine } from "./seed/daily-lines";
+import { normalizeSimEmailPreferences } from "./letters";
 
 export const SIM_STORAGE_KEY = "st-sim-v8";
 export const SIM_BACKUP_KEY = "st-sim-v8-backup";
@@ -115,7 +116,7 @@ export type SimClient = Omit<StitchedClient, "saveDraft" | "discardDraft"> & {
   getPublicStats(penName: string): Promise<PublicStats | null>;
   /** The simulator implements the reveal wall (daily line round, WP0): words-only cards, stable per-viewer-per-day shuffle. */
   getDailyWall(lineId: string): Promise<DailyWallCard[]>;
-  /** WP-A stub (plan 21): in-memory preferences, replaced by WP-S's panel surface. */
+  /** Plan 21 WP-S: preferences persisted with the sim state, per writer. */
   getEmailPreferences(): Promise<EmailPreferences>;
   setEmailPreferences(prefs: EmailPreferences): Promise<void>;
   hydrate(): void;
@@ -251,7 +252,13 @@ type InternalState = Omit<ClientState, "threads" | "me"> & {
   moderation: SimModerationState;
 };
 
-type Identity = { me: Me; notifications: Notification[]; day: string };
+type Identity = {
+  me: Me;
+  notifications: Notification[];
+  day: string;
+  /** WP-S: this writer's lifecycle preferences, restored at sign-in. */
+  emailPreferences?: EmailPreferences;
+};
 
 type SentInvite = { threadId: string; penName: string; invitedBy: string; at: string };
 
@@ -264,6 +271,8 @@ type StoredSim = {
   identities: Record<string, Identity>;
   openingsIndex: number;
   invites: SentInvite[];
+  /** WP-S: lifecycle preferences by pen name (legacy payloads read {}). */
+  emailPreferencesByPenName: Record<string, EmailPreferences>;
 };
 
 const BLOCK_MESSAGES: Record<string, string> = {
@@ -1543,9 +1552,10 @@ export function createSimClient(): SimClient {
   let identities: Record<string, Identity> = {};
   let openingsIndex = 0;
   let sentInvites: SentInvite[] = [];
-  // Plan 21 WP-A stub: lifecycle preferences live in memory only;
-  // WP-S persists them with the sim state behind the panel surface.
+  // Plan 21 WP-S: lifecycle preferences persist with the sim state,
+  // keyed by pen name; the closure value is the signed-in writer's.
   let emailPreferences: EmailPreferences = { ...DEFAULT_EMAIL_PREFERENCES };
+  let emailPreferencesByPenName: Record<string, EmailPreferences> = {};
   /**
    * The daily snapshot boundary (decision 6; privacy F5): public
    * numbers and the frozen rank map recompute only when the UTC day
@@ -1901,6 +1911,7 @@ export function createSimClient(): SimClient {
           identities,
           openingsIndex,
           invites: sentInvites,
+          emailPreferencesByPenName,
         };
         payload = JSON.stringify(stored);
       } catch {
@@ -1955,6 +1966,7 @@ export function createSimClient(): SimClient {
         autoActivity?: unknown;
         identities?: unknown;
         openingsIndex?: unknown;
+        emailPreferencesByPenName?: unknown;
       };
       if (
         parsed.version !== 4 &&
@@ -1997,6 +2009,12 @@ export function createSimClient(): SimClient {
           }
         }
       }
+      const emailPreferencesByPenName: Record<string, EmailPreferences> = {};
+      if (isRecord(parsed.emailPreferencesByPenName)) {
+        for (const [penName, value] of Object.entries(parsed.emailPreferencesByPenName)) {
+          emailPreferencesByPenName[penName] = normalizeSimEmailPreferences(value);
+        }
+      }
       return {
         version: 8,
         state: migrated,
@@ -2006,6 +2024,7 @@ export function createSimClient(): SimClient {
         identities,
         openingsIndex: typeof parsed.openingsIndex === "number" ? parsed.openingsIndex : 0,
         invites,
+        emailPreferencesByPenName,
       };
     } catch {
       return null;
@@ -2806,6 +2825,12 @@ export function createSimClient(): SimClient {
         notifications = [];
       }
       draft.me = me;
+      // WP-S: restore this writer's lifecycle preferences, if any.
+      emailPreferences = normalizeSimEmailPreferences(
+        emailPreferencesByPenName[me.penName] ??
+          saved?.emailPreferences ??
+          DEFAULT_EMAIL_PREFERENCES,
+      );
       // The effective list follows the signed-in reader (decision 3).
       draft.readLanguages = [...me.readLanguages];
       draft.notifications = notifications;
@@ -2822,8 +2847,11 @@ export function createSimClient(): SimClient {
           me: snapMe,
           notifications: clone(draft.notifications),
           day: todayString(),
+          emailPreferences: clone(emailPreferences),
         };
+        emailPreferencesByPenName[me.penName] = clone(emailPreferences);
       }
+      emailPreferences = { ...DEFAULT_EMAIL_PREFERENCES };
       draft.me = null;
       draft.notifications = [];
       commit(draft);
@@ -3318,7 +3346,7 @@ export function createSimClient(): SimClient {
     },
 
     async getEmailPreferences() {
-      // WP-A stub (plan 21 WP-S replaces): signed out reads defaults.
+      // Signed out reads the all-off defaults (plan 21 seam rule).
       if (state.me === null) return { ...DEFAULT_EMAIL_PREFERENCES };
       return clone(emailPreferences);
     },
@@ -3327,8 +3355,10 @@ export function createSimClient(): SimClient {
       if (state.me === null) {
         throw new StitchedError("not-allowed", "signed out");
       }
-      emailPreferences = clone(prefs);
+      emailPreferences = normalizeSimEmailPreferences(prefs);
+      emailPreferencesByPenName[state.me.penName] = clone(emailPreferences);
       snapshot = snap(state);
+      persist();
       emit();
     },
 
@@ -3746,6 +3776,12 @@ export function createSimClient(): SimClient {
         identities = loaded.identities;
         openingsIndex = loaded.openingsIndex;
         sentInvites = loaded.invites.slice(-MAX_SENT_INVITES);
+        emailPreferencesByPenName = loaded.emailPreferencesByPenName ?? {};
+        emailPreferences = normalizeSimEmailPreferences(
+          state.me !== null
+            ? (emailPreferencesByPenName[state.me.penName] ?? DEFAULT_EMAIL_PREFERENCES)
+            : DEFAULT_EMAIL_PREFERENCES,
+        );
         for (const thread of state.threads) {
           for (const stitch of thread.stitches) {
             if (stitch.ownerPenName === undefined) {
@@ -3768,6 +3804,8 @@ export function createSimClient(): SimClient {
         state = buildSeedState(nowDate());
         identities = {};
         sentInvites = [];
+        emailPreferencesByPenName = {};
+        emailPreferences = { ...DEFAULT_EMAIL_PREFERENCES };
         // A fresh reader starts from the browser's languages (decision 3);
         // a migrated reader keeps the all-languages list they loaded with.
         state.readLanguages = browserReadLanguages();
@@ -3834,6 +3872,8 @@ export function createSimClient(): SimClient {
       identities = {};
       openingsIndex = 0;
       sentInvites = [];
+      emailPreferencesByPenName = {};
+      emailPreferences = { ...DEFAULT_EMAIL_PREFERENCES };
       state = buildSeedState(nowDate());
       if (hydrated) state.readLanguages = browserReadLanguages();
       state.ready = hydrated;
