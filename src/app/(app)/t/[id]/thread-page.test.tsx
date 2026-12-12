@@ -8,6 +8,8 @@ import { ThreadPage } from "./thread-page";
 
 const notFoundCalls = vi.hoisted(() => ({ count: 0 }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
   usePathname: () => window.location.pathname,
   // Records instead of throwing: the thread hook answers async, so
   // the boundary throw would land as an unhandled error after the
