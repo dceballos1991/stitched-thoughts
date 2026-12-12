@@ -85,7 +85,34 @@ export const envSchema = z.object({
     .optional(),
   MAIL_TRANSPORT: z.enum(["fake", "resend"]).optional(),
   NEXT_PUBLIC_ENABLE_SIM: z.literal("1").optional(),
+  // AI moderation (plan 20, M11): every name optional; unset
+  // MODERATION_MODEL_T1 means moderation is off. Parsed leniently by the
+  // helpers below — an invalid mode or budget never fails boot.
+  MODERATION_MODEL_T1: z.string().trim().min(1).optional(),
+  MODERATION_MODEL_T2: z.string().trim().min(1).optional(),
+  MODERATION_MODE: z.string().trim().optional(),
+  MODERATION_MONTHLY_BUDGET_USD: z.string().trim().optional(),
+  ANTHROPIC_API_KEY: z.string().trim().min(1).optional(),
+  OPENAI_API_KEY: z.string().trim().min(1).optional(),
+  DEEPINFRA_API_KEY: z.string().trim().min(1).optional(),
+  GROQ_API_KEY: z.string().trim().min(1).optional(),
+  MISTRAL_API_KEY: z.string().trim().min(1).optional(),
+  META_API_KEY: z.string().trim().min(1).optional(),
+  OPENROUTER_API_KEY: z.string().trim().min(1).optional(),
 });
+
+/** `enforce` only on the exact value; absent/invalid ⇒ `observe` (M8). */
+export function moderationModeOf(env: Env): "observe" | "enforce" {
+  return env.MODERATION_MODE === "enforce" ? "enforce" : "observe";
+}
+
+/** Monthly budget in USD, or null when unset/invalid (alarm disabled). */
+export function moderationBudgetUsdOf(env: Env): number | null {
+  const raw = env.MODERATION_MONTHLY_BUDGET_USD;
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
 
 export type Env = z.infer<typeof envSchema>;
 

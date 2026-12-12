@@ -205,6 +205,8 @@ export const COMPOSE_ERROR_COPY: Record<StitchedErrorCode, string> = {
   "rate-limited": "slow down a moment, then try again.",
   offline: "you appear to be offline.",
   "invalid-hand-mark": "that hand mark does not work. try drawing it again.",
+  "not-a-stitch": "this one doesn't read as a stitch yet. your words are kept.",
+  "second-read": "this one is waiting for a second read. your words are kept.",
   unknown: "something went wrong. try again.",
 };
 

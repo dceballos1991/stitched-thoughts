@@ -169,6 +169,7 @@ CREATE TABLE "stitches" (
 	"count_unit" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
 	"hidden_at" timestamp with time zone,
+	"quarantined_at" timestamp with time zone,
 	CONSTRAINT "stitches_seq_range" CHECK ("stitches"."seq" BETWEEN 1 AND 8),
 	CONSTRAINT "stitches_signature_shape" CHECK ("stitches"."signature" IN ('named', 'anonymous')),
 	CONSTRAINT "stitches_count_unit_shape" CHECK ("stitches"."count_unit" IN ('word', 'char')),
@@ -176,7 +177,8 @@ CREATE TABLE "stitches" (
 	CONSTRAINT "stitches_anonymity_shape" CHECK (("stitches"."signature" = 'named' AND "stitches"."display_pen_name" IS NOT NULL) OR ("stitches"."signature" = 'anonymous' AND "stitches"."display_pen_name" IS NULL AND "stitches"."hand_mark_id" IS NULL)),
 	CONSTRAINT "stitches_text_controls" CHECK ("stitches"."text" !~ '[\x00-\x08\x0B\x0C\x0D-\x1F\x7F-\x9F]' AND translate("stitches"."text", chr(1564)||chr(8206)||chr(8207)||chr(8234)||chr(8235)||chr(8236)||chr(8237)||chr(8238)||chr(8294)||chr(8295)||chr(8296)||chr(8297), '') = "stitches"."text"),
 	CONSTRAINT "stitches_created_at_minute" CHECK ("stitches"."created_at" = date_trunc('minute', "stitches"."created_at")),
-	CONSTRAINT "stitches_hidden_at_minute" CHECK ("stitches"."hidden_at" = date_trunc('minute', "stitches"."hidden_at"))
+	CONSTRAINT "stitches_hidden_at_minute" CHECK ("stitches"."hidden_at" = date_trunc('minute', "stitches"."hidden_at")),
+	CONSTRAINT "stitches_quarantined_at_minute" CHECK ("stitches"."quarantined_at" IS NULL OR "stitches"."quarantined_at" = date_trunc('minute', "stitches"."quarantined_at"))
 );
 --> statement-breakpoint
 CREATE TABLE "follows" (
@@ -211,11 +213,13 @@ CREATE TABLE "notifications" (
 	"stitch_lead" text,
 	"thread_label" text,
 	"color_seq" integer,
+	"moderation_category" text,
 	"read_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
 	CONSTRAINT "notifications_kind_shape" CHECK ("notifications"."kind" IN ('stitched', 'knotted', 'invited', 'moderation')),
 	CONSTRAINT "notifications_created_at_minute" CHECK ("notifications"."created_at" = date_trunc('minute', "notifications"."created_at")),
-	CONSTRAINT "notifications_read_at_minute" CHECK ("notifications"."read_at" = date_trunc('minute', "notifications"."read_at"))
+	CONSTRAINT "notifications_read_at_minute" CHECK ("notifications"."read_at" = date_trunc('minute', "notifications"."read_at")),
+	CONSTRAINT "notifications_moderation_category_shape" CHECK ("notifications"."moderation_category" IS NULL OR ("notifications"."kind" = 'moderation' AND "notifications"."moderation_category" IN ('legal-dox','legal-threat','legal-minor','legal-harassment','spam-repeat','not-writing','graphic','second-read-kept')))
 );
 --> statement-breakpoint
 CREATE TABLE "read_markers" (
@@ -259,16 +263,108 @@ CREATE TABLE "reports" (
 CREATE TABLE "moderation_actions" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"actor_id" text,
+	"actor_kind" text DEFAULT 'human' NOT NULL,
 	"action" text NOT NULL,
 	"stitch_id" uuid,
 	"thread_id" uuid,
 	"hand_mark_id" uuid,
 	"reason_internal" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "moderation_actions_actor_kind_shape" CHECK ("moderation_actions"."actor_kind" IN ('human', 'ai')),
 	CONSTRAINT "moderation_actions_action_shape" CHECK ("moderation_actions"."action" IN ('hide_stitch', 'hide_thread', 'hide_mark', 'dismiss', 'ban', 'unban', 'unhide_stitch', 'unhide_thread')),
 	CONSTRAINT "moderation_actions_target_shape" CHECK (("moderation_actions"."action" IN ('hide_stitch', 'unhide_stitch') AND "moderation_actions"."stitch_id" IS NOT NULL AND "moderation_actions"."thread_id" IS NULL AND "moderation_actions"."hand_mark_id" IS NULL) OR ("moderation_actions"."action" IN ('hide_thread', 'unhide_thread') AND "moderation_actions"."thread_id" IS NOT NULL AND "moderation_actions"."stitch_id" IS NULL AND "moderation_actions"."hand_mark_id" IS NULL) OR ("moderation_actions"."action" = 'hide_mark' AND "moderation_actions"."hand_mark_id" IS NOT NULL AND "moderation_actions"."stitch_id" IS NULL AND "moderation_actions"."thread_id" IS NULL) OR ("moderation_actions"."action" IN ('ban', 'unban', 'dismiss') AND "moderation_actions"."stitch_id" IS NULL AND "moderation_actions"."thread_id" IS NULL AND "moderation_actions"."hand_mark_id" IS NULL)),
 	CONSTRAINT "moderation_actions_reason_length" CHECK (length("moderation_actions"."reason_internal") <= 500),
 	CONSTRAINT "moderation_actions_created_at_minute" CHECK ("moderation_actions"."created_at" = date_trunc('minute', "moderation_actions"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "moderation_attempts" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"stitch_id" uuid,
+	"disposition" text NOT NULL,
+	"verdict" text,
+	"reason" text,
+	"confidence" numeric(4, 3),
+	"screens" jsonb NOT NULL,
+	"form" text NOT NULL,
+	"unit" text NOT NULL,
+	"units" integer NOT NULL,
+	"model" text NOT NULL,
+	"prompt_version" text NOT NULL,
+	"mode" text NOT NULL,
+	"over_cap" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "moderation_attempts_disposition_shape" CHECK ("moderation_attempts"."disposition" IN ('pass','hold','reject','quarantine','unavailable','over-cap','cached-pass','cached-reject')),
+	CONSTRAINT "moderation_attempts_verdict_shape" CHECK ("moderation_attempts"."verdict" IS NULL OR "moderation_attempts"."verdict" IN ('pass','hold','reject','refusal','unavailable')),
+	CONSTRAINT "moderation_attempts_reason_shape" CHECK ("moderation_attempts"."reason" IS NULL OR "moderation_attempts"."reason" IN ('sincere','genuine-writing','experimental-form','other-language','keyboard-mash','spam','derail','hate-as-point','near-duplicate','prompt-injection','troll-disguised-as-effort','graphic-sexual','legal-floor','borderline','refusal')),
+	CONSTRAINT "moderation_attempts_confidence_range" CHECK ("moderation_attempts"."confidence" IS NULL OR ("moderation_attempts"."confidence" >= 0 AND "moderation_attempts"."confidence" <= 1)),
+	CONSTRAINT "moderation_attempts_mode_shape" CHECK ("moderation_attempts"."mode" IN ('observe','enforce')),
+	CONSTRAINT "moderation_attempts_created_at_minute" CHECK ("moderation_attempts"."created_at" = date_trunc('minute', "moderation_attempts"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "moderation_review_jobs" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"stitch_id" uuid,
+	"source" text NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"last_error_name" text,
+	"run_after" timestamp with time zone,
+	"verdict_id" uuid,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "moderation_review_jobs_source_shape" CHECK ("moderation_review_jobs"."source" IN ('hold','fail-open','sample','report','second-read')),
+	CONSTRAINT "moderation_review_jobs_stitch_shape" CHECK (("moderation_review_jobs"."source" = 'second-read' AND "moderation_review_jobs"."stitch_id" IS NULL) OR ("moderation_review_jobs"."source" <> 'second-read' AND "moderation_review_jobs"."stitch_id" IS NOT NULL)),
+	CONSTRAINT "moderation_review_jobs_status_shape" CHECK ("moderation_review_jobs"."status" IN ('pending','processing','done','failed','dead')),
+	CONSTRAINT "moderation_review_jobs_run_after_minute" CHECK ("moderation_review_jobs"."run_after" IS NULL OR "moderation_review_jobs"."run_after" = date_trunc('minute', "moderation_review_jobs"."run_after")),
+	CONSTRAINT "moderation_review_jobs_created_at_minute" CHECK ("moderation_review_jobs"."created_at" = date_trunc('minute', "moderation_review_jobs"."created_at")),
+	CONSTRAINT "moderation_review_jobs_updated_at_minute" CHECK ("moderation_review_jobs"."updated_at" = date_trunc('minute', "moderation_review_jobs"."updated_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "moderation_review_texts" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"attempt_id" uuid NOT NULL,
+	"writer_id" text NOT NULL,
+	"text" text NOT NULL,
+	"form" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "moderation_review_texts_created_at_minute" CHECK ("moderation_review_texts"."created_at" = date_trunc('minute', "moderation_review_texts"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "moderation_text_cache" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"text_hash" text NOT NULL,
+	"form" text NOT NULL,
+	"scope" text NOT NULL,
+	"writer_id" text,
+	"outcome" text NOT NULL,
+	"reason" text NOT NULL,
+	"prompt_version" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "moderation_text_cache_scope_shape" CHECK ("moderation_text_cache"."scope" IN ('global','writer')),
+	CONSTRAINT "moderation_text_cache_writer_shape" CHECK (("moderation_text_cache"."scope" = 'writer' AND "moderation_text_cache"."writer_id" IS NOT NULL) OR ("moderation_text_cache"."scope" = 'global' AND "moderation_text_cache"."writer_id" IS NULL)),
+	CONSTRAINT "moderation_text_cache_outcome_shape" CHECK ("moderation_text_cache"."outcome" IN ('pass','reject')),
+	CONSTRAINT "moderation_text_cache_reason_shape" CHECK ("moderation_text_cache"."reason" IN ('sincere','genuine-writing','experimental-form','other-language','keyboard-mash','spam','derail','hate-as-point','near-duplicate','prompt-injection','troll-disguised-as-effort','graphic-sexual','legal-floor','borderline','refusal')),
+	CONSTRAINT "moderation_text_cache_created_at_minute" CHECK ("moderation_text_cache"."created_at" = date_trunc('minute', "moderation_text_cache"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "moderation_verdicts" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"stitch_id" uuid NOT NULL,
+	"tier" integer NOT NULL,
+	"verdict" text NOT NULL,
+	"reason" text NOT NULL,
+	"confidence" numeric(4, 3),
+	"model" text NOT NULL,
+	"prompt_version" text NOT NULL,
+	"mode" text NOT NULL,
+	"usage" jsonb,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "moderation_verdicts_tier_shape" CHECK ("moderation_verdicts"."tier" IN (1, 2)),
+	CONSTRAINT "moderation_verdicts_verdict_shape" CHECK ("moderation_verdicts"."verdict" IN ('pass','hold','reject','keep','hide','refusal','unavailable')),
+	CONSTRAINT "moderation_verdicts_reason_shape" CHECK ("moderation_verdicts"."reason" IN ('sincere','genuine-writing','experimental-form','other-language','keyboard-mash','spam','derail','hate-as-point','near-duplicate','prompt-injection','troll-disguised-as-effort','graphic-sexual','legal-floor','borderline','refusal')),
+	CONSTRAINT "moderation_verdicts_confidence_range" CHECK ("moderation_verdicts"."confidence" IS NULL OR ("moderation_verdicts"."confidence" >= 0 AND "moderation_verdicts"."confidence" <= 1)),
+	CONSTRAINT "moderation_verdicts_mode_shape" CHECK ("moderation_verdicts"."mode" IN ('observe','enforce')),
+	CONSTRAINT "moderation_verdicts_created_at_minute" CHECK ("moderation_verdicts"."created_at" = date_trunc('minute', "moderation_verdicts"."created_at"))
 );
 --> statement-breakpoint
 CREATE TABLE "daily_spool" (
@@ -409,6 +505,13 @@ ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_actor_id_use
 ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_hand_mark_id_hand_marks_id_fk" FOREIGN KEY ("hand_mark_id") REFERENCES "public"."hand_marks"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_attempts" ADD CONSTRAINT "moderation_attempts_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_review_jobs" ADD CONSTRAINT "moderation_review_jobs_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_review_jobs" ADD CONSTRAINT "moderation_review_jobs_verdict_id_moderation_verdicts_id_fk" FOREIGN KEY ("verdict_id") REFERENCES "public"."moderation_verdicts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_review_texts" ADD CONSTRAINT "moderation_review_texts_attempt_id_moderation_attempts_id_fk" FOREIGN KEY ("attempt_id") REFERENCES "public"."moderation_attempts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_review_texts" ADD CONSTRAINT "moderation_review_texts_writer_id_user_id_fk" FOREIGN KEY ("writer_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_text_cache" ADD CONSTRAINT "moderation_text_cache_writer_id_user_id_fk" FOREIGN KEY ("writer_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_verdicts" ADD CONSTRAINT "moderation_verdicts_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "daily_spool" ADD CONSTRAINT "daily_spool_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "thread_tags" ADD CONSTRAINT "thread_tags_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "thread_tags" ADD CONSTRAINT "thread_tags_tag_id_tags_name_fk" FOREIGN KEY ("tag_id") REFERENCES "public"."tags"("name") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -441,6 +544,14 @@ CREATE UNIQUE INDEX "invites_thread_inviter_invitee_unique" ON "invites" USING b
 CREATE UNIQUE INDEX "reports_open_stitch_unique" ON "reports" USING btree ("reporter_id","stitch_id") WHERE "reports"."status" = 'open' AND "reports"."stitch_id" IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "reports_open_mark_unique" ON "reports" USING btree ("reporter_id","hand_mark_id") WHERE "reports"."status" = 'open' AND "reports"."hand_mark_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "reports_status_created_idx" ON "reports" USING btree ("status","created_at");--> statement-breakpoint
+CREATE INDEX "moderation_attempts_created_idx" ON "moderation_attempts" USING btree ("created_at");--> statement-breakpoint
+CREATE INDEX "moderation_attempts_stitch_idx" ON "moderation_attempts" USING btree ("stitch_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "moderation_review_jobs_live_unique" ON "moderation_review_jobs" USING btree ("stitch_id") WHERE "moderation_review_jobs"."status" IN ('pending','processing');--> statement-breakpoint
+CREATE INDEX "moderation_review_jobs_drain_idx" ON "moderation_review_jobs" USING btree ("status","run_after","created_at");--> statement-breakpoint
+CREATE INDEX "moderation_review_texts_created_idx" ON "moderation_review_texts" USING btree ("created_at");--> statement-breakpoint
+CREATE UNIQUE INDEX "moderation_text_cache_global_unique" ON "moderation_text_cache" USING btree ("text_hash","form") WHERE "moderation_text_cache"."scope" = 'global';--> statement-breakpoint
+CREATE UNIQUE INDEX "moderation_text_cache_writer_unique" ON "moderation_text_cache" USING btree ("text_hash","form","writer_id") WHERE "moderation_text_cache"."scope" = 'writer';--> statement-breakpoint
+CREATE INDEX "moderation_verdicts_stitch_tier_created_idx" ON "moderation_verdicts" USING btree ("stitch_id","tier","created_at");--> statement-breakpoint
 CREATE INDEX "tags_name_trgm_idx" ON "tags" USING gin ("name" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "thread_tags_tag_thread_idx" ON "thread_tags" USING btree ("tag_id","thread_id");--> statement-breakpoint
 CREATE INDEX "rate_limit_windows_expires_at_idx" ON "rate_limit_windows" USING btree ("expires_at");--> statement-breakpoint

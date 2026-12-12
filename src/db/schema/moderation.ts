@@ -24,6 +24,10 @@ export const moderationActions = pgTable(
     actorId: text("actor_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    // System actor arm (plan 20, M4/D-53): AI rows carry actor_id NULL
+    // with actor_kind='ai'; authority is the moderator login, never a
+    // forged steward session.
+    actorKind: text("actor_kind").notNull().default("human"),
     action: text("action").notNull(),
     stitchId: uuid("stitch_id").references(() => stitches.id, {
       onDelete: "set null",
@@ -40,6 +44,10 @@ export const moderationActions = pgTable(
       .default(minuteNow),
   },
   (table) => [
+    check(
+      "moderation_actions_actor_kind_shape",
+      sql`${table.actorKind} IN ('human', 'ai')`,
+    ),
     check(
       "moderation_actions_action_shape",
       sql`${table.action} IN ('hide_stitch', 'hide_thread', 'hide_mark', 'dismiss', 'ban', 'unban', 'unhide_stitch', 'unhide_thread')`,

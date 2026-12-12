@@ -61,6 +61,12 @@ const EXPECTED_TABLES = [
   "rate_limit_windows",
   "email_log",
   "email_suppressions",
+  // AI moderation (plan 20, WP-A): five tables, 33 total.
+  "moderation_verdicts",
+  "moderation_attempts",
+  "moderation_review_jobs",
+  "moderation_text_cache",
+  "moderation_review_texts",
 ] as const;
 
 // Every <table>.<column> the plan lists for a minute-truncation CHECK (R8).
@@ -76,6 +82,14 @@ const MINUTE_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["threads", "created_at"],
   ["stitches", "created_at"],
   ["stitches", "hidden_at"],
+  ["stitches", "quarantined_at"],
+  ["moderation_verdicts", "created_at"],
+  ["moderation_attempts", "created_at"],
+  ["moderation_review_jobs", "created_at"],
+  ["moderation_review_jobs", "updated_at"],
+  ["moderation_review_jobs", "run_after"],
+  ["moderation_text_cache", "created_at"],
+  ["moderation_review_texts", "created_at"],
   ["hand_marks", "deleted_at"],
   ["hand_marks", "created_at"],
   ["hand_marks", "updated_at"],
@@ -139,6 +153,13 @@ const EXPECTED_FK_ACTIONS: ReadonlyArray<
   ["moderation_actions", "stitch_id", "n"],
   ["moderation_actions", "thread_id", "n"],
   ["moderation_actions", "hand_mark_id", "n"],
+  ["moderation_verdicts", "stitch_id", "c"],
+  ["moderation_attempts", "stitch_id", "c"],
+  ["moderation_review_jobs", "stitch_id", "c"],
+  ["moderation_review_jobs", "verdict_id", "n"],
+  ["moderation_text_cache", "writer_id", "c"],
+  ["moderation_review_texts", "attempt_id", "c"],
+  ["moderation_review_texts", "writer_id", "c"],
   ["public_stats_snapshots", "user_id", "r"],
 ];
 
@@ -161,7 +182,7 @@ describeDb("db smoke (plan 01 harness proof, kept)", () => {
 });
 
 describeDb("02a baseline schema (catalog acceptance)", () => {
-  it("creates exactly the 28 public tables", async () => {
+  it("creates exactly the 33 public tables", async () => {
     await withClient(ownerUrl(), async (client) => {
       const rows = await client.sql<{ table_name: string }[]>`
         select table_name from information_schema.tables

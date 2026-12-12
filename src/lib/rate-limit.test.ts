@@ -28,6 +28,7 @@ const EXPECTED: Record<RateLimitBucket, [number, number]> = {
   "report-writer": [20, 86_400],
   "search-ip": [60, 60],
   "set-timezone": [10, 86_400],
+  "ai-write": [40, 86_400],
 };
 
 describe("RATE_LIMITS", () => {

@@ -43,6 +43,10 @@ export const stitches = pgTable(
       .notNull()
       .default(minuteNow),
     hiddenAt: timestamp("hidden_at", { withTimezone: true }),
+    // Suspected legal-floor quarantine (plan 20, M1): while set,
+    // hidden_at is also set, so every existing read predicate excludes
+    // the stitch. Tier-2 keep clears both; hide clears this one.
+    quarantinedAt: timestamp("quarantined_at", { withTimezone: true }),
   },
   (table) => [
     uniqueIndex("stitches_thread_seq_unique").on(table.threadId, table.seq),
@@ -86,6 +90,10 @@ export const stitches = pgTable(
     check(
       "stitches_hidden_at_minute",
       sql`${table.hiddenAt} = date_trunc('minute', ${table.hiddenAt})`,
+    ),
+    check(
+      "stitches_quarantined_at_minute",
+      sql`${table.quarantinedAt} IS NULL OR ${table.quarantinedAt} = date_trunc('minute', ${table.quarantinedAt})`,
     ),
   ],
 );

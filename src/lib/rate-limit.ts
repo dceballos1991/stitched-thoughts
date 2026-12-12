@@ -33,6 +33,9 @@ export const RATE_LIMITS = {
   "report-writer": { limit: 20, windowSeconds: 86_400 },
   "search-ip": { limit: 60, windowSeconds: 60 },
   "set-timezone": { limit: 10, windowSeconds: 86_400 },
+  // Judged attempts per writer per day (plan 20, M6): model calls, cache
+  // verdicts and second-read submissions count; replay hits do not call.
+  "ai-write": { limit: 40, windowSeconds: 86_400 },
 } as const;
 
 export type RateLimitBucket = keyof typeof RATE_LIMITS;

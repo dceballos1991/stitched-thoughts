@@ -8,6 +8,7 @@ export * from "./reads";
 export * from "./invites";
 export * from "./reports";
 export * from "./moderation";
+export * from "./ai-moderation";
 export * from "./spool";
 export * from "./seeds";
 export * from "./tags";

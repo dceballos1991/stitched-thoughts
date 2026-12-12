@@ -37,6 +37,9 @@ export const notifications = pgTable(
     stitchLead: text("stitch_lead"),
     threadLabel: text("thread_label"),
     colorSeq: integer("color_seq"),
+    // AI-hide category (plan 20): non-null only on kind='moderation'
+    // rows written by the AI system arm; human hides leave it NULL.
+    moderationCategory: text("moderation_category"),
     readAt: timestamp("read_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -71,6 +74,10 @@ export const notifications = pgTable(
     check(
       "notifications_read_at_minute",
       sql`${table.readAt} = date_trunc('minute', ${table.readAt})`,
+    ),
+    check(
+      "notifications_moderation_category_shape",
+      sql`${table.moderationCategory} IS NULL OR (${table.kind} = 'moderation' AND ${table.moderationCategory} IN ('legal-dox','legal-threat','legal-minor','legal-harassment','spam-repeat','not-writing','graphic','second-read-kept'))`,
     ),
   ],
 );

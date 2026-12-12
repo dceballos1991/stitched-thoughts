@@ -14,6 +14,10 @@ export type StitchedErrorCode =
   | "rate-limited"
   | "offline"
   | "invalid-hand-mark"
+  // AI moderation (plan 20, D-53): corroborated tier-1 reject, and the
+  // one unpublished state (suspected legal-floor quarantine).
+  | "not-a-stitch"
+  | "second-read"
   | "unknown";
 
 export class StitchedError extends Error {

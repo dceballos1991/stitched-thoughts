@@ -20,10 +20,17 @@
     "check": "npm run typecheck && npm run lint && npm run check:tokens && npm test"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "4.0.120",
+    "@ai-sdk/deepinfra": "3.0.107",
+    "@ai-sdk/groq": "4.0.95",
+    "@ai-sdk/mistral": "4.0.99",
+    "@ai-sdk/openai": "4.0.134",
+    "@ai-sdk/openai-compatible": "3.0.105",
     "@better-auth/passkey": "^1.7.30",
     "@sentry/nextjs": "^11.8.0",
     "@ui-sdk/core": "^0.1.0-beta.25",
     "@ui-sdk/react": "^0.1.0-beta.25",
+    "ai": "7.1.5",
     "better-auth": "^1.7.30",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.90.0",

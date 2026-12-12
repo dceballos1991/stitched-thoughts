@@ -2221,3 +2221,91 @@ publish (first pin), `invalidateHandMarks` in
 `invalidate.ts` is the entry point. Founder — nothing owed:
 no env, migration, or token changes; the lookup ships in
 the same deploy as the HTTP client.
+
+## mod WP-A
+
+STEP 1 (separate commit `b9c0f7e`): folded M11–M15 into
+`docs/backend/20-ai-moderation.md` — vendor-neutral AI SDK transport,
+`models.ts` registry replacing `anthropic.ts`, env per M11, eval
+`--models`/`--spend` per M12, M13 decisions settled (legal floor never
+terminally rejects; repeat = trigram ≥ 0.9 corroborated, in-stitch
+repetition never counts; `second-read`/NULL-stitch jobs approved, spool
+not refunded on quarantine-then-hide; money re-derived from measured
+usage; minute cron needs Vercel Pro, Hobby = `after()` + daily sweep;
+pooled gate + `other-scripts` provisional), M14 registry-derived legal
+content, M15 exclusions. WP Owns lists updated, still disjoint.
+
+STEP 2 shipped (this commit): types/enums/constants in
+`src/lib/moderation/moderate.ts` (incl. `Moderator`, branded `ModelId`,
+`Disposition`, `ScreenFlags`, `Tier2Input`/`Tier2Result`, `Usage`) with
+fail-open/pass stubs; stub registry in `src/lib/moderation/models.ts`
+(WP-B owns it next, only module allowed to import `ai`/`@ai-sdk/*`);
+five tables in `src/db/schema/ai-moderation.ts`; authorised 02a columns
+(`stitches.quarantined_at`, `notifications.moderation_category`,
+`moderation_actions.actor_kind='human'` default); 02b file
+`drizzle-custom/0006_ai_moderation.sql` (`writer_repeat_bucket`,
+`ai_notify_writer_of_hide`, `ai_notify_second_read`, grants);
+moderation env in `src/lib/env.ts` + `.env.example` (all optional,
+unset `MODERATION_MODEL_T1` = off, helpers `moderationModeOf` /
+`moderationBudgetUsdOf`); `"ai-write"` 40/day bucket; error codes
+`not-a-stitch` + `second-read` (+ compose copy entries, compile-
+required); deps pinned exact (`ai@7.1.5`, `@ai-sdk/anthropic@4.0.120`,
+`@ai-sdk/openai@4.0.134`, `@ai-sdk/mistral@4.0.99`, `@ai-sdk/groq@4.0.95`,
+`@ai-sdk/deepinfra@3.0.107`, `@ai-sdk/openai-compatible@3.0.105` —
+verified with `npm view` 2026-12-12; no peer conflicts). One baseline
+regenerated (`drizzle/0000_safe_clea.sql`) with the 02a-precedent
+`CREATE EXTENSION "pg_trgm"` first line re-prepended (drizzle-kit drops
+it; without it migrate fails on empty DBs).
+
+Verified here: `npm run check` exit 0 (1394 passed; one pre-existing
+Vite configLoader notice names `VITE_CONFIG_NATIVE_IGNORE_WARNING` —
+not from WP-A files, present on base), `npm run check:migrations`
+exit 0 on exactly one baseline, `TEST_DB_PORT=54500 npm run
+test:db` exit 0 (249 passed). No server left running (dev server never
+started; test Postgres stopped by the harness; manual probe cluster
+on 54500 stopped and removed).
+
+Deviations / smallest sound choices:
+
+- Compose copy gained the two D-53 sentences in WP-A (the exhaustive
+  `Record<StitchedErrorCode, string>` otherwise fails typecheck).
+  WP-C still owns the rest of the seven-site sweep (http-client,
+  dialogs, observability, reveal-client) and the second-read offer UI.
+- `moderation_text_cache.writer_id` / `moderation_review_texts.writer_id`
+  are `text` FKs to `"user".id` (user ids are text in this schema; the
+  plan text said uuid). WP-A also added `ai_notify_second_read`: the
+  bell row needs a `thread_id`, so it resolves through the linked
+  attempt's stitch thread and returns 0 for stitch-less attempts —
+  WP-D must decide the thread source for pure second-read keeps
+  (attempts carry no thread column; screens jsonb or a schema add via
+  baseline regen are the options).
+- `models.ts` stub omits `import "server-only"` (vitest imports it
+  directly; `src/db/client.ts` precedent). WP-B: add it back only with
+  a `server-only` mock in its tests.
+- `REJECT_CONFIDENCE_MIN = 0.9` lives in `moderate.ts` (WP-A frozen
+  constants); WP-B's `prompts.ts` should import/re-export it, not
+  redefine it.
+- `src/db/smoke.integration.test.ts` EXPECTED_TABLES/MINUTE_COLUMNS/
+  FK actions extended for the five tables (33 total).
+- `@ai-sdk/deepinfra@3.0.107` targets an older AI SDK major than
+  `ai@7.1.5` (peer shows only zod, install is clean); WP-B must smoke-
+  test DeepInfra/Muse shaping at runtime and fall back to
+  `@ai-sdk/openai-compatible` if the first-party package misbehaves.
+  `@openrouter/ai-sdk-provider` was not added — WP-F may add it for
+  eval, or route OpenRouter via openai-compatible.
+- One full-suite run flaked 4 compose tests under load (typed text
+  garbled); the file passes 109/109 alone and the final full `check`
+  was green. Pre-existing fragility, unrelated to WP-A's copy-table edit.
+
+Later packages must know: moderation OFF = unset `MODERATION_MODEL_T1`
+publish flow skips moderation entirely (no attempt rows); configured-
+but-failing = `unavailable` + fail-open queue vs stub semantics in
+`moderate.ts` (WP-B replaces). Serving model + usage land on
+`moderation_verdicts` (`model` text stores the registry id as
+reported). Job CAS columns for app_runtime are
+(status, attempts, run_after, verdict_id, last_error_name, updated_at);
+worker (app_moderator) holds full CRUD on the five tables plus
+`fanout_stitch_notifications` EXECUTE, `notifications(stitch_lead,
+thread_label)` UPDATE, `stitches(quarantined_at)` UPDATE. Eval gate
+counts `other-scripts` as provisional (M13.5) — WP-F slice flags must
+match. No tokens added; no founder secrets needed for WP-A.
