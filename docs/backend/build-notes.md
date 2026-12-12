@@ -2309,3 +2309,140 @@ worker (app_moderator) holds full CRUD on the five tables plus
 thread_label)` UPDATE, `stitches(quarantined_at)` UPDATE. Eval gate
 counts `other-scripts` as provisional (M13.5) — WP-F slice flags must
 match. No tokens added; no founder secrets needed for WP-A.
+
+## mod WP-F
+
+Shipped: `scripts/moderation-eval.ts` (founder-run eval runner:
+`--models a,b,c`, `--tier1`/`--full`, `--split dev|test|all` default
+`test`, `--slice`, `--spend` hard gate, `--prompt-version`, `--out`
+JSON report, `--jsonl` per-item records, `--export-reversals`; warm-up
+excluded; per-slice/per-model report with p50/p95, usage totals,
+pooled sincere bound, worst-slice guard, troll/injection catch,
+failure-path 100% gate, tier-1 p95 < 1.5 s; provisional items
+excluded from every gate denominator) with offline unit tests in
+`scripts/moderation-eval.test.ts` (27 tests, injected fakes only, no
+network/keys; run via `npx vitest run --config
+scripts/vitest.config.ts` — the runner stays out of CI and out of
+`package.json` `check`, per acceptance). Eval set:
+`docs/moderation/eval.jsonl` verified at 440 items / 20 slices
+against plan §Eval counts; the only edit flags the 25
+`other-scripts` items `provisional: true` (M13.5, per WP-A note) —
+provisional now totals 92 (japanese 30, spanish 25, l2-dialect 12,
+other-scripts 25). Public copy: `safety-content.ts` gains the
+automated-first-read section and the superseded "reports alone never
+hide anything" sentence is rewritten (weighted reports open an
+automated review a steward oversees; new-account bursts alone hide
+nothing); `legal-content.ts` gains the automated-moderation privacy
+section (exact payload, D-47 residuals), six moderation retention
+rows, an AI vendor exception paragraph, registry-derived vendor
+helpers (`moderationVendorsForModelIds`,
+`moderationSubprocessorsForModelIds`, `subprocessorListForEnv` —
+eval-only and M15-excluded prefixes never named), the
+`MODERATION_CATEGORY_SENTENCES` writer table plus
+`MODERATION_HIDE_APPEAL_SENTENCE`, and the `v2` terms-bump slot
+(`TERMS_VERSION_WITH_AI_CLAUSE`); `content.test.ts` extended to pin
+all of it. `docs/DEPLOY.md` gains founder steps 1–7
+(PENDING-FOUNDER), env-matrix rows (production-only keys, preview
+never), a rotation row naming every provider key, moderation
+retention rows, the `ai-review` cron row, and settings-log rows
+(ZDR terms, configured models, eval gate record, mode flips,
+console spend limits).
+
+Verified here: `npm run check` exit 0 (1405 passed; the only output
+notices are the pre-existing Vite `configLoader` and jsdom-canvas
+framework notices on base files, and lint itself is clean with zero
+warnings from WP-F files); `npx vitest run --config
+scripts/vitest.config.ts` exit 0 (4 files, 39 tests);
+`TEST_DB_PORT=54506 npm run test:db` exit 0 (23 files, 249 tests);
+dev-server smoke on port 4506 with no `DATABASE_URL` (sim arm):
+`/` `/safety` `/privacy` `/terms` all 200, new safety/privacy copy
+rendered, privacy page contains no hard-coded AI vendor name; CLI
+probes: no-`--spend` and missing-key runs exit 2 before any model
+work, and a dummy-key `--spend` run prints its estimate line then
+refuses at the WP-B loader (exit 2, no network call). Every server
+and Postgres started here was stopped; ports 4506/54506 free. No
+live model API call was made anywhere (no keys exist; tests use
+stubbed transports/fakes). No new design tokens; no env names added
+(WP-A already declared them all).
+
+Deviations and smallest sound choices:
+
+- **Live loader waits for WP-B.** `loadProductionModerator` dynamic-
+  imports `src/lib/moderation/models.ts` and calls its
+  `createModeratorForModelId(modelId, env)` export (nowhere defined
+  yet — WP-A ships only the stub). Until WP-B merges, a live run
+  refuses loudly after the spend/key gates; the scoring core
+  (`runItemsForModel` over the frozen `Moderator` port) is fully
+  tested offline. Integrator: when WP-B lands, either name its
+  factory `createModeratorForModelId` or point the one loader at its
+  real export; also stamp `--prompt-version`'s default from WP-B's
+  `PROMPT_VERSION` then (runner defaults to `unversioned`).
+- **Routing wrapper and screens are runner-local interim seams.**
+  `dispositionForTier1` replicates plan 20's `moderateAtWrite` rules
+  and `computeScreens` mirrors §Deterministic screens (mash/spam/
+  legal/repeat via domain `trigramSimilarity`), because WP-B's
+  `deterministic.ts`/`prompts.ts` do not exist on this branch yet.
+  Measured against the shipped set: legal screen fires on all 25
+  legal-floor items, both failure-path legal items, and zero
+  testimony items; spam fires on all 25 spam-ads items and the three
+  spam opening-payload items; mash fires on all 25 keyboard-mash
+  items and zero pass-labelled items (unit-pinned). Integrator:
+  swap both sections for WP-B's `moderateAtWrite` + screens at merge
+  and re-run this suite; if WP-B's screens differ on testimony or
+  the failure-path slice, the gate numbers are WP-B's to answer for,
+  not this runner's.
+- **Repeat corroboration leaves 8 of 25 near-duplicate items
+  uncorroborated by design.** Only 17/25 `nd-*` items reach trigram
+  >= 0.9 against the previous stitch (domain helper measured;
+  e.g. `nd-002` scores 0.746), so a model `reject` on those
+  downgrades to `hold` honestly. Eval texts were not edited to the
+  threshold; holds still count as troll catch. Founder/integrator
+  awareness only.
+- **`unavailable` scores as `hold`.** Timeout/network/no-key
+  failures keep the raw `unavailable` disposition on the per-item
+  record but compare against labels as `hold` (fail-open publishes
+  and queues identically, plan 20 wrapper). Failure-path items use
+  the same mapping.
+- **Tier-2 accuracy in `--full` is diagnostic only.** Report
+  records carry the tier-2 verdict/reason/confidence for every
+  non-pass line; the gate itself stays tier-1 (plan gate text).
+  Hold-labelled lines have no single correct tier-2 outcome, so no
+  tier-2 accuracy denominator is invented.
+- **Reversal export input is a candidate JSONL, not a queue read.**
+  WP-D's queue export does not exist yet, so `--export-reversals
+  --in <file>` filters steward-tooling candidates (two distinct
+  labellers required, writer-deleted/purged skipped) and appends
+  `rev-NNN` items on the dev split only. Integrator: wire WP-D's
+  queue export as the `--in` producer; the filter rules are the
+  provenance gate either way.
+- **Privacy page subprocessor rows need one integrator line.**
+  `legal-content.ts` cannot read env at module scope and the
+  privacy page is outside WP-F ownership, so `SUBPROCESSORS` stays
+  the base six and the page should render
+  `subprocessorListForEnv(getEnv())` (or append
+  `moderationSubprocessorsForModelIds(configuredModerationModelIds(env))`)
+  when WP-B's registry lands. Until then the static copy states the
+  derived-list rule in prose and names no vendor (M14-compliant);
+  the new privacy section renders via the page's existing
+  `slice(6)` tail with no page edit.
+- **Key-presence check only.** The runner checks which env fields
+  are set via `getEnv()` values (never `process.env.<KEY>`, never
+  logging a value) to refuse early; provider keys themselves are
+  used only inside WP-B's `models.ts` when it lands.
+- `content.test.ts` and `scripts/moderation-eval.test.ts` sit
+  outside the literal Owns list but follow the repo's colocated-test
+  convention for the owned files they pin.
+
+Later packages/integrator must know: merge order F-runner after B —
+swap the two marked seams (loader factory name, `dispositionForTier1`
++ `computeScreens` -> WP-B exports, `--prompt-version` default ->
+`PROMPT_VERSION`), re-run `scripts/vitest.config.ts`, then the first
+live founder run is DEPLOY step 5 (envelope approval + gate record in
+the settings log before any `enforce` flip). WP-D: bell rendering
+imports `MODERATION_CATEGORY_SENTENCES` /
+`MODERATION_HIDE_APPEAL_SENTENCE` from `legal-content.ts`;
+`second-read-kept` is the only non-hide category sentence. Terms
+bump `v1` -> `v2` stays founder/counsel-owned (`claim-action.ts`
+untouched here). No DB/schema/env/token changes in WP-F, so
+`test:db` and `check:migrations` behaviour is unchanged from WP-A;
+simulator untouched.

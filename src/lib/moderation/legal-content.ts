@@ -7,11 +7,16 @@
 // table verbatim from plan 09's cleanup jobs. Content tests pin the
 // subprocessor list and retention numbers.
 import {
+  AI_HIDE_PROVISIONAL_SENTENCE,
   ANONYMOUS_PROMISE_SENTENCE,
   BLOCK_SEMANTICS_SENTENCE,
   AGE_RULE_SENTENCE,
   type ContentSection,
 } from "./safety-content";
+import {
+  MODERATION_CATEGORIES,
+  type ModerationCategory,
+} from "./moderate";
 
 export type { ContentSection };
 
@@ -33,6 +38,134 @@ export const SUBPROCESSORS: Subprocessor[] = [
   { name: "Cloudflare Turnstile", detail: "bot check on sign-in pages" },
 ];
 
+/**
+ * M14: the AI-moderation subprocessor names are derived from the
+ * configured model ids (the WP-B registry ids in `MODERATION_MODEL_T1` /
+ * `MODERATION_MODEL_T2`), never hard-coded. The static `SUBPROCESSORS`
+ * list above therefore carries no AI vendor; the privacy page appends
+ * `moderationSubprocessorsForModelIds(configuredModerationModelIds(env))`
+ * rows when a model is configured. Eval-only and excluded vendors
+ * (M11/M15) never appear: `openrouter` serves eval runs only, and
+ * DeepSeek, Gemini, and Perspective are excluded outright.
+ */
+const MODERATION_VENDOR_NAMES: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  deepinfra: "DeepInfra",
+  groq: "Groq",
+  mistral: "Mistral",
+  meta: "Meta",
+};
+
+const MODERATION_VENDOR_EXCLUDED = new Set([
+  "openrouter",
+  "deepseek",
+  "gemini",
+  "google",
+  "perspective",
+]);
+
+export function moderationVendorNameForModelId(
+  modelId: string,
+): string | null {
+  const prefix = modelId.split("/")[0]?.trim().toLowerCase() ?? "";
+  if (!prefix || MODERATION_VENDOR_EXCLUDED.has(prefix)) return null;
+  const known = MODERATION_VENDOR_NAMES[prefix];
+  if (known) return known;
+  return prefix.charAt(0).toUpperCase() + prefix.slice(1);
+}
+
+/** Deduplicated vendor names for a set of registry ids, first-seen order. */
+export function moderationVendorsForModelIds(
+  modelIds: readonly (string | undefined | null)[],
+): string[] {
+  const vendors: string[] = [];
+  for (const modelId of modelIds) {
+    if (!modelId) continue;
+    const name = moderationVendorNameForModelId(modelId);
+    if (name && !vendors.includes(name)) vendors.push(name);
+  }
+  return vendors;
+}
+
+export function moderationSubprocessorsForModelIds(
+  modelIds: readonly (string | undefined | null)[],
+): Subprocessor[] {
+  return moderationVendorsForModelIds(modelIds).map((name) => ({
+    name,
+    detail: "AI moderation of stitch texts",
+  }));
+}
+
+export type ModerationEnvLike = {
+  MODERATION_MODEL_T1?: string | undefined;
+  MODERATION_MODEL_T2?: string | undefined;
+};
+
+export function configuredModerationModelIds(
+  env: ModerationEnvLike,
+): string[] {
+  const ids: string[] = [];
+  for (const id of [env.MODERATION_MODEL_T1, env.MODERATION_MODEL_T2]) {
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/** Base subprocessors plus the registry-derived AI vendor rows (M14). */
+export function subprocessorListForEnv(env: ModerationEnvLike): Subprocessor[] {
+  return [
+    ...SUBPROCESSORS,
+    ...moderationSubprocessorsForModelIds(configuredModerationModelIds(env)),
+  ];
+}
+
+/**
+ * Writer-facing hide sentences by moderation category (plan 20 writer
+ * copy, item 10). Category-level only: no reason codes, scores, or
+ * model text ever reach the writer. WP-D's bell rendering maps
+ * `notifications.moderation_category` through this table.
+ */
+export const MODERATION_CATEGORY_SENTENCES: Record<
+  ModerationCategory,
+  string
+> = {
+  "legal-dox": "hidden because it reads as a real person's private details.",
+  "legal-threat":
+    "hidden because it reads as a threat aimed at a real person.",
+  "legal-minor":
+    "hidden because it reads as sexual content involving a minor.",
+  "legal-harassment":
+    "hidden because it reads as targeted harassment of a real person.",
+  "spam-repeat": "hidden as advertising or repeated posting.",
+  "not-writing": "hidden because it did not read as writing with the thread.",
+  graphic:
+    "hidden because the explicit detail was the point of it, not the writing.",
+  "second-read-kept": "the second read kept your words. you can publish them now.",
+};
+
+/** The second-read route stated beside every hide sentence. */
+export const MODERATION_HIDE_APPEAL_SENTENCE =
+  "a steward reads every hidden stitch again on request — report the stitch to ask.";
+
+export function moderationCategorySentence(
+  category: ModerationCategory,
+): string {
+  return MODERATION_CATEGORY_SENTENCES[category];
+}
+
+/** Every frozen category has exactly one sentence (compile-time pairing). */
+export const MODERATION_CATEGORY_SENTENCE_KEYS: readonly ModerationCategory[] =
+  MODERATION_CATEGORIES;
+
+/**
+ * Terms-bump slot for the AI-processing clause (D-24, plan 20). The
+ * claimed terms version is `v1` today (`src/lib/auth/claim-action.ts`);
+ * at counsel adoption the founder bumps it to this value and writers
+ * re-attest. WP-F states the slot; the bump itself is founder-owned.
+ */
+export const TERMS_VERSION_WITH_AI_CLAUSE = "v2";
+
 export type RetentionRow = {
   rows: string;
   rule: string;
@@ -53,6 +186,30 @@ export const RETENTION_ROWS: RetentionRow[] = [
   {
     rows: "reports",
     rule: "reporter_id set NULL 90 days after a dismissed/actioned report; the row is kept; open reports untouched",
+  },
+  {
+    rows: "moderation attempts",
+    rule: "deleted when older than 90 days; text is never stored, and a turned-away attempt carries no writer link",
+  },
+  {
+    rows: "moderation verdicts",
+    rule: "kept while the stitch stands; purged with the stitch or when their writer deletes their account",
+  },
+  {
+    rows: "moderation review jobs",
+    rule: "deleted when older than 90 days after finishing; a live job for a standing stitch is kept",
+  },
+  {
+    rows: "moderation text cache",
+    rule: "hash-only entries with no text; stale prompt-version entries purged by cleanup",
+  },
+  {
+    rows: "second-read submissions",
+    rule: "deleted when older than 90 days; these are the only moderation rows that hold submitted words, for stewards only",
+  },
+  {
+    rows: "rejected-at-write text",
+    rule: "never stored server-side; the turned-away words stay on the writer's device",
   },
   {
     rows: "hand_marks versions",
@@ -97,6 +254,7 @@ export const PRIVACY_SECTIONS: ContentSection[] = [
     heading: "vendors see aggregates, not words.",
     paragraphs: [
       "PostHog and Sentry receive only hour-bucketed aggregate events and scrubbed error codes and names. they never receive stitch text, search words, thread titles, or writer-to-stitch pairings. analytics are cookieless, with no autocapture and no pageviews, and a do-not-track signal turns them off.",
+      "one vendor is the exception, and it is named for what it is: the vendor behind the configured automated-moderation model, listed with the subprocessors below whenever a model is configured. that vendor receives stitch texts only, as the automated moderation section below states in full. until the founder records zero-retention terms with that vendor, its standard retention for API content applies; seeking those terms is a pending founder step before automated enforcement begins.",
     ],
   },
   {
@@ -116,6 +274,16 @@ export const PRIVACY_SECTIONS: ContentSection[] = [
     heading: "legal requests.",
     paragraphs: [
       "send legal and privacy requests to the founder. a preservation or legal hold overrides self-deletion until it is released. the contact address is set by the founder before launch and recorded here.",
+    ],
+  },
+  {
+    heading: "automated moderation.",
+    paragraphs: [
+      "automated moderation sends stitch texts to the configured model vendor and nothing that names a writer. the first read sees the new stitch, the stitch before it, whether the two share a hand, the thread form, and — for an opening — its title and tags. the second read sees the visible thread with hand numbers, never pen names, account ids, emails, network addresses, or times. report summaries sent to the second read carry a weight tier and a capped weight only, never who reported.",
+      "a stitch turned away at the first read is not stored: only an attempt count stays, with no words, no writer link, and a 90-day clock. the one exception is a second read a writer asks for: those submitted words are held for stewards only and deleted within 90 days. " +
+        AI_HIDE_PROVISIONAL_SENTENCE +
+        " a steward's own hide is undone by the owner.",
+      "the honest residuals: a stitch may disappear a few minutes after posting if the second read hides it; bell quotes already shown before a hide are not recalled; and a vendor can still correlate call timing with its own account metadata despite this minimisation, which no setting here can prevent.",
     ],
   },
 ];
@@ -140,6 +308,11 @@ export const TERMS_SECTIONS: ContentSection[] = [
     heading: "moderation.",
     paragraphs: [
       "the founder and stewards may hide a stitch, thread, or hand mark, dismiss reports, or ban a writer, at their judgement, with an internal reason recorded. hides are reversible by the owner. stewards cannot reveal which writer stands behind a stitch; the owner's rare, audited reveal is described on the safety page.",
+      "automated moderation reads every stitch under the safety page policy, as described in the privacy page automated moderation section. " +
+        AI_HIDE_PROVISIONAL_SENTENCE +
+        " a steward's own hide is undone by the owner. these terms carry the automated-processing clause at version " +
+        TERMS_VERSION_WITH_AI_CLAUSE +
+        ": writers still here when it takes effect are asked to re-attest under the new version.",
     ],
   },
   {

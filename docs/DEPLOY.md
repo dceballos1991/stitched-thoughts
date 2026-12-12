@@ -92,6 +92,15 @@ Production (Vercel dashboard env; owner URL in CI only):
   step; it is not app runtime env.
 - `MAIL_TRANSPORT` unset (Resend mailer, plan 12).
   `NEXT_PUBLIC_ENABLE_SIM` never set here.
+- AI moderation (plan 20): `MODERATION_MODEL_T1`, `MODERATION_MODEL_T2`,
+  `MODERATION_MODE` (set `observe` at first deploy), and
+  `MODERATION_MONTHLY_BUDGET_USD`, plus whichever provider keys the
+  configured model ids need — `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `DEEPINFRA_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `META_API_KEY`
+  (names only here; values are founder-entered, production only).
+  Unset `MODERATION_MODEL_T1` means moderation is off and is the safe
+  first deploy. `OPENROUTER_API_KEY` is never production env: it exists
+  for founder-run evals only (plan 20 founder steps below).
 
 Preview (injected by `deploy-preview.yml` from CI secrets; the
 workflow audits this block on every run):
@@ -105,6 +114,9 @@ workflow audits this block on every run):
   `RESEND_API_KEY` is present, and a test-mode Resend key is
   founder opt-in only).
 - Never: `DATABASE_MIGRATION_URL`, `MODERATOR_DATABASE_URL`.
+- Never: any `MODERATION_MODEL_*` id or AI provider API key (plan 20,
+  R14 pattern). Preview publishes run with moderation off and tier-2
+  drains nothing; no provider key value exists in preview env.
 - Preview branches carry no `restricted.reveal_hmac_key` row, so
   `moderator_reveal` is unavailable there by construction.
 
@@ -325,6 +337,7 @@ an incident without noting the old value is burned.
 | `TURNSTILE_SECRET_KEY`, `POSTHOG_API_KEY`, `SENTRY_DSN` | Dashboard env (+ preview CI secrets where named) | Preview values stay preview-scoped and distinct. |
 | `NEON_API_TOKEN` | CI secret + secret store | Revoke in Neon console; branch scripts read env only. |
 | `VERCEL_TOKEN` | CI secret | Revoke in Vercel account tokens. |
+| AI provider API keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPINFRA_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `META_API_KEY` | Vercel production env only | Mint/revoke in each provider console. A configured model id whose key is missing resolves to unavailable, never a substitute model. Never preview/demo env (R14). `OPENROUTER_API_KEY` is eval-only: founder shell only, never any Vercel env. |
 
 ## Legal requests and retention
 
@@ -360,6 +373,12 @@ Retention enforced by plan 09's cleanup jobs (production):
 | `job_runs` | deleted when older than 90 days |
 | `rate_limit_windows` | deleted once `expires_at` passes (window end + 48 h) |
 | `reports` | `reporter_id` set NULL 90 days after a dismissed/actioned report; the row is kept; open reports untouched |
+| `moderation_attempts` | deleted when older than 90 days; text is never stored, and a turned-away attempt carries no writer link |
+| `moderation_verdicts` | kept while the stitch stands; purged with the stitch or when their writer deletes their account |
+| `moderation_review_jobs` | deleted when older than 90 days after finishing; a live job for a standing stitch is kept |
+| `moderation_text_cache` | hash-only entries with no text; stale prompt-version entries purged by cleanup |
+| `moderation_review_texts` (second-read submissions) | deleted when older than 90 days; the only moderation rows that hold submitted words, moderator-only |
+| rejected-at-write text | never stored server-side; the turned-away words stay on the writer's device |
 | `hand_marks` versions | deleted when older than 30 days, not any writer's current mark, and pinned by no stitch |
 | `notifications` | deleted when read more than 12 months ago; unread rows kept |
 | `audit_log` | never purged in v1 |
@@ -386,6 +405,7 @@ weekly jobs Monday. No OG/share cache entries exist (R4).
 | cleanup-auth | `/api/cron/cleanup-auth` | `30 0 * * *` |
 | prune | `/api/cron/prune` | `40 0 * * 1` |
 | idle-expiry | `/api/cron/idle-expiry` | `50 0 * * 1` |
+| ai-review | `/api/cron/ai-review` | `* * * * *` on Vercel Pro (plan 20 WP-D); on Hobby, the daily sweep time WP-D sets in `vercel.json` is the backstop behind the `after()` kick |
 
 Routes are GET-only with a header Bearer `CRON_SECRET` (query
 secrets are rejected). A lock loser returns `{skipped: true}`.
@@ -408,10 +428,76 @@ platform-log retention disclosure in privacy copy is plan 10's.
 | PostHog cloud | US (`POSTHOG_HOST=https://us.i.posthog.com`) | |
 | Cloudflare Turnstile | subprocessor (listed in privacy copy) | |
 | Reveal HMAC key rotation dates | n/a (record each rotation, see above) | |
+| AI moderation vendors + zero-retention terms | one row per configured `MODERATION_MODEL_T1`/`T2` vendor, requested before enforce (M9/M11/M14) | vendor: ___ terms: ___ requested ___ granted ___ |
+| Configured moderation models | registry ids in production env only | T1: ___ T2: ___ set ___ |
+| Eval gate record (enforce prerequisite) | green on the test split for the configured ids, prompt version recorded (M8/M12) | date: ___ prompt version: ___ models: ___ result: ___ |
+| Moderation mode flips | `observe` until the gate record above is green; `enforce` only on that record | observe set ___ enforce set ___ |
+| Provider console spend limits | monthly limit set per provider as the backstop behind the budget alarm | vendor: ___ limit: ___ set ___ |
 
 Subprocessors to list in privacy copy: Neon (`aws-us-east-1`),
 Vercel (`iad1`), Resend, PostHog (US cloud), Sentry, Cloudflare
-Turnstile.
+Turnstile — plus, whenever a moderation model is configured, the
+vendor(s) behind the configured model ids, derived from the registry
+ids (never a hard-coded vendor name, M14; excluded vendors per M15
+never appear).
+
+## AI moderation founder steps (plan 20, PENDING-FOUNDER)
+
+Written by WP-F; the founder executes every step. No worker performs
+account, key, retention, or mode work. Until step 5 records a green
+gate, production runs `MODERATION_MODE=observe` (verdicts recorded as
+suggestions, nothing rejected, quarantined, or hidden automatically)
+or moderation off (unset `MODERATION_MODEL_T1`, the safe first deploy).
+
+1. Provider keys. Create the API key(s) the configured models need in
+   each provider console and set them in production env only
+   (`vercel env add <KEY>` per key name in the env matrix above).
+   Never preview or demo env (R14: previews hold no provider keys).
+   Rotation follows the credential-rotation table above, which now
+   names every provider key.
+2. Zero retention. Before enforce, request zero data retention (or
+   the best available equivalent) from each configured vendor and
+   record the answer and date in the settings log above. Privacy copy
+   states standard retention until then and is finalised only after
+   (plan 20 §Privacy copy); confirm the privacy page lists each
+   configured vendor by its registry-derived name (M14).
+3. Console spend limits. Set the monthly spend limit in each
+   provider console as the hard backstop behind the in-app budget
+   alarm (`MODERATION_MONTHLY_BUDGET_USD`).
+4. First-deploy env. Set `MODERATION_MODEL_T1`, `MODERATION_MODEL_T2`,
+   `MODERATION_MONTHLY_BUDGET_USD`, and `MODERATION_MODE=observe` in
+   production. Unset model ids are the safe first deploy (moderation
+   off, sim unaffected).
+5. Eval gate. Approve the spend envelope, then run the gate across
+   candidates with the founder's own keys (manual `tsx` only; never
+   CI — the script hard-refuses without `--spend` and without the
+   keys its `--models` need, and prints its estimate first):
+   `npx tsx scripts/moderation-eval.ts --models <id1>,<id2> --split test --spend --prompt-version <version> --out <report.json> --jsonl <items.jsonl>`.
+   Record the winning model ids, prompt version, and test-split
+   result in the settings log (eval gate record row) beside plan 17's
+   checklists below. `MODERATION_MODE=enforce` flips only on a green
+   record for the configured ids (pooled sincere false-reject at most
+   1%, worst-slice guard, troll and injection catch at least 90%,
+   failure-path routing 100%, tier-1 p95 under 1.5 s; provisional
+   slices excluded until step 6). Re-derive money figures from the
+   measured usage in the run report before approving the envelope
+   (M13.4); prompt changes need a fresh dev run before merge and a
+   test run before any enforce decision.
+6. Native-speaker review. The Japanese, Spanish, dialect/L2, and
+   other-scripts slices are provisional (M10/M13.5) and do not count
+   toward the gate until a native speaker reviews them. Record the
+   reviewer and date here when done: slices reviewed ___ date ___.
+7. Cron tier. Confirm the Vercel plan tier allows minute crons
+   (Pro). On Hobby, ship the plan-20 fallback instead: the `after()`
+   kick from publish/report intake is primary and the slowest allowed
+   cron (daily sweep) is the backstop; the database queue drains
+   identically either way (M13.4). Record the tier here: plan ___
+   confirmed ___.
+
+Terms note: the AI-processing clause bumps the claimed terms version
+from `v1` to the `v2` slot stated in `legal-content.ts`
+(`TERMS_VERSION_WITH_AI_CLAUSE`) at counsel adoption; that bump is
+founder/counsel-owned and is not done by WP-F.
 
 ## Local verification commands
 
