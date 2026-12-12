@@ -240,6 +240,10 @@ describe("ShareButton", () => {
 
   it("offers native share only when the browser does, and stays quiet on cancel", async () => {
     stubMatchMedia(false);
+    // No canvas here: the card render fails soft (null context)
+    // and the share goes out without the file, as jsdom's real
+    // getContext would (minus its "not implemented" notice).
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const cancelled = new Error("dismissed quietly");
     cancelled.name = "AbortError";
     const share = vi.fn(async () => {

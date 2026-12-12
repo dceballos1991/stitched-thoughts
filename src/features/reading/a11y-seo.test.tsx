@@ -74,6 +74,8 @@ function thread(partial: Partial<Thread>): Thread {
     seed: null,
     tags: ["noche"],
     lang: "es",
+    dailyLineId: null,
+    dailyLineHead: null,
     createdAt: NOW,
     knottedAt: null,
     keptByMe: false,

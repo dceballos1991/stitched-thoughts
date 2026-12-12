@@ -2548,3 +2548,139 @@ Later packages must know:
   report-only key in buildHeaders after the soak; the
   japanese-font and RTL-seam items above are founder/visual
   follow-ups, not blockers.
+
+## seo integration
+
+Merges on seo/all (port 4485, Postgres 54485): seo/b (f927cf4),
+then seo/c (4032ffd), then main — already up to date (main tip
+9b916f3 is an ancestor via the seo/a merge; the founder ui1 round
+was in seo/all before A merged, and B/C branched at 736c95f
+pre-ui1, so the ui1 conflicts landed at the B/C steps below).
+
+Conflict resolutions:
+
+- `(app)/page.tsx`: A's metadata (absolute title, canonical) +
+  B's `<HomeJsonLd/>` mount.
+- `(app)/t/[id]/page.tsx`: A's SSR seeding + real-404
+  `generateMetadata` gate kept; B's `ThreadJsonLdLoader` kept.
+  Thread metadata now threads B's helpers as the brief requires:
+  after A's body 404 gate, `getPublicShareProjection` shapes
+  title (`threadHeadline`), description (`threadExcerpt`),
+  `ogLocale` and the versioned `?v=` image paths
+  (`threadOgImagePath`/`threadTwitterImagePath`, 1200x630 png,
+  alt=headline). A null projection on a body-visible thread
+  (the first-minute withholding window, or a read hiccup) falls
+  back to A's body label/description/`localeForLang` with no
+  image override (file convention applies). `page-metadata.test`
+  mocks the share module and covers both paths incl. never-called
+  in sim/preview.
+- metadataBase, ONE source: `src/features/seo/site.ts` now holds
+  `SITE_ORIGIN` + `SITE_NAME` + `SITE_DESCRIPTION`;
+  `src/lib/seo/indexing.ts` re-exports the latter two and aliases
+  `SITE_URL = SITE_ORIGIN` (robots/sitemap unchanged); the root
+  layout's `metadataBase` reads `SITE_ORIGIN` directly; B's
+  duplicate literals in `json-ld.tsx` deleted.
+- X-Robots-Tag duplicates removed (A note + brief): the proxy
+  owns the header per request (private prefixes, simulator mode,
+  preview hosts; identical `noindex, nofollow, noarchive` value).
+  `NOINDEX`/`simModeNoindex` deleted from
+  `src/lib/security-headers.ts`, the `/sign-in`|`/admin`|`/kit`
+  config rules dropped, `next.config.ts` env args trimmed, unit
+  test now asserts no config rule stamps the header. Beyond
+  duplication: C's sim stamp was build-env baked, so a sim-built
+  image started with DATABASE_URL would noindex indexable http
+  pages; verified fixed — the no-env build below serves
+  indexable pages with no sitewide stamp in http mode.
+- `NEXT_PUBLIC_SENTRY_DSN`: already present in `.env.example`
+  and `src/lib/env.ts` from seo-c; verified, no change needed.
+- `THREAD_OG_ROUTE_HASH` = `1vhq0h` confirmed against the build
+  table (`/t/[id]/opengraph-image-1vhq0h`, ƒ).
+- `global-error.tsx` fell between the packages (A left it to C,
+  C did not ship it): added by the integrator mirroring A's
+  `error.tsx` (own html/body, imports globals.css, token
+  classes, quiet copy, no error/digest in DOM) +
+  `global-error.test.tsx`; `error.tsx` comment updated. C's
+  e2e missing-thread test tightened to the real-404 contract
+  (404 http / 200 sim, per A's recorded deviation).
+- ui1 vs seo-c cards (`feed-card-view.tsx`, `thread-view.tsx`
+  CardThread): the ui1 CardTitle/CardFooter hierarchy kept;
+  C's `threadLangAttrs` (lang + rtl dir, omitted for und) on
+  card/full/stitch articles and the sr-only h2 on untitled
+  cards kept; MetaLine `pointer-coarse:min-h-11` kept, and the
+  same target fix applied to ui1's CardFooter tag row (C's
+  a11y test caught it there). `reading.test.tsx`: merged
+  untitled-card test (sr-only h2 + ui1 footer link); restored
+  ui1's card-tag expectations (`search #tag` -> `/search?q=`)
+  — A's two card tests asserted the pre-ui1 MetaLine-on-card
+  and were red since the seo/a merge, while A's full-page
+  MetaLine hub links (`open #tag` -> `/tag/<slug>`) stand.
+  Card tags therefore still link search (ui1) where the full
+  meta line links hubs (A) — both recorded contracts kept;
+  unifying is a founder call. C's `a11y-seo.test` fixture gained
+  the required `dailyLineId`/`dailyLineHead` defaults.
+- Zero warnings, end to end: the Vite CJS-config notice is
+  suppressed via `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` in
+  the `test`/`test:db` scripts; the three jsdom "Not
+  implemented" notices (wall-sheet anchor click, search Enter,
+  share native-share canvas) fixed at source — anchor/submit
+  default-navigation guard in `src/test/setup.ts` (handlers
+  still run) and a null-context mock in the native-share test
+  (same soft-fallback path, no notice).
+
+Verification (one no-env production build, port 4485; throwaway
+Postgres 54485 seeded with a named knotted thread, an anonymous
+es knotted thread, a third noche knotted thread, an open
+thread, a hidden thread, a solo-tag thread, writer
+"moth light"; seed script deleted uncommitted):
+
+- `npm run check` exit 0 (1478 tests, zero warning lines);
+  `TEST_DB_PORT=54485 npm run test:db` exit 0 (260 tests).
+- Sim run (no env): curl suite 32/32 — meta + single
+  X-Robots-Tag noindex everywhere, empty sitemap, robots ok,
+  security headers + report-only CSP (no enforcing CSP, no
+  X-Powered-By), theme-color `#f5f2ea`, home JSON-LD parses
+  (WebSite+Organization, no SearchAction), root OG 200,
+  thread OG 404 (no DB per S3), manifest ok, search nonce
+  absent from title/meta. `check-seo-privacy.sh`
+  REQUIRE_SEO_ROUTES=1: 0 failures 0 warnings. Playwright
+  seo-c: 17/17.
+- Http run (same build, DATABASE_URL/MIGRATION + BETTER_AUTH/
+  CRON/FEED_ORDER/EMAIL_HMAC secrets at start): curl suite
+  49/49 — no sitewide stamp on `/`, canonical www URLs, SSR
+  title/opening/lang/locale pre-JS, thread JSON-LD parses
+  (named opening: Person author + profile URL + day date;
+  anonymous: no author key), real 404s (hidden/missing
+  thread, missing writer not echoed), writer 200, tag gates
+  (noche indexable listing knotted, solo noindex, slug 308),
+  sitemap contents (knotted+named+indexable tags only,
+  date-only lastmod), OG 200 png `max-age=3600` (versioned
+  route, anon + writer generic) and hidden-thread OG 404,
+  private routes still fenced, preview-host fence. Playwright
+  seo-c: 16 passed + 1 skipped (sim-only sitewide test).
+- Hide flow live: SQL-hide the named opening -> page 404 and
+  sitemap drop immediately; OG still 200 inside the 60 s
+  projection cache (raw SQL bypasses the post-commit
+  `updateTag` a real steward hide performs), OG 404 after the
+  lapse at the same URL; unhide -> OG and page 200 after the
+  lapse.
+- Every server and the Postgres started were stopped and
+  removed.
+
+Deviations / follow-ups for the founder:
+
+- `/tag/[tag]` logs sync-IO `new Date()` prerender errors per
+  request (seo.ts minute-bucket read during the PPR shell
+  attempt). Pre-existing in A's files (untouched by B/C here),
+  functionally recovered through the dynamic hole (hubs serve
+  correctly); worth an A follow-up (`await connection()` ahead
+  of the tag loaders or a cached loader).
+- Compose tests (debounce/timeout) flake under heavy machine
+  load: passed isolated 109/109 and in the final check at low
+  load; unrelated to SEO files.
+- C's recorded follow-ups stand: CSP enforcement after the
+  report-only soak, Japanese font subset via `next/font/local`
+  (founder asset), RTL seam mirroring (visual pass).
+- Http runs need `FEED_ORDER_SECRET` set (plan 01 env set);
+  without it the open feed throws and home renders empty —
+  first http start here omitted it, caught by the Playwright
+  perf leg, fixed by env, not code.
