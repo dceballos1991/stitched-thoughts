@@ -67,6 +67,23 @@ describe("SimPanel", () => {
     expect(screen.getByText("sign in as a random pen name")).toBeTruthy();
   });
 
+  it("someone invites me adds an invited notification from a writer in the thread", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /simulator/i }));
+    fireEvent.click(screen.getByText("sign in as a random pen name"));
+    fireEvent.click(screen.getByText("someone invites me to a thread"));
+    const invited = client
+      .getSnapshot()
+      .notifications.filter((entry) => entry.kind === "invited");
+    expect(invited).toHaveLength(1);
+    expect(invited[0]?.penName).not.toBeNull();
+    const thread = client
+      .getSnapshot()
+      .threads.find((entry) => entry.id === invited[0]?.threadId);
+    expect(thread?.knottedAt).toBeNull();
+    expect(thread?.stitches.some((stitch) => stitch.isMine)).toBe(false);
+  });
+
   it("shows group headings and sign-in hints on disabled rows only", async () => {
     renderPanel();
     expect(screen.getByText("sim")).toBeTruthy();
@@ -74,7 +91,7 @@ describe("SimPanel", () => {
     for (const heading of ["identity", "world", "time", "settings"]) {
       expect(screen.getByText(heading)).toBeTruthy();
     }
-    expect(screen.getAllByText("sign in first")).toHaveLength(4);
+    expect(screen.getAllByText("sign in first")).toHaveLength(5);
     const stitchRow = screen.getByText("someone stitches my thread").closest("button");
     expect((stitchRow as HTMLButtonElement).disabled).toBe(true);
 

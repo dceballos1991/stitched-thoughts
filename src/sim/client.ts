@@ -8,6 +8,7 @@ import {
   THREAD_MAX_WORDS,
   TITLE_MAX_WORDS,
   canAddStitch,
+  canInvite,
   canKnot,
   countWords,
   isFull,
@@ -21,7 +22,7 @@ import { WRITERS } from "./seed/writers";
 import { SEED_WORDS } from "./seed/seeds";
 import { INCOMING, OPENINGS } from "./seed/incoming";
 
-export const SIM_STORAGE_KEY = "st-sim-v2";
+export const SIM_STORAGE_KEY = "st-sim-v3";
 
 export type SimClient = StitchedClient & {
   hydrate(): void;
@@ -31,6 +32,7 @@ export type SimClient = StitchedClient & {
   setAutoActivity(on: boolean): void;
   isAutoActivityOn(): boolean;
   stitchLatestMineNow(): boolean;
+  inviteMeNow(): boolean;
   newThreadArrivesNow(): boolean;
   knotRandomOpenThreadImIn(): boolean;
   giveWritingHistory(): void;
@@ -82,14 +84,17 @@ type InternalState = Omit<ClientState, "threads"> & { threads: InternalThread[] 
 
 type Identity = { me: Me; notifications: Notification[]; day: string };
 
+type SentInvite = { threadId: string; penName: string; invitedBy: string; at: string };
+
 type StoredSim = {
-  version: 2;
+  version: 3;
   state: InternalState;
   seq: number;
   dayOffsetDays: number;
   autoActivity: boolean;
   identities: Record<string, Identity>;
   openingsIndex: number;
+  invites: SentInvite[];
 };
 
 const BLOCK_MESSAGES: Record<string, string> = {
@@ -147,6 +152,7 @@ function toSnapshot(internal: InternalState): ClientState {
       id: thread.id,
       form: thread.form,
       title: thread.title,
+      seed: thread.seed,
       createdAt: thread.createdAt,
       knottedAt: thread.knottedAt,
       stitches: thread.stitches.map((stitch) => ({
@@ -198,6 +204,7 @@ function buildSeedState(now: Date): InternalState {
       id: threadId,
       form: seedThread.form,
       title: seedThread.title,
+      seed: null,
       createdAt: stitches[0]?.createdAt ?? now.toISOString(),
       knottedAt: null,
       stitches,
@@ -207,12 +214,26 @@ function buildSeedState(now: Date): InternalState {
     }
     return thread;
   });
+  // Today's seed strip is never empty: the first three open seed threads and
+  // the first knotted one belong to today's seed word at build time.
+  const todaySeed = seedForDate(now);
+  let openSeedCount = 0;
+  let knottedSeedAssigned = false;
+  for (const thread of threads) {
+    if (thread.knottedAt === null && !isFull(thread) && openSeedCount < 3) {
+      thread.seed = todaySeed;
+      openSeedCount += 1;
+    } else if (thread.knottedAt !== null && !knottedSeedAssigned) {
+      thread.seed = todaySeed;
+      knottedSeedAssigned = true;
+    }
+  }
   return {
     ready: false,
     me: null,
     threads,
     notifications: [],
-    seed: seedForDate(now),
+    seed: todaySeed,
     now: now.toISOString(),
   };
 }
@@ -252,6 +273,7 @@ function isValidState(value: unknown): value is InternalState {
   }
   for (const thread of value.threads) {
     if (!isRecord(thread) || !Array.isArray(thread.stitches)) return false;
+    if (thread.seed !== null && typeof thread.seed !== "string") return false;
     for (const stitch of thread.stitches) {
       if (!isRecord(stitch)) return false;
       if (typeof stitch.id !== "string" || typeof stitch.hand !== "string") return false;
@@ -270,10 +292,12 @@ export function createSimClient(): SimClient {
   let hydrated = false;
   let identities: Record<string, Identity> = {};
   let openingsIndex = 0;
+  let sentInvites: SentInvite[] = [];
 
   const listeners = new Set<() => void>();
   let tickTimer: ReturnType<typeof setInterval> | null = null;
   let ambientTimer: ReturnType<typeof setTimeout> | null = null;
+  let inviteTimer: ReturnType<typeof setTimeout> | null = null;
   const replyTimers = new Set<ReturnType<typeof setTimeout>>();
 
   function nextSeq(): number {
@@ -313,13 +337,14 @@ export function createSimClient(): SimClient {
   function persist(): void {
     try {
       const stored: StoredSim = {
-        version: 2,
+        version: 3,
         state,
         seq,
         dayOffsetDays,
         autoActivity,
         identities,
         openingsIndex,
+        invites: sentInvites,
       };
       globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(stored));
     } catch {
@@ -332,17 +357,28 @@ export function createSimClient(): SimClient {
       const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<StoredSim>;
-      if (parsed.version !== 2 || !isValidState(parsed.state)) {
+      if (parsed.version !== 3 || !isValidState(parsed.state)) {
         return null;
       }
+      const invites = Array.isArray(parsed.invites)
+        ? parsed.invites.filter(
+            (entry): entry is SentInvite =>
+              isRecord(entry) &&
+              typeof entry.threadId === "string" &&
+              typeof entry.penName === "string" &&
+              typeof entry.invitedBy === "string" &&
+              typeof entry.at === "string",
+          )
+        : [];
       return {
-        version: 2,
+        version: 3,
         state: parsed.state,
         seq: typeof parsed.seq === "number" ? parsed.seq : 10_000,
         dayOffsetDays: typeof parsed.dayOffsetDays === "number" ? parsed.dayOffsetDays : 0,
         autoActivity: parsed.autoActivity !== false,
         identities: isRecord(parsed.identities) ? (parsed.identities as Record<string, Identity>) : {},
         openingsIndex: typeof parsed.openingsIndex === "number" ? parsed.openingsIndex : 0,
+        invites,
       };
     } catch {
       return null;
@@ -475,9 +511,32 @@ export function createSimClient(): SimClient {
     return fits[Math.floor(Math.random() * fits.length)]?.text ?? null;
   }
 
-  function addFakeStitch(target: InternalState, thread: InternalThread): boolean {
+  function addFakeStitch(
+    target: InternalState,
+    thread: InternalThread,
+    forcedPenName?: string,
+  ): boolean {
     if (thread.knottedAt !== null || isFull(thread)) return false;
-    const penName = pickWriter(target, thread);
+    let penName: string | null;
+    if (forcedPenName !== undefined) {
+      // An invited writer stitches only under the same rules as any hand:
+      // never twice in a row, and at most two stitches in the thread.
+      const last = thread.stitches[thread.stitches.length - 1];
+      if (last !== undefined && last.ownerPenName === forcedPenName) return false;
+      const forcedHand = handOfWriter(thread, forcedPenName);
+      if (forcedHand !== null && last !== undefined && forcedHand === last.hand) return false;
+      if (
+        forcedHand !== null &&
+        thread.stitches.filter((stitch) => stitch.hand === forcedHand).length >=
+          MAX_STITCHES_PER_HAND
+      ) {
+        return false;
+      }
+      if (target.me !== null && target.me.penName === forcedPenName) return false;
+      penName = forcedPenName;
+    } else {
+      penName = pickWriter(target, thread);
+    }
     if (penName === null) return false;
     const text = pickIncomingText(thread);
     if (text === null) return false;
@@ -532,6 +591,7 @@ export function createSimClient(): SimClient {
       id: threadId,
       form: opening.form,
       title: opening.title,
+      seed: null,
       createdAt: target.now,
       knottedAt: null,
       stitches: [
@@ -620,6 +680,90 @@ export function createSimClient(): SimClient {
     }, delay);
   }
 
+  function clearInviteTimer(): void {
+    if (inviteTimer !== null) {
+      clearTimeout(inviteTimer);
+      inviteTimer = null;
+    }
+  }
+
+  /** An invited fake writer accepts about half the time and stitches 15-45s later. */
+  function scheduleInviteReply(threadId: string, penName: string): void {
+    if (!autoActivity) return;
+    if (!WRITERS.some((writer) => writer.penName === penName)) return;
+    if (Math.random() >= 0.5) return;
+    const delay = 15_000 + Math.random() * 30_000;
+    const timer = setTimeout(() => {
+      replyTimers.delete(timer);
+      if (!autoActivity) return;
+      const draft = clone(state);
+      applyNow(draft);
+      const thread = draft.threads.find((entry) => entry.id === threadId);
+      if (!thread) return;
+      if (addFakeStitch(draft, thread, penName)) commit(draft);
+    }, delay);
+    replyTimers.add(timer);
+  }
+
+  /** A fake writer already in an open thread invites me to it. */
+  function addInviteToMe(target: InternalState): boolean {
+    if (target.me === null) return false;
+    const myName = target.me.penName;
+    const writerNames = new Set(WRITERS.map((writer) => writer.penName));
+    const eligible = target.threads.filter(
+      (thread) =>
+        thread.knottedAt === null &&
+        !isFull(thread) &&
+        !threadHasMine(thread, myName) &&
+        thread.stitches.some(
+          (stitch) =>
+            typeof stitch.ownerPenName === "string" &&
+            stitch.ownerPenName !== myName &&
+            writerNames.has(stitch.ownerPenName),
+        ),
+    );
+    if (eligible.length === 0) return false;
+    const thread = eligible[Math.floor(Math.random() * eligible.length)];
+    if (!thread) return false;
+    const participants = [
+      ...new Set(
+        thread.stitches
+          .map((stitch) => stitch.ownerPenName)
+          .filter(
+            (name): name is string =>
+              typeof name === "string" && name !== myName && writerNames.has(name),
+          ),
+      ),
+    ];
+    const namedParticipants = participants.filter((name) =>
+      thread.stitches.some(
+        (stitch) => stitch.ownerPenName === name && stitch.signature === "named",
+      ),
+    );
+    const pool = namedParticipants.length > 0 ? namedParticipants : participants;
+    const inviter = pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
+    if (inviter === undefined) return false;
+    pushNotification(target, "invited", thread.id, inviter);
+    return true;
+  }
+
+  function scheduleInviteTimer(): void {
+    clearInviteTimer();
+    if (!hydrated || !autoActivity) return;
+    const delay = 120_000 + Math.random() * 120_000;
+    inviteTimer = setTimeout(() => {
+      inviteTimer = null;
+      if (!autoActivity || !hydrated) return;
+      const visible = typeof document === "undefined" || !document.hidden;
+      if (visible && state.me !== null) {
+        const draft = clone(state);
+        applyNow(draft);
+        if (addInviteToMe(draft)) commit(draft);
+      }
+      scheduleInviteTimer();
+    }, delay);
+  }
+
   function startTick(): void {
     clearTick();
     tickTimer = setInterval(() => {
@@ -704,7 +848,7 @@ export function createSimClient(): SimClient {
       commit(draft);
     },
 
-    async openThread({ form, title, text, signature }) {
+    async openThread({ form, title, text, signature, useSeed }) {
       const draft = freshDraft();
       const me = requireMe(draft);
       if (!FORMS.includes(form)) throw new StitchedError("unknown", "unknown form");
@@ -741,6 +885,7 @@ export function createSimClient(): SimClient {
         id: threadId,
         form,
         title: finalTitle,
+        seed: useSeed ? draft.seed : null,
         createdAt: draft.now,
         knottedAt: null,
         stitches: [stitch],
@@ -808,6 +953,36 @@ export function createSimClient(): SimClient {
       thread.knottedAt = draft.now;
       maybeNotifyKnotted(draft, thread, me.penName);
       commit(draft);
+    },
+
+    async invite({ threadId, penName }) {
+      const draft = freshDraft();
+      const thread = findThread(draft, threadId);
+      if (!canInvite(snapshotThread(draft, thread), draft.me)) {
+        throw new StitchedError("not-allowed", "cannot invite anyone to this thread");
+      }
+      const me = requireMe(draft);
+      const name = penName.trim();
+      if (name === me.penName) {
+        throw new StitchedError("not-allowed", "you cannot invite yourself");
+      }
+      const known =
+        WRITERS.some((writer) => writer.penName === name) ||
+        me.following.includes(name) ||
+        draft.threads.some((entry) =>
+          entry.stitches.some(
+            (stitch) => stitch.signature === "named" && stitch.penName === name,
+          ),
+        );
+      if (!known) {
+        throw new StitchedError("not-allowed", "unknown pen name");
+      }
+      sentInvites = [
+        ...sentInvites,
+        { threadId: thread.id, penName: name, invitedBy: me.penName, at: draft.now },
+      ];
+      commit(draft);
+      scheduleInviteReply(thread.id, name);
     },
 
     async toggleKeep(threadId) {
@@ -882,6 +1057,7 @@ export function createSimClient(): SimClient {
         autoActivity = loaded.autoActivity;
         identities = loaded.identities;
         openingsIndex = loaded.openingsIndex;
+        sentInvites = loaded.invites;
         for (const thread of state.threads) {
           for (const stitch of thread.stitches) {
             if (stitch.ownerPenName === undefined) {
@@ -898,11 +1074,13 @@ export function createSimClient(): SimClient {
       } else {
         state = buildSeedState(nowDate());
         identities = {};
+        sentInvites = [];
         state.ready = true;
         snapshot = toSnapshot(state);
       }
       startTick();
       scheduleAmbient();
+      scheduleInviteTimer();
       persist();
       emit();
     },
@@ -910,6 +1088,7 @@ export function createSimClient(): SimClient {
     dispose() {
       clearTick();
       clearAmbient();
+      clearInviteTimer();
       clearReplies();
       hydrated = false;
     },
@@ -917,6 +1096,7 @@ export function createSimClient(): SimClient {
     reset() {
       clearTick();
       clearAmbient();
+      clearInviteTimer();
       clearReplies();
       try {
         globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
@@ -928,6 +1108,7 @@ export function createSimClient(): SimClient {
       autoActivity = true;
       identities = {};
       openingsIndex = 0;
+      sentInvites = [];
       state = buildSeedState(nowDate());
       state.ready = hydrated;
       snapshot = toSnapshot(state);
@@ -936,6 +1117,7 @@ export function createSimClient(): SimClient {
       if (hydrated) {
         startTick();
         scheduleAmbient();
+        scheduleInviteTimer();
       }
     },
 
@@ -947,9 +1129,11 @@ export function createSimClient(): SimClient {
       autoActivity = on;
       if (!on) {
         clearAmbient();
+        clearInviteTimer();
         clearReplies();
       } else {
         scheduleAmbient();
+        scheduleInviteTimer();
       }
       persist();
     },
@@ -980,6 +1164,15 @@ export function createSimClient(): SimClient {
       const draftThread = draft.threads.find((entry) => entry.id === target.id);
       if (!draftThread) return false;
       if (!addFakeStitch(draft, draftThread)) return false;
+      commit(draft);
+      return true;
+    },
+
+    inviteMeNow() {
+      if (state.me === null) return false;
+      const draft = clone(state);
+      applyNow(draft);
+      if (!addInviteToMe(draft)) return false;
       commit(draft);
       return true;
     },

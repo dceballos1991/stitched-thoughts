@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canAddStitch, localDate, validatePenName, wordsLeftToday } from "@/domain/rules";
+import { canAddStitch, localDate, seedFeed, validatePenName, wordsLeftToday } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import {
   SIM_STORAGE_KEY,
@@ -135,6 +135,7 @@ describe("sign in and out", () => {
       title: null,
       text: words(5),
       signature: "named",
+      useSeed: false,
     });
     await client.signOut();
     expect(client.getSnapshot().me).toBeNull();
@@ -202,6 +203,7 @@ describe("publishing rules", () => {
         title: null,
         text: words(3),
         signature: "anonymous",
+        useSeed: false,
       }),
     ).rejects.toThrow(/signed out/);
     const open = client
@@ -225,6 +227,7 @@ describe("publishing rules", () => {
       title: "A small start",
       text: words(10),
       signature: "named",
+      useSeed: false,
     });
     const state = client.getSnapshot();
     expect(state.me?.wordsUsedToday).toBe(10);
@@ -243,7 +246,7 @@ describe("publishing rules", () => {
     client.hydrate();
     await client.signIn({ penName: "tester_one" });
     await expect(
-      client.openThread({ form: "fragment", title: null, text: "", signature: "anonymous" }),
+      client.openThread({ form: "fragment", title: null, text: "", signature: "anonymous", useSeed: false }),
     ).rejects.toThrow();
     await expect(
       client.openThread({
@@ -251,6 +254,7 @@ describe("publishing rules", () => {
         title: null,
         text: "— —",
         signature: "anonymous",
+        useSeed: false,
       }),
     ).rejects.toThrow();
     await expect(
@@ -259,6 +263,7 @@ describe("publishing rules", () => {
         title: null,
         text: words(51),
         signature: "anonymous",
+        useSeed: false,
       }),
     ).rejects.toThrow(/50/);
     await expect(
@@ -267,6 +272,7 @@ describe("publishing rules", () => {
         title: "one two three four five six seven",
         text: words(3),
         signature: "anonymous",
+        useSeed: false,
       }),
     ).rejects.toThrow(/title/);
     await client.openThread({
@@ -274,12 +280,14 @@ describe("publishing rules", () => {
       title: null,
       text: words(50),
       signature: "anonymous",
+      useSeed: false,
     });
     await client.openThread({
       form: "fragment",
       title: null,
       text: words(50),
       signature: "anonymous",
+      useSeed: false,
     });
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(100);
     await expect(
@@ -288,6 +296,7 @@ describe("publishing rules", () => {
         title: null,
         text: words(1),
         signature: "anonymous",
+        useSeed: false,
       }),
     ).rejects.toThrow(/words left/);
   });
@@ -302,6 +311,7 @@ describe("publishing rules", () => {
       title: null,
       text: words(4),
       signature: "named",
+      useSeed: false,
     });
     await expect(
       client.addStitch({ threadId: thread.id, text: words(3), signature: "named" }),
@@ -340,6 +350,7 @@ describe("publishing rules", () => {
       title: null,
       text: words(4),
       signature: "anonymous",
+      useSeed: false,
     });
     await expect(client.knot(thread.id)).rejects.toThrow();
     client.stitchLatestMineNow();
@@ -368,6 +379,7 @@ describe("publishing rules", () => {
       title: null,
       text: words(4),
       signature: "anonymous",
+      useSeed: false,
     });
     for (let i = 0; i < 20; i += 1) {
       const current = threadById(client, thread.id);
@@ -400,6 +412,7 @@ describe("publishing rules", () => {
       title: null,
       text: words(3),
       signature: "anonymous",
+      useSeed: false,
     });
     expect(before.me).toBeNull();
     expect(before.threads).toHaveLength(threadCount);
@@ -417,6 +430,7 @@ describe("fake world events", () => {
       title: null,
       text: words(4),
       signature: "anonymous",
+      useSeed: false,
     });
     vi.advanceTimersByTime(19_000);
     expect(threadById(client, thread.id).stitches).toHaveLength(1);
@@ -448,6 +462,7 @@ describe("fake world events", () => {
       title: null,
       text: words(4),
       signature: "anonymous",
+      useSeed: false,
     });
     vi.advanceTimersByTime(180_000);
     expect(threadById(client, thread.id).stitches).toHaveLength(1);
@@ -477,6 +492,7 @@ describe("fake world events", () => {
       title: null,
       text: words(4),
       signature: "anonymous",
+      useSeed: false,
     });
     for (let i = 0; i < 9; i += 1) client.stitchLatestMineNow();
     const filled = threadById(client, thread.id);
@@ -509,6 +525,7 @@ describe("simulator controls", () => {
       title: null,
       text: words(3),
       signature: "anonymous",
+      useSeed: false,
     });
     expect(client.knotRandomOpenThreadImIn()).toBe(true);
     expect(threadById(client, thread.id).knottedAt).not.toBeNull();
@@ -526,6 +543,7 @@ describe("simulator controls", () => {
       title: null,
       text: words(30),
       signature: "anonymous",
+      useSeed: false,
     });
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(30);
     client.refillSpool();
@@ -541,6 +559,7 @@ describe("simulator controls", () => {
       title: null,
       text: words(3),
       signature: "anonymous",
+      useSeed: false,
     });
     client.reset();
     const snapshot = client.getSnapshot();
@@ -565,6 +584,7 @@ describe("persistence and day rollover", () => {
       title: null,
       text: "one two three\nfour five",
       signature: "named",
+      useSeed: false,
     });
     expect(globalThis.localStorage?.getItem(SIM_STORAGE_KEY)).toContain("tester_one");
 
@@ -587,6 +607,7 @@ describe("persistence and day rollover", () => {
       title: null,
       text: words(10),
       signature: "anonymous",
+      useSeed: false,
     });
     const seedBefore = client.getSnapshot().seed;
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(10);
@@ -609,6 +630,7 @@ describe("persistence and day rollover", () => {
       title: null,
       text: words(10),
       signature: "anonymous",
+      useSeed: false,
     });
     const keptBefore = client.getSnapshot().me?.keptDates.length ?? 0;
     client.skipToTomorrow();
@@ -667,6 +689,7 @@ describe("identity switching", () => {
       title: null,
       text: words(4),
       signature: "named",
+      useSeed: false,
     });
     await client.toggleFollow("sabel");
     await client.signOut();
@@ -724,6 +747,7 @@ describe("validation codes", () => {
         title: "!!! ??? ...",
         text: words(3),
         signature: "anonymous",
+        useSeed: false,
       }),
     ).rejects.toMatchObject({ code: "title-too-long" });
     await expect(
@@ -732,6 +756,7 @@ describe("validation codes", () => {
         title: "one two three four five six seven",
         text: words(3),
         signature: "anonymous",
+        useSeed: false,
       }),
     ).rejects.toMatchObject({ code: "title-too-long" });
     const thread = await client.openThread({
@@ -739,6 +764,7 @@ describe("validation codes", () => {
       title: null,
       text: words(4),
       signature: "anonymous",
+      useSeed: false,
     });
     const myHandId = thread.stitches[0]?.hand ?? "";
     await expect(client.block({ threadId: thread.id, hand: myHandId })).rejects.toMatchObject({
@@ -770,6 +796,7 @@ describe("validation codes", () => {
       title: null,
       text: words(3),
       signature: "anonymous",
+      useSeed: false,
     });
     // Craft a near-full thread in storage, then reload into a fresh client.
     const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
@@ -837,5 +864,255 @@ describe("validation codes", () => {
     vi.advanceTimersByTime(30_000);
     expect(client.getSnapshot()).not.toBe(before);
     expect(localDate(client.getSnapshot().now)).toBe("2026-06-10");
+  });
+});
+
+describe("daily seed threads", () => {
+  it("builds fresh state with three open seed threads and one knotted on today's seed", () => {
+    const client = makeClient();
+    client.hydrate();
+    const snapshot = client.getSnapshot();
+    expect(SEED_WORDS).toContain(snapshot.seed);
+    const seeded = snapshot.threads.filter((thread) => thread.seed === snapshot.seed);
+    expect(seeded).toHaveLength(4);
+    expect(seeded.filter((thread) => thread.knottedAt === null)).toHaveLength(3);
+    expect(seeded.filter((thread) => thread.knottedAt !== null)).toHaveLength(1);
+    const feed = seedFeed(snapshot);
+    expect(feed.map((thread) => thread.id).sort()).toEqual(
+      seeded.map((thread) => thread.id).sort(),
+    );
+    expect(feed.slice(0, 3).every((thread) => thread.knottedAt === null)).toBe(true);
+    expect(feed[3]?.knottedAt).not.toBeNull();
+    // Every other seed thread carries no seed.
+    expect(
+      snapshot.threads.filter((thread) => thread.seed !== snapshot.seed),
+    ).toHaveLength(SEED_THREADS.length - 4);
+    expect(snapshot.threads.every((thread) => thread.seed === null || thread.seed === snapshot.seed)).toBe(
+      true,
+    );
+  });
+
+  it("gives the server snapshot its own seeded strip", () => {
+    const client = makeClient();
+    const server = client.getServerSnapshot();
+    expect(seedFeed(server)).toHaveLength(4);
+    expect(seedFeed(server).every((thread) => thread.seed === server.seed)).toBe(true);
+  });
+
+  it("records today's seed on openThread only when useSeed is true", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const withSeed = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "anonymous",
+      useSeed: true,
+    });
+    expect(withSeed.seed).toBe(client.getSnapshot().seed);
+    expect(threadById(client, withSeed.id).seed).toBe(withSeed.seed);
+    const withoutSeed = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "anonymous",
+      useSeed: false,
+    });
+    expect(withoutSeed.seed).toBeNull();
+    expect(seedFeed(client.getSnapshot()).map((thread) => thread.id)).toContain(withSeed.id);
+    expect(seedFeed(client.getSnapshot()).map((thread) => thread.id)).not.toContain(withoutSeed.id);
+  });
+});
+
+describe("invites", () => {
+  async function clientInOwnThread(): Promise<{ client: SimClient; threadId: string }> {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "anonymous",
+      useSeed: false,
+    });
+    return { client, threadId: thread.id };
+  }
+
+  it("records an invite to a known writer and to a followed pen name", async () => {
+    const { client, threadId } = await clientInOwnThread();
+    await client.invite({ threadId, penName: "sabel" });
+    await client.toggleFollow("quiet new pen");
+    await client.invite({ threadId, penName: "quiet new pen" });
+    const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
+    const stored = JSON.parse(raw) as {
+      invites: { threadId: string; penName: string; invitedBy: string }[];
+    };
+    expect(stored.invites).toContainEqual({ threadId, penName: "sabel", invitedBy: "tester_one", at: expect.any(String) });
+    expect(stored.invites.map((entry) => entry.penName)).toContain("quiet new pen");
+    // The record survives into a fresh client on the same storage.
+    const reloaded = makeClient();
+    reloaded.hydrate();
+    const rawAfter = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
+    expect(JSON.parse(rawAfter).invites.map((e: { penName: string }) => e.penName)).toContain("sabel");
+    expect(reloaded.getSnapshot().me?.penName).toBe("tester_one");
+  });
+
+  it("rejects invites to a missing thread with not-found", async () => {
+    const { client } = await clientInOwnThread();
+    await expect(client.invite({ threadId: "no-such-thread", penName: "sabel" })).rejects.toMatchObject({
+      code: "not-found",
+    });
+  });
+
+  it("rejects inviting myself or an unknown pen name with not-allowed", async () => {
+    const { client, threadId } = await clientInOwnThread();
+    await expect(client.invite({ threadId, penName: "tester_one" })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+    await expect(
+      client.invite({ threadId, penName: "zelda nobody" }),
+    ).rejects.toMatchObject({ code: "not-allowed" });
+    await expect(client.invite({ threadId, penName: "   " })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+  });
+
+  it("rejects invites when I am not a participant, when knotted, and when signed out", async () => {
+    const { client, threadId } = await clientInOwnThread();
+    // A seed thread I have never stitched in, even though it is open.
+    const seedThread = client
+      .getSnapshot()
+      .threads.find((thread) => thread.id !== threadId && thread.knottedAt === null);
+    if (!seedThread) throw new Error("no open seed thread");
+    await expect(client.invite({ threadId: seedThread.id, penName: "sabel" })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+    // Knot my own thread (needs three stitches), then inviting fails.
+    expect(client.stitchLatestMineNow()).toBe(true);
+    expect(client.stitchLatestMineNow()).toBe(true);
+    await client.knot(threadId);
+    await expect(client.invite({ threadId, penName: "sabel" })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+    // Signed out: canInvite is false everywhere, but a missing thread is still not-found.
+    const signedOut = makeClient();
+    signedOut.hydrate();
+    signedOut.setAutoActivity(false);
+    await expect(signedOut.invite({ threadId: seedThread.id, penName: "sabel" })).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+    await expect(signedOut.invite({ threadId: "missing", penName: "sabel" })).rejects.toMatchObject({
+      code: "not-found",
+    });
+  });
+
+  it("an invited fake writer who accepts adds a stitch 15-45s later with a stitched notification", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.1);
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "anonymous",
+      useSeed: false,
+    });
+    await client.invite({ threadId: thread.id, penName: "sabel" });
+    // The invite itself adds nothing yet.
+    expect(threadById(client, thread.id).stitches).toHaveLength(1);
+    vi.advanceTimersByTime(17_000);
+    expect(threadById(client, thread.id).stitches).toHaveLength(1);
+    vi.advanceTimersByTime(2_000);
+    const after = threadById(client, thread.id);
+    expect(after.stitches).toHaveLength(2);
+    expect(after.stitches[1]?.penName).toBe("sabel");
+    expect(after.stitches[1]?.isMine).toBe(false);
+    expect(
+      client
+        .getSnapshot()
+        .notifications.some(
+          (entry) =>
+            entry.kind === "stitched" && entry.threadId === thread.id && entry.penName === "sabel",
+        ),
+    ).toBe(true);
+  });
+
+  it("an invited fake writer who declines adds nothing", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.9);
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "anonymous",
+      useSeed: false,
+    });
+    await client.invite({ threadId: thread.id, penName: "sabel" });
+    vi.advanceTimersByTime(45_000);
+    expect(threadById(client, thread.id).stitches).toHaveLength(1);
+    expect(
+      client.getSnapshot().notifications.some((entry) => entry.threadId === thread.id),
+    ).toBe(false);
+  });
+
+  it("never lets an invited writer stitch twice in a row", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.1);
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "anonymous",
+      useSeed: false,
+    });
+    await client.invite({ threadId: thread.id, penName: "sabel" });
+    await client.invite({ threadId: thread.id, penName: "sabel" });
+    vi.advanceTimersByTime(19_000);
+    const after = threadById(client, thread.id);
+    expect(after.stitches).toHaveLength(2);
+    expect(
+      after.stitches.filter((stitch) => stitch.penName === "sabel"),
+    ).toHaveLength(1);
+  });
+
+  it("inviteMeNow invites me to an open thread a fake writer is in, and is false signed out", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    expect(client.inviteMeNow()).toBe(false);
+    await client.signIn({ penName: "tester_one" });
+    expect(client.inviteMeNow()).toBe(true);
+    const invited = client.getSnapshot().notifications.filter((entry) => entry.kind === "invited");
+    expect(invited).toHaveLength(1);
+    expect(WRITERS.map((writer) => writer.penName)).toContain(invited[0]?.penName);
+    const thread = threadById(client, invited[0]?.threadId ?? "");
+    expect(thread.knottedAt).toBeNull();
+    expect(thread.stitches.some((stitch) => stitch.isMine)).toBe(false);
+    expect(thread.stitches.some((stitch) => stitch.penName === invited[0]?.penName)).toBe(true);
+    expect(client.inviteMeNow()).toBe(true);
+    expect(
+      client.getSnapshot().notifications.filter((entry) => entry.kind === "invited"),
+    ).toHaveLength(2);
+  });
+
+  it("with auto activity on, a fake writer invites me within about four minutes", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await client.signIn({ penName: "tester_one" });
+    vi.advanceTimersByTime(241_000);
+    const invited = client
+      .getSnapshot()
+      .notifications.filter((entry) => entry.kind === "invited");
+    expect(invited.length).toBeGreaterThanOrEqual(1);
+    expect(WRITERS.map((writer) => writer.penName)).toContain(invited[0]?.penName);
   });
 });
