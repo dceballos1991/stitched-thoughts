@@ -20,6 +20,8 @@ export type Thread = {
   id: string;
   form: Form;
   title: string | null;
+  /** the daily seed word the thread was opened on, if the opener chose to use it */
+  seed: string | null;
   createdAt: string;
   knottedAt: string | null;
   /** in order; stitches[0] is the opening */
@@ -41,9 +43,9 @@ export type Me = {
 
 export type Notification = {
   id: string;
-  kind: "stitched" | "knotted";
+  kind: "stitched" | "knotted" | "invited";
   threadId: string;
-  /** pen name of the stitcher, null if anonymous or kind is knotted */
+  /** stitched: the stitcher (null if anonymous); invited: who invited you; knotted: null */
   penName: string | null;
   createdAt: string;
   read: boolean;
@@ -58,4 +60,13 @@ export type ClientState = {
   seed: string;
   /** ISO time of the last state update from the source of truth. Don't tick it locally; format relative times from it. */
   now: string;
+};
+
+export type WriterProfile = {
+  penName: string;
+  isMe: boolean;
+  isFollowing: boolean;
+  /** threads with at least one NAMED stitch by this pen name, newest stitch first. Anonymous stitches never appear. */
+  threads: Thread[];
+  namedStitchCount: number;
 };

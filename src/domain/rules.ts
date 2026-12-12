@@ -1,5 +1,5 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
-import type { ClientState, Me, Thread, HandId } from "./types";
+import type { ClientState, Me, Thread, HandId, WriterProfile } from "./types";
 
 export const SPOOL_WORDS = 100;
 export const STITCH_MAX_WORDS = 50;
@@ -335,4 +335,26 @@ export function followingFeed(state: ClientState): Thread[] {
     return 0;
   });
   return matched;
+}
+
+// --- social (contracts; implemented by the core work package) ---
+/** null if the pen name has no named stitches and isn't me */
+export function writerProfile(state: ClientState, penName: string): WriterProfile | null {
+  void state; void penName;
+  throw new Error("todo");
+}
+/** any participant (signed in, has a stitch in it) may invite while the thread is open */
+export function canInvite(thread: Thread, me: Me | null): boolean {
+  void thread; void me;
+  throw new Error("todo");
+}
+/** pen names to suggest for an invite: followed first, then other named writers seen in threads; excludes me and anyone who couldn't stitch next (latest hand, or already 2 stitches) */
+export function inviteCandidates(state: ClientState, thread: Thread): string[] {
+  void state; void thread;
+  throw new Error("todo");
+}
+/** today's seed threads (thread.seed === state.seed): open ones first (fewest stitches), then knotted */
+export function seedFeed(state: ClientState): Thread[] {
+  void state;
+  throw new Error("todo");
 }
