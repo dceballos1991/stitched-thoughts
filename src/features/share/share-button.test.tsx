@@ -187,9 +187,11 @@ describe("ShareButton", () => {
     // flows#4: the phone close sits at the top, before the slip preview,
     // so it stays reachable without scrolling the sheet.
     const preview = document.querySelector('[data-share-preview="thread"]');
-    expect(preview?.className).toContain("max-h-48");
+    // F4: the preview ends on whole stitches — no internal height cap
+    // or scroll box clipping mid-sentence; the sheet scrolls instead.
+    expect(preview?.className).not.toContain("max-h-48");
     expect(preview?.className).toContain("shrink-0");
-    expect(preview?.className).toContain("overflow-y-auto");
+    expect(preview?.className).not.toContain("overflow-y-auto");
     expect(closes[0]?.compareDocumentPosition(preview as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

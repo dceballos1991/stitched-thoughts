@@ -79,7 +79,12 @@ async function copyText(text: string, sound: SoundApi | null, toast: (msg: strin
   }
 }
 
-/** The thread slip as it will travel: heading, whole stitches, bylines. */
+/**
+ * The thread slip as it will travel: heading, whole stitches, bylines.
+ * No height cap of its own (F4): the preview used to scroll inside a
+ * max-h-48 box and clip mid-sentence at its bottom edge. Whole
+ * stitches now stand whole and the sheet itself scrolls instead.
+ */
 function ThreadSlipPreview({ thread }: { thread: Thread }): React.ReactNode {
   const colors = threadColors(thread);
   const heading = cardHeading(thread);
@@ -87,7 +92,7 @@ function ThreadSlipPreview({ thread }: { thread: Thread }): React.ReactNode {
   return (
     <div
       data-share-preview="thread"
-      className="flex max-h-48 shrink-0 flex-col gap-3 overflow-y-auto rounded-xs border border-rule bg-paper-raised bg-texture-paper p-4"
+      className="flex shrink-0 flex-col gap-3 rounded-xs border border-rule bg-paper-raised bg-texture-paper p-4"
     >
       {heading.text !== "" ? (
         <p
@@ -180,6 +185,9 @@ export type ShareButtonProps = {
   hideTrigger?: boolean;
   /** opened because the thread was just knotted */
   justKnotted?: boolean;
+  /** show the word "share" beside the glyph (the full thread's action
+   * row, where text links stand beside icon toggles — F11) */
+  withLabel?: boolean;
 };
 
 export function ShareButton({
@@ -189,6 +197,7 @@ export function ShareButton({
   onOpenChange,
   hideTrigger = false,
   justKnotted = false,
+  withLabel = false,
 }: ShareButtonProps): React.ReactNode {
   const toast = useToast();
   const sound = useSoundOptional();
@@ -241,6 +250,11 @@ export function ShareButton({
   }, [open]);
 
   const heading = cardHeading(visibleThread).text;
+  /* The slip carries whole stitches up to the card slice; past that
+     the preview itself says how many more there are (F4), so the
+     "shows everyone's words." caption stands only when nothing was
+     sliced out of the preview. */
+  const slipHasMore = selectCardStitches(visibleThread).hasMore;
   const offerInvite = thread.knottedAt === null && !isFull(thread);
 
   const handleCopyLink = async () => {
@@ -342,8 +356,16 @@ export function ShareButton({
       {hideTrigger ? null : (
         <ResponsiveDialogTrigger
           render={
-            <IconButton aria-label="share this thread" className="min-h-11 min-w-11">
+            <IconButton
+              aria-label="share this thread"
+              className={`min-h-11 min-w-11 ${withLabel ? "gap-2 px-3" : ""}`}
+            >
               <Share2 className="size-4" strokeWidth={1.25} aria-hidden="true" />
+              {withLabel ? (
+                <span aria-hidden="true" className="font-mono text-ui">
+                  share
+                </span>
+              ) : null}
             </IconButton>
           }
         />
@@ -365,17 +387,22 @@ export function ShareButton({
             : "copy a link, share, or save an image of this thread."}
         </ResponsiveDialogDescription>
         <ThreadSlipPreview thread={visibleThread} />
-        <Text variant="meta" className="text-ink-faint">
-          {"shows everyone's words."}
-        </Text>
+        {slipHasMore ? null : (
+          <Text variant="meta" className="text-ink-faint">
+            {"shows everyone's words."}
+          </Text>
+        )}
         {linkUrl !== null ? (
           <Input
             aria-label="thread link"
             readOnly
             value={linkUrl}
-            onFocus={(event) => event.currentTarget.select()}
+            onFocus={(event) => {
+              event.currentTarget.select();
+              event.currentTarget.scrollLeft = event.currentTarget.scrollWidth;
+            }}
             onClick={(event) => event.currentTarget.select()}
-            className="font-mono text-meta text-ink-soft selection:bg-ink-wash selection:text-ink"
+            className="mask-fade-r font-mono text-meta text-ink-soft selection:bg-ink-wash selection:text-ink"
           />
         ) : null}
         <label className="flex min-h-11 cursor-pointer items-center gap-3 font-mono text-ui text-ink-soft">
@@ -427,9 +454,12 @@ export function ShareButton({
               aria-label="invite link"
               readOnly
               value={linkUrl !== null ? `${linkUrl}?next` : ""}
-              onFocus={(event) => event.currentTarget.select()}
+              onFocus={(event) => {
+                event.currentTarget.select();
+                event.currentTarget.scrollLeft = event.currentTarget.scrollWidth;
+              }}
               onClick={(event) => event.currentTarget.select()}
-              className="font-mono text-meta text-ink-soft selection:bg-ink-wash selection:text-ink"
+              className="mask-fade-r font-mono text-meta text-ink-soft selection:bg-ink-wash selection:text-ink"
             />
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" className="justify-start" disabled={busy} onClick={handleCopyInvite}>
@@ -584,7 +614,17 @@ export function ShareStitchButton({
           </Button>
         }
       />
-      <ResponsiveDialogContent>
+      {/* Focus moving into the sheet must not bubble back to the note's
+          container and settle (unmount) the note that owns this dialog
+          (F1) — the thread body gates its pointer-leave settle on the
+          sheet being open as well (cross-package request, build-notes). */}
+      <ResponsiveDialogContent
+        onBlur={(event) => {
+          if (open) {
+            event.stopPropagation();
+          }
+        }}
+      >
         <ResponsiveDialogTitle>share this stitch</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>a narrow slip, with only these words.</ResponsiveDialogDescription>
         <StitchSlipPreview thread={visibleThread} stitch={stitch} position={position} total={total} />
