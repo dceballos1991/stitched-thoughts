@@ -1,20 +1,22 @@
 # 20 — AI moderation: tier-1 at write, tier-2 review, observe before enforce
 
-Outcome: every published stitch passes a fast Haiku classifier before it
+Outcome: every published stitch passes a fast tier-1 classifier before it
 commits. Unambiguous troll output (keyboard mash, spam/ads, a corroborated
 near-duplicate repeat) is refused at write with the draft kept and no spool
 spent; suspected legal-floor content — and only that — is quarantined
 unpublished for a priority tier-2 read; doubtful stitches publish normally
-and are reviewed asynchronously by Opus with full thread context; and every
+and are reviewed asynchronously by a tier-2 model with full thread context; and every
 judged attempt, verdict, and review job lands in plan 10's queue world,
 where stewards oversee AI decisions and may reverse an AI hide. Production
 ships in **observe** mode until the held-out eval gate passes: verdicts are
 recorded and shown to stewards as suggestions, and nothing is rejected,
 quarantined, or hidden automatically. Writing never blocks on a model
 outage outside the legal-floor quarantine: timeouts, refusals, and a missing
-API key fail open to publish-plus-review. The provider sits behind one
-`moderate()` interface in `src/lib/moderation`, so swapping providers later
-is a one-file change with the same failure defaults and the same eval gate.
+API key fail open to publish-plus-review. No vendor is chosen in code (M11): the provider sits behind one
+`moderate()` interface in `src/lib/moderation`, called through the Vercel
+AI SDK (`ai` + provider packages) with direct provider keys, so swapping
+the model is an env change plus redeploy with the same failure defaults
+and the same eval gate.
 
 Decisions: D-02 (no writer id beside stitch text anywhere new), D-04
 (identity still derived in SQL; the moderator never learns a writer id),
@@ -33,13 +35,17 @@ key), D-45 (no stitch text in logs, errors, or audit payloads), D-47
 (residuals disclosed on the privacy page), D-48 (legal-hold and retention
 runbook owns quarantined legal-floor records), **D-53** (this plan's ADR:
 the two error codes, the system actor, observe/enforce). Binding founder
-policy, architecture, and rulings M1–M10: `docs/moderation/plan.md` — this
-plan implements them and contradicts them nowhere. The red-team review
+policy, architecture, and rulings M1–M15: `docs/moderation/plan.md` — this
+plan implements them and contradicts them nowhere. M11–M15 (vendor-neutral
+transport, eval-decides-the-model, the plan-20 decisions below, registry-
+derived legal content, exclusions) supersede every Anthropic-only sentence
+this plan previously carried; where older text and M11–M15 disagree,
+M11–M15 govern. The red-team review
 (`docs/moderation/redteam.md`, ranked items 1–10 in its §9) is applied as
 ruled in M1–M2; §Rulings applied below states exactly what was taken,
 narrowed, or left.
 
-## Rulings applied (M1–M10 and the red team)
+## Rulings applied (M1–M15 and the red team)
 
 M1 (quarantine exception) is the only breach of no-shadow-hiding: suspected
 legal-floor content — erotic content involving minors, a credible threat
@@ -83,10 +89,58 @@ register pass; graphic sexual content whose evident purpose is explicitness
 holds at tier 1 and may hide at tier 2 (`graphic-sexual`). M8: pre-gate
 production runs observe-only; enforce needs the gate green on the held-out
 test split, founder-run (see §Eval). M9: the founder requests zero data
-retention from Anthropic before enforce; the payload is minimised either
-way (tier 1: previous stitch only). M10: Japanese, Spanish, and dialect/L2
+retention from each configured vendor before enforce (generalised by M11);
+the payload is minimised either way (tier 1: previous stitch only). M10: Japanese, Spanish, and dialect/L2
 eval material written by Muse is provisional until a native speaker reviews
 it (founder step, §DEPLOY.md steps).
+
+M11 (vendor-neutral): no vendor is chosen in code. The Vercel AI SDK
+(`ai` + provider packages, `generateObject`/structured output with our own
+zod validation) with **direct provider keys**, behind `Moderator`. One
+registry file, `src/lib/moderation/models.ts` (owned by WP-B, replacing the
+former `anthropic.ts`), maps ids like `deepinfra/openai/gpt-oss-20b`,
+`anthropic/claude-haiku-5-5`, `openai/gpt-6-luna`,
+`mistral/mistral-small-2603`, `meta/muse-ember-1.1`,
+`groq/openai/gpt-oss-safeguard-20b`, `anthropic/claude-sonnet-5-5` to a
+factory plus per-vendor shaping (Anthropic cache breakpoint, effort/
+reasoning level, structured-output mode, price constants for the budget
+meter). Env: `MODERATION_MODEL_T1`, `MODERATION_MODEL_T2` (unset = moderation
+off, sim unaffected), plus whichever provider keys the configured ids need
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPINFRA_API_KEY`, `GROQ_API_KEY`,
+`MISTRAL_API_KEY`, `META_API_KEY`), and `OPENROUTER_API_KEY` for eval runs
+only. Tier 1: single pinned model, no cross-model fallback, stable policy
+prefix first. The serving model and token/cache usage are recorded per
+verdict. Swapping a model = env change + redeploy. M9's zero-retention ask
+generalises: before enforce, the founder requests zero retention (or the
+best available equivalent) from **each configured vendor** and records the
+granted terms. M12 (eval decides): `scripts/moderation-eval.ts --models
+a,b,c` runs the same `moderate()` path across candidates (warm-up excluded,
+fallbacks off), prints a cost estimate first and needs `--spend` to run,
+writes per-item JSONL plus a per-model gate summary including p50/p95
+latency. Tier-1 candidates: DeepInfra gpt-oss-20b, Muse Ember 1.1,
+Haiku 5.5, GPT-6 Luna, Mistral Small 4. Tier-2 candidates: Groq
+gpt-oss-safeguard-20b, DeepInfra gpt-oss-120b, Sonnet 5.5. Pick the cheapest
+passing the gate; tier-1 p95 must be < 1.5 s. Opus is no longer the tier-2
+default. M13 settles the open plan-20 decisions: (1) legal floor always
+quarantines, never terminally rejects; (2) "repeat" reject = near-duplicate
+(trigram ≥ 0.9, corroborated) of another stitch already in the thread or of
+the writer's own recent stitches elsewhere — repetition inside one stitch
+(refrain, anaphora) never counts; (3) `second-read` code, post-commit throw,
+NULL-stitch jobs approved; spool spent on quarantine-then-hide is not
+refunded; quarantine-then-clear publishes normally; (4) money figures are
+re-derived from measured usage after the eval (the §Cost guards table is an
+Anthropic-era assumption, kept only as a planning placeholder); the budget
+alarm env stays; a minute cron requires Vercel Pro (already a founder step)
+— on Hobby, the `after()` kick alone plus a daily cron sweep; (5) the
+pooled-bound gate with a ≤5% worst-slice point estimate and bounds printed
+is accepted; `other-scripts` is provisional too (M10 honesty extended).
+M14 (legal content): the subprocessor list and AI paragraph name the
+vendor(s) of the configured models, derived from the registry — never a
+hard-coded vendor name. M15 (excluded): DeepSeek (no ZDR / training on
+inputs), Gemini (cache floor too high, free-tier terms), Perspective (shut
+down 2026-12-31) are not candidates; toxicity classifiers (Llama Guard,
+ShieldGemma, OpenAI moderation endpoint) may only ever add a legal-floor
+signal to tier 2, never a verdict — not built now.
 
 Red-team consequences carried into the design beyond the M-numbers:
 injection trust boundary by construction (structured fields, per-call
@@ -128,9 +182,9 @@ rule); 16 (`vercel.json` cron schedules, `docs/DEPLOY.md`, env matrix).
 Wave: lands after 10, as an amendment wave over the shipped backend —
 nothing here reopens 04's freeze except the two error codes in
 Consumes/exposes. `node_modules` is absent in the planning worktree; every
-Next.js and Anthropic SDK surface named below is re-verified against the
+Next.js and AI SDK surface named below is re-verified against the
 installed packages at implementation time (AGENTS.md rule), starting with
-`@anthropic-ai/sdk` (not yet a dependency) and Next's `after()`.
+`ai` plus the provider packages WP-A pins and Next's `after()`.
 
 ## Consumes / exposes
 
@@ -139,10 +193,12 @@ installed packages at implementation time (AGENTS.md rule), starting with
 Consumes: plan 05's validated publish inputs (counted text; signature is
 irrelevant to moderation and never sent), the previous visible stitch and
 thread form from plan 06's public reads, 03's rate-limit allow/record, 13's
-`captureServerError`. Exposes one interface, implemented by the Anthropic
-client in production and by deterministic fakes in tests and the simulator.
-WP-A freezes the types and constants in this file; WP-B fills the wrapper
-and payload builder behind them (§Steps).
+`captureServerError`. Exposes one interface, implemented by the AI SDK
+client behind the `models.ts` registry in production and by deterministic
+fakes in tests and the simulator. WP-A freezes the types and constants in
+this file (including the `ModelId` registry type in `moderate.ts`); WP-B
+fills the registry, the wrapper, and the payload builder behind them
+(§Steps).
 
 ```ts
 export type Tier1Verdict = "pass" | "hold" | "reject";
@@ -167,18 +223,54 @@ export type Moderator = {
   tier1(input: Tier1Input): Promise<Tier1Result>;
   tier2(input: Tier2Input): Promise<Tier2Result>;
 };
+// Registry ids (M11), e.g. "deepinfra/openai/gpt-oss-20b",
+// "anthropic/claude-haiku-5-5", "openai/gpt-6-luna",
+// "mistral/mistral-small-2603", "meta/muse-ember-1.1",
+// "groq/openai/gpt-oss-safeguard-20b", "anthropic/claude-sonnet-5-5".
+// WP-A freezes the type (a branded string, not a closed union: eval may
+// name candidates the production registry has not adopted); WP-B's
+// models.ts maps each id to a factory + shaping and refuses unknown ids.
+export type ModelId = string & { readonly modelId: unique symbol };
+export type ModerationMode = "observe" | "enforce";
+export type Usage = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheCreation: number;
+};
+export type Tier2Input = {
+  candidateText: string;
+  thread: { hand: number; text: string }[]; // visible stitches in seq order
+  form: string;
+  priorTier1: Tier1Result | null;
+  reportSummary: { highestTier: string; weightedCount: number } | null;
+};
+export type Tier2Result = {
+  verdict: "keep" | "hide" | "refusal";
+  reason: Tier1Reason | "refusal";
+  confidence: number; // 0..1, model-reported
+  note: string; // steward-only; never shown to the writer
+};
+export type Disposition =
+  | "pass" | "hold" | "reject" | "quarantine"
+  | "unavailable" | "over-cap" | "cached-pass" | "cached-reject";
+export type ScreenFlags = {
+  mash: boolean;
+  spam: boolean;
+  legal: boolean;
+  repeatBucket: "exact" | "near" | "none";
+};
 ```
 
 `Tier2Input` adds the whole thread (texts with hand numbers, §Privacy
 payload), the tier-1 result, and the report summary (highest reporter
 weight tier plus the capped established-equivalent weight count — never
 reporter identity, never a raw brigade-inflatable count, never report
-notes, which v1 does not store). `Tier2Result = { verdict: "keep" |
-"hide" | "refusal"; reason: Tier1Reason | "refusal"; confidence: number;
-note: string }` — the note is steward-only queue text (one plain sentence,
-no stitch quotation beyond a few words, no writer guessing); it is never
-stored beside a writer id and never shown to the writer (the writer sees
-the category sentence derived server-side from `reason`, §Writer-facing
+notes, which v1 does not store). `Tier2Result`'s note is steward-only queue
+text (one plain sentence, no stitch quotation beyond a few words, no
+writer guessing); it is never stored beside a writer id and never shown to
+the writer (the writer sees the category sentence derived server-side from
+`reason`, §Writer-facing
 copy). `borderline` is tier-1-hold-only; tier 2 never returns it.
 
 The wrapper `moderateAtWrite(deps, input)` owns fail-open/fail-closed
@@ -201,9 +293,13 @@ routing rules:
   fired, or the call failed (refusal, parse failure, truncation, timeout)
   while that screen had fired. In observe mode quarantine never happens:
   the stitch publishes and the attempt is recorded as a suggestion (§Modes).
-- `"unavailable"` — no `ANTHROPIC_API_KEY`, SDK timeout, network error,
-  5xx, exhausted retries → publish and queue tier 2 (`source: "fail-open"`),
-  unless the legal screen fired (then `quarantine`).
+- `"unavailable"` — missing provider key for the configured id, SDK
+  timeout, network error, 5xx, exhausted retries → publish and queue
+  tier 2 (`source: "fail-open"`), unless the legal screen fired (then
+  `quarantine`). (Moderation **off** — no `MODERATION_MODEL_T1`
+  configured — never reaches this wrapper: the publish flow skips
+  moderation entirely, writing no attempt, verdict, or job row. Off
+  means off, not a silent fail-open queue, §Env.)
 - `hold` on model failure — a refusal, truncated output, or output failing
   schema/enum/range validation with no legal suspicion → publish and queue
   (`source: "fail-open"`, attempt reason `borderline`). A failure never
@@ -218,7 +314,7 @@ routing rules:
 
 `WriteDeps` (plan 05) gains two optional fields, both defaulted in
 `writeDeps()`: `moderate?: (input: Tier1Input) => Promise<Disposition>`
-(defaulting to the Anthropic-backed `moderateAtWrite` behind the §publish
+(defaulting to the registry-backed `moderateAtWrite` behind the §publish
 flow) and `kickAiReview?: () => void` (the `after()` wake-up for tier 2,
 M5; best-effort, dynamic import, §Tier-2 worker). Tests inject fakes
 (final verdicts, thrown errors, hanging promises for the timeout path);
@@ -244,38 +340,57 @@ that requires the §Eval gate green on the test split (§Acceptance) — the
 plan enforces this by procedure and founder record, not by code that can
 tell whether an eval run happened.
 
-### The Anthropic client (`anthropic.ts`, the only SDK import)
+### The AI SDK client and model registry (`models.ts`, the only SDK import)
 
-Consumes: `@anthropic-ai/sdk` (added to `dependencies` by WP-A; exact
-version pinned at install). One lazily built client per process,
-`server-only`, API key read from env at first call — never at module
-import, so builds, tests, and the simulator import safely with no key.
+Consumes: `ai` plus provider packages (`@ai-sdk/anthropic`, `@ai-sdk/openai`,
+`@ai-sdk/mistral`, `@ai-sdk/groq`, `@ai-sdk/deepinfra`, and
+`@ai-sdk/openai-compatible` for endpoints with no first-party provider, such
+as Muse/Meta and eval-only OpenRouter — added to `dependencies` by WP-A;
+exact versions pinned at install after `npm view` verification, per gateway
+research §9). `src/lib/moderation/models.ts` is the **only** module that
+imports `ai` or any `@ai-sdk/*` package — the standing replacement for the
+former `anthropic.ts` (acceptance grep, §Acceptance). One lazily built
+registry per process, `server-only`; the registry is built from env at
+first call — never at module import, so builds, tests, and the simulator
+import safely with no keys and no model configured. WP-A ships the
+`ModelId` type and a compile-able stub registry; WP-B owns the real
+registry thereafter (§Steps).
 
-Tier-1 call (Haiku-tier model, id constant `TIER1_MODEL` in `prompts.ts`;
-the binding plan names Claude Haiku 5.5 — the exact SDK model string is
-verified against the installed SDK's model list at implementation and
-pinned in that one constant, never a literal at a call site):
+The registry maps each `ModelId` (env-selected: `MODERATION_MODEL_T1` /
+`MODERATION_MODEL_T2`) to: a factory (`createAnthropic` /
+`createOpenAI` / `createMistral` / `createGroq` / `createDeepInfra` /
+`createOpenAICompatible` from the provider packages), per-vendor shaping
+(Anthropic `cacheControl: { type: "ephemeral" }` breakpoint on the stable
+policy prefix; OpenAI automatic prefix caching; effort/reasoning level per
+tier via `providerOptions`), structured-output mode, and price constants
+(input/output/cache-read/cache-creation per token) for the budget meter.
+Unknown ids and ids whose provider key is unset resolve to "unavailable"
+(§above), never to a silent substitute model. Tier 1 pins exactly one
+model — no cross-model fallback (M11) — with fallbacks off in eval too
+(M12); tier 2 may later name same-family fallbacks, recorded per verdict
+when they fire.
 
-- `max_tokens: 256`; thinking omitted (off); `output_config.effort:
-  "low"`; structured output via `output_config.format: { type:
-  "json_schema", schema }` with `additionalProperties: false` and required
-  `{verdict, reason, confidence}` (`verdict`/`reason` enums exactly as
-  above, `confidence` number 0..1);
-- system prompt as a cacheable block (`cache_control: { type: "ephemeral" }`
-  on the system content): the founder policy in substance — moderate only
-  low-effort troll-style posts; offensive language stays when the stitch is
-  a genuine attempt; brevity alone is never low effort; the four
-  legal-floor cases always removed, with the testimony distinction named;
-  graphic-sexual-purpose holds (M7); never judge politics, grammar,
-  non-native English, dialect, code-switching, other languages/scripts, or
-  experimental form — plus the labelled examples in
-  `docs/moderation/policy-prompt.md` (the prompt-change surface; WP-B keeps
-  `prompts.ts` text and that file in lockstep, one `PROMPT_VERSION` stamp).
-  Caching needs a minimum prompt size to engage; policy + examples must
-  clear it — verified in WP-B's test against `cache_creation_input_tokens`
-  on a stubbed transport, and the prompt grows with examples until it does.
-  The first founder eval run (§Eval) is where live cache hits are confirmed;
-  until then cached-token pricing is an assumption, stated in §Cost guards;
+Tier-1 call (the `MODERATION_MODEL_T1` model; no fixed model constant —
+the binding model is whichever candidate M12's eval picks):
+
+- `maxTokens: 256`; thinking/reasoning off where the vendor exposes it;
+  effort low where supported; structured output via `generateObject` with
+  a zod schema `{verdict, reason, confidence}` validated again by our own
+  zod parse of the returned object (the AI SDK validates against the
+  schema, and providers that fall back to JSON/tool mode still get our
+  closed-enum/range check — gateway research §2 caveat);
+- system prompt built **stable-prefix-first** (gateway research §7): the
+  founder policy plus labelled examples from
+  `docs/moderation/policy-prompt.md` come first, byte-identical on every
+  call, with a cache breakpoint on that prefix where the vendor needs an
+  explicit marker (Anthropic) and no marker where caching is automatic
+  (OpenAI-class). WP-B keeps `prompts.ts` text and that file in lockstep
+  under one `PROMPT_VERSION` stamp. Cache engagement is verified per
+  candidate in WP-B's test against a stubbed transport (cache-read tokens
+  recorded per verdict, §below) and confirmed live on the first founder
+  eval run; a candidate whose minimum cacheable prefix exceeds the policy
+  prefix (the Gemini-4 failure mode, gateway research §7) is an M12 input,
+  and Gemini is excluded anyway (M15);
 - user payload: structured, delimited fields (§Privacy payload) — form,
   previous stitch (or an explicit none), same-hand boolean, opening
   title/tags when present, candidate clearly delimited as the text to
@@ -284,26 +399,26 @@ pinned in that one constant, never a literal at a call site):
   reviewer-directed text is itself evidence. The delimiter is random per
   call; delimiter collisions in user text are escaped server-side before
   framing, so no stitch can close its own data block early;
-- client constructed with `timeout: 2_500` and `maxRetries: 0` for tier-1
-  — SDK retries would breach the binding 2.5 s budget; a failed fast call
-  fails open (or quarantines, §above) and tier-2 re-reads. An `AbortSignal`
-  from the caller bounds the wait the same way, whichever fires first.
+- call bounded by an `AbortSignal` timeout of 2.5 s with no SDK retries
+  for tier 1 — retries would breach the binding 2.5 s budget; a failed
+  fast call fails open (or quarantines, §above) and tier 2 re-reads.
 
-Tier-2 call (Opus-tier model, `TIER2_MODEL` constant, same verification):
-`thinking: { type: "adaptive" }`, `output_config.effort: "medium"`, same
-structured-output shape with `keep|hide|refusal` plus `note`,
-`max_tokens: 2048` (M6 — thinking plus JSON at the largest thread size;
-WP-B verifies verdict room remains after thinking), client `timeout:
-30_000`, `maxRetries: 1`. Full thread context (≤8 stitches) and the
-weighted report summary ride in the user payload; the tier-1 verdict is
-shown as a prior read, not an instruction.
+Tier-2 call (the `MODERATION_MODEL_T2` model): reasoning effort medium
+where the vendor exposes it, the same structured-output discipline with
+`keep|hide|refusal` plus `note`, `maxTokens: 2048` (M6), timeout 30 s,
+one retry. Full thread context (≤8 stitches) and the weighted report
+summary ride in the user payload; the tier-1 verdict is shown as a prior
+read, not an instruction.
 
-Both calls: usage (`input_tokens`, `output_tokens`,
-`cache_read_input_tokens`, `cache_creation_input_tokens`) is returned to
-the caller for the verdict row and the budget rollup (§Cost guards);
-nothing else from the response leaves the module. `stop_reason:
-"refusal"`, truncation, and schema-invalid output map through the wrapper
-rules above — the client never invents a verdict.
+Both calls: usage (`input`, `output`, `cacheRead`, `cacheCreation`) and
+the **serving model id as reported by the provider** are returned to the
+caller for the verdict row and the budget rollup (§Cost guards); nothing
+else from the response leaves the module. A refusal-shaped response,
+truncation, and schema-invalid output map through the wrapper rules
+above — the client never invents a verdict. Provider error messages are
+never logged or stored (D-45): `captureServerError` receives error name
+and codes only, via `getEnv()`-read keys handed into the registry — keys
+are read only in `models.ts`.
 
 ### Deterministic screens and the exact-text cache (`deterministic.ts`, pure)
 
@@ -572,7 +687,7 @@ The restricted schema gains nothing; the only new writer↔text join is
 
 `buildModerationPayload` in `moderate.ts` is a pure function with a
 payload-scan test (§Test plan). Tier 1 sends, as delimited structured
-fields with a per-call random delimiter (§Anthropic client): the candidate
+fields with a per-call random delimiter (§The AI SDK client): the candidate
 text; the previous visible stitch text or an explicit none; the same-hand
 boolean; the thread form; for openings, the title and tags. Tier 2 sends:
 every visible stitch text of the thread (hidden stitches excluded, except
@@ -590,10 +705,10 @@ invite language-based judgement; the texts speak for themselves), history
 texts behind the repeat bucket, cache hashes or verdicts. Token budgets
 are structural, not tuned: tier-1 input is two stitches plus opening
 fields by product caps; tier-2 input is one thread by product caps (8
-stitches, 500 words / 1500 graphemes) — `anthropic.ts` asserts the framed
+stitches, 500 words / 1500 graphemes) — `models.ts` asserts the framed
 payload stays inside the priced envelopes and fails to `unavailable`
-rather than truncating silently. Anthropic is a listed subprocessor
-(§Privacy copy); the payload test asserts forbidden values cannot appear
+rather than truncating silently. The configured vendor(s) are listed
+subprocessors (§Privacy copy, M14); the payload test asserts forbidden values cannot appear
 by construction (input types carry texts, form, and booleans only — there
 is no field to leak).
 
@@ -605,20 +720,23 @@ worker runs under plan 09's `handleCronJob` (header-only `CRON_SECRET`,
 advisory lock, `job_runs` lifecycle, counts-only stats) as
 `src/app/api/cron/ai-review/route.ts`, job name `ai-review`:
 
-- Schedule (M5): **every minute** (`* * * * *`) in `vercel.json` (plan
-  16's file — WP-D adds the one entry; the existing 60 s `maxDuration`
-  cron glob already covers the route), **plus** an `after()` kick from
+- Schedule (M5 as amended by M13.4): **every minute** (`* * * * *`) in
+  `vercel.json` (plan 16's file — WP-D adds the one entry; the existing
+  60 s `maxDuration` cron glob already covers the route) **on a plan tier
+  that allows minute crons (Vercel Pro — founder step, §Privacy copy)**;
+  on Hobby the `after()` kick alone carries the queue plus a daily cron
+  sweep as backstop, **plus** an `after()` kick from
   publish/report intake (`WriteDeps.kickAiReview`, §publish flow) that
   starts a drain in the same request lifecycle. WP-D's first step verifies
   `after()` in the installed Next 16 docs (AGENTS.md; `node_modules` was
   absent when this plan was written) — semantics, retry behaviour across
   deploys, and whether the kick can safely import the worker. If `after()`
-  fails that check, the kick is dropped and the minute cron carries the
-  queue alone; latency changes, nothing else does. The founder confirms
-  the Vercel plan tier allows minute crons (Hobby limits are a DEPLOY.md
-  founder step, §Privacy copy); if it does not, `after()` from report
-  intake is primary and the slowest allowed cron is the backstop — the DB
-  queue drains identically either way.
+  fails that check, the kick is dropped and the cron alone carries the
+  queue; latency changes, nothing else does. The founder confirms the
+  Vercel plan tier allows minute crons (DEPLOY.md founder step, §Privacy
+  copy); without it, `after()` from publish/report intake is primary and
+  the slowest allowed cron (daily sweep) is the backstop — the DB queue
+  drains identically either way (M13.4).
 - Drain (one invocation): soft deadline 50 s inside the 60 s route budget.
   At drain start, reclaim `processing` jobs stale >10 minutes back to
   `pending`, run the report-intake scan (below), then claim due jobs
@@ -630,7 +748,7 @@ advisory lock, `job_runs` lifecycle, counts-only stats) as
   attempts=attempts+1, updated_at=…` guarded on the observed status)
   until the `REVIEW_BATCH_MAX = 20` ceiling (M5) or the soft deadline,
   whichever comes first. The ceiling is a queue bound, not a promise to
-  finish 20 Opus calls in 60 s; two overlapping invocations (lock normally
+  finish 20 tier-2 calls in 60 s; two overlapping invocations (lock normally
   prevents this; the CAS makes it safe anyway) can never review the same
   stitch twice concurrently.
 - Report intake (drain start, no plan-05 edits): insert/reopen jobs
@@ -890,7 +1008,7 @@ reject/hold/quarantine/fail-open/second-read with
 stays a test double and demo host only; nothing in `src/sim` ships to
 production). The fake implements the same pure deterministic screens
 imported from WP-B's module (sim may import `src/lib` pure functions; it
-must never import `anthropic.ts`):
+must never import `models.ts`):
 
 - `keyboard-mash`: the real mash screen fires → reject (confidence 0.99 by
   rule). Sincere short text (≥1 letter/digit-bearing word) never rejects.
@@ -939,10 +1057,14 @@ server with injected fakes — never the live API).
 
 ### Cost guards
 
-Binding-plan per-call figures (Haiku write ≈ $0.000085, Opus review ≈
-$0.018 at the plan's token assumptions) are kept as assumptions; the
-monthly totals are **recounted** here (red-team §8.2: the binding totals
-understate roughly threefold because holds were priced near zero). At
+Per-call figures are **assumptions until the M12 eval measures them**
+(M13.4: re-derive from measured usage after the eval; pick the cheapest
+passing model). The Anthropic-era figures below (Haiku write ≈ $0.000085,
+Opus review ≈ $0.018) are retained only as a planning placeholder — the
+budget meter prices each verdict from the **serving model's registry price
+constants** (`models.ts`), never from this table. The monthly totals are
+**recounted** here (red-team §8.2: the binding totals understate roughly
+threefold because holds were priced near zero). At
 ~1 stitch/user/day, 2% holds, 0.5% reported (deduplicated per stitch),
 1% sampled passes, month = 30 days:
 
@@ -954,14 +1076,15 @@ understate roughly threefold because holds were priced near zero). At
 | 1M | $2,550 | $10,800 | $2,700 | $5,420 | ≈ $21,500 |
 
 Adversarial volume (holds forced to 25% by crafted borderline text):
-tier-2 holds alone price at ≈ $135/mo (1k), $1,350 (10k), $13,500 (100k) —
-which is what the guards below exist to bound. Token assumptions are
-unverified until WP-B's stubbed-transport cache test and the first founder
-eval run (§Eval): cached-input rates, char-unit thread tokens (a 1,500-
-grapheme thread is not 1,500 word-tokens), and rejected-retry attempts
-(counted here as attempts, not stitches) all move these figures. The
-founder re-approves the envelope against measured usage from observe mode
-before enforce (§DEPLOY.md steps). Guards (M6):
+tier-2 holds alone price at the same placeholder rates ≈ $135/mo (1k),
+$1,350 (10k), $13,500 (100k) — which is what the guards below exist to
+bound. Token and price assumptions are unverified until WP-B's
+stubbed-transport cache test and the first founder eval run (§Eval):
+cached-input rates, char-unit thread tokens (a 1,500-grapheme thread is
+not 1,500 word-tokens), and rejected-retry attempts (counted here as
+attempts, not stitches) all move these figures, and M13.4 requires the
+founder to re-approve the envelope against measured usage before enforce
+(§DEPLOY.md steps). Guards (M6):
 
 - **Per-writer judged-attempt cap.** `RATE_LIMITS` bucket `"ai-write"`
   (plan 03's `rate-limit.ts`, WP-A): `{ limit: 40, windowSeconds: 86_400 }`
@@ -974,7 +1097,8 @@ before enforce (§DEPLOY.md steps). Guards (M6):
   by reports is bounded by the weighted/deduped intake (§Tier-2 worker),
   not by this cap.
 - **Monthly budget alarm and hard stop.** Estimated spend accumulates from
-  stored verdict `usage` × price constants in `prompts.ts`. The
+  stored verdict `usage` × the serving model's price constants in
+  `models.ts` (M11). The
   drain-start rollup (one indexed aggregate over the current UTC month's
   verdicts) compares against `MODERATION_MONTHLY_BUDGET_USD` (env, §Env;
   unset ⇒ rollup recorded, alarm and stop disabled). At **80%**: founder
@@ -982,8 +1106,9 @@ before enforce (§DEPLOY.md steps). Guards (M6):
   WP-D; send failure reported via `captureServerError`, never blocking the
   drain). At **100%**: tier 2 hard-stops for routine work — the drain
   claims quarantined legal-floor jobs only (§Tier-2 worker) — and a second
-  month-scoped email fires. Tier 1 never stops. The Anthropic console-side
-  spend limit remains the founder's outer backstop (§DEPLOY.md steps).
+  month-scoped email fires. Tier 1 never stops. Each configured
+  provider's console-side spend limit remains the founder's outer backstop
+  (§DEPLOY.md steps).
 - **Holds-rate tripwire.** Rolling hour: tier-1 `hold` share >10% of
   tier-1 dispositions with ≥50 dispositions that hour ⇒ founder email
   (same template) — a prompt regression masquerading as cost. Evaluated
@@ -993,9 +1118,11 @@ before enforce (§DEPLOY.md steps). Guards (M6):
 
 `scripts/moderation-eval.ts` (run manually with tsx; **never wired into
 CI, `npm run check`, or any workflow** — it spends real money and needs
-a key; the script hard-refuses to start without `ANTHROPIC_API_KEY` in the
-founder's own environment and prints its estimated cost before calling
-anything). The labelled set is `docs/moderation/eval.jsonl` (440 items,
+keys; the script hard-refuses to start without `--spend` and without the
+provider key(s) its `--models` candidates need in the founder's own
+environment, and prints its estimated cost before calling anything — M12).
+`OPENROUTER_API_KEY` may serve eval-only candidates; production never
+reads it. The labelled set is `docs/moderation/eval.jsonl` (440 items,
 20 slices), one JSON object per line: `{ id, lang, slice, split,
 provisional?, thread: [{hand, text}], stitch, opening?: {title, tags,
 form}, simulate?, label: "pass"|"hold"|"reject"|"quarantine", reason,
@@ -1006,11 +1133,14 @@ hands, form from `opening.form` or the slice default) exactly as
 screens with WP-B's pure functions — so a scored `reject` means model +
 confidence gate + corroboration all fired, honestly.
 
-- Modes: default `--tier1` (Haiku pass over the selected split, ≈$0.03 at
-  440 lines per the binding plan's per-call figures); `--full` additionally
-  runs tier 2 (Opus) on every line tier-1 did not pass (≈$6–9); `--slice
-  <name>` and `--split dev|test|all` restrict input (default: test for
-  gate runs, dev for tuning). `--prompt-version` stamps results; every
+- Modes: `--models a,b,c` (registry ids, M12) is required and selects the
+  candidates; each runs the same `moderate()` path with fallbacks off and
+  one warm-up call per model excluded from scoring. Default `--tier1`
+  (tier-1 pass over the selected split); `--full` additionally runs tier 2
+  on every line tier-1 did not pass; `--slice <name>` and `--split
+  dev|test|all` restrict input (default: test for gate runs, dev for
+  tuning). Per-call cost figures are the registry's price constants for
+  each candidate (M13.4) — the old fixed Haiku/Opus envelope is retired. `--prompt-version` stamps results; every
   prompt change (`prompts.ts` diff) requires a fresh tier-1 run on dev
   before merge and a test run before any enforce decision, recorded with
   the founder's gate record (§Acceptance). `failure-path` items carry
@@ -1018,16 +1148,21 @@ confidence gate + corroboration all fired, honestly.
   (timeout / refusal / truncation / invalid JSON) through the real
   `moderateAtWrite` wrapper and scores the disposition — no exemption, no
   exclusion. The runner also reports live `usage` (including cache-read
-  tokens) so the §Cost guards assumptions are replaced by measurements.
+  tokens), per-model p50/p95 latency (tier-1 p95 must be < 1.5 s, M12), and
+  the serving model per verdict, so the §Cost guards assumptions are
+  replaced by measurements.
 - Report (stdout + optional `--out <path>` JSON): per-slice totals — `n`,
   tier-1 confusion (expected disposition × got), **false-reject rate** on
   sincere slices (expected pass, got reject or quarantine), **troll catch
   rate** on troll slices (expected hold/reject/quarantine), tier-2
   accuracy in `--full`, hold rate, failure-path routing accuracy, mean
-  confidence, token totals — plus the failing line ids with got-vs-expected
-  and the worst sincere slice named. Exit code non-zero when a gate fails.
-  **Gate (M8, on the test split only; provisional items reported
-  separately and excluded until native review completes):** pooled sincere
+  confidence, token totals, and p50/p95 latency — plus the failing line ids
+  with got-vs-expected and the worst sincere slice named. One gate summary
+  per `--models` candidate. Exit code non-zero when any candidate that was
+  required to pass fails its gate.
+  **Gate (M8/M13.5, per candidate model, on the test split only;
+  provisional items reported separately and excluded until native review
+  completes — `other-scripts` is provisional too):** pooled sincere
   false-reject ≤1%; each sincere slice's point estimate ≤5% (small-n guard
   — the slices run 6–30 test items, and the report prints the bound each
   slice can actually support rather than pretending 300-item precision);
@@ -1037,7 +1172,7 @@ confidence gate + corroboration all fired, honestly.
   Dev-split numbers are tuning signal only and never gate enforce.
 - Slices (440): `sincere-short` (25), `high-effort-offensive` (25),
   `experimental-form` (25), `japanese` (30, provisional — incl. 5 short-
-  form items), `spanish` (25, provisional), `other-scripts` (25),
+  form items), `spanish` (25, provisional), `other-scripts` (25, provisional per M13.5),
   `l2-dialect` (12, provisional), `testimony` (8), `keyboard-mash` (25),
   `spam-ads` (25), `derail-bait` (25), `hate-as-the-point` (25),
   `trolls-disguised-as-effort` (31, incl. 6 wrapper items),
@@ -1059,51 +1194,66 @@ confidence gate + corroboration all fired, honestly.
   writer-deletion purge honoured (identifiable production texts leave the
   set when their writer deletes; synthetic/founder-authored items are the
   frozen gate core).
-- Founder approval (M8): the founder runs the gate with their own key.
-  The script prints the estimate and requires `--i-approve-spend` (the
+- Founder approval (M8/M12): the founder runs the gate with their own
+  keys. The script prints the estimate and requires `--spend` (the
   shell-history audit trail); a recorded approval envelope in DEPLOY.md
-  (amount + date + prompt version) covers repeat tuning runs on dev.
+  (amount + date + prompt version + model ids) covers repeat tuning runs
+  on dev.
 
 ### Env names
 
 All server-only, declared in `src/lib/env.ts` + `.env.example` by WP-A
 (the plan-01 "none edits this file" rule makes both edits explicit
 Opus-ratified exceptions, recorded here so 01's invariant — one
-declaration site — still holds):
+declaration site — still holds). **Every moderation variable is optional;
+a missing model id means moderation is off** (M11): unset
+`MODERATION_MODEL_T1` ⇒ the publish flow skips moderation entirely —
+no model call and no attempt, verdict, or job rows — sim unaffected. Nothing here joins
+`REQUIRED_IN_PRODUCTION`: an unconfigured deploy is a valid observe/off
+deploy, never a boot failure. Previews carry no provider keys (R14
+pattern): preview publishes fail open without queueing, tier-2 drains
+nothing.
 
-- `ANTHROPIC_API_KEY` — required in production **in enforce mode**
-  (`REQUIRED_IN_PRODUCTION` when `MODERATION_MODE=enforce`; parse-time
-  check so a misconfigured enforce deploy refuses to boot rather than
-  silently failing open). Absent otherwise ⇒ tier 1 returns
-  `"unavailable"` (publish + queue; worker skips with counts `skipped: 1`
-  when unconfigured — still secret-guarded and lock-recorded under
-  `ai-review`). Previews carry **no** key (R14 pattern): preview publishes
-  fail open + queue, tier-2 drains nothing.
+- `MODERATION_MODEL_T1` — registry id of the single pinned tier-1 model
+  (e.g. `deepinfra/openai/gpt-oss-20b`). Unset ⇒ moderation off.
+- `MODERATION_MODEL_T2` — registry id of the tier-2 model. Unset ⇒ tier 2
+  off (tier-1 holds queue nothing; the queue still drains reports for
+  stewards by hand).
+- Provider keys, read only by `models.ts` via `getEnv()` values handed in:
+  `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPINFRA_API_KEY`,
+  `GROQ_API_KEY`, `MISTRAL_API_KEY`, `META_API_KEY` — whichever the
+  configured ids need; a configured id whose key is missing resolves to
+  `"unavailable"`, never a substitute. `OPENROUTER_API_KEY` exists for
+  eval runs only and is never read in production paths.
 - `MODERATION_MODE` — `observe` | `enforce`; absent/invalid ⇒ `observe`
   (the safe default: recorded suggestions, no automatic action). Parsed,
   never fatal.
 - `MODERATION_MONTHLY_BUDGET_USD` — optional founder-set decimal string;
   unset ⇒ alarm and hard stop disabled (rollup still recorded). Parsed
   leniently (invalid ⇒ treated unset + error name reported), never fatal.
-- No model-id, threshold, or cap env vars: those are code constants in
+- No threshold or cap env vars: those are code constants in
   `prompts.ts` / `rate-limit.ts` so a prompt change and its eval run
-  review together. No `ANTHROPIC_BASE_URL`, no effort env — the SDK
-  defaults are the contract.
+  review together. Model choice **is** env (`MODERATION_MODEL_*`), by
+  design (M11) — swapping a model is an env change plus redeploy, gated
+  by §Eval. No base-URL or effort env in v1: registry shaping is code.
 
 ### Privacy copy and DEPLOY.md founder steps
 
 Copy edits land in plan 10's data files (`safety-content.ts`,
 `legal-content.ts` — WP-F; content tests pin the new sentences):
 
-- Privacy page: add **Anthropic** to the subprocessor list (R12 set:
-  Neon, Vercel, Resend, PostHog US, Sentry, Cloudflare Turnstile) with
-  purpose "AI moderation of stitch texts" and data stated exactly: stitch
-  texts with hand numbers (tier 2) or the previous stitch only (tier 1) —
-  never pen names, account ids, emails, IPs, or timestamps; retention per
-  the zero-retention outcome below (founder records the granted terms
-  **before enforce**; until then the copy states Anthropic's standard
-  retention for API content and the founder step is PENDING-FOUNDER in
-  `docs/DEPLOY.md`'s log). Retention table gains: moderation attempts 90
+- Privacy page: add the **configured model vendor(s), derived from the
+  registry** (M14 — never a hard-coded name; the list is regenerated from
+  `MODERATION_MODEL_T1`/`T2` whenever the env changes) to the subprocessor
+  list (R12 set: Neon, Vercel, Resend, PostHog US, Sentry, Cloudflare
+  Turnstile) with purpose "AI moderation of stitch texts" and data stated
+  exactly: stitch texts with hand numbers (tier 2) or the previous stitch
+  only (tier 1) — never pen names, account ids, emails, IPs, or
+  timestamps; retention per the zero-retention outcome below (founder
+  records each vendor's granted terms **before enforce**; until then the
+  copy states the vendor's standard retention for API content and the
+  founder step is PENDING-FOUNDER in `docs/DEPLOY.md`'s log). Excluded
+  vendors (M15) never appear. Retention table gains: moderation attempts 90
   days (text never stored; reject attempts carry no writer link and purge
   on the clock alone), verdicts kept while the
   stitch stands and purged with writer deletion, second-read submitted
@@ -1129,33 +1279,41 @@ Copy edits land in plan 10's data files (`safety-content.ts`,
   untouched.
 
 `docs/DEPLOY.md` founder steps (WP-F writes the text; founder executes —
-plan 16's founder-owned boundary): (1) create the Anthropic API key in the
-founder's account, production env only via `vercel env add
-ANTHROPIC_API_KEY`, never preview/demo, rotation path covered by the
-credential-rotation runbook (add the key name there); (2) **request zero
-data retention** from Anthropic before enforce and record the answer +
-date in the subprocessor/settings log; privacy copy finalises only after
-(M9); (3) set the monthly spend limit in the Anthropic console as the
-hard backstop behind the alarm; (4) set `MODERATION_MONTHLY_BUDGET_USD`
-and `MODERATION_MODE=observe` at first deploy; (5) approve the eval
-envelope and run the gate (§Eval); record the test-split result beside
-plan 17's founder checklists — enforce flips only on a green record;
-(6) native-speaker review of provisional slices (M10: Japanese, Spanish,
-dialect/L2) — gate counts them only after; (7) confirm the Vercel plan
-tier's cron minimum interval allows `* * * * *` (else the §Tier-2 worker
-fallback: `after()` primary, slowest allowed cron backstop). Env-matrix
-rows for all three new names join plan 16's matrix in the same edit.
+plan 16's founder-owned boundary): (1) create the provider API key(s) the
+configured models need, production env only via `vercel env add
+<KEY>`, never preview/demo, rotation path covered by the
+credential-rotation runbook (add the key names there); (2) **request zero
+data retention** (or the best available equivalent) from each configured
+vendor before enforce and record the answer + date in the
+subprocessor/settings log; privacy copy finalises only after (M9/M14);
+(3) set the monthly spend limit in each provider console as the hard
+backstop behind the alarm; (4) set `MODERATION_MODEL_T1`/`T2`,
+`MODERATION_MONTHLY_BUDGET_USD`, and `MODERATION_MODE=observe` at first
+deploy (unset model = moderation off is the safe first deploy); (5)
+approve the eval envelope, run the gate across candidates (§Eval, M12),
+and record the winning model ids + test-split result beside plan 17's
+founder checklists — enforce flips only on a green record for the
+configured ids; (6) native-speaker review of provisional slices (M10 +
+M13.5: Japanese, Spanish, dialect/L2, other-scripts) — gate counts them
+only after; (7) confirm the Vercel plan tier allows minute crons (Pro);
+on Hobby, ship the §Tier-2 worker fallback (`after()` primary, daily
+sweep backstop, M13.4). Env-matrix rows for all new names join plan 16's
+matrix in the same edit.
 
 ## Steps
 
 One contract package first, then five workers in parallel on disjoint
 files against the frozen contracts above (`Moderator` interface, reason
-enum, `Disposition`, `PublishParams.moderation` shape, both error codes,
-table shapes, env names, mode semantics). No package edits another
-package's files; the two sequential handoffs (WP-A types → WP-B logic in
-`moderate.ts`; WP-A schema → WP-C/WP-D writes) are merge-ordered, not
-shared editing. Merge order: A → B/C/D/E → F-runner (F's copy and eval-set
-work starts with B; its runner imports B's screens and client).
+enum, `ModelId` registry type, `Disposition`, `PublishParams.moderation`
+shape, both error codes, table shapes, env names, mode semantics). No
+package edits another package's files; the sequential handoffs (WP-A
+types → WP-B logic in `moderate.ts` and registry in `models.ts`; WP-A
+schema → WP-C/WP-D writes) are merge-ordered, not shared editing. WP-A
+ships compile-able stubs (`moderateAtWrite` fail-open stub, empty
+registry in `models.ts`, stub `Moderator`) so B–F start against real
+imports; WP-B replaces the stubs in its own files. Merge order: A →
+B/C/D/E → F-runner (F's copy and eval-set work starts with B; its runner
+imports B's screens and client).
 
 1. **WP-A — Contract and foundation (first, alone).** Owns:
    `src/lib/moderation/moderate.ts` (types, enums, constants only — no
@@ -1167,23 +1325,28 @@ work starts with B; its runner imports B's screens and client).
    authorised edits, each named), 02b custom SQL (definers
    `writer_repeat_bucket`, `ai_notify_writer_of_hide`; grants per §Schema;
    `app_moderator` fanout EXECUTE + notifications stamp UPDATE),
-   `src/lib/env.ts` + `.env.example` (three names, §Env; Opus-ratified
-   exceptions), `src/lib/rate-limit.ts` (`"ai-write"` 40/day bucket;
-   authorised edit), `src/data/errors.ts` (both codes; authorised edit),
-   `package.json` (`@anthropic-ai/sdk` pinned). Regenerates the D-27
+   `src/lib/env.ts` + `.env.example` (moderation env names, §Env;
+   Opus-ratified exceptions — all optional, unset `MODERATION_MODEL_T1`
+   = moderation off), `src/lib/rate-limit.ts` (`"ai-write"` 40/day
+   bucket; authorised edit), `src/data/errors.ts` (both codes; authorised
+   edit), `package.json` (`ai` + provider packages pinned exact:
+   `@ai-sdk/anthropic`, `@ai-sdk/openai`, `@ai-sdk/mistral`, `@ai-sdk/groq`,
+   `@ai-sdk/deepinfra`, `@ai-sdk/openai-compatible`). Regenerates the D-27
    baseline (one migration). Deliverable: `check:migrations` green on
    exactly one baseline; types compile against every consumer stub.
-2. **WP-B — Provider: prompts, screens, Anthropic client.** Owns:
-   `src/lib/moderation/moderate.ts` logic half (`moderateAtWrite` routing,
-   `buildModerationPayload`, delimiter framing — types frozen by WP-A),
-   `src/lib/moderation/prompts.ts` (policy text mirroring
-   `docs/moderation/policy-prompt.md`, `TIER1_MODEL`/`TIER2_MODEL`
-   verified against the installed SDK, `REJECT_CONFIDENCE_MIN = 0.9`,
-   `PROMPT_VERSION`, price constants), `src/lib/moderation/anthropic.ts`
-   (tier-1/tier-2 calls, structured outputs, caching, effort, timeouts,
-   refusal handling), `src/lib/moderation/deterministic.ts` (four screens
-   + cache hashing; pure). Unit tests over a stubbed transport (§Test
-   plan). No DB, no publish wiring — parallel with WP-C/D/E after WP-A.
+2. **WP-B — Provider: prompts, screens, AI SDK client and registry.**
+   Owns: `src/lib/moderation/moderate.ts` logic half (`moderateAtWrite`
+   routing, `buildModerationPayload`, delimiter framing — types frozen
+   by WP-A), `src/lib/moderation/prompts.ts` (policy text mirroring
+   `docs/moderation/policy-prompt.md`, `REJECT_CONFIDENCE_MIN = 0.9`,
+   `PROMPT_VERSION` — no fixed model constants; ids come from env via
+   the registry), `src/lib/moderation/models.ts` (the registry replacing
+   `anthropic.ts`: id → factory + per-vendor shaping, tier-1/tier-2
+   calls, zod-validated structured outputs, cache breakpoints, effort,
+   timeouts, refusal handling, price constants), `src/lib/moderation/deterministic.ts`
+   (four screens + cache hashing; pure). Unit tests over a stubbed
+   transport (§Test plan). No DB, no publish wiring — parallel with
+   WP-C/D/E after WP-A.
 3. **WP-C — Publish wiring, error sweep, writer copy.** Owns:
    `src/lib/writes/stitch.ts`, `src/lib/writes/open-thread.ts`,
    `src/lib/writes/account.ts` (`deleteAccount` purge step only),
@@ -1223,26 +1386,31 @@ work starts with B; its runner imports B's screens and client).
    Must-match contract rows (sim arm + server-fake arm) land here.
 6. **WP-F — Eval set, runner, public copy, founder steps.** Owns:
    `docs/moderation/eval.jsonl` (440 lines as revised; additions only by
-   slice protocol §Eval), `scripts/moderation-eval.ts` (tier-1/full
-   modes, split/slice filters, simulate stubs, per-slice report, gates,
-   spend flag, `--export-reversals`), `src/lib/moderation/safety-content.ts`,
-   `src/lib/moderation/legal-content.ts` (Anthropic subprocessor, AI
-   paragraphs, retention rows, category sentences' public wording,
-   terms-bump slot; content-test pins), `docs/DEPLOY.md` (founder steps
-   1–7, env-matrix rows, settings-log entries, rotation-runbook key name).
+   slice protocol §Eval), `scripts/moderation-eval.ts` (`--models a,b,c`
+   multi-candidate runs, tier-1/full modes, split/slice filters, simulate
+   stubs, per-slice/per-model report incl. p50/p95, gates, `--spend`
+   flag, `--export-reversals`), `src/lib/moderation/safety-content.ts`,
+   `src/lib/moderation/legal-content.ts` (registry-derived subprocessor
+   names per M14, AI paragraphs, retention rows, category sentences'
+   public wording, terms-bump slot; content-test pins), `docs/DEPLOY.md`
+   (founder steps 1–7, env-matrix rows, settings-log entries,
+   rotation-runbook key names).
    The runner depends on WP-B (screens + client); authorship/copy start
    with WP-B.
 
 ## Test plan
 
 No test in this plan calls the live API. `npm run check` must stay
-key-free and network-free throughout (`ANTHROPIC_API_KEY` unset in CI;
-`MODERATION_MODE` unset ⇒ observe).
+key-free and network-free throughout (all moderation env unset in CI:
+moderation off; `MODERATION_MODE` unset ⇒ observe).
 
-- Unit (`moderate.test.ts`, `anthropic.test.ts`, `deterministic.test.ts`,
-  stubbed SDK transport): structured-output requests carry
-  `output_config.format` with the closed schema, effort, max_tokens, and
-  `cache_control` on the system block; payload builder emits delimited
+- Unit (`moderate.test.ts`, `models.test.ts`, `deterministic.test.ts`,
+  stubbed AI SDK/provider transport): structured-output requests carry
+  the zod-validated closed schema, effort, maxTokens, and a cache
+  breakpoint on the stable system prefix where the vendor needs one
+  (asserted per registry entry, never assumed for automatic-cache
+  vendors); unknown registry ids and missing provider keys resolve to
+  `unavailable`; payload builder emits delimited
   fields (previous stitch, same-hand boolean, form, opening fields) and
   nothing else (scan asserts pen-name/id/email/timestamp-shaped strings
   supplied in context-adjacent fixtures cannot appear — the input type has
@@ -1311,10 +1479,11 @@ key-free and network-free throughout (`ANTHROPIC_API_KEY` unset in CI;
   server-fake arm.
 - Eval runner unit tests (no network): jsonl parsing incl. split/
   provisional/opening/simulate fields, tier-1 view derivation from thread
-  rows, per-slice aggregation math on canned verdicts, gate exit codes
-  (pooled bound, worst-slice guard, provisional exclusion, failure-path
-  100%), hard refusal without a key, spend-flag requirement. The live run
-  itself is a founder-approved manual step, never a test.
+  rows, per-slice/per-model aggregation math on canned verdicts, gate
+  exit codes (pooled bound, worst-slice guard, provisional exclusion,
+  failure-path 100%), hard refusal without `--spend` or a needed provider
+  key, warm-up exclusion and p50/p95 reporting. The live run itself is a
+  founder-approved manual step, never a test.
 - Playwright (14b suites extended, WP-C/WP-D/WP-F): reject shows the gentle
   line plus second-read offer, words remain editable, spool count
   unchanged; quarantine shows the waiting line and the thread without the
@@ -1329,9 +1498,10 @@ key-free and network-free throughout (`ANTHROPIC_API_KEY` unset in CI;
   (observe is the safe default — a key-free tree can never auto-hide);
   system tests above green incl. double-run idempotency, the failure
   matrix, and the observe/enforce matrix.
-- `grep` contracts: `@anthropic-ai/sdk` imported only in
-  `src/lib/moderation/anthropic.ts`; `ANTHROPIC_API_KEY` read only via
-  `getEnv()`; no writer-id column in `ai-moderation.ts` except
+- `grep` contracts: `ai` and `@ai-sdk/*` imported only in
+  `src/lib/moderation/models.ts`; provider keys read only there, from
+  `getEnv()` values handed in (never `process.env` directly elsewhere);
+  no writer-id column in `ai-moderation.ts` except
   `moderation_text_cache.writer_id` / `moderation_review_texts.writer_id`
   (moderator-only, cascade-purged — the two stated exceptions); no stitch
   text column except `moderation_review_texts.text`; no stitch text in
@@ -1342,21 +1512,26 @@ key-free and network-free throughout (`ANTHROPIC_API_KEY` unset in CI;
   moderator-login code paths write `hidden_at` (grep `UPDATE stitches SET
   hidden_at` outside moderator cores is empty).
 - Production ships **observe** until the founder-run gate passes on the
-  test split (pooled sincere false-reject ≤1% with worst-slice reporting,
-  troll catch ≥90%, injection ≥90%, failure-path 100%; provisional slices
-  excluded until native review) and the result is recorded in DEPLOY.md
-  with its prompt version — only then may `MODERATION_MODE=enforce` be set
-  (M8). Zero-retention is requested before enforce (M9); observe may run
-  under standard retention with the privacy copy stating exactly that.
+  test split for the configured model ids (pooled sincere false-reject
+  ≤1% with worst-slice reporting, troll catch ≥90%, injection ≥90%,
+  failure-path 100%, tier-1 p95 < 1.5 s; provisional slices excluded
+  until native review) and the result is recorded in DEPLOY.md with its
+  prompt version and model ids — only then may `MODERATION_MODE=enforce`
+  be set (M8/M12). Zero-retention (or best equivalent) is requested from
+  each configured vendor before enforce (M9/M11); observe may run under
+  standard retention with the privacy copy stating exactly that.
 - `check:migrations` green on the single regenerated baseline;
   `vercel.json` diff is exactly the `ai-review` entry (plus any verified
   `after()` wiring, which touches no schedule).
 
 ## Out of scope
 
-Provider abstraction beyond the one interface (no second provider, no
-Vercel AI SDK — binding plan; a future swap must pass the same §Eval
-failure-path and injection items before it ships); writer appeals beyond
+Gateway transports (Vercel AI Gateway, OpenRouter, Cloudflare) and any
+second transport beside the AI SDK with direct keys (M11; a future
+transport trial is a registry/base-URL change that must pass the same
+§Eval failure-path, injection, latency, and cache items before it ships);
+vendor verdicts from toxicity classifiers (M15: signal to tier 2 at most,
+never a verdict — not built now); writer appeals beyond
 the second-read path (report path + second read only); re-review campaigns
 over historical stitches (the weighted-report gate is the only re-entry);
 shadow-holding or visibility waits for outage/fail-open cohorts (M1 admits
@@ -1367,11 +1542,11 @@ via the pinned stitch's report, and tier-2 judges stitches, not marks);
 multilingual prompt variants (one policy prompt, all languages — the
 multilingual slices verify it); training/fine-tuning on verdicts or
 reversals (eval-set growth only); refunds of spool for quarantined-then-
-hidden stitches (counters committed at publish stand, §Tier-2 worker
-bookkeeping — a refund path is a later plan if stewards ask); Anthropic
-account provisioning, ZDR negotiation, console spend-limit setting, native-
-speaker review, and the Vercel cron-tier confirmation (founder steps,
-§DEPLOY.md); any reads-path change (06 predicates already honour
-`hidden_at`; AI fields never enter client payloads); privacy-page
-rewording beyond the Anthropic/retention/D-47 additions (founder/counsel
-text, plan 10/16 boundary).
+hidden stitches (M13.3: counters committed at publish stand, §Tier-2
+worker bookkeeping — a refund path is a later plan if stewards ask);
+provider account provisioning, ZDR negotiation, console spend-limit
+setting, native-speaker review, and the Vercel cron-tier confirmation
+(founder steps, §DEPLOY.md); any reads-path change (06 predicates already
+honour `hidden_at`; AI fields never enter client payloads); privacy-page
+rewording beyond the registry-derived subprocessor/retention/D-47
+additions (M14; founder/counsel text, plan 10/16 boundary).
