@@ -26,6 +26,17 @@ export const STEWARDS_CANNOT_REVEAL_SENTENCE =
 export const ANONYMOUS_PROMISE_SENTENCE =
   "anonymous to other writers, forever; held under restricted access.";
 
+/** Plan 20/M8: the automated first read, stated plainly. */
+export const AUTOMATED_FIRST_READ_SENTENCE =
+  "every stitch gets a first read from an automated classifier trained on the house policy stated here.";
+
+/** M4: an automated hide is provisional; any steward may restore it. */
+export const AI_HIDE_PROVISIONAL_SENTENCE =
+  "an automated hide is provisional. any steward can restore the words.";
+
+/** CONCEPT house rule, quoted in the automated-moderation paragraph. */
+export const SHORT_IS_FINE_SENTENCE = "short is fine.";
+
 export type ContentSection = {
   heading: string;
   paragraphs: string[];
@@ -45,9 +56,22 @@ export const SAFETY_SECTIONS: ContentSection[] = [
     ],
   },
   {
+    heading: "the automated first read.",
+    paragraphs: [
+      AUTOMATED_FIRST_READ_SENTENCE +
+        " most stitches pass untouched. a stitch the first read flags gets a second, stronger automated read with the whole thread in view, and stewards see every automated decision in their queue.",
+      "genuine writing stays, even when its language is rough. offensive words inside a scene that carries them — swearing at the weather, a slur a character answers, a hard memory plainly told — are writing, and stay. what the automated reads act on is only what is not trying to write: keyboard mash, advertising, bait aimed at the other writers, hate as the whole point, words repeated with no new writing, or explicit detail catalogued for its own sake. " +
+        SHORT_IS_FINE_SENTENCE +
+        " a sincere three-word stitch is good writing in any language or script, and automation never judges politics, grammar, dialect, or a script it does not know.",
+      AI_HIDE_PROVISIONAL_SENTENCE +
+        " a hide made by a steward by hand is different: only the owner can undo it. a stitch suspected of crossing the legal floor — sexual content involving a minor, a credible threat against a real person, a real person's private details, or targeted harassment of an identifiable real person — waits unpublished for its second read, and your words are kept either way. every legal-floor hold and every automated hide is reviewable by a steward.",
+      "sampled checks cover the rest: a share of stitches the first read passed are read again anyway, so the automated reads stay honest.",
+    ],
+  },
+  {
     heading: "hiding, and what anonymous means.",
     paragraphs: [
-      "a steward can hide a stitch, a whole thread, or a hand mark for every reader. hiding an opening stitch hides its thread. a hide can be undone by the owner.",
+      "a steward can hide a stitch, a whole thread, or a hand mark for every reader. hiding an opening stitch hides its thread. a steward-made hide can be undone by the owner; an automated hide can be restored by any steward, as the automated first read section above states.",
       ANONYMOUS_PROMISE_SENTENCE +
         " the house holds the one restricted record that joins a writer to a stitch, and it is not readable by the ordinary app, by stewards, or in any feed, search result, or payload.",
       "anonymous is a promise to other writers. it is not unlinkable by anyone: the restricted record exists, is access-logged when the owner uses it, and answers to lawful process.",
@@ -77,7 +101,7 @@ export const SAFETY_SECTIONS: ContentSection[] = [
     heading: "how to report.",
     paragraphs: [
       "use report on the stitch itself. stewards see the words, how many reports arrived, and a weight for the reporters' account ages — never who reported, and never who wrote under a signature.",
-      "reports are weighed, not merely counted. a burst of brand-new accounts does not outrank one established writer, and reports alone never hide anything: a steward reads, then hides or dismisses.",
+      "reports are weighed, not merely counted. a burst of brand-new accounts does not outrank one established writer, and reports alone hide nothing by themselves: weighted reports open an automated review that a steward then oversees, and a steward reads, then hides or dismisses.",
       "if a hand is frightening you in one thread, block the hand there as well. blocking is instant and private; reporting is the slower, public remedy.",
     ],
   },
