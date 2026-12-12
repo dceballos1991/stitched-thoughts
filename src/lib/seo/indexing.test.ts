@@ -34,6 +34,7 @@ function body(
     stitches: [
       {
         id: "st-opening",
+        parentStitchId: null,
         hand: "hand-random-1",
         signature: "anonymous",
         penName: null,
@@ -42,6 +43,7 @@ function body(
         createdAt: "2026-06-09T09:00:00.000Z",
       },
     ],
+    knottedEndIds: [],
     ...overrides,
   };
 }

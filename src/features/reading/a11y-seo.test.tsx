@@ -1,3 +1,4 @@
+import { deriveStrands } from "@/domain/rules";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
@@ -49,6 +50,7 @@ vi.mock("@/features/compose", async () => {
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => window.location.pathname,
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
 const NOW = "2026-12-11T12:00:00.000Z";
@@ -56,6 +58,7 @@ const NOW = "2026-12-11T12:00:00.000Z";
 function stitch(partial: Partial<Stitch> & { id: string }): Stitch {
   return {
     threadId: "t-a11y",
+    parentStitchId: null,
     hand: "hand-1",
     signature: "anonymous",
     penName: null,
@@ -67,7 +70,7 @@ function stitch(partial: Partial<Stitch> & { id: string }): Stitch {
 }
 
 function thread(partial: Partial<Thread>): Thread {
-  return {
+  const base: Omit<Thread, "strands"> = {
     id: "t-a11y",
     form: "story",
     title: null,
@@ -81,9 +84,13 @@ function thread(partial: Partial<Thread>): Thread {
     keptByMe: false,
     stitches: [
       stitch({ id: "s1", text: "desde la puerta solo miraba el río" }),
-      stitch({ id: "s2", hand: "hand-2", text: "y el río seguía bajando" }),
+      stitch({ id: "s2", hand: "hand-2", parentStitchId: "s1", text: "y el río seguía bajando" }),
     ],
     ...partial,
+  };
+  return {
+    ...base,
+    strands: partial.strands ?? deriveStrands({ stitches: base.stitches, knottedAt: base.knottedAt }),
   };
 }
 
