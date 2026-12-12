@@ -69,36 +69,25 @@ afterEach(() => {
 });
 
 describe("forkRailFromCard", () => {
-  it("dyes each parting strand by its ending hand's rank, the default lit", () => {
+  it("lists every parting strand in creation order, the default lit", () => {
     const card = feedCardForThread(splitThread, splitThread.stitches);
-    expect(card.strandEndColors).toEqual([1, 3]);
     expect(forkRailFromCard(card)).toEqual([
-      { endStitchId: "s2", color: 2, knotted: true, isDefault: false },
-      { endStitchId: "s4", color: 4, knotted: false, isDefault: true },
+      { endStitchId: "s2", knotted: true, isDefault: false },
+      { endStitchId: "s4", knotted: false, isDefault: true },
     ]);
-  });
-
-  it("falls back to the slice's rank for an ending it holds when the ranks are absent", () => {
-    const card = feedCardForThread(splitThread, splitThread.stitches);
-    const legacy = { ...card, strandEndColors: undefined };
-    const fork = forkRailFromCard(legacy);
-    // The default strand's end is in the slice; the sibling resolves to rest colour.
-    expect(fork?.[1]).toMatchObject({ endStitchId: "s4", color: 4 });
-    expect(fork?.[0]).toMatchObject({ endStitchId: "s2", color: 1 });
   });
 
   it("is null on an unsplit card", () => {
     const card = feedCardForThread(plainThread, plainThread.stitches);
-    expect(card.strandEndColors).toEqual([1]);
     expect(forkRailFromCard(card)).toBeNull();
   });
 });
 
 describe("forkRailFromThread", () => {
-  it("reads the whole thread's strands with the thread page's colours", () => {
+  it("reads the whole thread's strands, the reading default lit", () => {
     expect(forkRailFromThread(splitThread, null)).toEqual([
-      { endStitchId: "s2", color: 2, knotted: true, isDefault: false },
-      { endStitchId: "s4", color: 4, knotted: false, isDefault: true },
+      { endStitchId: "s2", knotted: true, isDefault: false },
+      { endStitchId: "s4", knotted: false, isDefault: true },
     ]);
   });
 
@@ -115,7 +104,9 @@ describe("ForkRail", () => {
     const svg = container.querySelector("[data-fork-rail]");
     expect(svg?.getAttribute("aria-hidden")).toBe("true");
     const drawn = [...container.querySelectorAll("[data-fork-strand]")];
-    expect(drawn.map((g) => g.getAttribute("data-thread"))).toEqual(["2", "4"]);
+    // Neutral ink (founder): strands are never dyed in the feed.
+    expect(drawn.every((g) => g.getAttribute("data-thread") === null)).toBe(true);
+    expect(container.querySelectorAll(".stroke-thread, .fill-thread")).toHaveLength(0);
     expect(drawn.map((g) => g.getAttribute("data-knotted"))).toEqual(["true", "false"]);
     // One tied bead (the knotted strand), three tassel ticks per strand.
     expect(container.querySelectorAll("[data-fork-bead]")).toHaveLength(1);

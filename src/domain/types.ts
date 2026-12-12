@@ -369,16 +369,6 @@ export type FeedCard = {
   /** How many strands the thread has split into (1 when unsplit). */
   strandCount: number;
   /**
-   * Each strand's ending hand as a colour rank (0–5, the same
-   * first-appearance ranks `visibleStitches` carry), aligned with
-   * `strands`. The card's forking rail dyes each parting strand by
-   * its ending hand, as the thread page diagram does; endings off
-   * the shown slice carry no words or hand beyond this rank. Optional
-   * so older payloads and hand-built cards still typecheck; readers
-   * fall back to the slice's rank for an ending they hold.
-   */
-  strandEndColors?: number[];
-  /**
    * The default strand's end stitch (rules §9: the strand with the
    * most recent visible stitch), or null when no stitch is visible.
    * The reading page's `?s=<endStitchId>` names the same end.

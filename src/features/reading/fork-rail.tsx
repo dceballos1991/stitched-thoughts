@@ -2,7 +2,7 @@
 
 // The rail forks (strands in the feed, prototype a): a split card's
 // left seam does not fade out under its last shown stitch — it parts.
-// The trunk drops a short way from the seam, then one coloured strand
+// The trunk drops a short way from the seam, then one strand
 // per ending eases out to its lane, ends in a stitch dot, and hangs a
 // small tassel below it, tied with an ink bead when that strand is
 // knotted — the thread page diagram's fringe, at card scale, grown
@@ -10,44 +10,30 @@
 // rests at full ink; her siblings rest quieter and warm to full ink
 // when the card is hovered, like the seam's first tier. Decorative
 // only: the footer's "read 3 strands." already says it in words.
-import { threadColors } from "@/domain/rules";
 import type { FeedCard, Me, Thread } from "@/domain/types";
 import { cx } from "@/ui";
 import { defaultEndId, strandViews } from "./strands/model";
 
 export type ForkRailStrand = {
   endStitchId: string;
-  /** Thread colour 1..6 of the strand's end hand (its last hand). */
-  color: number;
   knotted: boolean;
   /** The strand the card shows; the only one lit at rest. */
   isDefault: boolean;
 };
 
-function clampColor(color: number): number {
-  return Math.min(6, Math.max(1, Math.round(color) || 1));
-}
-
 /**
  * The fork for a feed card, from the card projection alone: every
- * strand in creation order, dyed by its ending hand's colour rank
- * (`strandEndColors`, the same first-appearance ranks the slice
- * stitches carry; an older payload without the ranks falls back to
- * the slice's own rank for any ending the slice happens to hold).
+ * strand in creation order, drawn in neutral ink (founder: the feed
+ * fork is never dyed by hands).
  * Null on an unsplit card, which keeps its plain seam ending.
  */
 export function forkRailFromCard(card: FeedCard): ForkRailStrand[] | null {
   if (card.strandCount <= 1 || card.strands.length <= 1) {
     return null;
   }
-  return card.strands.map((strand, index) => {
-    const seq =
-      card.strandEndColors?.[index] ??
-      card.visibleStitches.find((stitch) => stitch.id === strand.endStitchId)?.colorSeq ??
-      0;
+  return card.strands.map((strand) => {
     return {
       endStitchId: strand.endStitchId,
-      color: clampColor(seq + 1),
       knotted: strand.knotted,
       isDefault: strand.endStitchId === card.defaultStrandEndId,
     };
@@ -56,21 +42,17 @@ export function forkRailFromCard(card: FeedCard): ForkRailStrand[] | null {
 
 /**
  * The fork for a snapshot card, from its whole thread: the visible
- * strands dyed by the whole-thread colour map (the same ranks the
- * thread page diagram uses), the reading default lit. Null unsplit.
+ * strands in neutral ink, the reading default lit. Null unsplit.
  */
 export function forkRailFromThread(thread: Thread, me: Me | null): ForkRailStrand[] | null {
   const views = strandViews(thread, me);
   if (views.length <= 1) {
     return null;
   }
-  const colors = threadColors(thread);
   const fallback = defaultEndId(thread, me, views);
   return views.map((view) => {
-    const end = view.path[view.path.length - 1];
     return {
       endStitchId: view.ref.endStitchId,
-      color: clampColor(end === undefined ? 1 : (colors.get(end.hand) ?? 1)),
       knotted: view.ref.knotted,
       isDefault: view.ref.endStitchId === fallback,
     };
@@ -130,7 +112,6 @@ export function ForkRail({
         return (
           <g
             key={strand.endStitchId}
-            data-thread={strand.color}
             data-fork-strand={strand.endStitchId}
             data-knotted={strand.knotted ? "true" : "false"}
             className={cx(
@@ -143,14 +124,14 @@ export function ForkRail({
               fill="none"
               strokeWidth={strand.isDefault ? 2.1 : 1.9}
               strokeLinecap="round"
-              className="stroke-thread"
+              className="stroke-ink-soft"
             />
             <circle
               cx={laneX}
               cy={DOT_Y}
               r={2.8}
               strokeWidth={1.5}
-              className="fill-thread stroke-paper"
+              className="fill-ink-soft stroke-paper"
             />
             {[-3, 0, 3].map((offset) => (
               <line
@@ -161,7 +142,7 @@ export function ForkRail({
                 y2={DOT_Y + 14}
                 strokeWidth={1.6}
                 strokeLinecap="round"
-                className="stroke-thread"
+                className="stroke-ink-soft"
               />
             ))}
             {strand.knotted ? (

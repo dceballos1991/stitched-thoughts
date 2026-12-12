@@ -290,7 +290,7 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     expect(mark?.querySelectorAll("circle")).toHaveLength(2);
   });
 
-  it("parts the card's rail into a dyed fork on a split card, and only there", () => {
+  it("parts the card's rail into a neutral fork on a split card, and only there", () => {
     const forkThread: Thread = {
       ...uiThread,
       id: "ui1-fork",
@@ -315,8 +315,8 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     const fork = container.querySelector("[data-fork-rail]");
     expect(fork).not.toBeNull();
     const drawn = [...container.querySelectorAll("[data-fork-strand]")];
-    // Endings dyed by their hands' ranks: hand-2 -> thread-2, hand-4 -> thread-4.
-    expect(drawn.map((g) => g.getAttribute("data-thread"))).toEqual(["2", "4"]);
+    // Neutral ink (founder): the feed fork is never dyed by hands.
+    expect(drawn.every((g) => g.getAttribute("data-thread") === null)).toBe(true);
     expect(drawn.map((g) => g.getAttribute("data-fork-strand"))).toEqual(["f2", "f4"]);
     expect(container.querySelectorAll("[data-fork-bead]")).toHaveLength(1);
     unmount();
