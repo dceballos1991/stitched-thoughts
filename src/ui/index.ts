@@ -296,7 +296,7 @@ export {
 } from "./motion/draw-on";
 
 export { SoundProvider, useSound, useSoundOptional, type SoundApi } from "./sound/provider";
-export { SoundToggle, SOUND_CHOICE_LABELS } from "./sound/sound-toggle";
+export { SoundToggle, SOUND_CHOICE_LABELS, SOUND_SHORT_LABELS } from "./sound/sound-toggle";
 export { SoundBellIcon, SoundChimeIcon, SoundFurinIcon, SoundSpeakerIcon, type SoundIconProps } from "./icons/sound-bell";
 export {
   renderSoundOffline,

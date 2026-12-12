@@ -1,17 +1,23 @@
 "use client";
 
 /*
- * The header sound control (ui1): a bell button opening a small menu
- * of the three sound settings, the current one checked. Choosing
- * "no sound." plays its click first, so the last thing heard is the
- * switch itself; choosing a sound on sets it, then confirms. The
- * setting persists per account through the sound provider (default
+ * The header sound control (ui1, wave 2 W1): the chime, a short label
+ * naming the current setting on wider screens, and — before any choice
+ * has been made — one gentle sway of the chime, inviting the first
+ * turn-on. The same control in the same place signed in or out; it
+ * opens the menu of the three sound settings, the current one checked.
+ * Choosing "no sound." plays its click first, so the last thing heard
+ * is the switch itself; choosing a sound on sets it, then confirms.
+ * The setting persists per account through the sound provider (default
  * off, D-18); the menu is the UI SDK menu, keyboard and screen-reader
- * correct (arrows, typeahead, Escape, focus returns to the bell).
+ * correct (arrows, typeahead, Escape, focus returns to the chime).
+ * The visible label is decorative beside the aria-label, which keeps
+ * the full choice names for assistive tech.
  */
 import { Check } from "lucide-react";
 import type { SoundSetting } from "@/styles/sound-tokens";
-import { IconButton } from "../button";
+import { Button } from "../button";
+import { cx } from "../cx";
 import { SoundBellIcon } from "../icons/sound-bell";
 import { Menu, MenuContent, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../menu";
 import { useSound } from "./provider";
@@ -22,10 +28,19 @@ export const SOUND_CHOICE_LABELS: Record<SoundSetting, string> = {
   music: "sound and music.",
 };
 
+/** The short header label per setting (the full names stay in the menu). */
+export const SOUND_SHORT_LABELS: Record<SoundSetting, string> = {
+  off: "sound off.",
+  sounds: "sound.",
+  music: "music.",
+};
+
 const SOUND_CHOICES: SoundSetting[] = ["off", "sounds", "music"];
 
 export function SoundToggle({ className }: { className?: string }) {
-  const { play, setting, setSetting } = useSound();
+  const { play, setting, setSetting, hasExplicitSetting } = useSound();
+  /* The one-time invitation: sway only before the first choice, ever. */
+  const hint = setting === "off" && !hasExplicitSetting;
 
   const choose = (next: SoundSetting) => {
     if (next === setting) {
@@ -46,13 +61,21 @@ export function SoundToggle({ className }: { className?: string }) {
     <Menu>
       <MenuTrigger
         render={
-          <IconButton
+          <Button
             variant="quiet"
-            className={`${className ?? ""} focus-visible:-outline-offset-2`}
+            className={cx(
+              "min-h-11 shrink-0 gap-1.5 px-1 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:px-3",
+              className,
+            )}
             aria-label={`sound: ${SOUND_CHOICE_LABELS[setting]}`}
           >
-            <SoundBellIcon muted={setting === "off"} music={setting === "music"} className="size-5" aria-hidden="true" />
-          </IconButton>
+            <span className={hint ? "inline-flex origin-top animate-sound-hint motion-reduce:animate-none" : "inline-flex"}>
+              <SoundBellIcon muted={setting === "off"} music={setting === "music"} className="size-5" aria-hidden="true" />
+            </span>
+            <span className="hidden sm:inline" aria-hidden="true">
+              {SOUND_SHORT_LABELS[setting]}
+            </span>
+          </Button>
         }
       />
       <MenuContent align="end" sideOffset={8} aria-label="sound">

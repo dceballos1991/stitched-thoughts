@@ -13,6 +13,7 @@ import {
 import type { ButtonSize, ButtonVariant } from "./button";
 import { buttonClassName } from "./button";
 import { cx } from "./cx";
+import { useOpenSound } from "./sound/use-open-sound";
 
 export type PopoverProps = ComponentProps<typeof SdkPopover>;
 export type PopoverVariant = "plain" | "note";
@@ -39,8 +40,22 @@ export type PopoverCloseProps = Omit<ComponentProps<typeof SdkPopoverClose>, "cl
   className?: string;
 };
 
+/*
+ * The popover sounds its own opening and closing (W2): a trigger press
+ * lifts it, a deliberate dismissal settles it. Hover opens and
+ * background dismissals stay silent.
+ */
 export function Popover(props: PopoverProps) {
-  return <SdkPopover {...props} />;
+  const onOpenChange = useOpenSound({
+    open: props.open,
+    defaultOpen: props.defaultOpen,
+    onOpenChange: props.onOpenChange as
+      | ((open: boolean, details?: { reason?: string; canceled?: boolean }) => void)
+      | undefined,
+    openName: "popover.open",
+    closeName: "popover.close",
+  });
+  return <SdkPopover {...props} onOpenChange={onOpenChange as PopoverProps["onOpenChange"]} />;
 }
 
 export function PopoverTrigger({ variant = "secondary", size = "md", className, render, ...props }: PopoverTriggerProps) {

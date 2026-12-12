@@ -36,7 +36,7 @@ describe("ForkChooser", () => {
     expect(container.querySelector("[data-thread]")).toBeNull();
   });
 
-  it("picking another ending calls onPick once and sounds nav.tab", async () => {
+  it("picking another ending calls onPick once and sounds the wrapper toggle press (W2)", async () => {
     const user = userEvent.setup();
     const onPick = vi.fn();
     const sound = makeFakeSound();
@@ -48,7 +48,7 @@ describe("ForkChooser", () => {
     await user.click(screen.getByRole("button", { name: /strand ending By thaw/ }));
     expect(onPick).toHaveBeenCalledTimes(1);
     expect(onPick).toHaveBeenCalledWith("e5b");
-    expect(sound.names()).toEqual(["nav.tab"]);
+    expect(sound.names()).toEqual(["toggle.on"]);
   });
 
   it("pressing the current strand does not pick again", async () => {

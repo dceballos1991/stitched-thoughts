@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import Link from "next/link";
 import { Bookmark, Check, ChevronDown, Plus, X } from "lucide-react";
 import {
@@ -32,6 +32,9 @@ import {
   Menu,
   MenuContent,
   MenuItem,
+  MenuItemIndicator,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
   Popover,
@@ -46,6 +49,7 @@ import {
   ResponsiveDialogDescription,
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
+  SOUND_CHOICE_LABELS,
   SOUND_EVENTS,
   SegmentedControl,
   SegmentedControlIndicator,
@@ -87,6 +91,7 @@ import {
   type DiagramStrand,
   type SoundName,
   type SoundPlayOptions,
+  type SoundSetting,
   type ThreadIndex,
 } from "@/ui";
 
@@ -321,6 +326,114 @@ function brushDemoKeyframes() {
   return frames;
 }
 
+/*
+ * Wave 2 (W1) header sound-control prototypes: three ways to invite the
+ * first sound choice from the header bar. Each opens the same three-choice
+ * menu as the header SoundToggle. The sway hint shows while sound is off
+ * here so the motion can be judged; the header hints once, before any
+ * choice has been made. Captures: shots/kit-sound-variants-*.
+ */
+const VARIANT_LABELS_STATE: Record<SoundSetting, string> = {
+  off: "sound off.",
+  sounds: "sound.",
+  music: "music.",
+};
+const VARIANT_LABELS_INVITE: Record<SoundSetting, string> = {
+  off: "music.",
+  sounds: "sound.",
+  music: "music.",
+};
+
+function SoundVariantMenu({ trigger }: { trigger: ReactElement }) {
+  const { play, setting, setSetting } = useSound();
+  const choose = (next: SoundSetting) => {
+    if (next === setting) {
+      return;
+    }
+    if (next === "off") {
+      play("sound.off");
+      setSetting("off");
+    } else {
+      setSetting(next);
+      play("sound.on");
+    }
+  };
+  return (
+    <Menu>
+      <MenuTrigger render={trigger} />
+      <MenuContent align="start" sideOffset={8} aria-label="sound">
+        <MenuRadioGroup value={setting} onValueChange={(next) => choose(next as SoundSetting)}>
+          {(["off", "sounds", "music"] as SoundSetting[]).map((choice) => (
+            <MenuRadioItem key={choice} value={choice}>
+              <MenuItemIndicator>
+                <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
+              </MenuItemIndicator>
+              {SOUND_CHOICE_LABELS[choice]}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+function SoundVariants() {
+  const { setting } = useSound();
+  const off = setting === "off";
+  const hintClass = off ? "inline-flex origin-top animate-sound-hint" : "inline-flex";
+  const ariaLabel = `sound: ${SOUND_CHOICE_LABELS[setting]}`;
+  const icon = (hint: string) => (
+    <span className={hint}>
+      <SoundBellIcon muted={off} music={setting === "music"} aria-hidden="true" />
+    </span>
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      <Text variant="micro">header sound control variants (wave 2)</Text>
+      <div className="flex flex-wrap items-end gap-6">
+        <div className="flex flex-col items-start gap-1">
+          <SoundVariantMenu
+            trigger={
+              <Button variant="quiet" className="min-h-11 gap-1.5 px-2" aria-label={ariaLabel}>
+                {icon(hintClass)}
+                <span className="hidden sm:inline" aria-hidden="true">
+                  {VARIANT_LABELS_STATE[setting]}
+                </span>
+              </Button>
+            }
+          />
+          <Text variant="meta">a. labelled chime — quiet, label names the state.</Text>
+        </div>
+        <div className="flex flex-col items-start gap-1">
+          <SoundVariantMenu
+            trigger={
+              <Button variant="secondary" className="min-h-11 gap-1.5 px-3" aria-label={ariaLabel}>
+                {icon(hintClass)}
+                <span aria-hidden="true">{VARIANT_LABELS_INVITE[setting]}</span>
+              </Button>
+            }
+          />
+          <Text variant="meta">b. inviting pill — bordered, off invites music.</Text>
+        </div>
+        <div className="flex flex-col items-start gap-1">
+          <SoundVariantMenu
+            trigger={
+              <IconButton variant="quiet" className="size-11" aria-label={ariaLabel}>
+                {icon(hintClass)}
+              </IconButton>
+            }
+          />
+          <Text variant="meta">c. icon only — today&apos;s look, hint added.</Text>
+        </div>
+      </div>
+      <Text variant="meta">
+        The sway plays while sound is off, so it can be judged here; in the header it plays once, before any
+        choice. Below sm the labelled chime sheds its label and matches the icon.
+      </Text>
+    </div>
+  );
+}
+
 function SoundSection() {
   const { play, startVoice, setting, setSetting } = useSound();
   const timers = useRef<number[]>([]);
@@ -465,6 +578,8 @@ function SoundSection() {
           </span>
         </div>
       </div>
+
+      <SoundVariants />
 
       <div className="flex flex-col gap-2">
         <Text variant="micro">knot.hover by thread</Text>

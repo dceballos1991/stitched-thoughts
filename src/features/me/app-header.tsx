@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, Check } from "lucide-react";
+import { Bell } from "lucide-react";
 import { useClient, useNotificationsPage, useStitched } from "@/data/provider";
 import { SPOOL_WORDS, keptToday, threadColors, visibleStitches, wordsLeftToday } from "@/domain/rules";
 import type { Me, Notification, Stitch, Thread } from "@/domain/types";
@@ -12,12 +12,7 @@ import {
   IconButton,
   Menu,
   MenuContent,
-  MenuGroup,
-  MenuGroupLabel,
   MenuItem,
-  MenuItemIndicator,
-  MenuRadioGroup,
-  MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
   Meter,
@@ -28,12 +23,9 @@ import {
   PopoverContent,
   PopoverTitle,
   PopoverTrigger,
-  SOUND_CHOICE_LABELS,
   SoundToggle,
   Text,
-  useSoundOptional,
   useToast,
-  type SoundSetting,
 } from "@/ui";
 import { SearchEntry } from "@/features/search";
 import { moderationCategorySentence } from "@/lib/notifications/bell-payload";
@@ -350,7 +342,7 @@ function NotificationsButton(): ReactNode {
           <IconButton
             aria-label={hasUnread ? `notifications, ${unreadCount} unread` : "notifications"}
             variant="quiet"
-            className="relative size-11 shrink-0 focus-visible:-outline-offset-2"
+            className="relative h-11 w-8 shrink-0 pointer-coarse:w-11 focus-visible:-outline-offset-2 sm:size-11"
           >
             <Bell className="size-4" aria-hidden="true" />
             {hasUnread ? (
@@ -406,7 +398,6 @@ export function AppHeader(): ReactNode {
   const client = useClient();
   const router = useRouter();
   const toast = useToast();
-  const sound = useSoundOptional();
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
   const stateNow = useStitched((state) => state.now);
@@ -414,23 +405,9 @@ export function AppHeader(): ReactNode {
   useNotificationSounds();
 
   const wordsLeft = wordsLeftToday(me);
-  const soundSetting: SoundSetting = sound?.setting ?? "sounds";
 
-  /* The account-menu copy of the sound menu: below `sm` the header
-     bell steps aside and these radio items carry the same three
-     choices, with the same switch sounds. */
-  const chooseSound = (next: SoundSetting) => {
-    if (sound === null || next === soundSetting) {
-      return;
-    }
-    if (next === "off") {
-      sound.play("sound.off");
-      sound.setSetting("off");
-    } else {
-      sound.setSetting(next);
-      sound.play("sound.on");
-    }
-  };
+  /* The sound control lives in the header bar itself, the same in
+     both states (W1): never inside the account menu. */
 
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
@@ -450,7 +427,7 @@ export function AppHeader(): ReactNode {
         {!ready ? null : me === null ? (
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
             <SearchEntry />
-            <SoundToggle className="size-11 shrink-0" />
+            <SoundToggle />
             <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
               sign in
             </Button>
@@ -468,9 +445,7 @@ export function AppHeader(): ReactNode {
               />
             ) : null}
             <div className="flex shrink-0 items-center gap-0 sm:gap-2">
-              <span className="hidden sm:inline-flex">
-                <SoundToggle className="size-11 shrink-0" />
-              </span>
+              <SoundToggle />
               <NotificationsButton />
               <Menu
                 onAction={(value) => {
@@ -488,7 +463,7 @@ export function AppHeader(): ReactNode {
                   }
                 }}
               >
-                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-11 shrink-0 px-0.5 focus-visible:-outline-offset-2 sm:px-2">
+                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2">
                   <span className="max-w-12 truncate sm:max-w-32">{me.penName}</span>
                 </MenuTrigger>
                 <MenuContent align="end" sideOffset={8}>
@@ -497,20 +472,6 @@ export function AppHeader(): ReactNode {
                   <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
                   <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
                   <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
-                  <MenuSeparator />
-                  <MenuGroup>
-                    <MenuGroupLabel className="sm:hidden">sound</MenuGroupLabel>
-                    <MenuRadioGroup value={soundSetting} onValueChange={(next) => chooseSound(next as SoundSetting)}>
-                      {(["off", "sounds", "music"] as SoundSetting[]).map((choice) => (
-                        <MenuRadioItem key={choice} value={choice}>
-                          <MenuItemIndicator>
-                            <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                          </MenuItemIndicator>
-                          {SOUND_CHOICE_LABELS[choice]}
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuGroup>
                   <MenuSeparator />
                   <MenuItem value="sign-out">sign out</MenuItem>
                 </MenuContent>

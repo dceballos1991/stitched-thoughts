@@ -28,6 +28,9 @@ Source: three Muse persona proposals in `docs/sound/` (foley artist, cozy-game a
 | `strand.draw` | the strand map draws itself on a branched thread page | pen scratch + twig rustle, noise only, once per page open; silent under reduced motion or with sound off |
 | `nav.tab` | tab switch | Paper Card Slide |
 | `sheet.open` / `sheet.close` | dialog/drawer | Wooden Drawer Slide / Drawer Soft Close |
+| `menu.open` / `menu.close` | menu opened/closed by press or deliberate dismissal (wave 2 W2, the `src/ui` Menu wrapper) | Paper Flick Open / Settle — the sheet foley, lighter |
+| `popover.open` / `popover.close` | popover opened/closed by press or deliberate dismissal (W2, the Popover wrapper) | Paper Lift / Settle |
+| `toggle.on` / `toggle.off` | toggle pressed on/off (W2, the Toggle/ToggleGroup wrappers; `sound={false}` opts out where a semantic sound already plays) | Desk Switch Click, quieter |
 | `keep.on` / `keep.off` | bookmark | Ribbon Pin In / Out |
 | `follow.on` / `follow.off` | follow | Thread Tie On / Untie |
 | `invite.send` | invite sent | Envelope Slide and Seal Flap |
@@ -54,3 +57,5 @@ Master → limiter (−1 dBTP). UI bus −18 dBFS; typing ≤ −14 dB re bus; s
 A header bell opens a menu of three choices — **no sound.**, **sound effects.**, **sound and music.** — with a check on the current one, mapped to the `off` / `sounds` / `music` setting persisted per account in localStorage (`st-sound`) — this is a real product setting, not simulator code. The bell itself shows the state (muted stroke, plain bell, bell with a sound arc). Default: **off** (D-18), music off unless chosen; the AudioContext starts on the first user gesture, and no context is built at all while sound is off. `prefers-reduced-motion` → no hover sounds (focus only).
 
 `error` plays on blocked actions the UI layer owns (failed copy, share, image, hand-mark save, a mark that cannot be made from the typed initials); features play it the same way for their own unexplained blocks. Plain dialog inputs get the same nib sounds as the composer (the ui Input owns them). Silence is a decision for hand-pad undo / start over and seed hide/show — no token exists for those, and none is invented.
+
+Wave 2 (W1/W2): the header control is the chime with a short state label ("sound off." / "sound." / "music.") in the bar itself, signed in or out — never inside the account menu — swaying once, gently, before the first choice is made. Every menu, popover, drawer/sheet, tab strip and toggle sounds its own press/dismissal transition from its `src/ui` wrapper (hover opens, background dismissals, imperative writes and programmatic changes stay silent, and the setting gates all of it). HoverCard and Tooltip stay silent: they open on hover, and hover is already earned sound.

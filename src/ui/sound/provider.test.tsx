@@ -228,6 +228,35 @@ describe("SoundProvider", () => {
     expect(burstsAfterOff.length).toBe(1);
   });
 
+  it("wrapper surface sounds respect the off setting, then sound once chosen on (W1/W2)", async () => {
+    const user = userEvent.setup();
+    render(
+      <SoundProvider>
+        <SoundToggle />
+      </SoundProvider>,
+    );
+    const win = window as unknown as { __soundLog?: string[] };
+    win.__soundLog = [];
+    act(() => {
+      document.dispatchEvent(new window.Event("pointerdown"));
+    });
+    /* Fresh mounts start off (D-18): opening the sound menu is silent. */
+    const button = screen.getByRole("button", { name: "sound: no sound." });
+    expect(button.textContent).toContain("sound off.");
+    await user.click(button);
+    expect((win.__soundLog ?? []).filter((entry) => entry.startsWith("menu."))).toEqual([]);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+
+    const radio = [...document.querySelectorAll('[role="menuitemradio"]')].find(
+      (el) => el.textContent?.trim() === "sound effects.",
+    ) as HTMLElement;
+    fireEvent.click(radio);
+    expect(await screen.findByRole("button", { name: "sound: sound effects." })).toBeTruthy();
+    expect((win.__soundLog ?? []).filter((entry) => entry.startsWith("sound."))).toEqual(["sound.on"]);
+    /* The short header label follows the choice. */
+    expect(screen.getByRole("button", { name: "sound: sound effects." }).textContent).toContain("sound.");
+  });
+
   it("exposes the reduced-motion flag and gates hover plays to keyboard focus", () => {
     const original = window.matchMedia;
     window.matchMedia = ((query: string) => ({

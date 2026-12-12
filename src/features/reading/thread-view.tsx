@@ -383,6 +383,7 @@ export function KeepToggle({ thread, withLabel = false }: { thread: Thread; with
   const kept = me.keeps.includes(thread.id);
   return (
     <Toggle
+      sound={false}
       aria-label={kept ? "kept" : `keep ${threadLabel(thread)}`}
       variant="icon"
       pressed={kept}

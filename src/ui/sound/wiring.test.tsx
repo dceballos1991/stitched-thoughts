@@ -14,11 +14,21 @@ import {
   DrawerBackdrop,
   DrawerContent,
   DrawerTitle,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
   Tabs,
   TabsIndicator,
   TabsList,
   TabsPanel,
   TabsTab,
+  Toggle,
+  ToggleGroup,
 } from "../index";
 
 beforeAll(() => {
@@ -227,5 +237,204 @@ describe("Drawer sound", () => {
     expect(fake.names()).toEqual([]);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(fake.names()).toEqual(["sheet.close"]));
+  });
+});
+
+describe("Menu sound (W2)", () => {
+  it("plays menu.open on trigger press and menu.close on Escape, silent on mount", async () => {
+    const user = userEvent.setup();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <Menu>
+          <MenuTrigger render={<button type="button">account</button>} />
+          <MenuContent>
+            <MenuItem value="page">your page</MenuItem>
+          </MenuContent>
+        </Menu>
+      </FakeSoundProvider>,
+    );
+    expect(fake.names()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "account" }));
+    await waitFor(() => expect(fake.names()).toEqual(["menu.open"]));
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(fake.names()).toEqual(["menu.open", "menu.close"]));
+  });
+
+  it("sounds menu.close when a plain item is chosen, and stays silent mounting open", async () => {
+    const user = userEvent.setup();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <Menu defaultOpen>
+          <MenuTrigger render={<button type="button">account</button>} />
+          <MenuContent>
+            <MenuItem value="page">your page</MenuItem>
+          </MenuContent>
+        </Menu>
+      </FakeSoundProvider>,
+    );
+    expect(await screen.findByText("your page")).toBeTruthy();
+    expect(fake.names()).toEqual([]);
+
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (el) => el.textContent?.trim() === "your page",
+    ) as HTMLElement;
+    await user.click(item);
+    await waitFor(() => expect(fake.names()).toEqual(["menu.close"]));
+  });
+
+  it("sounds for a controlled menu whose parent opens it, once per transition", async () => {
+    const { rerender } = render(
+      <FakeSoundProvider api={fake.api}>
+        <Menu open={false} onOpenChange={() => {}}>
+          <MenuTrigger render={<button type="button">account</button>} />
+          <MenuContent>
+            <MenuItem value="page">your page</MenuItem>
+          </MenuContent>
+        </Menu>
+      </FakeSoundProvider>,
+    );
+    expect(fake.names()).toEqual([]);
+    rerender(
+      <FakeSoundProvider api={fake.api}>
+        <Menu open onOpenChange={() => {}}>
+          <MenuTrigger render={<button type="button">account</button>} />
+          <MenuContent>
+            <MenuItem value="page">your page</MenuItem>
+          </MenuContent>
+        </Menu>
+      </FakeSoundProvider>,
+    );
+    await waitFor(() => expect(fake.names()).toEqual(["menu.open"]));
+    rerender(
+      <FakeSoundProvider api={fake.api}>
+        <Menu open={false} onOpenChange={() => {}}>
+          <MenuTrigger render={<button type="button">account</button>} />
+          <MenuContent>
+            <MenuItem value="page">your page</MenuItem>
+          </MenuContent>
+        </Menu>
+      </FakeSoundProvider>,
+    );
+    await waitFor(() => expect(fake.names()).toEqual(["menu.open", "menu.close"]));
+  });
+});
+
+describe("Popover sound (W2)", () => {
+  it("plays popover.open/close on trigger press and Escape, silent on mount", async () => {
+    const user = userEvent.setup();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <Popover>
+          <PopoverTrigger render={<button type="button">bell</button>} />
+          <PopoverContent>
+            <PopoverTitle>notifications</PopoverTitle>
+          </PopoverContent>
+        </Popover>
+      </FakeSoundProvider>,
+    );
+    expect(fake.names()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "bell" }));
+    await waitFor(() => expect(fake.names()).toEqual(["popover.open"]));
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(fake.names()).toEqual(["popover.open", "popover.close"]));
+  });
+
+  it("stays silent when a popover mounts already open", async () => {
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <Popover defaultOpen>
+          <PopoverTrigger render={<button type="button">bell</button>} />
+          <PopoverContent>
+            <PopoverTitle>notifications</PopoverTitle>
+          </PopoverContent>
+        </Popover>
+      </FakeSoundProvider>,
+    );
+    expect(await screen.findByText("notifications")).toBeTruthy();
+    expect(fake.names()).toEqual([]);
+  });
+});
+
+describe("Toggle sound (W2)", () => {
+  it("plays toggle.on/off on user presses and nothing on mount", async () => {
+    const user = userEvent.setup();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <Toggle>keep</Toggle>
+      </FakeSoundProvider>,
+    );
+    expect(fake.names()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "keep" }));
+    expect(fake.names()).toEqual(["toggle.on"]);
+
+    await user.click(screen.getByRole("button", { name: "keep" }));
+    expect(fake.names()).toEqual(["toggle.on", "toggle.off"]);
+  });
+
+  it("stays silent for programmatic pressed changes and with sound={false}", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <FakeSoundProvider api={fake.api}>
+        <Toggle pressed={false} onPressedChange={() => {}}>
+          keep
+        </Toggle>
+      </FakeSoundProvider>,
+    );
+    rerender(
+      <FakeSoundProvider api={fake.api}>
+        <Toggle pressed onPressedChange={() => {}}>
+          keep
+        </Toggle>
+      </FakeSoundProvider>,
+    );
+    expect(fake.names()).toEqual([]);
+
+    cleanup();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <Toggle sound={false}>keep</Toggle>
+      </FakeSoundProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "keep" }));
+    expect(fake.names()).toEqual([]);
+  });
+
+  it("plays consumer onPressedChange alongside the wrapper sound", async () => {
+    const user = userEvent.setup();
+    const seen: boolean[] = [];
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <Toggle onPressedChange={(next) => seen.push(next)}>keep</Toggle>
+      </FakeSoundProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "keep" }));
+    expect(seen).toEqual([true]);
+    expect(fake.names()).toEqual(["toggle.on"]);
+  });
+});
+
+describe("ToggleGroup sound (W2)", () => {
+  it("plays once per press from the group, not per item", async () => {
+    const user = userEvent.setup();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <ToggleGroup aria-label="Keep state" defaultValue={[]}>
+          <Toggle value="keep">keep</Toggle>
+          <Toggle value="seed">seed</Toggle>
+        </ToggleGroup>
+      </FakeSoundProvider>,
+    );
+    expect(fake.names()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "keep" }));
+    expect(fake.names()).toEqual(["toggle.on"]);
+
+    await user.click(screen.getByRole("button", { name: "keep" }));
+    expect(fake.names()).toEqual(["toggle.on", "toggle.off"]);
   });
 });

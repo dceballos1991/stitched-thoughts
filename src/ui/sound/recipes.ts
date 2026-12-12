@@ -287,6 +287,32 @@ export function playRecipe(
       noise({ type: "bandpass", freq: 900, freqEnd: pct(400, 10), q: 1.2, glideMs: 180, attackMs: 8, decayMs: 180, pan: panJitter(0.05) });
       noise({ type: "lowpass", freq: 200, q: 0.9, attackMs: 6, decayMs: 90, at: 140, gainDb: -4 });
       break;
+    /* Wave 2 surfaces (W2): the sheet foley, lighter — a menu flicks, a
+       popover lifts, a toggle clicks the desk switch down a notch. */
+    case "menu.open":
+      noise({ type: "bandpass", freq: pct(900, 12), freqEnd: pct(1700, 12), q: 1.5, glideMs: 90, attackMs: 6, decayMs: 120 });
+      noise({ type: "highpass", freq: pct(2600, 10), q: 1, attackMs: 2, decayMs: 40, at: 60, gainDb: -7 });
+      break;
+    case "menu.close":
+      noise({ type: "bandpass", freq: pct(1500, 12), freqEnd: pct(700, 12), q: 1.4, glideMs: 110, attackMs: 6, decayMs: 130 });
+      noise({ type: "lowpass", freq: 220, q: 0.9, attackMs: 5, decayMs: 80, at: 90, gainDb: -5 });
+      break;
+    case "popover.open":
+      noise({ type: "bandpass", freq: pct(700, 10), freqEnd: pct(1200, 10), q: 1.2, glideMs: 140, attackMs: 25, decayMs: 190 });
+      noise({ type: "highpass", freq: pct(2400, 12), q: 0.9, attackMs: 3, decayMs: 50, at: 90, gainDb: -8 });
+      break;
+    case "popover.close":
+      noise({ type: "bandpass", freq: pct(1100, 10), freqEnd: pct(550, 10), q: 1.2, glideMs: 140, attackMs: 8, decayMs: 170 });
+      noise({ type: "lowpass", freq: 200, q: 0.9, attackMs: 5, decayMs: 80, at: 110, gainDb: -5 });
+      break;
+    case "toggle.on":
+      tone({ freq: snapToDorian(around(760, 30)), attackMs: 1, decayMs: 28, gainDb: -5 });
+      noise({ type: "highpass", freq: pct(2700, 10), q: 1, attackMs: 1, decayMs: 32, gainDb: -4 });
+      break;
+    case "toggle.off":
+      tone({ freq: snapToDorian(around(640, 25)), freqEnd: snapToDorian(around(480, 20)), glideMs: 60, attackMs: 1, decayMs: 55, gainDb: -4 });
+      noise({ type: "highpass", freq: pct(2300, 10), q: 1, attackMs: 1, decayMs: 36, gainDb: -5 });
+      break;
     case "keep.on":
       noise({ type: "bandpass", freq: pct(2800, 15), q: 2.4, attackMs: 2, decayMs: 45 });
       tone({ freq: snapToDorian(around(660, 30)), attackMs: 2, decayMs: 60, gainDb: -6 });
