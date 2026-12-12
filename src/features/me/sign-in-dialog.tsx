@@ -14,6 +14,7 @@
 // write-first gate awaits "claimed" | "abandoned" from it, resolved
 // at claim success or on close/abandon/expire.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import Link from "next/link";
 import { Check } from "lucide-react";
 import { useClient, useClientMode, useSignInGate, useStitched } from "@/data/provider";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
@@ -42,7 +43,7 @@ import {
 } from "@/ui";
 import { ReadLanguagesControl } from "./languages";
 
-type Opener = () => Promise<"claimed" | "abandoned">;
+type Opener = (note?: string) => Promise<"claimed" | "abandoned">;
 
 function validationCopy(raw: string, takenNames?: Iterable<string>): string | null {
   const name = normalizePenName(raw);
@@ -100,6 +101,9 @@ function useSignInOpener(
 ) {
   const gate = useSignInGate();
   const [forcedOpen, setForcedOpen] = useState(false);
+  /* Why the gate asked (U7): a held daily-line publish names its
+     consequence in the dialog before the tap resolves. */
+  const [gateNote, setGateNote] = useState<string | null>(null);
   const pendingRef = useRef<((outcome: "claimed" | "abandoned") => void) | null>(null);
   const open = props.open || forcedOpen;
 
@@ -110,9 +114,10 @@ function useSignInOpener(
   }, []);
 
   useEffect(() => {
-    const opener: Opener = () =>
+    const opener: Opener = (note) =>
       new Promise<"claimed" | "abandoned">((resolve) => {
         pendingRef.current = resolve;
+        setGateNote(note ?? null);
         setForcedOpen(true);
       });
     gate.registerSignInOpener(opener);
@@ -141,7 +146,7 @@ function useSignInOpener(
     props.onOpenChange(false);
   }, [props, resolvePending, onClose]);
 
-  return { open, handleOpenChange, closeClaimed, resolvePending };
+  return { open, handleOpenChange, closeClaimed, resolvePending, gateNote };
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +172,7 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
     setAttempted(false);
     setFailed(null);
   }, []);
-  const { open, handleOpenChange, closeClaimed } = useSignInOpener(props, resetForm);
+  const { open, handleOpenChange, closeClaimed, gateNote } = useSignInOpener(props, resetForm);
 
   // Pen names already in use, by skeleton in the validator: every named hand
   // in the threads, plus names I follow. The client backstops names this
@@ -266,6 +271,7 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
     <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
       <ResponsiveDialogContent>
         <ResponsiveDialogTitle>choose a pen name</ResponsiveDialogTitle>
+        {gateNote !== null ? <p className="font-mono text-ui text-ink-soft">{gateNote}</p> : null}
         {form}
       </ResponsiveDialogContent>
     </ResponsiveDialog>
@@ -429,7 +435,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
     setAgeAttested(false);
     setBusy(false);
   }, []);
-  const { open, handleOpenChange, closeClaimed } = useSignInOpener(props, resetForm);
+  const { open, handleOpenChange, closeClaimed, gateNote } = useSignInOpener(props, resetForm);
 
   // Claim-step entry is explicit (the email step's "i already have a
   // link" and the sent step's "i have continued"): an availability
@@ -535,7 +541,11 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
           </FieldError>
         ) : null}
         <FieldDescription>
-          we will send a sign-in link. no password, ever. links last five minutes.
+          we will send a sign-in link. no password, ever. links last five minutes. the{" "}
+          <Link href="/sign-in" className="underline-offset-4 decoration-rule-strong hover:text-ink hover:underline">
+            sign-in page
+          </Link>{" "}
+          does the same.
         </FieldDescription>
       </Field>
       <TurnstileWidget onToken={setTurnstileToken} />
@@ -669,6 +679,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
     <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
       <ResponsiveDialogContent>
         <ResponsiveDialogTitle>{title}</ResponsiveDialogTitle>
+        {gateNote !== null ? <p className="font-mono text-ui text-ink-soft">{gateNote}</p> : null}
         {step === "email" ? emailStep : step === "sent" ? sentStep : claimStep}
       </ResponsiveDialogContent>
     </ResponsiveDialog>

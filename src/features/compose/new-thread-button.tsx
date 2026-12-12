@@ -710,7 +710,14 @@ function NewThreadEntry({
           </div>
         )
       ) : variant === "line" ? (
-        <Button type="button" variant="secondary" size="sm" aria-haspopup="dialog" onClick={openSheet}>
+        <Button
+          type="button"
+          variant="quiet"
+          size="sm"
+          aria-haspopup="dialog"
+          onClick={openSheet}
+          className="text-ui text-ink-soft underline-offset-4 decoration-rule-strong hover:text-ink hover:underline"
+        >
           continue it.
         </Button>
       ) : variant === "seed" ? (

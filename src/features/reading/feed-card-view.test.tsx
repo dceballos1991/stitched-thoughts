@@ -169,7 +169,7 @@ describe("FeedCardView (D-51 colophon marks)", () => {
       </StitchedProvider>,
     );
     const img = await screen.findByRole("img", { name: "heron's hand mark" });
-    expect(img.getAttribute("class")).toContain("w-18");
+    expect(img.getAttribute("class")).toContain("w-14");
     // The markless named hand stays a serif italic name, no image.
     expect(screen.queryByRole("img", { name: "moth light's hand mark" })).toBeNull();
     await waitFor(() =>
@@ -272,22 +272,20 @@ describe("FeedCardView card hierarchy (ui1)", () => {
       ],
     };
     renderCard(splitThread);
-    expect(screen.getByText("3 hands")).toBeTruthy();
+    /* Whole-thread hands over a first-strand slice name the slice (F18). */
+    expect(screen.getByText("3 hands · first strand shown")).toBeTruthy();
     expect(screen.queryByText("1 hand")).toBeNull();
     /* The count lives only in the read action, never again in the meta line. */
     const footer = screen.getByText("lyric").closest("p");
     expect(footer?.textContent).toContain("lyric");
-    expect(footer?.textContent).toContain("3 hands");
+    expect(footer?.textContent).toContain("3 hands · first strand shown");
     expect(footer?.textContent).not.toContain("strands");
     const read = screen.getByRole("link", { name: "read 2 strands." });
     expect(read.getAttribute("href")).toBe("/t/ui1-split");
     expect(screen.getAllByText(/2 strands\./)).toHaveLength(1);
-    // The strands mark (Opus card pass) rides the read link: a split
-    // thread is visible from the feed at a glance; its two strand ends show.
-    const mark = read.querySelector("svg");
-    expect(mark).not.toBeNull();
-    expect(mark?.getAttribute("aria-hidden")).toBe("true");
-    expect(mark?.querySelectorAll("circle")).toHaveLength(2);
+    // No strands mark rides the read link any more (ux apply): the
+    // card's forking rail signals the split, "read 2 strands." names it.
+    expect(read.querySelector("svg")).toBeNull();
   });
 
   it("parts the card's rail into a neutral fork on a split card, and only there", () => {

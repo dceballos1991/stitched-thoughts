@@ -166,7 +166,7 @@ export function FeedCardView({ card }: { card: FeedCard }) {
         reason={reason}
         handCountOverride={card.handCount}
       >
-        {card.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
+        {card.knottedAt !== null ? <ShareButton thread={thread} me={me} withLabel /> : null}
         <KeepToggle thread={thread} />
       </CardFooter>
     </article>

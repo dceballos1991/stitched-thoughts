@@ -118,10 +118,17 @@ export function StitchComposer({
   thread,
   strandTargetId = null,
   onStrandPublished,
+  onCollisionChange,
 }: {
   thread: Thread;
   strandTargetId?: string | null;
   onStrandPublished?: () => void;
+  /**
+   * The open collision's unseen stitch ids (null when none): the page
+   * marks those stitches in the reading column as the new arrival, so
+   * the panel's copy reads as a quotation of them (thread F15).
+   */
+  onCollisionChange?: (newStitchIds: string[] | null) => void;
 }): React.ReactNode {
   const client = useClient();
   const toast = useToast();
@@ -181,6 +188,11 @@ export function StitchComposer({
     afterStitchId: string | null;
     newStitches: Stitch[];
   } | null>(null);
+  useEffect(() => {
+    onCollisionChange?.(collision === null ? null : collision.newStitches.map((stitch) => stitch.id));
+    // onCollisionChange is the page's stable setter; collision drives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collision]);
   const [publishing, setPublishing] = useState(false);
   /* Second-read offer (plan 20 WP-C): shown after a not-a-stitch reject
      until the words change or the ask lands. */
@@ -974,7 +986,7 @@ export function StitchComposer({
                   carriedOver,
                 })}
           </p>
-          <div className="ml-auto flex items-center gap-4">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
             <span id={countsId}>
               <ComposerMeter text={text} />
             </span>

@@ -922,7 +922,7 @@ describe("NewThreadButton", () => {
     expect(screen.getByRole("button", { name: "form: fragment. change the form." })).toBeTruthy();
     expect(screen.getByRole("button", { name: "title, none yet. add a title." })).toBeTruthy();
     expect(screen.getByRole("button", { name: "tags, none yet. add tags." })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "language, undetermined. change." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "language, not detected. change." })).toBeTruthy();
     expect(screen.getByRole("button", { name: "anonymous. change signing." })).toBeTruthy();
     expect(screen.getByRole("button", { name: "use seed" })).toBeTruthy();
     expect(screen.getByText(SEED)).toBeTruthy();

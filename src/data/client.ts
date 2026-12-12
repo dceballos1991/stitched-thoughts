@@ -14,8 +14,9 @@ import type { FeedKind, FeedPage, NotificationsPage, ProfilePage } from "./feed-
  * close/abandon/expire and whenever no opener is registered.
  */
 export type SignInGateContextValue = {
-  requestSignIn(): Promise<"claimed" | "abandoned">;
-  registerSignInOpener(opener: (() => Promise<"claimed" | "abandoned">) | null): void;
+  /** `note` names why sign-in is asked (e.g. a daily-line publish). */
+  requestSignIn(note?: string): Promise<"claimed" | "abandoned">;
+  registerSignInOpener(opener: ((note?: string) => Promise<"claimed" | "abandoned">) | null): void;
 };
 
 export type StitchedClient = {
@@ -157,7 +158,13 @@ export type StitchedClient = {
    * Facade state (`threads`, notifications, drafts) stays for the
    * surfaces plan 14a retains; these methods feed the paged surfaces.
    */
-  fetchFeedPage(kind: FeedKind, cursor?: string): Promise<FeedPage>;
+  /**
+   * `excludeThreadIds` (ux apply U6, R1 server dedupe) applies only to
+   * the first page (`cursor` undefined): seed/door picks the reader
+   * already sees above the feed stay out of that page server-side.
+   * Later pages are unaffected; the feed still de-duplicates by id.
+   */
+  fetchFeedPage(kind: FeedKind, cursor?: string, opts?: { excludeThreadIds?: string[] }): Promise<FeedPage>;
   /**
    * The whole thread (at most 8 stitches per strand, at most 3
    * strands, in publish order with parent links and the strand

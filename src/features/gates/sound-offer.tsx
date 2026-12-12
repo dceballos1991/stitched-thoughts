@@ -56,7 +56,7 @@ export function SoundOffer({
       <span className="font-mono text-ui text-ink-soft">{SOUND_OFFER_COPY}</span>
       <Button
         type="button"
-        variant="primary"
+        variant="secondary"
         size="sm"
         onClick={() => {
           accept();

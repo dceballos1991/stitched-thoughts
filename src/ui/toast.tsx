@@ -107,15 +107,15 @@ export function ToastRegion({ className, side, align, children, ...props }: Toas
   const resolvedSide = side ?? "bottom";
   const placement = !responsive
     ? cx(
-        "left-1/2 w-full max-w-sm -translate-x-1/2",
+        "left-1/2 w-max max-w-80 -translate-x-1/2",
         resolvedSide === "top" ? "top-4" : "bottom-4",
       )
     : wide
-      ? "bottom-4 right-4 w-full max-w-72"
+      ? "bottom-4 right-4 w-max max-w-80"
       : // Phone placement (UXME-29): bottom-centre with a gutter, capped
         // at the column width; overlay-open keeps the same spot above
         // the scrim, so `overlayOpen` no longer changes geometry.
-        "bottom-4 left-1/2 w-full max-w-column -translate-x-1/2 px-4";
+        "bottom-4 left-1/2 w-max max-w-80 -translate-x-1/2 px-4";
   return (
     <SdkToastRegion
       {...props}

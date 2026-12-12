@@ -333,11 +333,11 @@ export function NewThreadForm({
     },
     {
       field: "language",
-      label: langKnown ? languageLabel(lang) : "language",
+      label: langKnown ? languageLabel(lang) : "language · not detected",
       filled: langKnown,
       ariaLabel: langKnown
         ? `language: ${languageLabel(lang)}. ${openField === "language" ? "hide." : "change."}`
-        : `language, undetermined. ${openField === "language" ? "hide." : "change."}`,
+        : `language, not detected. ${openField === "language" ? "hide." : "change."}`,
     },
     {
       field: "signing",
@@ -464,10 +464,14 @@ export function NewThreadForm({
 
           {openField === "language" ? (
             <Field>
-              <FieldLabel>language</FieldLabel>
+              {/* The open chip is the label (F-30); the Select keeps an
+                  sr-only label for assistive tech. */}
+              <span className="sr-only">
+                <FieldLabel>language</FieldLabel>
+              </span>
               <Select
                 value={langKnown ? langPrimary : null}
-                placeholder="undetermined"
+                placeholder="not detected yet"
                 items={langItems}
                 onValueChange={(next) => {
                   if (next !== null) {

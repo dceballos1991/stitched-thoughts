@@ -214,17 +214,29 @@ export function quoteLead(text: string, maxWords = 6): { text: string; hasMore: 
   return { text: hasMore ? folded.replace(/[.!?,;:]+\s*$/u, "") : folded, hasMore };
 }
 
-/** One quiet your-move line: "marrow added to warm milk at midnight." */
+/** One quiet your-move line: "marrow continued warm milk at midnight." */
 export function yourMoveText(actor: string, thread: Thread): string {
   return yourMoveTextForLabel(actor, threadLabel(thread));
 }
 
+/**
+ * The your-move line split for JSX: the actor and verb in mono, the label
+ * quoted in serif italic by the caller. `truncated` marks an
+ * opening-words label that already ends in an ellipsis, so no terminal
+ * period follows it (that would read as four dots).
+ */
+export function yourMoveParts(
+  actor: string,
+  threadLabelText: string,
+): { actor: string; label: string; truncated: boolean } {
+  const label = threadLabelText.toLowerCase();
+  return { actor, label, truncated: label.endsWith("...") };
+}
+
 /** The your-move line from a server-stamped thread label (plan 08 heads). */
 export function yourMoveTextForLabel(actor: string, threadLabelText: string): string {
-  const label = threadLabelText.toLowerCase();
-  // An opening-words label already ends in an ellipsis; a second stop
-  // after it would read as four dots.
-  return label.endsWith("...") ? `${actor} added to ${label}` : `${actor} added to ${label}.`;
+  const { label, truncated } = yourMoveParts(actor, threadLabelText);
+  return truncated ? `${actor} continued ${label}` : `${actor} continued ${label}.`;
 }
 
 export type DisplayStitch = { stitch: Stitch; index: number };

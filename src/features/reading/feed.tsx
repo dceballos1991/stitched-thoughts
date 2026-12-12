@@ -9,14 +9,14 @@
 // (simulator/fakes) keep the legacy snapshot derivation.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { dailyDoors, isFull, seedFeed, unseenStitches, wordsLeftToday } from "@/domain/rules";
+import { dailyDoors, isFull, languageName, seedFeed, unseenStitches, wordsLeftToday } from "@/domain/rules";
 import type { ClientState, Thread, YourMoveHead } from "@/domain/types";
 import { useClient, useFeedPage, useStitched, type FeedPageHook } from "@/data/provider";
 import { Button, Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab, useToast } from "@/ui";
 import { NewThreadPrompt } from "@/features/compose";
 import { DRAFT_DISCARD_FAILED_COPY, STRANDED_DRAFT_COPY } from "@/features/compose/controls";
 import { FeedCardView } from "./feed-card-view";
-import { stitchActorName, threadLabel, yourMoveText, yourMoveTextForLabel } from "./format";
+import { stitchActorName, threadLabel, yourMoveParts } from "./format";
 import { DailyStrip } from "./daily-strip";
 
 function EmptyLine({ children }: { children: ReactNode }): ReactNode {
@@ -41,7 +41,7 @@ function CardList({
   freshFirstIds?: ReadonlySet<string>;
 }): ReactNode {
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const { status, cards, nextCursor, loadMore } = page;
+  const { status, cards, nextCursor, loadMore, retry } = page;
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -70,7 +70,7 @@ function CardList({
             variant="quiet"
             size="sm"
             onClick={() => {
-              void loadMore();
+              void retry();
             }}
           >
             try again.
@@ -128,7 +128,19 @@ export function Feed(): React.ReactNode {
   const toast = useToast();
   const state = useStitched((clientState: ClientState) => clientState);
   const signedOut = state.me === null;
-  const openPage = useFeedPage("open");
+  /* R1 dedupe picks (U6): computed before the page hooks so the open
+     page's first load can carry them as a first-page exclusion. */
+  const freshFirstIds = useMemo((): ReadonlySet<string> => {
+    const ids = new Set<string>();
+    for (const thread of seedFeed(state)) {
+      ids.add(thread.id);
+    }
+    for (const thread of dailyDoors(state)) {
+      ids.add(thread.id);
+    }
+    return ids;
+  }, [state]);
+  const openPage = useFeedPage("open", [...freshFirstIds]);
   const knottedPage = useFeedPage("knotted");
   const followingPage = useFeedPage("following");
 
@@ -232,19 +244,10 @@ export function Feed(): React.ReactNode {
     return moved.slice(0, 3);
   }, [state, yourMoveHeads, openPage.cards]);
 
-  /* R1 dedupe: seed and door picks stay out of the first cards shown,
-     so no opening is listed twice above the first feed card. Snapshot
-     picks only; an empty snapshot (paged HTTP mode) dedupes nothing. */
-  const freshFirstIds = useMemo((): ReadonlySet<string> => {
-    const ids = new Set<string>();
-    for (const thread of seedFeed(state)) {
-      ids.add(thread.id);
-    }
-    for (const thread of dailyDoors(state)) {
-      ids.add(thread.id);
-    }
-    return ids;
-  }, [state]);
+  /* R1 dedupe (above): seed and door picks stay out of the first cards
+     shown, so no opening is listed twice above the first feed card.
+     The client-side hold below the first three fresh cards remains the
+     belt to the first-page exclusion's braces. */
 
   // Until the client is ready the snapshot may be the server one; render
   // nothing rather than flashing signed-out or empty states (flows#1).
@@ -267,34 +270,53 @@ export function Feed(): React.ReactNode {
         yourMoveHeads.length > 0 ? (
           <section data-your-move="" aria-label="your move" className="mb-6">
             <ul className="flex flex-col">
-              {yourMoveHeads.slice(0, 3).map((head) => (
-                <li key={head.threadId}>
-                  <Link
-                    href={{ pathname: `/t/${head.threadId}`, hash: "new" }}
-                    className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
-                  >
-                    {yourMoveTextForLabel(head.actorPenName ?? "someone", head.threadLabel)}
-                  </Link>
-                </li>
-              ))}
+              {yourMoveHeads.slice(0, 3).map((head) => {
+                const parts = yourMoveParts(head.actorPenName ?? "someone", head.threadLabel);
+                return (
+                  <li key={head.threadId}>
+                    <Link
+                      href={{ pathname: `/t/${head.threadId}`, hash: "new" }}
+                      className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                    >
+                      <span>{`${parts.actor} continued `}</span>
+                      <span className="font-serif italic">{`"${parts.label}"`}</span>
+                      {!parts.truncated ? <span>.</span> : null}
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ) : null
       ) : yourMove.length > 0 ? (
         <section data-your-move="" aria-label="your move" className="mb-6">
           <ul className="flex flex-col">
-            {yourMove.map(({ thread, stitch }) => (
-              <li key={thread.id}>
-                <Link
-                  href={{ pathname: `/t/${thread.id}`, hash: "new" }}
-                  className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
-                >
-                  {yourMoveText(stitchActorName(stitch), thread)}
-                </Link>
-              </li>
-            ))}
+            {yourMove.map(({ thread, stitch }) => {
+              const parts = yourMoveParts(stitchActorName(stitch), threadLabel(thread));
+              return (
+                <li key={thread.id}>
+                  <Link
+                    href={{ pathname: `/t/${thread.id}`, hash: "new" }}
+                    className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                  >
+                    <span>{`${parts.actor} continued `}</span>
+                    <span className="font-serif italic">{`"${parts.label}"`}</span>
+                    {!parts.truncated ? <span>.</span> : null}
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         </section>
+      ) : null}
+
+      {state.readLanguages.length > 0 ? (
+        <p className="mb-2 font-mono text-meta text-ink-faint">
+          {`showing ${state.readLanguages.map((code) => languageName(code).toLowerCase()).join(", ")}. `}
+          <Link href="/me#languages" className="inline-flex min-h-11 items-center underline-offset-4 decoration-rule-strong hover:text-ink hover:underline">
+            change.
+          </Link>
+        </p>
       ) : null}
 
       <Tabs defaultValue="open">
@@ -372,7 +394,7 @@ export function Feed(): React.ReactNode {
               page={followingPage}
               emptyLine={
                 <EmptyLine>
-                  follow a pen name from any stitch to see their threads here.{" "}
+                  follow a pen name from a stitch note to see their threads here.{" "}
                   <Link
                     href="/search"
                     className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"

@@ -50,7 +50,7 @@
     --st-ink-faint: oklch(0.92 0.014 88 / 0.64);
     --st-ink-ghost: oklch(0.92 0.014 88 / 0.42);
     --st-ink-wash: oklch(0.92 0.014 88 / 0.11);
-    --st-rule: oklch(0.92 0.014 88 / 0.14);
+    --st-rule: oklch(0.92 0.014 88 / 0.20);
     --st-rule-strong: oklch(0.92 0.014 88 / 0.44);
     --st-seal: oklch(0.64 0.16 35);
     --st-seal-ink: oklch(0.18 0.01 85);
@@ -62,7 +62,10 @@
     --st-thread-4: oklch(0.8 0.1 82);
     --st-thread-5: oklch(0.72 0.08 335);
     --st-thread-6: oklch(0.74 0.06 205);
-    --st-thread-wash: 12%;
+    --st-thread-wash: 8%;
+    --st-texture-paper:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .16 0 0 0 0 .15 0 0 0 0 .12 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4'%3E%3Cpath fill='%2392928a' fill-opacity='0.1' d='M1 3h1v1H1V3zm2-2h1v1H3V1z'/%3E%3C/svg%3E");
   }
 }
 

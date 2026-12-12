@@ -189,7 +189,7 @@ async function fetchSignOut(): Promise<void> {
 
 /** The transport seam: real Server Actions by default, fakes in tests. */
 export type HttpTransport = {
-  fetchFeedPage(kind: FeedKind, cursor?: string): Promise<FeedPage>;
+  fetchFeedPage(kind: FeedKind, cursor?: string, opts?: { excludeThreadIds?: string[] }): Promise<FeedPage>;
   fetchThread(id: string): Promise<Thread | null>;
   fetchProfilePage(penName: string, cursor?: string): Promise<ProfilePage>;
   /** Optional: transports predating the D-51 lookup may omit it. */
@@ -936,19 +936,27 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       return guard(() => transport.suggestTags(prefix));
     },
 
-    async fetchFeedPage(kind, cursor) {
+    async fetchFeedPage(kind, cursor, opts) {
       if (!(await transportReady())) return { cards: [], nextCursor: null };
-      const page = await guard(() => transport.fetchFeedPage(kind, cursor));
+      const page = await guard(() => transport.fetchFeedPage(kind, cursor, opts));
       feedCache.set(`${kind}:${cursor ?? ""}`, page);
       notify(["feed"]);
       // Signed-out viewer: the server cannot filter by a local
       // preference, so cards outside it are dropped here.
       // Undetermined-language cards show for every reader (sim parity).
+      // First-page exclusion (U6): the server action does not take the
+      // option yet, so excluded picks drop here on page one only.
+      const exclude =
+        cursor === undefined && opts?.excludeThreadIds !== undefined && opts.excludeThreadIds.length > 0
+          ? new Set(opts.excludeThreadIds)
+          : null;
+      const visible =
+        exclude === null ? page.cards : page.cards.filter((card) => !exclude.has(card.id));
       const result =
         me !== null || signedOutReadLanguages.length === 0
-          ? page
+          ? { cards: visible, nextCursor: page.nextCursor }
           : {
-              cards: page.cards.filter(
+              cards: visible.filter(
                 (card) =>
                   card.lang === "und" || signedOutReadLanguages.includes(card.lang),
               ),

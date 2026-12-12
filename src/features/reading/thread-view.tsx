@@ -22,9 +22,9 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
   Text,
-  StrandsMark,
   Toggle,
   cx,
+  useMediaQuery,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -38,7 +38,7 @@ import { KnotMark } from "./knot-mark";
 import { forkRailFromThread } from "./fork-rail";
 import { WallSheet } from "./wall-sheet";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel, threadLangAttrs } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handCount, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel, threadLangAttrs } from "./format";
 import { ForkChooser } from "./strands/fork-chooser";
 import {
   diagramModel,
@@ -189,7 +189,7 @@ export function DailyLineHead({
   return (
     <div data-daily-line-head="" className="mb-4">
       <p className="font-serif text-piece italic wrap-anywhere text-ink-soft">
-        {headText}
+        &quot;{headText}&quot;
         {named ? (
           <span className="ml-2 font-mono text-meta whitespace-nowrap text-ink-faint">
             <span aria-hidden="true">· </span>
@@ -264,11 +264,19 @@ export function CardFooter({
   const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
   const strands = strandsLabel(thread);
+  /* Whole-thread hands over a sliced card name the slice they do not
+     cover (feed F18): a first-strand slice of a split thread, or a part
+     shown of an unsplit one, so the count never reads as the slice's. */
+  const sliceHands = handCount({ ...thread, stitches: visible });
   const hands =
     handCountOverride !== undefined
-      ? handCountOverride === 1
-        ? "1 hand"
-        : `${handCountOverride} hands`
+      ? `${handCountOverride === 1 ? "1 hand" : `${handCountOverride} hands`}${
+          handCountOverride > sliceHands
+            ? thread.strands.length > 1
+              ? " · first strand shown"
+              : " · part shown"
+            : ""
+        }`
       : handsLabel({ ...thread, stitches: visible });
   const parts: string[] = [
     FORM_LABELS[thread.form],
@@ -292,22 +300,19 @@ export function CardFooter({
         : "read the whole thread.";
   const readAriaLabel =
     strands !== null || hasMore ? readLabel : "read the whole thread";
-  const strandCount = thread.strands.length;
   /* Card footer (Opus card pass): two levels under the body, never three.
-     First what you can do — the read and add links at ui size, with the
-     strands mark when the thread has split — then one faint line that
+     First what you can do — the read and add links at ui size (a split
+     thread's forking rail above signals the split; "read 3 strands."
+     names it) — then one faint line that
      carries everything about the thread: form, hands, time, and its tags
      as quiet links in the same rhythm. The toggles (keep, share) pin to
      the actions' right edge even when the row wraps on a phone (feed
      F15); meta separators lead their item, as in MetaLine (F9). */
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
+      <div className="flex flex-nowrap items-center justify-between gap-x-5 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
           <Link href={`/t/${thread.id}`} aria-label={readAriaLabel} className={`${quietLinkBase} text-ink`}>
-            {strandCount > 1 ? (
-              <StrandsMark count={strandCount >= 3 ? 3 : 2} className="text-ink-faint" />
-            ) : null}
             {readLabel}
           </Link>
           {door ? (
@@ -345,7 +350,7 @@ export function CardFooter({
             <Link
               href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
               aria-label={`search #${tag}`}
-              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
+              className="inline-flex items-center whitespace-nowrap py-1 underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
             >
               {`#${tag}`}
             </Link>
@@ -453,24 +458,32 @@ function ColophonEntry({
   entry,
   replay,
   replayDelayMs = 0,
+  compact = false,
 }: {
   entry: ColophonEntryData;
   replay: boolean;
   replayDelayMs?: number;
+  /** Card variant (feed F23): the mark zone shrinks to w-14. */
+  compact?: boolean;
 }) {
   return (
     <li className="flex flex-col items-start gap-1.5">
-      {entry.handMark !== null ? (
-        <HandMarkView
-          mark={entry.handMark}
-          penName={entry.penName}
-          size="colophon"
-          replay={replay}
-          replayDelayMs={replayDelayMs}
-        />
-      ) : (
-        <span aria-hidden="true" className="block h-6" />
-      )}
+      {/* Fixed mark zone, bottom-aligned (feed F23): every name shares
+          one baseline whether its hand left a mark or not. */}
+      <span className="flex h-10 items-end">
+        {entry.handMark !== null ? (
+          <HandMarkView
+            mark={entry.handMark}
+            penName={entry.penName}
+            size="colophon"
+            replay={replay}
+            replayDelayMs={replayDelayMs}
+            className={compact ? "w-14" : undefined}
+          />
+        ) : (
+          <span aria-hidden="true" className="block h-10" />
+        )}
+      </span>
       {entry.handMark !== null ? (
         <PenNameLink penName={entry.penName} className="font-mono text-meta text-ink-soft" />
       ) : (
@@ -550,9 +563,20 @@ export function Colophon({ thread, variant }: { thread: Thread; variant: "card" 
       <Text variant="micro" className="text-ink-faint">
         hands
       </Text>
+      {variant === "card" ? (
+        <Text variant="meta" className="text-ink-faint">
+          named hands. anonymous hands leave no mark.
+        </Text>
+      ) : null}
       <ul className={variant === "card" ? "flex flex-wrap gap-x-6 gap-y-4" : "flex flex-wrap gap-x-10 gap-y-5"}>
         {entries.map((entry, index) => (
-          <ColophonEntry key={entry.penName} entry={entry} replay={seen} replayDelayMs={index * 150} />
+          <ColophonEntry
+            key={entry.penName}
+            entry={entry}
+            replay={seen}
+            replayDelayMs={index * 150}
+            compact={variant === "card"}
+          />
         ))}
       </ul>
     </div>
@@ -615,7 +639,7 @@ function CardThread({ thread }: { thread: Thread }) {
         door={door}
         reason={reason}
       >
-        {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
+        {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} withLabel /> : null}
         <KeepToggle thread={thread} />
       </CardFooter>
     </article>
@@ -762,6 +786,25 @@ function FullThread({ thread }: { thread: Thread }) {
     });
   }
   const captured = capture !== null && capture.key === entryKey ? capture : null;
+  /* Collision marking (thread F15): the composer's open collision
+     reports its unseen stitches here, so the reading column marks the
+     first of them with the new-since rule as the new arrival and the
+     panel's copy reads as its quotation. */
+  const [collisionNewIds, setCollisionNewIds] = useState<string[] | null>(null);
+  const handleCollisionChange = (ids: string[] | null) => {
+    setCollisionNewIds((prev) => {
+      if (prev === ids) {
+        return prev;
+      }
+      if (prev !== null && ids !== null && prev.length === ids.length && prev.every((id, i) => id === ids[i])) {
+        return prev;
+      }
+      if (prev === null && ids === null) {
+        return prev;
+      }
+      return ids;
+    });
+  };
   const [landingWash, setLandingWash] = useState(false);
   /* The slip is offered once, right after knotting, in its own sheet. */
   const [shareOpen, setShareOpen] = useState(false);
@@ -850,12 +893,23 @@ function FullThread({ thread }: { thread: Thread }) {
      unseen stitch along this strand (ST2); on another strand it
      simply is not here (rules §7). */
   const newSinceIndex = (() => {
+    const found: number[] = [];
     const id = captured?.firstUnseenId ?? null;
-    if (id === null) {
-      return null;
+    if (id !== null) {
+      const index = activePathStitches.findIndex((stitch) => stitch.id === id);
+      if (index >= 0) {
+        found.push(index);
+      }
     }
-    const index = activePathStitches.findIndex((stitch) => stitch.id === id);
-    return index >= 0 ? index : null;
+    /* A collision landing mid-visit is new on the same terms: the
+       column's first collision stitch takes the rule (F15). */
+    if (collisionNewIds !== null && collisionNewIds.length > 0) {
+      const index = activePathStitches.findIndex((stitch) => collisionNewIds.includes(stitch.id));
+      if (index >= 0) {
+        found.push(index);
+      }
+    }
+    return found.length > 0 ? Math.min(...found) : null;
   })();
   const diagram = useMemo(() => diagramModel(thread, me, views), [thread, me, views]);
   const diagramIsOpen = diagramOpen ?? paramValid === null;
@@ -952,6 +1006,20 @@ function FullThread({ thread }: { thread: Thread }) {
   const wallLineId =
     dailyLine !== null && keptToday(me, now) && thread.dailyLineId === dailyLine.id ? dailyLine.id : null;
 
+  /* Share/keep/invite/wall row (explore F-23): one row, placed by
+     pointer type — in the meta area on coarse pointers so the composer
+     follows the thread directly on a phone, under the thread on fine
+     pointers as before. */
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
+  const actionRow = (
+    <>
+      <ShareButton thread={thread} me={me} withLabel />
+      <KeepToggle thread={thread} withLabel />
+      <InviteControl thread={thread} />
+      {wallLineId !== null ? <WallSheet lineId={wallLineId} headText={dailyLine?.text ?? null} /> : null}
+    </>
+  );
+
   /* Entering the thread: remember that I have seen it up to now (the
      frozen capture above still rules this visit), and land a "#new"
      arrival — scrolled to the first new stitch, washed once, focus in
@@ -1046,6 +1114,10 @@ function FullThread({ thread }: { thread: Thread }) {
         />
       </div>
 
+      {coarsePointer ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">{actionRow}</div>
+      ) : null}
+
       {titled ? (
         <h1 className="mt-2 font-serif text-title text-ink">{thread.title}</h1>
       ) : (
@@ -1112,12 +1184,13 @@ function FullThread({ thread }: { thread: Thread }) {
 
       <Colophon thread={thread} variant="full" />
 
-      <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <ShareButton thread={thread} me={me} withLabel />
-        <KeepToggle thread={thread} withLabel />
-        <InviteControl thread={thread} />
-        {wallLineId !== null ? <WallSheet lineId={wallLineId} headText={dailyLine?.text ?? null} /> : null}
-      </div>
+      {/* Fine pointers: the action row stands under the thread. Coarse
+          pointers render the same single row up in the meta area instead
+          (above), so the composer follows the thread directly on a
+          phone (explore F-23). */}
+      {coarsePointer ? null : (
+        <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">{actionRow}</div>
+      )}
       <ShareButton
         thread={thread}
         me={me}
@@ -1172,6 +1245,7 @@ function FullThread({ thread }: { thread: Thread }) {
               thread={composerThread}
               strandTargetId={strandTarget}
               onStrandPublished={() => setStrandTarget(null)}
+              onCollisionChange={handleCollisionChange}
             />
           </>
         )}

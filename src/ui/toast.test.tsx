@@ -68,7 +68,8 @@ describe("Toaster placement (flows#3)", () => {
     await fire(user);
     expect(region().className).toContain("bottom-4");
     expect(region().className).toContain("left-1/2");
-    expect(region().className).toContain("max-w-column");
+    expect(region().className).toContain("max-w-80");
+    expect(region().className).toContain("w-max");
     expect(region().className).not.toContain("top-16");
     expect(region().getAttribute("data-side")).toBe("bottom");
   });
@@ -84,7 +85,8 @@ describe("Toaster placement (flows#3)", () => {
     await fire(user);
     expect(region().className).toContain("bottom-4");
     expect(region().className).toContain("right-4");
-    expect(region().className).toContain("max-w-72");
+    expect(region().className).toContain("max-w-80");
+    expect(region().className).toContain("w-max");
     expect(region().className).not.toContain("-translate-x-1/2");
     expect(region().getAttribute("data-side")).toBe("bottom");
   });

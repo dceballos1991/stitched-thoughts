@@ -3364,23 +3364,42 @@ export function createSimClient(): SimClient {
       return cards.slice(0, DAILY_WALL_MAX);
     },
 
-    async fetchFeedPage(kind, cursor) {
+    async fetchFeedPage(kind, cursor, opts) {
       // Paged projection over the same ordering the snapshot feeds use
       // (open/knotted/following), sliced by cursor; cards assemble over
       // the reader-visible set exactly as plan 06's serialize will.
+      // First-page exclusion (U6): picks already shown above the feed
+      // stay out of page one — deferred to the end of the ordering, not
+      // dropped (no pick is ever lost from the feed). The offset cursor
+      // rides over that ordering, so the exclusion set travels inside
+      // later cursors ("<offset>|<id>,<id>"); filtering only page one
+      // would shift every later offset and skip threads outright.
       const snapState = snap(state);
-      const threads =
+      const allThreads =
         kind === "knotted"
           ? knottedFeed(snapState)
           : kind === "following"
             ? followingFeed(snapState)
             : openFeed(snapState);
+      const cursorExclude =
+        cursor !== undefined && cursor.includes("|") ? cursor.slice(cursor.indexOf("|") + 1).split(",").filter(Boolean) : undefined;
+      const exclude = cursor === undefined ? opts?.excludeThreadIds : cursorExclude;
+      const threads =
+        exclude !== undefined && exclude.length > 0
+          ? [
+              ...allThreads.filter((thread) => !exclude.includes(thread.id)),
+              ...allThreads.filter((thread) => exclude.includes(thread.id)),
+            ]
+          : allThreads;
       const { page, nextCursor } = pageOf(threads, cursor);
       return {
         cards: page.map((thread) =>
           feedCardForThread(thread, visibleStitches(thread, snapState.me)),
         ),
-        nextCursor,
+        nextCursor:
+          nextCursor !== null && exclude !== undefined && exclude.length > 0
+            ? `${nextCursor}|${exclude.join(",")}`
+            : nextCursor,
       };
     },
 

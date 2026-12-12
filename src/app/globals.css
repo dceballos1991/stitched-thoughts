@@ -53,11 +53,10 @@
   }
 }
 
-/* feed card windowing (perf#4): the browser skips rendering off-screen
-   cards and remembers their size once seen */
-@utility cv-auto {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 24rem;
+/* the active stitch wash: alpha from --st-thread-wash per theme, so the
+   dark wash matches light instead of computing a fixed 8% slab */
+@utility bg-thread-wash {
+  background-color: color-mix(in oklab, var(--color-thread) var(--st-thread-wash), transparent);
 }
 
 /* fades long feed cards into the paper (a colour overlay shows a hard edge on the texture) */

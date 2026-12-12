@@ -4193,3 +4193,105 @@ needed in other packages' files:
   meter: add an optional `hideSpool?: boolean` prop to `ScriptMeter` that
   renders only the count/limit span, and compose can delegate again. Wording
   and danger states must stay identical to `ComposerMeter`.
+
+## ux apply integration
+
+Branch `ux/all` (= main at start). Merged in order, docs conflicts unioned
+(`git merge-file` equivalent by base-prefix union), code conflicts resolved so
+every package's fixes survive: `ux/ua-header`, `ux/ua-me`, `ux/ua-home`,
+`ux/ua-card`, `ux/ua-thread`, `ux/ua-compose`, then `proto/sf-a` (feed
+forking rail in neutral ink, founder-approved). The one code conflict
+(feed.tsx card list) kept ua-home's dedupe ordering + "that's all for now."
+end line and dropped `cv-auto` entirely (see below), which unclips proto's
+rail, fork and stitch notes alike.
+
+Cross-package requests applied (every entry in the six
+"## ux apply — cross-package requests" sections plus the filed items in the
+package final messages):
+
+- ua-header: F34 language line above the feed tabs ("showing english.
+  change." → /me#languages); UXME-17 "continued" verb; UXME-18 quoted
+  your-move label (new `yourMoveParts` in format.ts, serif-italic quoted
+  label in feed); UXME-33 tab focus ring hugs via `focus-visible:-outline-offset-2`;
+  F40 dark `--st-rule` 0.14 → 0.20 + dark texture-paper dot layer 0.1;
+  R6 sound candidate exports + /kit candidates row (speaker chosen stands);
+  UXME-29 DESIGN.md toast sentence; UXME-31 /me anchors (landed by ua-me:
+  `#kept`, `#hand`, `#languages`).
+- ua-card: feed `cv-auto` removed from card wrappers and the now-unused
+  `@utility cv-auto` deleted (seams, knots, side notes and the fork rail no
+  longer paint-clipped); sliced-card hands qualifier ("· first strand
+  shown" / "· part shown"); keep/share pinned (`flex-nowrap` outer row);
+  tag links `py-1` (26px fine-pointer height); colophon fixed mark zone
+  (`h-10` bottom-aligned, markless same-height spacer), card marks `w-14`,
+  card-only "named hands. anonymous hands leave no mark."; knotted-card
+  share word (`withLabel` at both card call sites); dark thread wash
+  (`--st-thread-wash` dark 12% → 8%, new `bg-thread-wash` utility in
+  globals.css, thread-body swap). Token note: no new color token values —
+  the wash utility + two dark token adjustments above are the additions.
+- ua-compose: collision column marking (composer reports open-collision
+  stitch ids up; the reading column takes the new-since rule above the
+  first collision stitch, so the panel copy reads as its quotation);
+  composer action-row collapse on coarse pointers (one share/keep/invite/
+  wall row, placed in the meta area under `(pointer: coarse)`, under the
+  thread otherwise — single DOM node via `useMediaQuery`); collision copy
+  in CONCEPT/DESIGN ("your words are kept."); `ScriptMeter` optional
+  `hideSpool` prop (compose keeps its own `ComposerMeter`).
+- ua-home: "continue it." as quiet text link (line variant; daily-strip
+  test updated); seed-variant spool stand-down (already landed by
+  ua-compose, verified); card-head quoting (`DailyLineHead` wraps the head
+  in straight quotes on cards and the full page); tabs `uppercase` removed
+  in src/ui; feed `retry()` in `useFeedPage` wired to the error line's
+  "try again." (test added); R1 server dedupe seam (`fetchFeedPage` gains
+  optional first-page `excludeThreadIds`: sim defers picks to the end of
+  the ordering with the set riding inside later offset cursors — filtering
+  only page one would skip threads; HTTP transport filters page one
+  client-side until the server action takes the option; provider passes
+  the feed's picks, test added); signed-out line consequence (held
+  new-thread draft's `dailyLineId` becomes the gate note "sign in to
+  continue today's line.", threaded requestSignIn(note) → opener →
+  both sign-in dialogs).
+- ua-me: following empty copy ("from a stitch note") + search writers link
+  (link landed by ua-home, copy finished here); compose language labels
+  (duplicate FieldLabel sr-only, placeholder "not detected yet", chip
+  "language · not detected"); cold-load thread gate (F-01: thread page
+  confirms missing only via a current-client fetch after provider ready,
+  the writer-profile pattern; unconfirmed stands in the loading line);
+  sound-offer demoted primary → secondary; sign-in page heading `text-title`
+  + page/dialog entry notes cross-linked; ui primary disabled border →
+  `border-rule-strong`; CONCEPT R9 seed-id exception documented.
+- ua-thread: note settle gate (`sheetOpenRef` mirrors sheetOpen; settle,
+  pointer-leave and blur stand down while a share/invite sheet is open —
+  regression test added); blocked copy mono (landed by ua-compose,
+  verified); `#add` landings scroll the composer into centre for both
+  invite and plain entries (`attemptFocus` guard dropped); toast width
+  (`w-max max-w-80` placements); pin-scroll centre (landed by ua-card,
+  verified); thread-page loading line ("loading." instead of blank).
+
+Item 3 (StrandsMark): removed from the feed card footer read link ("read 3
+strands." stands alone; the forking rail signals the split); deleted
+`src/ui/icons/strands-mark.tsx` and its export — no other usage remained
+(verified by search). The split-card test now asserts no svg rides the
+read link.
+
+Screenshot-found fixes during verification: composer footer meter+publish
+wrap (`flex-wrap justify-end` — publish was clipped at 390×430 keyboard
+height); sim exclusion deferred ordering (above — "What the Loom Kept"
+was vanishing from the feed entirely).
+
+Verification (one dev server, port 4580, sim mode; stopped after):
+
+- `npm run check` exit 0, zero warnings (1756 tests pass incl. 3 new).
+- `next build` exit 0.
+- Playwright (system Chromium, DSF 1) re-shoots in
+  `/home/foxdi3/projects/stitched-workers/ux/after/` (58 shots): home
+  signed out/in, feed around "What the Loom Kept", full strand thread
+  unpicked, stitch note hover at 1280, composer at 390×430 keyboard
+  height, new-thread sheet with tags, sound/spool/bell/account menus,
+  /me, writer signed out, tag hub, search sheet, 404 — at 390 and 1280,
+  light and dark. Every shot viewed; defects found were fixed above.
+  The sim panel toggle visible in shots is sim chrome (deleted with
+  src/sim), not product UI.
+
+Left: UXME-34 (audit http-mode /me sections before sign-off — no code, by
+design absent in sim); backend support for server-side first-page
+exclusion (seam + client filtering landed; plan-18-style server work).

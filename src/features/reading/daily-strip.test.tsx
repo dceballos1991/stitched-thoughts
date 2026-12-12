@@ -353,10 +353,12 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     expect(within(block).getByText(QUOTED_LINE)).toBeTruthy();
     /* No separate invitation sentence stands over the button any more. */
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
-    /* One secondary line action only: WP2's line button, never a second
-       plain "start a thread" beside the seed door. */
+    /* One quiet text-link line action only (ux apply U1): WP2's line
+       button restyled as a quiet link, never a second plain
+       "start a thread" beside the seed door. */
     const cont = within(block).getByRole("button", { name: "continue it." });
-    expect(cont.className).toContain("border-rule-strong");
+    expect(cont.className).toContain("underline");
+    expect(cont.className).not.toContain("border-rule-strong");
     expect(cont.className).not.toContain("text-paper");
     expect(within(block).queryByRole("button", { name: "start a thread" })).toBeNull();
     /* R1 compact: one label for the band (no second seed label), the

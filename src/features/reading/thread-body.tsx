@@ -129,7 +129,19 @@ export function ThreadBody({
   const lastShown = stitches[stitches.length - 1];
   const showsSeamEnding = lastShown !== undefined && lastShown.index === total - 1;
 
+  // The note owns any sheet opened from it (share/invite); settling
+  // unmounts the note and would close that sheet. Mirror the flag into
+  // a ref so every settle path (blur, pointer-leave, Escape, read-back)
+  // can stand down while a sheet is up (thread F1).
+  const sheetOpenRef = useRef(false);
+  useEffect(() => {
+    sheetOpenRef.current = sheetOpen;
+  }, [sheetOpen]);
+
   const settle = useCallback(() => {
+    if (sheetOpenRef.current) {
+      return;
+    }
     setActive(null);
     setPinned(null);
   }, []);
@@ -252,6 +264,9 @@ export function ThreadBody({
         }
       }}
       onPointerLeave={() => {
+        if (sheetOpenRef.current) {
+          return;
+        }
         setThreadHovered(false);
         rearmRef.current = false;
         if (pinned === null) {
@@ -259,6 +274,9 @@ export function ThreadBody({
         }
       }}
       onBlur={(event) => {
+        if (sheetOpenRef.current) {
+          return;
+        }
         if (pinned === null && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setActive(null);
         }
@@ -547,7 +565,7 @@ export function ThreadBody({
                 data-stitch-text=""
                 {...(isLandingWash ? { "data-landing-wash": "true" } : {})}
                 className={`-mx-1 rounded-xs px-1 transition-colors duration-slow ease-ink ${
-                  isActive || isLandingWash ? "bg-thread/8" : "bg-transparent"
+                  isActive || isLandingWash ? "bg-thread-wash" : "bg-transparent"
                 }`}
                 onPointerUp={(event) => {
                   if (event.pointerType !== "mouse") {

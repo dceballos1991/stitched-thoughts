@@ -110,9 +110,9 @@ beforeAll(() => {
 });
 
 describe("ThreadPage readiness", () => {
-  it("renders nothing before the thread loads instead of 404ing a missing thread", () => {
-    const { container } = renderPage(makeState({ ready: false, threads: [] }), "created-this-session");
-    expect(container.textContent).toBe("");
+  it("stands in the loading line before the thread loads instead of 404ing a missing thread", () => {
+    renderPage(makeState({ ready: false, threads: [] }), "created-this-session");
+    expect(screen.getByText("loading.")).toBeTruthy();
     expect(screen.queryByText(/isn't here/)).toBeNull();
   });
 

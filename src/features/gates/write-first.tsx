@@ -106,7 +106,13 @@ export function useTrialPublish(onPublishReady: (held: HeldPublish) => void | Pr
           /* the composer still holds the words; the interrupt goes on */
         }
         setIsHeld(true);
-        const outcome = await requestSignIn().catch((): "abandoned" => "abandoned");
+        /* A daily-line opening names its consequence before the tap
+           resolves (ux apply U7): the held draft carries the line id. */
+        const note =
+          held.draft.kind === "new-thread" && held.draft.dailyLineId
+            ? "sign in to continue today's line."
+            : undefined;
+        const outcome = await requestSignIn(note).catch((): "abandoned" => "abandoned");
         if (outcome !== "claimed") {
           return "abandoned";
         }

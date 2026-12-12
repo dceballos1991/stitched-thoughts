@@ -476,7 +476,7 @@ describe("Feed tabs", () => {
 
     await user.click(screen.getByRole("tab", { name: "following" }));
     expect(
-      await screen.findByText(/follow a pen name from any stitch to see their threads here\./),
+      await screen.findByText(/follow a pen name from a stitch note to see their threads here\./),
     ).toBeTruthy();
     expect(screen.getByRole("link", { name: "search writers." }).getAttribute("href")).toBe("/search");
   });
@@ -1786,6 +1786,20 @@ describe("knot sound gates", () => {
     fireEvent.focusIn(knot);
     expect(fake.count("knot.hover")).toBe(0);
   });
+
+  it("keeps the note mounted while its share sheet is open (thread F1 settle gate)", async () => {
+    renderWithSound(makeState(), <ThreadView thread={openThread} variant="full" />);
+    const user = userEvent.setup();
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    fireEvent.pointerEnter(knot, { pointerType: "mouse" });
+    const shareBtn = await screen.findByRole("button", { name: "share stitch s2" });
+    await user.click(shareBtn);
+    // The pointer leaving the thread would normally settle the note;
+    // with the sheet open the note (and its sheet) must stand.
+    const body = document.querySelector("[data-thread-body]");
+    fireEvent.pointerLeave(body as HTMLElement);
+    expect(screen.getByRole("button", { name: "share stitch s2" })).toBeTruthy();
+  });
 });
 
 describe("your move; land on the new stitch", () => {
@@ -1842,10 +1856,12 @@ describe("your move; land on the new stitch", () => {
   it("shows uncounted your-move lines above the open tab for threads I stitched or opened", async () => {
     renderWith(movedState(), <Feed />);
 
-    const marrow = await screen.findByRole("link", { name: "marrow added to warm milk at midnight." });
+    const marrow = await screen.findByRole("link", { name: /marrow continued/ });
+    expect(marrow.textContent).toBe('marrow continued "warm milk at midnight".');
     expect(marrow.getAttribute("href")).toBe("/t/moved-mine#new");
     expect(marrow.textContent).not.toMatch(/\d/);
-    const someone = screen.getByRole("link", { name: "someone added to quiet harbour." });
+    const someone = screen.getByRole("link", { name: /someone continued/ });
+    expect(someone.textContent).toBe('someone continued "quiet harbour".');
     expect(someone.getAttribute("href")).toBe("/t/moved-opened#new");
     // Newest move first.
     expect(
