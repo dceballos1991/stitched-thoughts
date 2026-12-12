@@ -141,7 +141,7 @@ export function AppHeader(): ReactNode {
 
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
-      <div className="mx-auto flex w-full max-w-column items-center justify-between gap-2 px-6 py-2 sm:gap-3">
+      <div className="mx-auto flex w-full max-w-column items-center justify-between gap-6 px-6 py-2">
         <Link
           href="/"
           className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-title text-ink"
@@ -157,7 +157,8 @@ export function AppHeader(): ReactNode {
         ) : (
           <div className="flex min-w-0 items-center gap-1 sm:gap-3">
             <span className="hidden min-h-11 items-center whitespace-nowrap font-mono text-meta text-ink-soft sm:flex">
-              {spool}
+              <span aria-hidden="true">{spool.replace(/ words? left$/, " left")}</span>
+              <span className="sr-only">{spool}</span>
             </span>
             <NewThreadButton variant="header" />
             <span className="hidden shrink-0 sm:block">
@@ -181,7 +182,7 @@ export function AppHeader(): ReactNode {
                   }
                 />
               ) : (
-                <MenuTrigger variant="quiet" className="min-h-11 min-w-11 max-w-44 truncate px-2">
+                <MenuTrigger variant="quiet" className="min-h-11 min-w-11 max-w-32 truncate px-2">
                   {me.penName}
                 </MenuTrigger>
               )}
