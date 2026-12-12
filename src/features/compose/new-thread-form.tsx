@@ -4,7 +4,7 @@ import { useId, useRef, useState, type RefObject } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useStitched } from "@/data/provider";
 import { primaryLanguageSubtag, TITLE_MAX_WORDS } from "@/domain/rules";
-import type { Form, Signature, Stitch, Thread } from "@/domain/types";
+import type { DailyLine, Form, Signature, Stitch, Thread } from "@/domain/types";
 import { languageLabel } from "@/features/reading/format";
 import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import {
@@ -27,6 +27,7 @@ import {
 } from "@/ui";
 import { COMMON_LANGUAGES, TagField } from "./tag-field";
 import {
+  DailyLineHead,
   DraftBanner,
   insertSeedAt,
   ReadBackPreview,
@@ -48,7 +49,8 @@ import { useTypingSound, useWordLimitSound } from "./sound-hooks";
  * rides in the collapsed line too). All values are controlled by the
  * caller, so a draft survives closing the sheet. `lang` is the effective
  * language (detected from the opening until the writer picks one; see
- * the caller).
+ * the caller). When `dailyLine` is given (daily line round, WP2), the
+ * head pins above the textarea and joins the read-back typeset.
  */
 export function NewThreadForm({
   form,
@@ -82,6 +84,7 @@ export function NewThreadForm({
   tagInputRef,
   expanded: expandedProp,
   onExpandedChange,
+  dailyLine = null,
 }: {
   form: Form;
   onFormChange: (form: Form) => void;
@@ -126,6 +129,14 @@ export function NewThreadForm({
   /** Whether the summary controls are expanded; controlled when given. */
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
+  /**
+   * Today's line this opening continues, when the sheet was opened from
+   * the line (daily line round, WP2): the head pins above the textarea,
+   * uneditable, and joins the read-back typeset. Its words are never
+   * part of `text`, never counted, and never spent from the spool.
+   * Null (the ordinary sheet) pins nothing.
+   */
+  dailyLine?: DailyLine | null;
 }) {
   const now = useStitched((state) => state.now);
   const me = useStitched((state) => state.me);
@@ -142,6 +153,8 @@ export function NewThreadForm({
   const countsId = `${baseId}-counts`;
   const zeroHintId = `${baseId}-zero-hint`;
   const reasonId = `${baseId}-reason`;
+  const dailyLineIdAttr = `${baseId}-daily-line`;
+  const pinnedHead = dailyLine !== null && dailyLine.text.trim() !== "" ? dailyLine : null;
   const titleOver = titleCount > TITLE_MAX_WORDS;
   const titlePunctuationOnly = title.trim() !== "" && titleCount === 0;
   const titleError = titleOver
@@ -150,7 +163,12 @@ export function NewThreadForm({
       ? "words need a letter or a number."
       : undefined;
   const punctuationOnly = text.trim() !== "" && count === 0;
-  const describedBy = [countsId, punctuationOnly ? zeroHintId : null, limitReason !== null ? reasonId : null]
+  const describedBy = [
+    countsId,
+    punctuationOnly ? zeroHintId : null,
+    limitReason !== null ? reasonId : null,
+    pinnedHead !== null ? dailyLineIdAttr : null,
+  ]
     .filter((id) => id !== null)
     .join(" ");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -209,7 +227,7 @@ export function NewThreadForm({
     seed: textUsesSeed(text, seed) ? seed : null,
     tags: [...tags],
     lang,
-    dailyLineId: null,
+    dailyLineId: pinnedHead?.id ?? null,
     createdAt: now,
     knottedAt: null,
     stitches: count > 0 ? [openingStitch] : [],
@@ -227,10 +245,12 @@ export function NewThreadForm({
           {previewThread.title !== null ? (
             <p className="font-serif text-title text-ink">{previewThread.title}</p>
           ) : null}
+          {pinnedHead !== null ? <DailyLineHead text={pinnedHead.text} /> : null}
           <ReadBackPreview stitches={previewThread.stitches} form={form} />
         </div>
       ) : (
         <div className="flex flex-col gap-2">
+          {pinnedHead !== null ? <DailyLineHead id={dailyLineIdAttr} text={pinnedHead.text} /> : null}
           {seed !== "" && wordsLeft > 0 ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <SeedWord seed={seed} className="font-serif text-title italic text-ink" />

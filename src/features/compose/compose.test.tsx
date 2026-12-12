@@ -8,7 +8,7 @@ import { StitchedProvider } from "@/data/provider";
 import { countWords } from "@/domain/rules";
 import type { ClientState, Draft, Me, Stitch, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
-import { NewThreadButton, NewThreadPrompt, StitchComposer } from "./index";
+import { DailyLineButton, NewThreadButton, NewThreadPrompt, StitchComposer } from "./index";
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 
@@ -240,7 +240,8 @@ function makeFakeClient(initial: ClientState) {
         seed: input.useSeed ? state.seed : null,
         tags: input.tags,
         lang: input.lang ?? "en",
-        dailyLineId: null,
+        /* Mirrors the sim: the id sticks only when it is today's line. */
+        dailyLineId: input.dailyLineId !== undefined && input.dailyLineId === state.dailyLine?.id ? input.dailyLineId : null,
         createdAt: state.now,
         knottedAt: null,
         stitches: [opening],
@@ -305,6 +306,7 @@ function makeFakeClient(initial: ClientState) {
             draft.form === "fragment" &&
             (draft.tags ?? []).length === 0 &&
             (draft.lang ?? null) === null &&
+            (draft.dailyLineId ?? null) === null &&
             (draft.tagInput ?? "") === ""));
       const rest = (state.drafts ?? []).filter((entry) => keyOf(entry) !== keyOf(draft));
       state = { ...state, drafts: empty ? rest : [...rest, draft] };
@@ -2278,5 +2280,246 @@ describe("findings regression (code#6 static read-back, code#10 failures, code#1
     expect(statement.parentElement?.contains(counts)).toBe(true);
     expect(statement.nextElementSibling?.contains(control)).toBe(true);
     expect(statement.compareDocumentPosition(counts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("today's line composer and published sheet (daily line round, WP2)", () => {
+  const LINE = { id: "en-017", text: "the ferry was late again, and", date: "2026-12-11", lang: "en" };
+  const HEAD_QUOTED = `"${LINE.text}"`;
+
+  function stubClipboard(writeText: (text: string) => Promise<void>) {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+  }
+
+  it("pins the head above the seed and textarea, uneditable and uncounted, and publishes with its id", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
+    renderWith(client, <DailyLineButton />);
+
+    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+
+    const head = screen.getByText(HEAD_QUOTED);
+    expect(screen.getByText("today's line.")).toBeTruthy();
+    /* The head is typeset, never typed into the textarea. */
+    expect(box.value).toBe("");
+    /* Order: head, then the seed row, then the textarea. */
+    const seedWord = screen.getByText(SEED);
+    expect(head.compareDocumentPosition(seedWord) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(seedWord.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    /* The textarea is described by the pinned head, beside its counts. */
+    expect((box.getAttribute("aria-describedby") ?? "").split(" ").length).toBeGreaterThan(1);
+
+    await user.type(box, "we waited");
+    /* Only the continuation counts: the head's six words spend nothing. */
+    expect(screen.getByText("2 / 50 words")).toBeTruthy();
+    expect(screen.getByText("98 words left today")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+    expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({ dailyLineId: LINE.id, text: "we waited" }));
+  });
+
+  it("the share-first sheet copies only the line artifact, then closing lands in the thread", async () => {
+    const user = userEvent.setup();
+    const written: string[] = [];
+    stubClipboard(async (text) => {
+      written.push(text);
+    });
+    const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
+    renderWith(client, <DailyLineButton />);
+
+    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await expandSheet(user);
+    await user.click(await screen.findByRole("radio", { name: "moth light" }));
+    await user.type(await screen.findByPlaceholderText("begin the thread..."), "we waited under the awning");
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+
+    /* The sheet offers the artifact first: no navigation has happened. */
+    expect(await screen.findByText("you continued as moth light · fragment · still open")).toBeTruthy();
+    expect(screen.getByText(HEAD_QUOTED)).toBeTruthy();
+    expect(nav.push).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "copy" }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0]).toContain(HEAD_QUOTED);
+    expect(written[0]).toContain("you continued as moth light · fragment · still open");
+    expect(written[0]).toContain("/t/t-new");
+    /* No stitch words travel in the artifact — not even the writer's own. */
+    expect(written[0]).not.toContain("we waited under the awning");
+    expect(await screen.findByText("copied.")).toBeTruthy();
+    expect(nav.push).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "close" }));
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/t/t-new"));
+  });
+
+  it("a failed copy is stated in words, the sheet stays, and nothing navigates", async () => {
+    const user = userEvent.setup();
+    stubClipboard(async () => {
+      throw new Error("denied");
+    });
+    const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
+    renderWith(client, <DailyLineButton />);
+
+    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.type(await screen.findByPlaceholderText("begin the thread..."), "we waited");
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+    expect(await screen.findByText("you continued · fragment · still open")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "copy" }));
+    expect(await screen.findByText("couldn't copy the text. try again.")).toBeTruthy();
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(screen.getByText("you continued · fragment · still open")).toBeTruthy();
+  });
+
+  it("the ordinary sheet pins nothing, publishes without the line id, and navigates at once", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    expect(screen.queryByText("today's line.")).toBeNull();
+    expect(screen.queryByText(HEAD_QUOTED)).toBeNull();
+
+    await user.type(box, "an ordinary opening");
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+
+    const calls = (client.openThread as unknown as { mock: { calls: [{ dailyLineId?: string }][][] } }).mock.calls;
+    expect(calls[0][0]).not.toHaveProperty("dailyLineId");
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/t/t-new"));
+    expect(screen.queryByText("you continued · fragment · still open")).toBeNull();
+  });
+
+  it("a resting line draft pins any entry point and saves its id; signing waits behind the summary", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(
+      makeState({
+        dailyLine: LINE,
+        drafts: [
+          {
+            kind: "new-thread",
+            form: "fragment",
+            title: "",
+            text: "resting words here",
+            signature: null,
+            dailyLineId: LINE.id,
+            updatedAt: NOW,
+          },
+        ],
+      }),
+    );
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    expect(screen.getByText(HEAD_QUOTED)).toBeTruthy();
+    expect(box.value).toBe("resting words here");
+
+    await user.type(box, " more");
+    await waitFor(
+      () => {
+        expect(client.saveDraft).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "new-thread", dailyLineId: LINE.id }),
+        );
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it("a stale resting line id pins nothing and publishes as an ordinary thread", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(
+      makeState({
+        dailyLine: LINE,
+        drafts: [
+          {
+            kind: "new-thread",
+            form: "fragment",
+            title: "",
+            text: "yesterday words",
+            signature: null,
+            dailyLineId: "en-999",
+            updatedAt: NOW,
+          },
+        ],
+      }),
+    );
+    renderWith(client, <DailyLineButton />);
+
+    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    expect(box.value).toBe("yesterday words");
+    /* Today's line is pinned by the entry, so the stale draft id changes
+       nothing about which head shows; publishing revalidates to today. */
+    expect(screen.getByText(HEAD_QUOTED)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+    expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({ dailyLineId: LINE.id }));
+  });
+
+  it("a stale draft id through an ordinary entry pins nothing and publishes headless", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(
+      makeState({
+        dailyLine: LINE,
+        drafts: [
+          {
+            kind: "new-thread",
+            form: "fragment",
+            title: "",
+            text: "yesterday words",
+            signature: null,
+            dailyLineId: "en-999",
+            updatedAt: NOW,
+          },
+        ],
+      }),
+    );
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    expect(box.value).toBe("yesterday words");
+    expect(screen.queryByText(HEAD_QUOTED)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+    const calls = (client.openThread as unknown as { mock: { calls: [{ dailyLineId?: string }][][] } }).mock.calls;
+    expect(calls[0][0]).not.toHaveProperty("dailyLineId");
+  });
+
+  it("read it back typesets the head above the draft, then returns to editing intact", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
+    renderWith(client, <DailyLineButton />);
+
+    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    await user.type(await screen.findByPlaceholderText("begin the thread..."), "we waited under the awning");
+    await user.click(screen.getByRole("button", { name: "read it back" }));
+
+    expect(await screen.findByText("once added, a stitch stays. short is fine.")).toBeTruthy();
+    const head = screen.getByText(HEAD_QUOTED);
+    const draft = screen.getByText("we waited under the awning");
+    expect(head.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "read it back" }));
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    expect(box.value).toBe("we waited under the awning");
+  });
+
+  it("renders nothing with no line today, and asks a signed-out reader to sign in", async () => {
+    const user = userEvent.setup();
+    const noLine = makeFakeClient(makeState({ dailyLine: null }));
+    renderWith(noLine.client, <DailyLineButton />);
+    expect(screen.queryByRole("button", { name: "continue the line" })).toBeNull();
+    cleanup();
+
+    const signedOut = makeFakeClient(makeState({ me: null, dailyLine: LINE }));
+    renderWith(signedOut.client, <DailyLineButton />);
+    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
   });
 });
