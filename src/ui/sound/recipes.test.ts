@@ -26,6 +26,17 @@ function oscillatorFrequencies(name: SoundName): number[] {
   return freqs;
 }
 
+describe("strand.draw recipe", () => {
+  it("voices the map drawing as layered noise scratches, with no pitched voice to tune", () => {
+    const ctx = new FakeAudioContext();
+    const sources = vi.spyOn(ctx, "createBufferSource");
+    const dest = ctx.createGain();
+    playRecipe(ctx as unknown as BaseAudioContext, dest as unknown as AudioNode, null, "strand.draw");
+    // Pen scratch, fork rustle and twig ticks: three noise voices.
+    expect(sources.mock.calls.length).toBe(3);
+  });
+});
+
 describe("recipe pitches (sound#16)", () => {
   it.each([
     "type.letter",

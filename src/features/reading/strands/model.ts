@@ -164,7 +164,7 @@ export function forkAfterIndex(views: readonly StrandView[]): number {
   return sharedPrefixLength(views.map((view) => view.path)) - 1;
 }
 
-/** One fork-chooser tab: an ending, told by its dyes and first words. */
+/** One fork-chooser tab: an ending, told by its first words. */
 export interface ForkTab {
   endStitchId: string;
   /** The ending stitch's first words (original casing, cut with …). */
@@ -172,29 +172,18 @@ export interface ForkTab {
   /** Whole-strand stitch count (shared prefix included). */
   length: number;
   knotted: boolean;
-  /**
-   * Thread colours past the shared trunk only (F19): the dyes that
-   * actually differ per strand. Whole-path samples all share the
-   * trunk hands, so the tabs read as near-identical rainbows.
-   */
-  colors: number[];
 }
 
 /** The chooser's tabs: every strand, in creation order. */
-export function forkTabs(thread: Thread, views: readonly StrandView[]): ForkTab[] {
-  const colors = threadColors(thread);
-  const shared = sharedPrefixLength(views.map((view) => view.path));
+export function forkTabs(views: readonly StrandView[]): ForkTab[] {
   return views.map((view) => {
     const end = view.path[view.path.length - 1];
     const lead = end === undefined ? { text: "", hasMore: false } : quoteLead(end.text, 5);
-    const whole = view.path.map((stitch) => colors.get(stitch.hand) ?? 1);
-    const pastTrunk = whole.slice(shared);
     return {
       endStitchId: view.ref.endStitchId,
       lead: lead.hasMore ? `${lead.text}...` : lead.text,
       length: view.path.length,
       knotted: view.ref.knotted,
-      colors: pastTrunk.length > 0 ? pastTrunk : whole.slice(-1),
     };
   });
 }

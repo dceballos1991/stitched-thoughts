@@ -182,19 +182,17 @@ describe("fork chooser geometry", () => {
     expect(forkAfterIndex(views)).toBe(2);
   });
 
-  it("tabs carry each ending's lead, length, knot state and dyes", () => {
+  it("tabs carry each ending's lead, length and knot state", () => {
     const thread = maximalThread();
     const views = strandViews(thread, null);
-    const tabs = forkTabs(thread, views);
+    const tabs = forkTabs(views);
     expect(tabs.map((tab) => tab.endStitchId)).toEqual(["s8", "s10", "s11"]);
     expect(tabs[0]?.lead).toBe("In spring i wove the...");
     expect(tabs[0]?.length).toBe(8);
     expect(tabs[0]?.knotted).toBe(true);
-    // Dyes past the shared trunk only (F19): the first three are shared.
-    expect(tabs[0]?.colors).toEqual([4, 5, 1, 2, 3]);
-    expect(tabs[1]?.colors).toEqual([4, 5]);
-    expect(tabs[2]?.colors).toEqual([4, 6]);
     expect(tabs[1]?.knotted).toBe(false);
+    // No colour bars any more: a tab carries no dyes at all.
+    expect(tabs[0]).not.toHaveProperty("colors");
   });
 
   it("labels a sole stitch in the singular", () => {

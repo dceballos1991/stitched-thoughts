@@ -2,9 +2,9 @@
 
 // The fork chooser (binding plan §3, loom ref): in the reading column
 // where the strands part, one quiet tab per ending. A tab is told by
-// its dyes — a short horizontal thread sample in that strand's hand
-// colours — its ending's first words in serif italic, and its stitch
-// count and knot state; the strand being read is underlined. Choosing
+// its ending's first words in serif italic and its stitch count and
+// knot state; the strand being read lifts onto a raised sheet with
+// its words in full ink and an ink rule under them. Choosing
 // re-flows the column below the split (the caller owns the strand).
 //
 // Tabs are kit Toggle buttons (aria-pressed), not document tabs: there
@@ -51,22 +51,6 @@ export function ForkChooser({
                 }
               }}
             >
-              <span
-                aria-hidden="true"
-                data-fork-sample=""
-                className={cx(
-                  "flex h-2 w-full shrink-0 overflow-hidden rounded-full transition-opacity duration-calm ease-ink",
-                  selected ? "opacity-100" : "opacity-45 group-hover:opacity-70",
-                )}
-              >
-                {tab.colors.map((color, index) => (
-                  <span
-                    key={index}
-                    data-thread={Math.min(6, Math.max(1, Math.round(color)))}
-                    className="h-full flex-1 bg-thread"
-                  />
-                ))}
-              </span>
               <span
                 className={cx(
                   "min-w-0 font-serif text-meta italic",

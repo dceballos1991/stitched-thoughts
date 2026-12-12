@@ -6,16 +6,16 @@ import { ForkChooser } from "./fork-chooser";
 import type { ForkTab } from "./model";
 
 const TABS: ForkTab[] = [
-  { endStitchId: "e8", lead: "In spring i wove the...", length: 8, knotted: true, colors: [1, 2, 3, 4, 5, 1, 2, 3] },
-  { endStitchId: "e5a", lead: "Winter closed the shed...", length: 5, knotted: false, colors: [1, 2, 3, 4, 5] },
-  { endStitchId: "e5b", lead: "By thaw the splices...", length: 5, knotted: false, colors: [1, 2, 3, 4, 6] },
+  { endStitchId: "e8", lead: "In spring i wove the...", length: 8, knotted: true },
+  { endStitchId: "e5a", lead: "Winter closed the shed...", length: 5, knotted: false },
+  { endStitchId: "e5b", lead: "By thaw the splices...", length: 5, knotted: false },
 ];
 
 afterEach(() => cleanup());
 
 describe("ForkChooser", () => {
-  it("shows one tab per ending with its sample, lead, count and knot state", () => {
-    render(<ForkChooser tabs={TABS} activeEndId="e8" onPick={() => undefined} />);
+  it("shows one tab per ending with its lead, count and knot state, and no coloured bars", () => {
+    const { container } = render(<ForkChooser tabs={TABS} activeEndId="e8" onPick={() => undefined} />);
     expect(screen.getByText("this thread splits here. choose a strand.")).toBeTruthy();
     const tabs = screen.getAllByRole("button");
     expect(tabs).toHaveLength(3);
@@ -25,10 +25,15 @@ describe("ForkChooser", () => {
     expect(screen.getAllByText("5 stitches.")).toHaveLength(2);
     const first = screen.getByText("In spring i wove the...").closest("[data-fork-tab]");
     expect(first?.getAttribute("data-selected")).toBe("true");
-    expect(first?.querySelectorAll("[data-fork-sample] > span")).toHaveLength(8);
+    // The read strand still lifts: raised sheet, full-ink words.
+    expect(first?.getAttribute("class")).toContain("bg-paper-raised");
+    expect(first?.getAttribute("class")).toContain("shadow-sheet");
     const second = screen.getByText("Winter closed the shed...").closest("[data-fork-tab]");
     expect(second?.getAttribute("data-selected")).toBeNull();
-    expect(second?.querySelectorAll("[data-fork-sample] > span")).toHaveLength(5);
+    // No thread-colour bars or samples stand on the cards any more.
+    expect(container.querySelector("[data-fork-sample]")).toBeNull();
+    expect(container.querySelector(".bg-thread")).toBeNull();
+    expect(container.querySelector("[data-thread]")).toBeNull();
   });
 
   it("picking another ending calls onPick once and sounds nav.tab", async () => {

@@ -382,8 +382,26 @@ changed there either. What is pinned here for them:
 - **Stability**: jitter and per-segment bow come from a mulberry32 seed over
   the stitch ids — the same thread lays out identically on every render,
   different threads differ slightly. Endings keep the fringe line (y fixed).
+- **Branch hits**: in the full drawing, one keyboard-reachable button per
+  strand over the curve, dots and tassel only that strand has (the shared
+  trunk names no strand), on generous invisible shapes (26-unit strokes,
+  30px dot and tassel targets) that warm in the strand's dye on hover
+  or focus. `aria-pressed` names the lit branch; picking an
+  unselected branch switches the reading like the ending cards, picking
+  the lit one does nothing. The name reads "switch to the strand ending
+  …", distinct from the cards' "read the strand ending …".
+- **Growth on open** (strand-map round): the full map draws itself once
+  per page open — trunk from the knot, then each strand forks off in
+  order — through the reusable draw-on primitive (`src/ui/motion/draw-on`:
+  `useDrawOn` + `drawOnDelayClass`, 300 ms stagger over 520 ms segments,
+  820 ms total, ink easing on `stroke-dashoffset`). The lit path waits
+  out the growth, then stands; switching strands redraws it as before
+  and never regrows the map. One soft `strand.draw` (pen scratch, twig
+  rustle) pairs with the growth, sound on only. Reduced motion: no
+  growth, no sound, the finished map stands at once. No new tokens.
 - **Sound**: picking sounds the existing `knot.hover` at the ending hand's
-  thread colour; nothing else. Unsplit/empty models render nothing.
+  thread colour; the growth sounds `strand.draw` once (see above).
+  Unsplit/empty models render nothing.
   Captures: `docs/shots/strands-diagram-*.png` (full, lit, strip, dark,
   reduced motion; 2- and 3-strand; 390 and 1280).
 
@@ -486,24 +504,30 @@ sounds (the fork chooser reuses `nav.tab`).
 - **Diagram block** (`FullThread` in `thread-view.tsx`, split threads only):
   under the title, the full diagram (height-capped, split label beside its
   node, "pick an ending." over its cards — see the ST1 section). The
-  default strand already reads below it. Picking an ending writes
-  `?s=<endStitchId>` (scroll preserved, hash kept) and folds after a held beat
-  (650 ms, instant under reduced motion) so ST1's lit-path draw-on is seen.
+  default strand already reads below it. Picking an ending — or a branch
+  on the map itself — writes `?s=<endStitchId>` (scroll preserved, hash
+  kept) and the full map stays at its size, simply redrawing the lit
+  path to the chosen strand (ST1's lit-path draw-on). Picking never
+  folds the map.
 - **Strip**: the folded miniature pinned under the header (`sticky top-14 z-30`,
   `bg-texture-paper`): ST1's strip variant draws the upright miniature
   beside the read strand's words and is itself the one quiet button
-  ("see all strands."; a tap anywhere unfolds). Open/fold is local state:
+  ("see all strands."; a tap anywhere unfolds). It stands only where a
+  folded map is the point — arriving with a valid `?s=` (a bell or shared
+  link lands straight on its strand) and after "skip to the writing.".
+  Open/fold is local state:
   auto follows the URL (open with no valid
-  `?s=`, folded with one), picks freeze it, revisits return it to auto.
+  `?s=`, folded with one), picks freeze it open, revisits return it to auto.
 - **Fork chooser** (`strands/fork-chooser.tsx`, rendered by `ThreadBody`'s
   `forkSlot` after the shared trunk): one kit `Toggle` (icon variant) per
   ending in a `flex gap-2` row under "this thread splits here. choose a
-  strand." Each tab: the thread sample (`h-2 rounded-full` flex bands,
-  `data-thread` + `bg-thread`, faded to `opacity-45` off-strand), the ending's
+  strand." Each tab: the ending's
   first words in serif italic `text-meta` clamped to two lines, mono
   `text-micro` count lines ("8 stitches." / "knotted."), and a 1px underline
   (`bg-ink` current, `bg-rule` resting). The current tab sits on
-  `bg-paper-raised shadow-sheet`. Buttons (aria-pressed), not document tabs —
+  `bg-paper-raised shadow-sheet` with its words in full ink — the raised
+  sheet, ink and underline carry the hierarchy; no thread-colour bars
+  stand on the cards. Buttons (aria-pressed), not document tabs —
   there is no panel behind them; the column below is the reading. Choosing
   cross-fades the column (`StrandFade`, `duration-calm ease-ink`, instant under
   reduced motion) and follows the URL; the diagram keeps its folded state.

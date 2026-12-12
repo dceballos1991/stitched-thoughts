@@ -25,6 +25,7 @@ Source: three Muse persona proposals in `docs/sound/` (foley artist, cozy-game a
 | `thread.knot` / `thread.autoknot` | knot | Double Knot Tighten / Spool Full Knot (+ pitched body as above) |
 | `day.seal` | first stitch of the day | Vermilion Seal Stamp (plays after stitch.publish, +350 ms) |
 | `knot.hover` | reveal a stitch | fingertip brush + thread pitch (opts: `{ thread: 1..6 }`) |
+| `strand.draw` | the strand map draws itself on a branched thread page | pen scratch + twig rustle, noise only, once per page open; silent under reduced motion or with sound off |
 | `nav.tab` | tab switch | Paper Card Slide |
 | `sheet.open` / `sheet.close` | dialog/drawer | Wooden Drawer Slide / Drawer Soft Close |
 | `keep.on` / `keep.off` | bookmark | Ribbon Pin In / Out |

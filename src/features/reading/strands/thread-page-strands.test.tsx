@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
@@ -15,23 +15,40 @@ const nav = vi.hoisted(() => ({
   params: new URLSearchParams(),
   replaced: [] as string[],
 }));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({
-    push: vi.fn(),
-    replace: (url: string) => {
-      nav.replaced.push(url);
-      nav.params = new URLSearchParams(url.split("?")[1]?.split("#")[0] ?? "");
+vi.mock("next/navigation", async () => {
+  const React = await import("react");
+  const listeners = new Set<() => void>();
+  return {
+    useRouter: () => ({
+      push: vi.fn(),
+      replace: (url: string) => {
+        nav.replaced.push(url);
+        nav.params = new URLSearchParams(url.split("?")[1]?.split("#")[0] ?? "");
+        // Like the real router, a replace re-renders readers of the
+        // search params — sequential picks must land, not bail out.
+        listeners.forEach((listener) => listener());
+      },
+      back: vi.fn(),
+      refresh: vi.fn(),
+      prefetch: vi.fn(),
+    }),
+    usePathname: () => window.location.pathname,
+    useSearchParams: () =>
+      React.useSyncExternalStore(
+        (onStoreChange) => {
+          listeners.add(onStoreChange);
+          return () => {
+            listeners.delete(onStoreChange);
+          };
+        },
+        () => nav.params,
+        () => nav.params,
+      ),
+    notFound: () => {
+      throw new Error("notFound");
     },
-    back: vi.fn(),
-    refresh: vi.fn(),
-    prefetch: vi.fn(),
-  }),
-  usePathname: () => window.location.pathname,
-  useSearchParams: () => nav.params,
-  notFound: () => {
-    throw new Error("notFound");
-  },
-}));
+  };
+});
 
 vi.mock("@/features/people", async () => {
   const React = await import("react");
@@ -230,8 +247,8 @@ beforeAll(() => {
       },
     });
   }
-  // Reduced motion in every test here: the diagram pick folds at once
-  // instead of after its held beat (the beat itself is ST1's timing).
+  // Reduced motion in every test here: the map shows finished at once
+  // (no draw-on growth, no lit-path stagger) so picks land instantly.
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: true,
     media: query,
@@ -305,19 +322,51 @@ describe("split thread page", () => {
     expect(screen.getByText("By thaw the splices had taken strain.")).toBeTruthy();
   });
 
-  it("picking an ending in the diagram writes ?s= and folds to the strip; the strip unfolds", async () => {
+  it("picking an ending writes ?s= and the full map stays, redrawing the lit path to the chosen strand", async () => {
     const user = userEvent.setup();
     renderFull(maximalThread());
     await user.click(screen.getByRole("button", { name: /read the strand ending In spring/ }));
     expect(nav.replaced).toContain("/t/loom-1?s=s8");
     await waitFor(() => {
-      expect(document.querySelector("[data-thread-diagram-strip]")).toBeTruthy();
+      expect(document.querySelector('[data-lit-path="s8"]')).toBeTruthy();
     });
-    expect(screen.getByText("In spring i wove the last row tied.")).toBeTruthy();
-    expect(screen.getByText("see all strands.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "see all strands." }));
+    // No fold: the full-size map stands, the strip does not appear.
     expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
+    expect(document.querySelector("[data-thread-diagram-strip]")).toBeNull();
+    expect(document.querySelector("[data-strand-strip]")).toBeNull();
     expect(document.querySelector('[data-ending="s8"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("In spring i wove the last row tied.")).toBeTruthy();
+    // Picking another ending redraws the lit path to that strand,
+    // still without folding.
+    await user.click(screen.getByRole("button", { name: /read the strand ending Winter closed/ }));
+    expect(nav.replaced).toContain("/t/loom-1?s=s10");
+    await waitFor(() => {
+      expect(document.querySelector('[data-lit-path="s10"]')).toBeTruthy();
+    });
+    expect(document.querySelector("[data-thread-diagram-strip]")).toBeNull();
+    expect(screen.getByText("Winter closed the shed door gently.")).toBeTruthy();
+    expect(screen.queryByText("In spring i wove the last row tied.")).toBeNull();
+  });
+
+  it("clicking an unselected branch on the map switches the reading; clicking the lit branch does not re-pick", async () => {
+    renderFull(maximalThread());
+    fireEvent.click(document.querySelector('[data-branch-hit="s10"]') as Element);
+    expect(nav.replaced).toContain("/t/loom-1?s=s10");
+    await waitFor(() => {
+      expect(document.querySelector('[data-lit-path="s10"]')).toBeTruthy();
+    });
+    expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
+    expect(document.querySelector("[data-thread-diagram-strip]")).toBeNull();
+    expect(screen.getByText("Winter closed the shed door gently.")).toBeTruthy();
+    const replacedCount = nav.replaced.length;
+    fireEvent.click(document.querySelector('[data-branch-hit="s10"]') as Element);
+    expect(nav.replaced).toHaveLength(replacedCount);
+    // Keyboard on another branch switches too.
+    fireEvent.keyDown(document.querySelector('[data-branch-hit="s8"]') as Element, { key: "Enter" });
+    expect(nav.replaced).toContain("/t/loom-1?s=s8");
+    await waitFor(() => {
+      expect(document.querySelector('[data-lit-path="s8"]')).toBeTruthy();
+    });
   });
 
   it("the fork chooser re-flows the column and follows with the URL", async () => {

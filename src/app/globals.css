@@ -51,6 +51,16 @@
     transition-duration: var(--duration-calm);
     transition-timing-function: var(--ease-ink);
   }
+
+  /* Draw-on growth (src/ui/motion/draw-on): a segment settles from
+     dashoffset 100 to 0 over --duration-slow, staggered from the knot
+     outward by delay-* utilities; opacity rides along for the dots
+     and tassels that fade in as their segment lands. */
+  [data-thread-diagram] [data-draw-on-segment] {
+    transition-property: stroke-dashoffset, opacity;
+    transition-duration: var(--duration-slow);
+    transition-timing-function: var(--ease-ink);
+  }
 }
 
 /* the active stitch wash: alpha from --st-thread-wash per theme, so the

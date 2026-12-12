@@ -147,6 +147,7 @@ export type SoundName =
   | "type.erase"
   | "type.limit"
   | "stitch.publish"
+  | "strand.draw"
   | "thread.open"
   | "thread.knot"
   | "thread.autoknot"
@@ -197,6 +198,10 @@ export const SOUND_TOKENS: Record<SoundName, SoundToken> = {
   "type.erase": { gainDb: -17, sendDb: -34, priority: 20, minIntervalMs: 250, durationS: 0.5 },
   "type.limit": { gainDb: -12, sendDb: -30, priority: 35, minIntervalMs: 800, durationS: 0.55 },
   "stitch.publish": { gainDb: -11, sendDb: -20, priority: 80, minIntervalMs: 600, durationS: 1 },
+  /* The strand map drawing itself on a branched thread page: a quiet pen
+     scratch with a twig rustle, once per page open. Callers gate it on
+     the setting and reduced motion; the long rate limit is a backstop. */
+  "strand.draw": { gainDb: -20, sendDb: -30, priority: 30, minIntervalMs: 4000, durationS: 1 },
   "thread.open": { gainDb: -14, sendDb: null, priority: 55, minIntervalMs: 400, durationS: 0.95 },
   "thread.knot": { gainDb: -10, sendDb: -16, priority: 90, minIntervalMs: 600, group: "knot", durationS: 1.1 },
   "thread.autoknot": { gainDb: -10, sendDb: -16, priority: 90, minIntervalMs: 600, group: "knot", durationS: 1.4 },
@@ -234,6 +239,7 @@ export const SOUND_EVENTS: readonly SoundName[] = [
   "type.erase",
   "type.limit",
   "stitch.publish",
+  "strand.draw",
   "thread.open",
   "thread.knot",
   "thread.autoknot",

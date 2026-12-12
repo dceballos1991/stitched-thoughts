@@ -13,6 +13,7 @@ export {
   layoutDiagram,
   openingKnotPath,
   segmentPath,
+  segmentDrawOrder,
   sharedPrefixOf,
   type DiagramLayout,
   type DiagramMetrics,

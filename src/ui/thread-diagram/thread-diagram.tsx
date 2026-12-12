@@ -8,8 +8,13 @@
 // when knotted, loose when open. Picking an ending lights its path
 // from the tassel up to the knot (the dash draw settles bottom to
 // top; instant under reduced motion) while the other strands slacken
-// and fade. Pure SVG over a strands model: the caller owns the state
-// (`activeEndId`, the fold to the strip) and the reading column.
+// and fade. On first showing the full map grows itself (draw-on:
+// trunk from the knot, then each strand in order, ~820 ms, silent
+// under reduced motion). Clicking or focusing an unselected branch —
+// its curve, dots or tassel, on generous hit shapes — switches the
+// reading to that strand, like the ending cards below it. Pure SVG
+// over a strands model: the caller owns the state (`activeEndId`,
+// the fold to the strip) and the reading column.
 //
 // Copy: a tiny "this thread splits here." beside the first split
 // node in the drawing; "pick an ending." directly over the ending
@@ -21,10 +26,11 @@
 // Lowercase, terminal periods, no counts beyond a strand's own
 // length (never a ranking).
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadIndex } from "@/styles/sound-tokens";
 import { cx } from "../cx";
 import { useMediaQuery } from "../media-query";
+import { drawOnDelayClass, useDrawOn } from "../motion/draw-on";
 import { useSoundOptional } from "../sound/provider";
 import { Text } from "../text";
 import {
@@ -32,6 +38,7 @@ import {
   STRIP_METRICS,
   layoutDiagram,
   openingKnotPath,
+  segmentDrawOrder,
   segmentPath,
   type DiagramLayout,
   type DiagramMetrics,
@@ -60,6 +67,12 @@ export type ThreadDiagramProps = {
    * Rendered as a quiet "skip to the writing." beside "pick an ending.";
    * without it the reader must pick an ending to reach the column. */
   onSkip?: () => void;
+  /** Full only, default true: the map draws itself on first showing
+   * (trunk, then each strand in order; silent under reduced motion,
+   * with one soft `strand.draw` when sound is on). A strands shape
+   * grows only once per session, so unfolding or switching strands
+   * never replays it; set false to show the finished drawing. */
+  animateDrawOn?: boolean;
 };
 
 type DiagramEdge = {
@@ -108,6 +121,8 @@ function DiagramSvg({
   activeEndId,
   metrics,
   lit,
+  grow,
+  onPickBranch,
 }: {
   strands: readonly DiagramStrand[];
   hands: ReadonlyMap<string, number>;
@@ -115,9 +130,17 @@ function DiagramSvg({
   metrics: DiagramMetrics;
   /** whether the lit-path draw-on animation runs (full variant) */
   lit: boolean;
+  /** whether the whole map grows itself on mount (draw-on) */
+  grow: boolean;
+  /** full variant only: branch hit shapes call this with a strand's
+   * end id. Absent (the strip) the drawing stays decorative. */
+  onPickBranch?: (endStitchId: string) => void;
 }) {
   const reduced = useReducedMotion();
   const [drawnFor, setDrawnFor] = useState<string | null>(null);
+  const { drawn: grown, finished } = useDrawOn(grow);
+  const drawing = grow && !finished;
+  const [hotBranch, setHotBranch] = useState<string | null>(null);
 
   const layout: DiagramLayout = useMemo(() => {
     const seed = strands
@@ -160,6 +183,24 @@ function DiagramSvg({
   }, [activeEndId]);
 
   const edges = useMemo(() => collectEdges(strands), [strands]);
+  /* Draw-on order (trunk first, then each strand in order) and how
+     many strands pass through each stitch: a stitch on exactly one
+     strand is that branch's own curve, dots and tassel — the parts
+     a tap or focus can name without guessing between strands. */
+  const drawOrder = useMemo(() => segmentDrawOrder(layout, strands), [layout, strands]);
+  const membership = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const strand of strands) {
+      for (const stitch of strand.stitches) {
+        counts.set(stitch.id, (counts.get(stitch.id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [strands]);
+  const delayFor = (stitchId: string): string => {
+    const order = drawOrder.get(stitchId);
+    return order === undefined ? "" : drawOnDelayClass(order, drawOrder.size);
+  };
   const centreX = metrics.width / 2;
   const isStrip = metrics === STRIP_METRICS;
   const knotScale = isStrip ? 0.6 : 1;
@@ -177,16 +218,23 @@ function DiagramSvg({
      past ~384px tall on desktop (320px on a phone), so the ending
      cards stay in the same viewport; the strip miniature stands 64px
      tall, upright and left-aligned. */
+  const interactive = onPickBranch !== undefined;
   return (
     <svg
       viewBox={`0 0 ${metrics.width} ${metrics.height}`}
       className={isStrip ? "block h-16 w-auto shrink-0" : "mx-auto block h-80 w-auto sm:h-96"}
-      aria-hidden="true"
-      focusable="false"
+      aria-hidden={interactive ? undefined : true}
+      focusable={interactive ? undefined : "false"}
       data-thread-diagram-svg=""
     >
       {/* the tied opening knot, with its short tie down to the opening stitch */}
-      <g data-opening-knot="">
+      <g
+        data-opening-knot=""
+        className={cx(
+          "transition-opacity duration-calm ease-ink",
+          drawing && !grown ? "opacity-0" : "opacity-100",
+        )}
+      >
         <path
           d={openingKnotPath(centreX, metrics.knotY, knotScale)}
           fill="none"
@@ -216,7 +264,10 @@ function DiagramSvg({
           x={forkPoint.x + 12}
           y={forkPoint.y + 3.5}
           fontSize={10.5}
-          className="fill-ink-faint font-mono"
+          className={cx(
+            "fill-ink-faint font-mono transition-opacity duration-calm ease-ink",
+            drawing ? (grown ? "delay-300 opacity-100" : "opacity-0") : "opacity-100",
+          )}
         >
           this thread splits here.
         </text>
@@ -235,6 +286,10 @@ function DiagramSvg({
               key={stitch.id}
               data-thread={colourOf(hands, stitch.hand)}
               data-diagram-segment={stitch.id}
+              data-draw-on-segment={drawing ? stitch.id : undefined}
+              {...(drawing
+                ? { pathLength: 100, strokeDasharray: 100, strokeDashoffset: grown ? 0 : 100 }
+                : {})}
               d={segmentPath(from, to, bowFor(stitch, onPath))}
               fill="none"
               strokeWidth={activeStrand !== null && onPath ? 2.5 : 2}
@@ -246,6 +301,7 @@ function DiagramSvg({
                    still secondary to the lit path's full ink. */
                 activeStrand === null ? "opacity-70" : onPath ? "opacity-100" : "opacity-55",
                 dimmed ? "opacity-55" : null,
+                drawing ? delayFor(stitch.id) : null,
               )}
             />
           );
@@ -254,7 +310,14 @@ function DiagramSvg({
 
       {/* the picked path, drawn on from its tassel to the knot */}
       {lit && activeStrand !== null ? (
-        <g key={activeEndId ?? ""} data-lit-path={activeEndId ?? ""}>
+        <g
+          key={activeEndId ?? ""}
+          data-lit-path={activeEndId ?? ""}
+          className={cx(
+            "transition-opacity duration-calm ease-ink",
+            drawing ? "opacity-0" : "opacity-100",
+          )}
+        >
           {edges
             .filter(({ stitch }) => activeIds.has(stitch.id))
             .map(({ stitch, parentId }) => {
@@ -306,6 +369,7 @@ function DiagramSvg({
               className={cx(
                 "fill-thread stroke-paper transition-opacity duration-slow ease-ink",
                 dimmed ? "opacity-60" : "opacity-100",
+                drawing ? (grown ? delayFor(stitch.id) : "opacity-0") : null,
               )}
             />
           );
@@ -329,7 +393,11 @@ function DiagramSvg({
               data-thread={colour}
               data-tassel={strand.endStitchId}
               data-knotted={strand.knotted ? "true" : "false"}
-              className={cx("transition-opacity duration-slow ease-ink", dimmed ? "opacity-70" : "opacity-100")}
+              className={cx(
+                "transition-opacity duration-slow ease-ink",
+                dimmed ? "opacity-70" : "opacity-100",
+                drawing ? (grown ? delayFor(end.id) : "opacity-0") : null,
+              )}
             >
               {[-5, 0, 5].map((offset) => (
                 <line
@@ -356,9 +424,128 @@ function DiagramSvg({
           );
         })}
       </g>
+
+      {/* Branch hits (full variant): one generous, keyboard-reachable
+          target per strand over its own curve segments, dots and
+          tassel — the parts only that strand has, so a tap never
+          guesses between strands sharing a trunk. Hover or focus
+          warms the branch; picking the branch already lit is a
+          no-op. The shapes are invisible until warmed. */}
+      {interactive ? (
+        <g data-branch-hits="">
+          {strands.map((strand) => {
+            const end = strand.stitches[strand.stitches.length - 1];
+            if (end === undefined) return null;
+            const selected = strand.endStitchId === activeEndId;
+            const lead = strandLead(end.text);
+            const hot = hotBranch === strand.endStitchId;
+            const pickBranch = () => {
+              if (!selected) {
+                onPickBranch?.(strand.endStitchId);
+              }
+            };
+            const warm = () => setHotBranch(strand.endStitchId);
+            const cool = () =>
+              setHotBranch((current) => (current === strand.endStitchId ? null : current));
+            const endPoint = layout.points.get(end.id);
+            return (
+              <g
+                key={strand.endStitchId}
+                data-branch-hit={strand.endStitchId}
+                data-thread={colourOf(hands, end.hand)}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selected}
+                aria-label={`switch to the strand ending ${lead.text}${lead.hasMore ? "..." : ""}${strand.knotted ? ", knotted" : ""}`}
+                className="cursor-pointer outline-none"
+                onClick={pickBranch}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    pickBranch();
+                  }
+                }}
+                onFocus={warm}
+                onBlur={cool}
+                onMouseEnter={warm}
+                onMouseLeave={cool}
+              >
+                {strand.stitches.map((stitch) => {
+                  if (stitch.parentStitchId === null || membership.get(stitch.id) !== 1) {
+                    return null;
+                  }
+                  const from = layout.points.get(stitch.parentStitchId);
+                  const to = layout.points.get(stitch.id);
+                  if (from === undefined || to === undefined) {
+                    return null;
+                  }
+                  return (
+                    <path
+                      key={stitch.id}
+                      data-branch-hit-path={strand.endStitchId}
+                      d={segmentPath(from, to, bowFor(stitch, selected))}
+                      fill="none"
+                      strokeWidth={26}
+                      strokeLinecap="round"
+                      pointerEvents="all"
+                      className={cx(
+                        "stroke-thread transition-opacity duration-calm ease-ink",
+                        hot ? "opacity-30" : "opacity-0",
+                      )}
+                    />
+                  );
+                })}
+                {strand.stitches.map((stitch) => {
+                  if (membership.get(stitch.id) !== 1) {
+                    return null;
+                  }
+                  const point = layout.points.get(stitch.id);
+                  if (point === undefined) {
+                    return null;
+                  }
+                  return (
+                    <circle
+                      key={stitch.id}
+                      data-branch-hit-dot={strand.endStitchId}
+                      cx={point.x}
+                      cy={point.y}
+                      r={15}
+                      pointerEvents="all"
+                      className={cx(
+                        "fill-thread transition-opacity duration-calm ease-ink",
+                        hot ? "opacity-20" : "opacity-0",
+                      )}
+                    />
+                  );
+                })}
+                {endPoint !== undefined ? (
+                  <circle
+                    data-branch-hit-tassel={strand.endStitchId}
+                    cx={endPoint.x}
+                    cy={endPoint.y + metrics.dotRadius + 2 + (isStrip ? 10 : 15) / 2}
+                    r={15}
+                    pointerEvents="all"
+                    className={cx(
+                      "fill-thread transition-opacity duration-calm ease-ink",
+                      hot ? "opacity-20" : "opacity-0",
+                    )}
+                  />
+                ) : null}
+              </g>
+            );
+          })}
+        </g>
+      ) : null}
     </svg>
   );
 }
+
+/* Strands shapes (by array identity — callers memoise their model)
+   whose map has already grown this session. The growth plays once
+   per page open: unfolding the strip, or remounting for any reason,
+   re-shows the finished drawing instead of replaying it. A new
+   thread hands a new array and grows afresh. */
+const grownShapes = new WeakSet<readonly DiagramStrand[]>();
 
 export function ThreadDiagram({
   strands,
@@ -368,12 +555,53 @@ export function ThreadDiagram({
   variant = "full",
   onUnfold,
   onSkip,
+  animateDrawOn = true,
 }: ThreadDiagramProps) {
   const sound = useSoundOptional();
+  const reduced = useReducedMotion();
   const drawable = useMemo(
     () => strands.filter((strand) => strand.stitches.length > 0),
     [strands],
   );
+  /* The grow decision latches on first render (state initializer):
+     reduced motion, an opted-out caller, or a strands shape this
+     session already grew (unfolding re-shows the finished drawing)
+     turns it off for this mount; later prop flips never restart it. */
+  const [grow] = useState(
+    () => animateDrawOn && !reduced && variant === "full" && !grownShapes.has(strands),
+  );
+  /* The draw-on scratch: once per showing, only with sound on, never
+     under reduced motion (grow is already off then) and never on a
+     strand switch (picking does not touch this). The setting may
+     settle a beat after mount, so an off setting does not spend the
+     one play — the effect re-runs when the api resolves. */
+  const drawSoundRef = useRef(false);
+  useEffect(() => {
+    if (!grow) {
+      return;
+    }
+    grownShapes.add(strands);
+    if (drawSoundRef.current || sound === null || sound.setting === "off") {
+      return;
+    }
+    drawSoundRef.current = true;
+    sound.play("strand.draw");
+  }, [grow, sound, strands]);
+
+  const pick = (strand: DiagramStrand) => {
+    const end = strand.stitches[strand.stitches.length - 1];
+    if (end !== undefined) {
+      sound?.play("knot.hover", { thread: colourOf(hands, end.hand) as ThreadIndex });
+    }
+    onPick(strand.endStitchId);
+  };
+  const pickByEnd = (endStitchId: string) => {
+    const strand = drawable.find((entry) => entry.endStitchId === endStitchId);
+    if (strand !== undefined) {
+      pick(strand);
+    }
+  };
+
   if (drawable.length < 2) return null;
 
   if (variant === "strip") {
@@ -389,7 +617,7 @@ export function ThreadDiagram({
        what survives at 64px — the shape, the count, and the door back. */
     const content = (
       <span className="flex w-full items-center gap-4">
-        <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={STRIP_METRICS} lit={false} />
+        <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={STRIP_METRICS} lit={false} grow={false} />
         <span className="flex min-w-0 flex-col items-start gap-1">
           <span className="font-mono text-meta whitespace-nowrap text-ink-faint">
             {countText}
@@ -419,17 +647,17 @@ export function ThreadDiagram({
     );
   }
 
-  const pick = (strand: DiagramStrand) => {
-    const end = strand.stitches[strand.stitches.length - 1];
-    if (end !== undefined) {
-      sound?.play("knot.hover", { thread: colourOf(hands, end.hand) as ThreadIndex });
-    }
-    onPick(strand.endStitchId);
-  };
-
   return (
     <section data-thread-diagram="" aria-label="the strands of this thread" className="flex flex-col gap-3">
-      <DiagramSvg strands={drawable} hands={hands} activeEndId={activeEndId} metrics={FULL_METRICS} lit />
+      <DiagramSvg
+        strands={drawable}
+        hands={hands}
+        activeEndId={activeEndId}
+        metrics={FULL_METRICS}
+        lit
+        grow={grow}
+        onPickBranch={pickByEnd}
+      />
 
       {/* Centred under the drawing at the drawing's own width (F20):
           the label and cards share the SVG's centred measure instead

@@ -817,21 +817,18 @@ function FullThread({ thread }: { thread: Thread }) {
   };
   /* Strands (ST2): the diagram's folded state is local — auto (null)
      follows the URL: open with no strand named, folded to the strip
-     once ?s= names the strand being read. Picks and strip taps set it
-     explicitly; a revisit (below) returns it to auto. */
+     once ?s= names the strand being read. Picking an ending or a
+     branch in the full map never folds it (the map stays and redraws
+     the lit path); the strip stands only for a ?s= arrival and for
+     "skip to the writing.", and strip taps unfold. A revisit (below)
+     returns the state to auto. */
   const [diagramOpen, setDiagramOpen] = useState<boolean | null>(null);
+  /* The map draws itself once per page open — the diagram owns that
+     guard (its draw-on latch), so unfolding never replays it. */
   /* The stitch a deliberate split was started from, held for the
      composer (ST3 owns publish targeting; see the seam note at the
      composer below). Cleared on revisit and by its cancel. */
   const [strandTarget, setStrandTarget] = useState<string | null>(null);
-  const foldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    return () => {
-      if (foldTimerRef.current !== null) {
-        clearTimeout(foldTimerRef.current);
-      }
-    };
-  }, [thread.id]);
 
   /* Opening a thread lifts a fresh sheet (docs/SOUND.md). Keyed on the
      pathname rather than mount: the router cache keeps a visited thread
@@ -917,26 +914,14 @@ function FullThread({ thread }: { thread: Thread }) {
     const hash = typeof window === "undefined" ? "" : window.location.hash;
     router.replace(`${activePath}?s=${encodeURIComponent(endId)}${hash}`, { scroll: false });
   };
-  /* Picking an ending in the full diagram: the chosen path lights
-     (ST1 draws on), then the diagram folds to the strip — a held
-     beat so the lighting is seen, instant under reduced motion. */
+  /* Picking an ending (or a branch) in the full diagram: the map
+     stays at full size and simply switches the lit path — ST1
+     redraws the picked path in place. Frozen open before the URL
+     lands so the ?s= arrival cannot fold it (the auto rule reads
+     the frozen state). The strip is never reached by picking. */
   const pickFromDiagram = (endId: string) => {
-    /* Freeze the diagram open before the URL lands: with the state
-       held, the ?s= arrival cannot fold it at once (the auto rule
-       reads the frozen state), so the lit path draws on in the full
-       diagram for its beat before the timer folds to the strip. */
     setDiagramOpen(true);
     replaceStrandParam(endId);
-    if (foldTimerRef.current !== null) {
-      clearTimeout(foldTimerRef.current);
-    }
-    const reduced =
-      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) {
-      setDiagramOpen(false);
-    } else {
-      foldTimerRef.current = setTimeout(() => setDiagramOpen(false), 650);
-    }
   };
   /* Picking in the column's fork chooser keeps the diagram as it
      stands: freeze the effective state so the auto rule, seeing the
@@ -963,7 +948,7 @@ function FullThread({ thread }: { thread: Thread }) {
   };
   const forkIndex = split ? forkIndexOf(views) : null;
   const forkSlot = split ? (
-    <ForkChooser tabs={forkTabs(thread, views)} activeEndId={activeEndId ?? ""} onPick={pickFromChooser} />
+    <ForkChooser tabs={forkTabs(views)} activeEndId={activeEndId ?? ""} onPick={pickFromChooser} />
   ) : null;
   /* The composer writes into the strand being read: it receives
      that strand's path as its thread, so its gate and read-back
@@ -1125,9 +1110,10 @@ function FullThread({ thread }: { thread: Thread }) {
       )}
 
       {/* Strands (ST2): only a split thread draws the shape of its
-          splitting — the full diagram under the title until an ending
-          is picked, then the folded strip pinned under the header
-          while the strand is read. Unsplit threads look as before. */}
+          splitting — the full diagram under the title (picking never
+          folds it), or the folded strip pinned under the header on a
+          ?s= arrival or after "skip to the writing.". Unsplit
+          threads look as before. */}
       {split ? (
         diagramIsOpen ? (
           <div className="mt-6" data-strand-diagram="">

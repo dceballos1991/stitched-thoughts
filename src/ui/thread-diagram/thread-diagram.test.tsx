@@ -6,6 +6,7 @@ import { ThreadDiagram } from "./thread-diagram";
 import {
   FULL_METRICS,
   layoutDiagram,
+  segmentDrawOrder,
   segmentPath,
   sharedPrefixOf,
 } from "./layout";
@@ -118,6 +119,26 @@ describe("layoutDiagram", () => {
     expect(d.endsWith(", 210.0 120.0")).toBe(true);
   });
 
+  it("orders the draw-on trunk first, then each strand in order", () => {
+    const strands = threeStrands();
+    const layout = layoutDiagram(strands, "seed", FULL_METRICS);
+    const order = segmentDrawOrder(layout, strands);
+    // Trunk segments (arriving at b, c) draw first, from the knot.
+    expect(order.get("b")).toBe(0);
+    expect(order.get("c")).toBe(1);
+    // Then strand one forks off stitch by stitch.
+    expect(order.get("d")).toBe(2);
+    expect(order.get("h")).toBe(6);
+    // The nested subtree grows with its first strand, its last
+    // sibling segment closing the sequence.
+    expect(order.get("i")).toBe(7);
+    expect(order.get("l")).toBe(9);
+    expect(order.get("m")).toBe(10);
+    // The opening stitch has no segment.
+    expect(order.has("a")).toBe(false);
+    expect(order.size).toBe(11);
+  });
+
   it("counts the shared prefix across paths", () => {
     const paths = threeStrands().map((strand) => strand.stitches);
     expect(sharedPrefixOf(paths)).toBe(3);
@@ -203,8 +224,10 @@ describe("ThreadDiagram full", () => {
     expect(screen.getByText("this thread splits here.")).toBeTruthy();
     expect(container.querySelector("[data-split-label]")).not.toBeNull();
     expect(screen.getByText("pick an ending.")).toBeTruthy();
-    const buttons = screen.getAllByRole("button");
-    expect(buttons).toHaveLength(3);
+    // One ending card and one branch hit per strand.
+    expect(container.querySelectorAll("[data-ending]")).toHaveLength(3);
+    expect(container.querySelectorAll("[data-branch-hit]")).toHaveLength(3);
+    expect(screen.getAllByRole("button")).toHaveLength(6);
     expect(screen.getByText("In spring i wove the...")).toBeTruthy();
     expect(screen.getByText("8 stitches.")).toBeTruthy();
     expect(screen.getByText("knotted.")).toBeTruthy();
@@ -221,7 +244,11 @@ describe("ThreadDiagram full", () => {
     );
     fireEvent.click(screen.getByLabelText(/read the strand ending In spring/));
     expect(onPick).toHaveBeenCalledWith("h");
-    expect(fake.plays).toEqual([{ name: "knot.hover", opts: { thread: 2 } }]);
+    // The map drew itself on open, then the pick sounds the end hand.
+    expect(fake.plays).toEqual([
+      { name: "strand.draw", opts: undefined },
+      { name: "knot.hover", opts: { thread: 2 } },
+    ]);
   });
 
   it("ties the knotted strand's tassel and leaves the open ones loose", () => {
@@ -276,6 +303,169 @@ describe("ThreadDiagram full", () => {
   });
 });
 
+describe("ThreadDiagram branch hits", () => {
+  it("gives each strand a generous keyboard-reachable button over its own curve, dots and tassel", () => {
+    const { container } = render(
+      <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId={null} onPick={() => undefined} animateDrawOn={false} />,
+    );
+    const hit = container.querySelector('[data-branch-hit="s5"]');
+    expect(hit?.getAttribute("role")).toBe("button");
+    expect(hit?.getAttribute("tabindex")).toBe("0");
+    expect(hit?.getAttribute("aria-pressed")).toBe("false");
+    expect(hit?.getAttribute("aria-label")).toContain("switch to the strand ending No. Mine stays unsent");
+    // Its own segment arriving at s5, drawn thick for a generous target.
+    const paths = hit?.querySelectorAll('[data-branch-hit-path="s5"]');
+    expect(paths).toHaveLength(1);
+    expect(paths?.[0]?.getAttribute("stroke-width")).toBe("26");
+    expect(hit?.querySelectorAll('[data-branch-hit-dot="s5"]')).toHaveLength(1);
+    expect(hit?.querySelector('[data-branch-hit-tassel="s5"]')).not.toBeNull();
+    // Warming the branch (hover/focus) lights its hit shapes.
+    fireEvent.mouseEnter(hit as Element);
+    expect(paths?.[0]?.getAttribute("class")).toContain("opacity-30");
+    fireEvent.mouseLeave(hit as Element);
+    expect(paths?.[0]?.getAttribute("class")).toContain("opacity-0");
+  });
+
+  it("covers only the stitches unique to each strand, never the shared trunk or a shared subtree", () => {
+    const { container } = render(
+      <ThreadDiagram strands={threeStrands()} hands={hands} activeEndId={null} onPick={() => undefined} animateDrawOn={false} />,
+    );
+    const pathsFor = (endId: string) =>
+      container.querySelectorAll(`[data-branch-hit-path="${endId}"]`).length;
+    // Strand one's own: d,e,f,g,h. The nested pair share i and j, so
+    // only their final segments (l, m) name a single strand.
+    expect(pathsFor("h")).toBe(5);
+    expect(pathsFor("l")).toBe(1);
+    expect(pathsFor("m")).toBe(1);
+  });
+
+  it("clicking an unselected branch picks its strand and sounds the end hand's knot", () => {
+    const fake = makeFakeSound();
+    const onPick = vi.fn();
+    const { container } = render(
+      <FakeSoundProvider api={fake.api}>
+        <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId={null} onPick={onPick} animateDrawOn={false} />
+      </FakeSoundProvider>,
+    );
+    fireEvent.click(container.querySelector('[data-branch-hit="s5"]') as Element);
+    expect(onPick).toHaveBeenCalledWith("s5");
+    expect(fake.plays).toEqual([{ name: "knot.hover", opts: { thread: 5 } }]);
+  });
+
+  it("Enter and Space on a branch pick it; other keys do not", () => {
+    const onPick = vi.fn();
+    const { container } = render(
+      <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId={null} onPick={onPick} animateDrawOn={false} />,
+    );
+    const hit = container.querySelector('[data-branch-hit="s4"]') as Element;
+    fireEvent.keyDown(hit, { key: "a" });
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.keyDown(hit, { key: "Enter" });
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onPick).toHaveBeenLastCalledWith("s4");
+    fireEvent.keyDown(hit, { key: " " });
+    expect(onPick).toHaveBeenCalledTimes(2);
+  });
+
+  it("the lit branch is pressed and clicking it does not pick again; the trunk names no strand", () => {
+    const onPick = vi.fn();
+    const { container } = render(
+      <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId="s4" onPick={onPick} animateDrawOn={false} />,
+    );
+    const lit = container.querySelector('[data-branch-hit="s4"]');
+    expect(lit?.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(lit as Element);
+    expect(onPick).not.toHaveBeenCalled();
+    // A trunk segment belongs to every strand: no hit shape covers it.
+    fireEvent.click(container.querySelector('[data-diagram-segment="s2"]') as Element);
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.click(container.querySelector('[data-branch-hit="s5"]') as Element);
+    expect(onPick).toHaveBeenCalledWith("s5");
+  });
+
+  it("the strip drawing has no branch hits", () => {
+    const { container } = render(
+      <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId="s4" onPick={() => undefined} variant="strip" />,
+    );
+    expect(container.querySelector("[data-branch-hits]")).toBeNull();
+    expect(container.querySelector("[data-branch-hit]")).toBeNull();
+  });
+});
+
+describe("ThreadDiagram draw-on growth", () => {
+  it("mounts undrawn and settles to drawn on the next frame", async () => {
+    const { container } = render(
+      <ThreadDiagram strands={threeStrands()} hands={hands} activeEndId={null} onPick={() => undefined} />,
+    );
+    const first = container.querySelector('[data-diagram-segment="b"]');
+    expect(container.querySelectorAll("[data-draw-on-segment]")).toHaveLength(11);
+    expect(first?.getAttribute("stroke-dashoffset")).toBe("100");
+    expect(container.querySelector('[data-stitch-dot="c"]')?.getAttribute("class")).toContain("opacity-0");
+    await waitFor(() => {
+      expect(container.querySelector('[data-diagram-segment="b"]')?.getAttribute("stroke-dashoffset")).toBe("0");
+    });
+  });
+
+  it("plays strand.draw once on open when sound is on, and not again on a strand switch", async () => {
+    const fake = makeFakeSound();
+    const view = render(
+      <FakeSoundProvider api={fake.api}>
+        <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId={null} onPick={() => undefined} />
+      </FakeSoundProvider>,
+    );
+    expect(fake.count("strand.draw")).toBe(1);
+    view.rerender(
+      <FakeSoundProvider api={fake.api}>
+        <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId="s5" onPick={() => undefined} />
+      </FakeSoundProvider>,
+    );
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-lit-path="s5"]')).not.toBeNull();
+    });
+    expect(fake.count("strand.draw")).toBe(1);
+  });
+
+  it("does not replay the growth or its sound when the same strands remount (unfold)", () => {
+    const strands = twoStrands();
+    const fake = makeFakeSound();
+    const view = render(
+      <FakeSoundProvider api={fake.api}>
+        <ThreadDiagram strands={strands} hands={hands} activeEndId={null} onPick={() => undefined} />
+      </FakeSoundProvider>,
+    );
+    expect(fake.count("strand.draw")).toBe(1);
+    view.unmount();
+    const again = render(
+      <FakeSoundProvider api={fake.api}>
+        <ThreadDiagram strands={strands} hands={hands} activeEndId="s5" onPick={() => undefined} />
+      </FakeSoundProvider>,
+    );
+    expect(again.container.querySelector("[data-draw-on-segment]")).toBeNull();
+    expect(fake.count("strand.draw")).toBe(1);
+  });
+
+  it("stays silent and fully drawn when sound is off, and when the caller turns the grow off", () => {
+    const off = makeFakeSound({ setting: "off" });
+    const first = render(
+      <FakeSoundProvider api={off.api}>
+        <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId={null} onPick={() => undefined} />
+      </FakeSoundProvider>,
+    );
+    expect(off.count("strand.draw")).toBe(0);
+    first.unmount();
+
+    const on = makeFakeSound();
+    const second = render(
+      <FakeSoundProvider api={on.api}>
+        <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId={null} onPick={() => undefined} animateDrawOn={false} />
+      </FakeSoundProvider>,
+    );
+    expect(on.count("strand.draw")).toBe(0);
+    expect(second.container.querySelector("[data-draw-on-segment]")).toBeNull();
+    expect(second.container.querySelector('[data-stitch-dot="s3"]')?.getAttribute("class")).not.toContain("opacity-0");
+  });
+});
+
 describe("ThreadDiagram reduced motion", () => {
   it("draws the lit path at once with no stagger", async () => {
     const original = window.matchMedia;
@@ -296,6 +486,34 @@ describe("ThreadDiagram reduced motion", () => {
       for (const node of container.querySelectorAll("[data-lit-segment]")) {
         expect(node.getAttribute("class")).not.toContain("delay-");
       }
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("shows the whole map at once: no draw-on, no delays, no draw sound", () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList) as typeof window.matchMedia;
+    const fake = makeFakeSound();
+    try {
+      const { container } = render(
+        <FakeSoundProvider api={fake.api}>
+          <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId={null} onPick={() => undefined} />
+        </FakeSoundProvider>,
+      );
+      expect(container.querySelector("[data-draw-on-segment]")).toBeNull();
+      expect(container.querySelector('[data-diagram-segment="s2"]')?.getAttribute("stroke-dashoffset")).toBeNull();
+      for (const node of container.querySelectorAll("[data-diagram-segment]")) {
+        expect(node.getAttribute("class")).not.toContain("delay-");
+      }
+      expect(container.querySelector('[data-stitch-dot="s3"]')?.getAttribute("class")).not.toContain("opacity-0");
+      expect(fake.count("strand.draw")).toBe(0);
     } finally {
       window.matchMedia = original;
     }

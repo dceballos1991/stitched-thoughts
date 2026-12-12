@@ -197,6 +197,46 @@ export function layoutDiagram(
 }
 
 /**
+ * The order the segments draw on in when the map grows itself:
+ * the shared trunk first (from the knot), then each strand forks
+ * off in strand order, stitch by stitch along its path. A stitch
+ * shared by a subtree keeps the place of the first strand through
+ * it, so a nested fork grows with its parent strand. The opening
+ * stitch has no segment and is absent. Values are 0..n-1 over the
+ * segments, ready for `drawOnDelayClass(order, count)`.
+ */
+export function segmentDrawOrder(
+  layout: DiagramLayout,
+  strands: readonly DiagramStrand[],
+): Map<string, number> {
+  type Key = { stitch: DiagramStitch; phase: number; strand: number; depth: number; index: number };
+  const keys: Key[] = [];
+  layout.stitches.forEach((stitch, index) => {
+    if (stitch.parentStitchId === null) {
+      return;
+    }
+    const strandIndex = strands.findIndex((strand) =>
+      strand.stitches.some((entry) => entry.id === stitch.id),
+    );
+    const depth =
+      strandIndex >= 0
+        ? (strands[strandIndex]?.stitches.findIndex((entry) => entry.id === stitch.id) ?? index)
+        : index;
+    keys.push({
+      stitch,
+      phase: index < layout.shared ? 0 : 1,
+      strand: Math.max(0, strandIndex),
+      depth,
+      index,
+    });
+  });
+  keys.sort(
+    (a, b) => a.phase - b.phase || a.strand - b.strand || a.depth - b.depth || a.index - b.index,
+  );
+  return new Map(keys.map((key, order) => [key.stitch.id, order]));
+}
+
+/**
  * One gentle S-curve between two stitch points, mostly vertical with
  * vertical tangents at both ends, bowed sideways by `bow` (the seeded
  * irregularity, scaled by the caller's slack: a taut path bows less,
