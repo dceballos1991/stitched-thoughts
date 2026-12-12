@@ -230,6 +230,35 @@ re-normalised) on reopen. In the reading meta line, each tag is a quiet "#tag" l
 `/search?q=%23tag`, and the thread's language name appears only when the thread sits outside the
 reader's languages (a thread reached by a link; the feeds already filter those out). The 8-stitch cap
 replaced every "10" in compose and reading copy and fixtures; no other thread-count copy existed there.
+## Universal search (WP2, round 3)
+
+One search entry lives in the header — a quiet icon button, and the `/` key from anywhere that is
+not a text field — opening the same search on every width (centred sheet wide, bottom drawer on
+phones). `/search?q=…` is the shareable page for the same panel; typing there rewrites the address
+quietly, and arriving from a tag link, a see-all or a copied address lands on exactly those results.
+The words settle for 150ms, then `client.search` runs; the UI never searches the snapshot itself.
+Results come in three groups, in this order: writers, tags, threads. The sheet shows five per group
+with a quiet "see all." to the page whenever a sixth exists (the fetch asks for one more than it
+shows, so see-all is exact); the page shows each group in full and pages by `limit` behind one
+"more." button.
+
+A thread row shows its title or its opening words, then the matched stitch's words with the client's
+highlight ranges marked. Any byline is taken from that matched stitch alone: "— pen name" appears
+only when the matched stitch was signed named and is visible to this reader. An anonymous match —
+and a title- or tag-only match — shows no byline, no hand and no "by", whatever else the thread
+holds. Writer rows are the pen name with the hand mark at small size, linked to the profile; tag
+rows are "#tag" linked to their tag search, with no counts anywhere. A leading `#` searches tags
+only and `@` writers only, said quietly under the input ("tags only." / "writers only."); when the
+reader's languages filter anything, an "all languages." toggle switches the search to every
+language. With no words yet, today's seed and a few much-used tags offer gentle starting points;
+with words that match nothing, the panel says "nothing here yet. try fewer letters."
+
+Arrows move through the results with focus staying in the input (the active row is named to screen
+readers, and only the count is announced, in a screen-reader-only live line); Enter opens the row,
+or submits the words to the page; Escape closes the sheet. Typing keeps its nib sounds and the sheet
+its open/close sounds — no new sound names. `thread.rank` orders silently behind relevance and is
+never rendered; a DOM test asserts its value appears nowhere on the sheet or the page. Captures:
+`docs/shots/search-*.png`.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.
