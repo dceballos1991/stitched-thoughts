@@ -31,6 +31,34 @@ async function resolveHeaders(headers?: Headers): Promise<Headers> {
   return nextHeaders();
 }
 
+/**
+ * Tier-2 wake-up default (plan 20 WP-C, M5): best-effort `after()`
+ * kick into WP-D's review drain. Dynamic import by computed specifier
+ * so this file typechecks before WP-D's worker lands; every failure
+ * is swallowed — the durable queue + cron carry the work regardless.
+ * WP-D verifies `after()` semantics and may drop the kick (plan 20).
+ */
+function defaultKickAiReview(): void {
+  try {
+    void (async () => {
+      const { after } = await import("next/server");
+      after(async () => {
+        try {
+          const specifier = "@/lib/moderation/review-worker";
+          const worker = (await import(specifier)) as {
+            drainAiReviews?: () => Promise<unknown>;
+          };
+          await worker.drainAiReviews?.();
+        } catch {
+          // Kick is an optimisation only; cron drains the queue.
+        }
+      });
+    })().catch(() => undefined);
+  } catch {
+    // Outside a request scope there is nothing to kick.
+  }
+}
+
 async function writeDeps(headers?: Headers): Promise<WriteDeps> {
   const resolved = await resolveHeaders(headers);
   const { sql } = getDbClientFromEnv();
@@ -39,6 +67,7 @@ async function writeDeps(headers?: Headers): Promise<WriteDeps> {
     sql,
     writer: { userId: writer.userId, sessionTokenHash: writer.sessionTokenHash },
     secGpc: secGpcFromHeaders(resolved),
+    kickAiReview: defaultKickAiReview,
   };
 }
 

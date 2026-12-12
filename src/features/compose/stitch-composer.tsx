@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { errorCode } from "@/data/errors";
 import { useClient, useStitched } from "@/data/provider";
 import {
   canAddStitch,
@@ -39,6 +40,8 @@ import {
   INVITED_KNOTTED_COPY,
   ReadBackPreview,
   rememberHandOfferDismissed,
+  SECOND_READ_FAILED_COPY,
+  SecondReadOffer,
   SeedInsert,
   signingStatement,
   SignatureControl,
@@ -125,6 +128,11 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
      gate's held prop never reads a ref during render. */
   const [mutationId, setMutationId] = useState<string>(mintMutationId);
   const [publishing, setPublishing] = useState(false);
+  /* Second-read offer (plan 20 WP-C): shown after a not-a-stitch reject
+     until the words change or the ask lands. */
+  const [rejected, setRejected] = useState(false);
+  const [secondReadAsked, setSecondReadAsked] = useState(false);
+  const [secondReadBusy, setSecondReadBusy] = useState(false);
   const [handOfferOpen, setHandOfferOpen] = useState(false);
   /* Landing from an outside invite (?next): the composer shows before any
      sign-in; signing in is asked for only when writing starts. Read from
@@ -214,13 +222,48 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     setAdoptedAt(nextDraft?.updatedAt ?? null);
     setReadBack(false);
     setHandOfferOpen(false);
+    setRejected(false);
+    setSecondReadAsked(false);
     setMutationId(mintMutationId());
   }
 
   const changeText = (next: string) => {
     typedRef.current = true;
     suppressSaveRef.current = false;
+    setRejected(false);
+    setSecondReadAsked(false);
     setText(next);
+  };
+
+  /* Ask for the consented second read (plan 20): WP-D owns the intake
+     action in src/lib/moderation/actions; imported by computed
+     specifier until it lands, failures stated quietly, never a door
+     that pretends. Integrator aligns the call shape with WP-D. */
+  const askSecondRead = async () => {
+    setSecondReadBusy(true);
+    try {
+      const specifier = "@/lib/moderation/actions";
+      const actions = (await import(specifier)) as {
+        requestSecondRead?: (input: {
+          text: string;
+          threadId: string;
+          signature: Signature;
+        }) => Promise<unknown>;
+      };
+      if (typeof actions.requestSecondRead !== "function") {
+        throw new Error("second read unavailable");
+      }
+      await actions.requestSecondRead({
+        text: text.trim(),
+        threadId: thread.id,
+        signature,
+      });
+      setSecondReadAsked(true);
+    } catch {
+      toast(SECOND_READ_FAILED_COPY);
+    } finally {
+      setSecondReadBusy(false);
+    }
   };
 
   const changeSignature = (next: Signature) => {
@@ -586,7 +629,12 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       };
       pendingFrameRef.current = requestAnimationFrame(tryFocus);
     } catch (error) {
-      /* The toast explains the failure on screen, so no error sound. */
+      /* The toast explains the failure on screen, so no error sound.
+         A moderation reject keeps the words editable and offers the
+         consented second read beside them (plan 20). */
+      if (errorCode(error) === "not-a-stitch") {
+        setRejected(true);
+      }
       toast(composeErrorCopy(error));
     } finally {
       setPublishing(false);
@@ -701,6 +749,13 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         <p id={reasonId} className="font-mono text-meta text-ink-faint">
           {reason}
         </p>
+      ) : null}
+      {rejected ? (
+        <SecondReadOffer
+          asked={secondReadAsked}
+          busy={secondReadBusy}
+          onAsk={() => void askSecondRead()}
+        />
       ) : null}
       {handOffer}
     </div>

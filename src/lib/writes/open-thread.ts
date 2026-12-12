@@ -14,12 +14,16 @@ import { asStitchedError } from "./errors-map";
 import {
   checkDailyAllow,
   postPublish,
+  prepareModeration,
   recordBurstAttempt,
+  recordRolledBackAttempt,
   runPublish,
   utcDateKey,
   validateOpenTitle,
   validatePublishText,
   validateSignature,
+  type Counted,
+  type PublishModeration,
   type WriteDeps,
 } from "./stitch";
 
@@ -62,17 +66,28 @@ export async function openThreadCore(
   deps: WriteDeps,
 ): Promise<Thread> {
   const route = "open-thread";
+  let moderation: PublishModeration | null = null;
+  let counted: Counted | null = null;
   try {
     await recordBurstAttempt(deps, "publish-burst");
     await checkDailyAllow(deps, "publish-writer");
     await checkDailyAllow(deps, "thread-open-writer");
     if (!FORMS.has(input.form)) throw new StitchedError("unknown");
     const signature = validateSignature(input.signature);
-    const counted = validatePublishText(input.text);
+    counted = validatePublishText(input.text);
     const title = validateOpenTitle(input.title);
     const tags = normalizeOpenTags(input.tags ?? []);
     const lang = resolveThreadLang(input.lang, input.text);
     const nowPre = deps.now ?? new Date();
+
+    // Tier-1 before BEGIN (plan 20): title/tags judge with the opening.
+    moderation = await prepareModeration(deps, route, {
+      mode: "open",
+      text: input.text,
+      counted,
+      clientMutationId: input.clientMutationId,
+      open: { form: input.form, title, tags },
+    });
 
     let seedWord: string | null = null;
     if (input.useSeed) {
@@ -92,13 +107,20 @@ export async function openThreadCore(
         signature,
         clientMutationId: input.clientMutationId,
         open: { form: input.form, title, lang, tags, seedWord },
+        ...(moderation !== null ? { moderation } : {}),
       },
       nowPre,
     );
     await postPublish(deps, route, outcome, signature, counted.units);
+    if (moderation?.disposition === "quarantine") {
+      throw new StitchedError("second-read");
+    }
     if (outcome.thread === null) throw new StitchedError("unknown");
     return outcome.thread;
   } catch (error) {
+    if (counted !== null) {
+      await recordRolledBackAttempt(deps, route, moderation, counted, error);
+    }
     throw asStitchedError(error, route);
   }
 }

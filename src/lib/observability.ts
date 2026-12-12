@@ -10,7 +10,12 @@ export interface ServerErrorContext {
   route?: string;
   /** Job name for background work, e.g. "nightly-stats". */
   job?: string;
-  /** Stable error code, e.g. a StitchedErrorCode. Wins over any code on the error. */
+  /**
+   * Stable error code, e.g. a StitchedErrorCode. Wins over any code on
+   * the error. The plan-20 codes (`not-a-stitch`, `second-read`) are
+   * ordinary codes here and pass CODE_PATTERN unchanged (D-53 sweep:
+   * this module has no exhaustive code table to extend).
+   */
   code?: string;
 }
 

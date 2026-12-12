@@ -23,6 +23,9 @@ function errorCopy(code: StitchedErrorCode): string {
   if (code === "invalid-hand-mark") return "that hand mark does not work. try drawing it again.";
   if (code === "not-found") return "your hand mark could not be saved. try again.";
   if (code === "not-allowed") return "you cannot change your hand mark right now.";
+  // AI moderation codes (plan 20) never arise from a hand-mark save;
+  // named here so the sweep is explicit, copy stays generic.
+  if (code === "not-a-stitch" || code === "second-read") return "something went wrong. try again.";
   return "something went wrong. try again.";
 }
 

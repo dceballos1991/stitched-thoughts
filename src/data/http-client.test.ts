@@ -441,6 +441,14 @@ describe("http client", () => {
     expect(mapTransportError(new Error("boom")).code).toBe("unknown");
   });
 
+  it("passes the plan-20 moderation codes by code and by message (D-53)", () => {
+    for (const code of ["not-a-stitch", "second-read"] as const) {
+      expect(mapTransportError(Object.assign(new Error("x"), { code })).code).toBe(code);
+      expect(mapTransportError(new Error(code)).code).toBe(code);
+      expect(mapTransportError(new StitchedError(code)).code).toBe(code);
+    }
+  });
+
   it("retry reuses the same clientMutationId", async () => {
     const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: makeThread(), stats: null };
     const { client, transport } = makeClient(state);

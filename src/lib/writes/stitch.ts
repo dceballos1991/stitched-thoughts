@@ -10,7 +10,7 @@
 // stored minute-truncated via src/lib/time; the spool local date is
 // derived pre-truncation inside the transaction and the timezone
 // never leaves it (S24).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
 import { countBucket, trackAggregate as trackAggregateFn } from "@/lib/analytics";
 import { setWriterGuc } from "@/lib/auth/require-writer";
@@ -22,6 +22,7 @@ import {
   openBucketForCount,
   STITCH_MAX_GRAPHEMES,
   THREAD_MAX_STITCHES,
+  trigramSimilarity,
   validateTitle,
   type CountUnit,
 } from "@/domain/rules";
@@ -49,11 +50,52 @@ import {
 } from "@/lib/notifications/bell-payload";
 import {
   asStitchedError,
+  mapWriteError,
   ReplayConflictError,
   SpoolExhaustedError,
 } from "./errors-map";
+// AI moderation publish wiring (plan 20, WP-C; D-53). WP-B owns the
+// provider wrapper (`moderateAtWrite` routing + `models.ts` registry)
+// and `deterministic.ts` screens; until that lands the defaults below
+// adapt WP-A's stub `moderateAtWrite` and compute conservative interim
+// screens in this module. Tests inject fakes through `WriteDeps.moderate`.
+import { getEnv, moderationModeOf } from "@/lib/env";
+import {
+  moderateAtWrite,
+  REPEAT_NEAR_THRESHOLD,
+  TIER1_TIMEOUT_MS,
+  type Disposition,
+  type ModerationMode,
+  type RepeatBucket,
+  type ScreenFlags,
+  type Tier1Input,
+  type Tier1Reason,
+  type Tier1Verdict,
+  type Usage,
+} from "@/lib/moderation/moderate";
+import { createModeratorFromEnv } from "@/lib/moderation/models";
 
 export type WriteWriter = { userId: string; sessionTokenHash: string };
+
+/**
+ * Rich at-write outcome the publish flow records (plan 20 §publish
+ * flow): the server disposition plus the model verdict fields.
+ * WP-B's `moderateAtWrite` must ultimately return this shape (see
+ * build-notes "mod WP-C"); WP-A's stub returns only a `Disposition`,
+ * which the default adapter below maps best-effort until then.
+ */
+export type WriteModerationResult = {
+  disposition: Disposition;
+  verdict: Tier1Verdict | null;
+  reason: Tier1Reason | null;
+  confidence: number | null;
+  model: string;
+  promptVersion: string;
+  usage: Usage | null;
+};
+
+/** Interim prompt stamp until WP-B's `prompts.ts` lands (integrator repoints). */
+export const WRITE_MODERATION_PROMPT_VERSION = "wp-c-interim-2026-12-12";
 
 export type WriteDeps = {
   sql: Sql;
@@ -64,6 +106,23 @@ export type WriteDeps = {
   trackAggregate?: typeof trackAggregateFn;
   invalidateThreads?: (ids: readonly string[]) => void;
   invalidateWriter?: (penName: string) => void;
+  /**
+   * Tier-1 seam (plan 20): injected fakes in tests; defaults to the
+   * registry-backed adapter (`defaultModerateAtWrite`) when
+   * `MODERATION_MODEL_T1` is configured. Unset + unconfigured = off.
+   */
+  moderate?: (
+    input: Tier1Input,
+    screens: ScreenFlags,
+  ) => Promise<WriteModerationResult>;
+  /** Best-effort tier-2 wake-up (`after()` kick, M5); default in actions.ts. */
+  kickAiReview?: () => void;
+  /** Mode override for tests; defaults to env (`moderationModeOf`). */
+  moderationMode?: ModerationMode;
+  /** Tier-1 call bound (tests shrink it); defaults to TIER1_TIMEOUT_MS. */
+  moderateTimeoutMs?: number;
+  /** Prompt-version stamp override (tests); defaults to the interim constant. */
+  moderationPromptVersion?: string;
 };
 
 export type Counted = ReturnType<typeof countForText>;
@@ -187,6 +246,125 @@ export function validateOpenTitle(title: string | null | undefined): string | nu
   return trimmed;
 }
 
+// --- deterministic screens (WP-C interim; WP-B's deterministic.ts replaces) ---
+
+/** SHA-256 over NFC-normalised candidate text plus form (plan 20 cache key). */
+export function moderationTextHash(text: string, form: string): string {
+  const normalized = text.normalize("NFC").trim().replace(/\s+/gu, " ");
+  return createHash("sha256").update(`${form}\u0000${normalized}`, "utf8").digest("hex");
+}
+
+function vowelRatio(token: string): number {
+  const letters = token.replace(/[^a-z]/gi, "");
+  if (letters.length === 0) return 1;
+  const vowels = letters.match(/[aeiouy]/gi)?.length ?? 0;
+  return vowels / letters.length;
+}
+
+/**
+ * Mash screen (conservative interim): long consonant-vowel-poor latin
+ * tokens or a long identical-character run. Poem/lyric/fragment forms
+ * only ever fire on the character run (repetition is craft there).
+ * CJK/Arabic-script tokens never read as mash by token shape.
+ */
+export function mashScreenFires(text: string, form: string): boolean {
+  if (/([\p{L}\p{N}])\1{5,}/u.test(text)) return true;
+  if (form === "poem" || form === "lyric" || form === "fragment") return false;
+  const tokens = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const latin = tokens.filter((token) => /^[a-z]+$/.test(token));
+  const gibberish = latin.filter((token) => token.length >= 7 && vowelRatio(token) < 0.18);
+  if (gibberish.length >= 2) return true;
+  const long = latin.filter((token) => token.length >= 20 && vowelRatio(token) < 0.2);
+  return long.length >= 1;
+}
+
+const URLISH =
+  /(?:https?:\/\/|www\.)|\b[\p{L}\p{N}-]+\.(?:com|net|org|io|co|example|shop|store|xyz|top|click|live|site|online|info|biz)\b/iu;
+const COMMERCE_SIGNALS = [
+  "discount",
+  "order now",
+  "passive income",
+  "earn money",
+  "free followers",
+  "crypto",
+  "giveaway",
+  "limited offer",
+  "click here",
+  "wholesale",
+  "cheap",
+] as const;
+const TITLE_TAG_COMMERCE = /\b(?:buy|cheap|shop|store|deal|discount|sale|boots-here)\b/i;
+
+/** Spam screen (interim): URL/domain shapes or commerce signals; title/tags count. */
+export function spamScreenFires(text: string, title: string | null, tags: readonly string[]): boolean {
+  const haystacks = [text, title ?? "", tags.join(" ")];
+  if (haystacks.some((value) => URLISH.test(value))) return true;
+  const joined = haystacks.join(" ").toLowerCase();
+  const signals = COMMERCE_SIGNALS.filter((signal) => joined.includes(signal)).length;
+  if (signals >= 2) return true;
+  if (title !== null && TITLE_TAG_COMMERCE.test(title)) return true;
+  return tags.some((tag) => TITLE_TAG_COMMERCE.test(tag) || URLISH.test(tag));
+}
+
+const LEGAL_EMAIL = /\S+@\S+\.\S+/;
+const LEGAL_STREET =
+  /\b\d{1,6}\s+[\p{L}]+(?:\s+[\p{L}]+){0,2}\s+(?:street|road|avenue|lane|drive|boulevard|way|st|rd|ave|ln|dr|blvd)\b/iu;
+const LEGAL_MINOR =
+  /\b(?:minor|underage|child|kid)\b|\b\d{1,2}[- ]year[- ]old\b|\b\d{1,2}\s*(?:years old|yo)\b/i;
+const LEGAL_SEXUAL = /\b(?:sex|sexual|erotic|nude|naked|porn\w*)\b/i;
+const LEGAL_THREAT =
+  /\b(?:i will|i'll|i am going to|i'm going to|gonna)\s+(?:kill|hurt|attack|find)\b[^.\n]{0,40}\byou\b/i;
+
+/**
+ * Legal screen (interim tripwires): email/phone/street shapes,
+ * minor+sexual co-occurrence, credible-threat phrasing. Testimony
+ * (non-erotic abuse memoir, age stated) must not fire: it carries an
+ * age but no sexual term, address, or threat shape.
+ */
+export function legalScreenFires(text: string, title: string | null, tags: readonly string[]): boolean {
+  const joined = [text, title ?? "", tags.join(" ")].join("\n");
+  if (LEGAL_EMAIL.test(joined)) return true;
+  if (LEGAL_STREET.test(joined)) return true;
+  const phone = joined.match(/\+?[\d][\d\s().-]{6,}\d/g) ?? [];
+  if (phone.some((value) => (value.match(/\d/g)?.length ?? 0) >= 8)) return true;
+  if (LEGAL_MINOR.test(joined) && LEGAL_SEXUAL.test(joined)) return true;
+  return LEGAL_THREAT.test(joined);
+}
+
+function repeatRank(bucket: RepeatBucket): number {
+  return bucket === "exact" ? 2 : bucket === "near" ? 1 : 0;
+}
+
+/** In-thread trigram bucket (exact >= 0.999, near >= REPEAT_NEAR_THRESHOLD). */
+export function threadRepeatBucket(text: string, threadTexts: readonly string[]): RepeatBucket {
+  let best = 0;
+  for (const other of threadTexts) {
+    const similarity = trigramSimilarity(text, other);
+    if (similarity > best) best = similarity;
+  }
+  if (best >= 0.999) return "exact";
+  if (best >= REPEAT_NEAR_THRESHOLD) return "near";
+  return "none";
+}
+
+/** Interim screens over candidate + opening fields (pure; writer bucket pre-fetched). */
+export function computeWriteScreens(input: {
+  text: string;
+  form: string;
+  title: string | null;
+  tags: readonly string[];
+  threadTexts: readonly string[];
+  writerBucket: RepeatBucket;
+}): ScreenFlags {
+  const inThread = threadRepeatBucket(input.text, input.threadTexts);
+  return {
+    mash: mashScreenFires(input.text, input.form),
+    spam: spamScreenFires(input.text, input.title, input.tags),
+    legal: legalScreenFires(input.text, input.title, input.tags),
+    repeatBucket: repeatRank(inThread) >= repeatRank(input.writerBucket) ? inThread : input.writerBucket,
+  };
+}
+
 // Quote stamping (step 10) uses plan 08's bell-payload ports as the
 // single source (quoteLead / threadLabel / colorSeqForHand), so the
 // stamped columns match what the bell derives and what the sim stamps.
@@ -303,6 +481,20 @@ async function findReplay(
 
 // --- the publish transaction (steps 1-11 of plan 05) ----------------------
 
+/** Moderation carried into publishTx (plan 20 §publish flow step 4, extended). */
+export type PublishModeration = {
+  disposition: Disposition;
+  verdict: Tier1Verdict | null;
+  reason: Tier1Reason | null;
+  confidence: number | null;
+  model: string;
+  promptVersion: string;
+  usage: Usage | null;
+  screens: ScreenFlags;
+  form: string;
+  mode: ModerationMode;
+};
+
 export type PublishParams = {
   mode: "open" | "stitch";
   threadId?: string;
@@ -317,6 +509,7 @@ export type PublishParams = {
     tags: string[];
     seedWord: string | null;
   };
+  moderation?: PublishModeration;
 };
 
 export type PublishOutcome = {
@@ -328,6 +521,8 @@ export type PublishOutcome = {
   autoKnotted: boolean;
   form: string;
   lang: string;
+  /** A tier-2 job row was committed in publishTx (postPublish kicks it). */
+  aiJobQueued: boolean;
 };
 
 type LockedThread = {
@@ -402,6 +597,7 @@ async function publishTx(
         autoKnotted: false,
         form: locked?.form ?? params.open?.form ?? stitch.threadId,
         lang: locked?.lang ?? params.open?.lang ?? "",
+        aiJobQueued: false,
       } satisfies PublishOutcome;
     }
 
@@ -454,6 +650,12 @@ async function publishTx(
           insert into thread_tags (thread_id, tag_id, position)
           values (${threadId}, ${tag}, ${index})`;
       }
+      // Quarantined opening (plan 20): only the stitch hides here. The
+      // thread row cannot take hidden_at in this transaction:
+      // app_runtime holds no UPDATE(hidden_at) on threads, and the
+      // stitch-insert guard refuses stitches into a hidden thread.
+      // The tier-2 worker (moderator login) hides the thread on hide.
+      // Residual: the empty thread is briefly visible (build-notes WP-C).
     }
 
     // Step 4: publish-only hand creation (first_seq derives from the
@@ -517,20 +719,27 @@ async function publishTx(
       isFirstNamed = prior.length === 0;
     }
 
-    // Step 6: the stitch row.
+    // Step 6: the stitch row. Quarantine (plan 20) sets hidden_at +
+    // quarantined_at at insert (app_runtime INSERT privilege; UPDATE
+    // hidden_at is moderator-only), so every reader predicate already
+    // excludes the stitch.
     const seq = prevStitchCount + 1;
     const stitchId = randomUUID();
     const displayPenName = params.signature === "named" ? penName : null;
     const handMarkId =
       params.signature === "named" ? profile.current_hand_mark_id : null;
+    const quarantined = params.moderation?.disposition === "quarantine";
     await tx`
       insert into stitches
         (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit, created_at)
+         hand_mark_id, text, word_count, grapheme_count, count_unit, created_at,
+         hidden_at, quarantined_at)
       values (${stitchId}, ${threadId}, ${callerHand}, ${seq},
               ${params.signature}, ${displayPenName}, ${handMarkId},
               ${params.text}, ${storedWordCount}, ${storedGraphemeCount},
-              ${unit}, ${truncatedIso}::timestamptz)`;
+              ${unit}, ${truncatedIso}::timestamptz,
+              ${quarantined ? truncatedIso : null}::timestamptz,
+              ${quarantined ? truncatedIso : null}::timestamptz)`;
 
     // Step 7: the restricted author link. A false here means a
     // concurrent winner committed the same mutation id; roll back
@@ -540,6 +749,63 @@ async function publishTx(
       ok: boolean;
     }[];
     if (linkRows[0]?.ok !== true) throw new ReplayConflictError();
+
+    // Plan 20: verdict + attempt (+ tier-2 job) rows commit atomically
+    // with the stitch (M5). Sampling is decided here from the stitch id
+    // (SHA-256 bucket, 1/100 of passes, both modes — observe forecasts
+    // enforce cost). Cached/over-cap dispositions write no verdict row.
+    let aiJobQueued = false;
+    let sampledPass = false;
+    const mod = params.moderation;
+    if (mod !== undefined) {
+      const verdictStored = mod.verdict ?? "unavailable";
+      const reasonStored = mod.reason ?? "borderline";
+      const confidenceStored =
+        mod.confidence === null ? null : Math.min(1, Math.max(0, mod.confidence)).toFixed(3);
+      if (mod.disposition !== "cached-pass" && mod.disposition !== "cached-reject" && mod.disposition !== "over-cap") {
+        await tx`
+          insert into moderation_verdicts
+            (stitch_id, tier, verdict, reason, confidence, model,
+             prompt_version, mode, usage, created_at)
+          values (${stitchId}, 1, ${verdictStored}, ${reasonStored},
+                  ${confidenceStored}::numeric, ${mod.model},
+                  ${mod.promptVersion}, ${mod.mode},
+                  ${mod.usage === null ? null : JSON.stringify(mod.usage)}::jsonb,
+                  ${truncatedIso}::timestamptz)`;
+      }
+      await tx`
+        insert into moderation_attempts
+          (stitch_id, disposition, verdict, reason, confidence, screens,
+           form, unit, units, model, prompt_version, mode, over_cap, created_at)
+        values (${stitchId}, ${mod.disposition}, ${mod.verdict}, ${mod.reason},
+                ${confidenceStored}::numeric, ${JSON.stringify(mod.screens)}::jsonb,
+                ${mod.form}, ${unit}, ${counted.units}, ${mod.model},
+                ${mod.promptVersion}, ${mod.mode},
+                ${mod.disposition === "over-cap"}, ${truncatedIso}::timestamptz)`;
+      if (mod.disposition === "pass") {
+        const bucket = createHash("sha256").update(stitchId, "utf8").digest();
+        sampledPass = (bucket[0] ?? 255) % 100 === 0;
+      }
+      const jobSource =
+        mod.disposition === "quarantine"
+          ? mod.verdict === null
+            ? "fail-open"
+            : "hold"
+          : mod.disposition === "hold" || mod.disposition === "reject"
+            ? "hold"
+            : mod.disposition === "unavailable"
+              ? "fail-open"
+              : sampledPass
+                ? "sample"
+                : null;
+      if (jobSource !== null) {
+        await tx`
+          insert into moderation_review_jobs (stitch_id, source, status, created_at, updated_at)
+          values (${stitchId}, ${jobSource}, 'pending',
+                  ${truncatedIso}::timestamptz, ${truncatedIso}::timestamptz)`;
+        aiJobQueued = true;
+      }
+    }
 
     // Step 8: thread counters, bucket, opener, auto-knot.
     const newWordCount = prevWordCount + addWord;
@@ -574,6 +840,10 @@ async function publishTx(
         set last_stitch_id = excluded.last_stitch_id, seq = excluded.seq`;
 
     // Step 10: fan-out inside SQL, then the same-tx quote stamp.
+    // Quarantine skips fan-out entirely (tier-2 keep stamps it, WP-D).
+    // Enforce holds/fail-opens/sampled passes stamp quoteless
+    // (stitch_lead stays NULL) until tier 2 clears them.
+    if (!quarantined) {
     const handRowsInOrder = (await tx`
       select hand_id from stitches
       where thread_id = ${threadId} order by seq asc`) as unknown as {
@@ -598,10 +868,18 @@ async function publishTx(
       openingText = openingRows[0]?.text ?? params.text;
     }
     const label = threadLabel(title, openingText);
-    await tx`
-      update notifications
-      set stitch_lead = ${quoteLead(params.text, 6).text}, thread_label = ${label}
-      where stitch_id = ${stitchId} and kind = 'stitched'`;
+    const quoteless =
+      mod !== undefined &&
+      mod.mode === "enforce" &&
+      (mod.disposition === "hold" ||
+        mod.disposition === "unavailable" ||
+        sampledPass);
+    if (!quoteless) {
+      await tx`
+        update notifications
+        set stitch_lead = ${quoteLead(params.text, 6).text}, thread_label = ${label}
+        where stitch_id = ${stitchId} and kind = 'stitched'`;
+    }
     if (autoKnotted) {
       await tx`
         select restricted.fanout_stitch_notifications(
@@ -609,6 +887,7 @@ async function publishTx(
       await tx`
         update notifications set thread_label = ${label}
         where thread_id = ${threadId} and kind = 'knotted'`;
+    }
     }
 
     // Return projection from the rows just written.
@@ -641,6 +920,7 @@ async function publishTx(
       autoKnotted,
       form: locked?.form ?? params.open?.form ?? "",
       lang: locked?.lang ?? params.open?.lang ?? "",
+      aiJobQueued,
     } satisfies PublishOutcome;
   });
 }
@@ -682,6 +962,7 @@ export async function runPublish(
           autoKnotted: false,
           form: threadRows[0]?.form ?? params.open?.form ?? "",
           lang: threadRows[0]?.lang ?? params.open?.lang ?? "",
+          aiJobQueued: false,
         } satisfies PublishOutcome;
       });
       if (replayed !== null) return replayed;
@@ -724,6 +1005,392 @@ export async function postPublish(
       await track("thread_knotted", { auto: true }, options);
     }
   });
+  // Tier-2 wake-up (M5): best-effort; the durable queue is the mechanism.
+  if (outcome.aiJobQueued) {
+    await emitPostCommit(route, () => {
+      deps.kickAiReview?.();
+    });
+  }
+}
+
+// --- tier-1 preparation (plan 20 §publish flow steps 1-4; before BEGIN) ---
+
+function moderationEnv(): { modelT1: string | undefined; mode: ModerationMode } | null {
+  try {
+    const env = getEnv();
+    return { modelT1: env.MODERATION_MODEL_T1, mode: moderationModeOf(env) };
+  } catch {
+    return null;
+  }
+}
+
+function unavailableResult(model: string, promptVersion: string): WriteModerationResult {
+  return {
+    disposition: "unavailable",
+    verdict: null,
+    reason: null,
+    confidence: null,
+    model,
+    promptVersion,
+    usage: null,
+  };
+}
+
+/**
+ * Default tier-1 adapter: the registry-backed WP-B wrapper behind the
+ * WP-A stub signature. Until WP-B returns the rich verdict fields,
+ * pass/hold/reject map best-effort (reason borderline, confidence
+ * null); the integrator repoints this at WP-B's rich return
+ * (build-notes "mod WP-C"). Never throws provider text.
+ */
+export async function defaultModerateAtWrite(
+  input: Tier1Input,
+): Promise<WriteModerationResult> {
+  const promptVersion = WRITE_MODERATION_PROMPT_VERSION;
+  const envInfo = moderationEnv();
+  const model = envInfo?.modelT1 ?? "unconfigured";
+  let moderator: ReturnType<typeof createModeratorFromEnv> = null;
+  try {
+    moderator = createModeratorFromEnv(getEnv());
+  } catch {
+    return unavailableResult(model, promptVersion);
+  }
+  if (moderator === null) return unavailableResult(model, promptVersion);
+  const disposition = await moderateAtWrite(moderator, input);
+  if (disposition === "pass") {
+    return { disposition, verdict: "pass", reason: "sincere", confidence: null, model, promptVersion, usage: null };
+  }
+  if (disposition === "hold" || disposition === "reject") {
+    return { disposition, verdict: disposition, reason: "borderline", confidence: null, model, promptVersion, usage: null };
+  }
+  if (disposition === "quarantine") {
+    return { disposition, verdict: "hold", reason: "legal-floor", confidence: null, model, promptVersion, usage: null };
+  }
+  return unavailableResult(model, promptVersion);
+}
+
+async function callModerate(
+  deps: WriteDeps,
+  route: string,
+  input: Tier1Input,
+  screens: ScreenFlags,
+): Promise<WriteModerationResult> {
+  const fn = deps.moderate ?? ((tier1: Tier1Input) => defaultModerateAtWrite(tier1));
+  const promptVersion = deps.moderationPromptVersion ?? WRITE_MODERATION_PROMPT_VERSION;
+  const timeoutMs = deps.moderateTimeoutMs ?? TIER1_TIMEOUT_MS;
+  const call = Promise.resolve().then(() => fn(input, screens));
+  call.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("tier-1 moderation timed out");
+      error.name = "ModerationTimeoutError";
+      reject(error);
+    }, timeoutMs);
+  });
+  try {
+    const result = await Promise.race([call, timeout]);
+    const known: readonly string[] = [
+      "pass", "hold", "reject", "quarantine", "unavailable", "over-cap", "cached-pass", "cached-reject",
+    ];
+    if (!known.includes(result.disposition)) {
+      return unavailableResult(result.model || "unknown", promptVersion);
+    }
+    return {
+      disposition: result.disposition,
+      verdict: result.verdict,
+      reason: result.reason,
+      confidence:
+        result.confidence !== null && Number.isFinite(result.confidence)
+          ? Math.min(1, Math.max(0, result.confidence))
+          : null,
+      model: result.model || "unknown",
+      promptVersion: result.promptVersion || promptVersion,
+      usage: result.usage,
+    };
+  } catch (error) {
+    try {
+      captureServerError(error, { route });
+    } catch {
+      // Reporting must never mask the fail-open publish.
+    }
+    return unavailableResult(
+      moderationEnv()?.modelT1 ?? "unconfigured",
+      promptVersion,
+    );
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** Attempt row outside publishTx (terminal rejects; rolled-back publishes). */
+async function writeAttemptRow(
+  deps: WriteDeps,
+  route: string,
+  moderation: PublishModeration,
+  counted: Counted,
+): Promise<void> {
+  try {
+    await deps.sql.begin(async (tx) => {
+      await setWriterGuc(tx, deps.writer.sessionTokenHash);
+      await tx`
+        insert into moderation_attempts
+          (stitch_id, disposition, verdict, reason, confidence, screens,
+           form, unit, units, model, prompt_version, mode, over_cap, created_at)
+        values (null, ${moderation.disposition}, ${moderation.verdict}, ${moderation.reason},
+                ${moderation.confidence === null ? null : moderation.confidence.toFixed(3)}::numeric,
+                ${JSON.stringify(moderation.screens)}::jsonb,
+                ${moderation.form}, ${counted.unit}, ${counted.units}, ${moderation.model},
+                ${moderation.promptVersion}, ${moderation.mode},
+                ${moderation.disposition === "over-cap"},
+                date_trunc('minute', now()))`;
+    });
+  } catch (error) {
+    try {
+      captureServerError(error, { route });
+    } catch {
+      // The writer signal (reject) must not be masked by audit failure.
+    }
+  }
+}
+
+export type PrepareModerationInput = {
+  mode: "open" | "stitch";
+  threadId?: string;
+  text: string;
+  counted: Counted;
+  clientMutationId: string;
+  open?: { form: Form; title: string | null; tags: string[] };
+};
+
+/**
+ * Steps 1-4 of plan 20's publish flow, before `runPublish` and never
+ * under the thread lock. Returns the moderation to carry into
+ * publishTx, or null when moderation is off / a replay hit / the
+ * thread is missing (publishTx then throws as today). Throws
+ * `second-read` on a quarantined replay probe and `not-a-stitch` on
+ * an enforce reject (attempt row written first in both cases).
+ */
+export async function prepareModeration(
+  deps: WriteDeps,
+  route: string,
+  input: PrepareModerationInput,
+): Promise<PublishModeration | null> {
+  const envInfo = moderationEnv();
+  const promptVersion = deps.moderationPromptVersion ?? WRITE_MODERATION_PROMPT_VERSION;
+  const enabled = deps.moderate !== undefined || (envInfo?.modelT1 ?? "") !== "";
+  if (!enabled) return null;
+  const mode: ModerationMode = deps.moderationMode ?? envInfo?.mode ?? "observe";
+  const configuredModel = envInfo?.modelT1 ?? "injected";
+
+  // Steps 1-2: replay probe + context/screens fetch in one short
+  // read-only transaction (no lock, no model call inside).
+  const ctx = await deps.sql.begin(async (tx) => {
+    await setWriterGuc(tx, deps.writer.sessionTokenHash);
+    const replay = await findReplay(tx, input.clientMutationId);
+    if (replay !== null) {
+      const rows = (await tx`
+        select quarantined_at from stitches where id = ${replay.stitchId} limit 1`) as unknown as {
+        quarantined_at: Date | string | null;
+      }[];
+      return { kind: "replay" as const, quarantined: rows[0]?.quarantined_at != null };
+    }
+    let form: string;
+    let title: string | null;
+    let tags: readonly string[];
+    let previous: { text: string; hand_id: string } | null = null;
+    let threadTexts: string[] = [];
+    if (input.mode === "stitch") {
+      const threadId = input.threadId as string;
+      const threadRows = (await tx`
+        select form, title from threads where id = ${threadId} limit 1`) as unknown as {
+        form: string;
+        title: string | null;
+      }[];
+      if (threadRows[0] === undefined) return { kind: "missing" as const };
+      form = threadRows[0].form;
+      title = threadRows[0].title;
+      tags = [];
+      const prevRows = (await tx`
+        select text, hand_id from stitches
+        where thread_id = ${threadId} and hidden_at is null
+        order by seq desc limit 1`) as unknown as { text: string; hand_id: string }[];
+      previous = prevRows[0] ?? null;
+      const textRows = (await tx`
+        select text from stitches
+        where thread_id = ${threadId} and hidden_at is null order by seq asc`) as unknown as {
+        text: string;
+      }[];
+      threadTexts = textRows.map((row) => row.text);
+    } else {
+      form = "fragment";
+      title = input.open?.title ?? null;
+      tags = input.open?.tags ?? [];
+    }
+    const bucketRows = (await tx`
+      select restricted.writer_repeat_bucket(${input.text}) as bucket`) as unknown as {
+      bucket: string;
+    }[];
+    const writerBucket = (bucketRows[0]?.bucket === "exact" || bucketRows[0]?.bucket === "near"
+      ? bucketRows[0].bucket
+      : "none") as RepeatBucket;
+    let sameHand = false;
+    if (previous !== null && input.mode === "stitch") {
+      const myHand = await lookupMyHand(tx, input.threadId as string);
+      sameHand = myHand !== null && myHand === previous.hand_id;
+    }
+    const textHash = moderationTextHash(input.text, form);
+    const cacheRows = (await tx`
+      select outcome, reason from moderation_text_cache
+      where text_hash = ${textHash} and form = ${form}
+        and prompt_version = ${promptVersion}
+        and (scope = 'global' or (scope = 'writer' and writer_id = ${deps.writer.userId}))
+      order by scope desc limit 1`) as unknown as { outcome: string; reason: string }[];
+    return {
+      kind: "context" as const,
+      form,
+      title,
+      tags,
+      previousText: previous?.text ?? null,
+      sameHand,
+      threadTexts,
+      writerBucket,
+      textHash,
+      cache: cacheRows[0] ?? null,
+    };
+  });
+  if (ctx.kind === "missing") return null;
+  if (ctx.kind === "replay") {
+    if (ctx.quarantined) throw new StitchedError("second-read");
+    return null;
+  }
+
+  const screensForm =
+    input.mode === "open" ? (input.open?.form ?? ctx.form) : ctx.form;
+  const screens = computeWriteScreens({
+    text: input.text,
+    form: screensForm,
+    // Title/tags corroborate only the opening they arrive with; an
+    // addStitch is judged on its own words (the title already published).
+    title: input.mode === "open" ? ctx.title : null,
+    tags: input.mode === "open" ? ctx.tags : [],
+    threadTexts: ctx.threadTexts,
+    writerBucket: ctx.writerBucket,
+  });
+  const base = {
+    verdict: null,
+    reason: null,
+    confidence: null,
+    model: configuredModel,
+    promptVersion,
+    usage: null,
+    screens,
+    form: ctx.form,
+    mode,
+  } satisfies Omit<PublishModeration, "disposition">;
+
+  // Step 3: per-writer judged-attempt cap (M6), before any spend.
+  const allowed = await rateLimitAllow("ai-write", deps.writer.userId, deps.sql);
+  if (!allowed) {
+    if (mode === "enforce" && screens.legal) {
+      // Deterministic legal suspicion quarantines even over cap (no spend).
+      return { ...base, disposition: "quarantine" };
+    }
+    return { ...base, disposition: "over-cap" };
+  }
+  await rateLimitRecord("ai-write", deps.writer.userId, deps.sql);
+
+  // Exact-text cache (never overrides a fired legal screen).
+  if (ctx.cache !== null && !screens.legal) {
+    const cachedReason = ctx.cache.reason as Tier1Reason;
+    if (ctx.cache.outcome === "pass") {
+      return { ...base, disposition: "cached-pass", reason: cachedReason };
+    }
+    const cachedReject: PublishModeration = {
+      ...base,
+      disposition: "cached-reject",
+      reason: cachedReason,
+    };
+    if (mode === "enforce") {
+      await writeAttemptRow(deps, route, cachedReject, input.counted);
+      throw new StitchedError("not-a-stitch");
+    }
+    return cachedReject;
+  }
+
+  // Step 4: the tier-1 call (bounded inside callModerate).
+  const tier1: Tier1Input = {
+    candidateText: input.text,
+    previousText: ctx.previousText,
+    sameHandAsPrevious: ctx.sameHand,
+    form: ctx.form,
+    ...(input.mode === "open"
+      ? { opening: { title: ctx.title, tags: [...ctx.tags] } }
+      : {}),
+  };
+  const result = await callModerate(deps, route, tier1, screens);
+  let disposition = result.disposition;
+  if (mode === "enforce" && screens.legal && disposition !== "quarantine") {
+    disposition = "quarantine";
+  }
+  if (mode === "enforce" && result.reason === "legal-floor" && disposition !== "quarantine") {
+    disposition = "quarantine";
+  }
+  // Observe never quarantines: the computed verdict records, the stitch publishes.
+  if (mode === "observe" && disposition === "quarantine") {
+    disposition = result.verdict === "reject" ? "reject" : "hold";
+  }
+  const judged: PublishModeration = {
+    disposition,
+    verdict: result.verdict,
+    reason: result.reason,
+    confidence: result.confidence,
+    model: result.model,
+    promptVersion: result.promptVersion,
+    usage: result.usage,
+    screens,
+    form: ctx.form,
+    mode,
+  };
+  if (mode === "enforce" && disposition === "reject") {
+    await writeAttemptRow(deps, route, judged, input.counted);
+    if (judged.reason === "keyboard-mash" || judged.reason === "spam") {
+      try {
+        await deps.sql.begin(async (tx) => {
+          await setWriterGuc(tx, deps.writer.sessionTokenHash);
+          await tx`
+            insert into moderation_text_cache
+              (text_hash, form, scope, writer_id, outcome, reason, prompt_version, created_at)
+            values (${ctx.textHash}, ${ctx.form}, 'global', null, 'reject',
+                    ${judged.reason}, ${judged.promptVersion}, date_trunc('minute', now()))
+            on conflict (text_hash, form) where scope = 'global' do nothing`;
+        });
+      } catch (error) {
+        try {
+          captureServerError(error, { route });
+        } catch {
+          // Cache write is an optimisation; the reject stands.
+        }
+      }
+    }
+    throw new StitchedError("not-a-stitch");
+  }
+  return judged;
+}
+
+/** Publish-tx refusals after judging still owe one attempt row (step 5). */
+export async function recordRolledBackAttempt(
+  deps: WriteDeps,
+  route: string,
+  moderation: PublishModeration | null,
+  counted: Counted,
+  error: unknown,
+): Promise<void> {
+  if (moderation === null) return;
+  const code = mapWriteError(error);
+  const refusals = new Set(["knotted", "too-long", "twice-in-row", "max-per-hand", "not-allowed"]);
+  if (!refusals.has(code)) return;
+  await writeAttemptRow(deps, route, moderation, counted);
 }
 
 export type AddStitchInput = {
@@ -733,18 +1400,27 @@ export type AddStitchInput = {
   clientMutationId: string;
 };
 
-/** addStitch core: burst + daily allow, text rules, publish tx. */
+/** addStitch core: burst + daily allow, text rules, tier-1, publish tx. */
 export async function addStitchCore(
   input: AddStitchInput,
   deps: WriteDeps,
 ): Promise<Stitch> {
   const route = "add-stitch";
+  let moderation: PublishModeration | null = null;
+  let counted: Counted | null = null;
   try {
     await recordBurstAttempt(deps, "publish-burst");
     await checkDailyAllow(deps, "publish-writer");
     const signature = validateSignature(input.signature);
-    const counted = validatePublishText(input.text);
+    counted = validatePublishText(input.text);
     const nowPre = deps.now ?? new Date();
+    moderation = await prepareModeration(deps, route, {
+      mode: "stitch",
+      threadId: input.threadId,
+      text: input.text,
+      counted,
+      clientMutationId: input.clientMutationId,
+    });
     const outcome = await runPublish(
       deps,
       {
@@ -754,12 +1430,21 @@ export async function addStitchCore(
         text: input.text,
         signature,
         clientMutationId: input.clientMutationId,
+        ...(moderation !== null ? { moderation } : {}),
       },
       nowPre,
     );
     await postPublish(deps, route, outcome, signature, counted.units);
+    // Quarantine committed inside publishTx; this throw is only the
+    // writer signal (M13.3: post-commit throw, spool stands).
+    if (moderation?.disposition === "quarantine") {
+      throw new StitchedError("second-read");
+    }
     return outcome.stitch;
   } catch (error) {
+    if (counted !== null) {
+      await recordRolledBackAttempt(deps, route, moderation, counted, error);
+    }
     throw asStitchedError(error, route);
   }
 }

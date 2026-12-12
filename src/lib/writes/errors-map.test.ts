@@ -30,6 +30,32 @@ describe("mapWriteError", () => {
     expect(mapWriteError(new StitchedError("signed-out"))).toBe("signed-out");
   });
 
+  it("passes the plan-20 codes through only as deliberate StitchedErrors", () => {
+    expect(mapWriteError(new StitchedError("not-a-stitch"))).toBe("not-a-stitch");
+    expect(mapWriteError(new StitchedError("second-read"))).toBe("second-read");
+    // No DB failure shape ever maps to either moderation code (D-53).
+    const shapes: unknown[] = [
+      { code: "23505" },
+      { code: "23503" },
+      { code: "42501" },
+      { code: "22023", message: "check violation" },
+      { code: "23514", message: "moderation_attempts_disposition_shape" },
+      new Error("not-a-stitch"),
+      new Error("second-read"),
+    ];
+    for (const shape of shapes) {
+      const mapped = mapWriteError(shape);
+      expect(mapped).not.toBe("not-a-stitch");
+      expect(mapped).not.toBe("second-read");
+    }
+    expect(asStitchedError(new StitchedError("not-a-stitch"), "add-stitch").code).toBe(
+      "not-a-stitch",
+    );
+    expect(asStitchedError(new StitchedError("second-read"), "add-stitch").code).toBe(
+      "second-read",
+    );
+  });
+
   it("maps unique violations by constraint", () => {
     expect(
       mapWriteError({ code: "23505", constraint_name: "reports_open_stitch_unique" }),

@@ -145,6 +145,13 @@ GRANT DELETE ON public.moderation_verdicts TO app_runtime;
 GRANT DELETE ON public.moderation_review_jobs TO app_runtime;
 GRANT DELETE ON public.moderation_text_cache TO app_runtime;
 GRANT DELETE ON public.moderation_review_texts TO app_runtime;
+-- WP-C fix (build-notes "mod WP-C"): DELETE ... WHERE reads the filtered
+-- column, so the deleteAccount purge needs column SELECT on exactly the
+-- filter columns — no row content ever reaches app code through this.
+GRANT SELECT (stitch_id) ON public.moderation_attempts TO app_runtime;
+GRANT SELECT (stitch_id) ON public.moderation_verdicts TO app_runtime;
+GRANT SELECT (stitch_id) ON public.moderation_review_jobs TO app_runtime;
+GRANT SELECT (writer_id) ON public.moderation_review_texts TO app_runtime;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.moderation_verdicts TO app_moderator;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.moderation_attempts TO app_moderator;

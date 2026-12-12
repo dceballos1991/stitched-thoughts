@@ -43,6 +43,9 @@ function asString(value: unknown): string {
  * Map any thrown value to a client code. Trigger messages are the
  * 02b guards' own stable texts (22023); constraint names come from
  * the 02a schema. Everything unrecognised is `unknown`.
+ * The plan-20 codes (`not-a-stitch`, `second-read`) pass through only
+ * as deliberate StitchedErrors from the publish flow — no DB failure
+ * shape below ever maps to either (D-53 sweep, WP-C).
  */
 export function mapWriteError(error: unknown): StitchedErrorCode {
   if (error instanceof StitchedError) return error.code;
