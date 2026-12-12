@@ -133,6 +133,9 @@ export function SimPanel() {
               <Text variant="meta">
                 {localDate(state.now)} · seed {state.seed}
               </Text>
+              <Text variant="meta">
+                fake moderation on: mash, spam and legal tripwires refuse or hold stitches
+              </Text>
               {me !== null ? (
                 <Text variant="meta">signed in as {me.penName}</Text>
               ) : (
