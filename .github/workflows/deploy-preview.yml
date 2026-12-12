@@ -1,0 +1,185 @@
+name: Deploy preview
+
+# Plan 16 portable path: GitHub Actions drives the Neon branch
+# lifecycle and deploys with the Vercel CLI (no Vercel Git
+# integration). Preview runtime env is injected by this workflow
+# from CI secrets; the owner credential exists only in the CI
+# migrate/assert/seed steps, never in the deployed app (R14/D-44).
+# Fork PRs get no preview branch: their code must never reach the
+# Neon token or the branch owner URL.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  schedule:
+    # Weekly orphan-branch sweep, Mondays 03:17 UTC (default branch only).
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  script-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Script tests (plan 16)
+        run: npx vitest run --config scripts/vitest.config.ts
+      - run: npm run check:migrations
+
+  preview:
+    needs: script-tests
+    if: >-
+      github.event_name == 'pull_request' && github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEON_API_TOKEN: ${{ secrets.NEON_API_TOKEN }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+      NEON_TEMPLATE_BRANCH_ID: ${{ secrets.NEON_TEMPLATE_BRANCH_ID }}
+      NEON_OWNER_ROLE_NAME: ${{ vars.NEON_OWNER_ROLE_NAME || 'neondb_owner' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+
+      - name: Audit preview runtime env block (R14)
+        run: |
+          block="$(awk '/- name: Deploy preview \(runtime env only\)/,/^        run:/' .github/workflows/deploy-preview.yml)"
+          if printf '%s\n' "$block" | grep -E '^[[:space:]]+(DATABASE_MIGRATION_URL|MODERATOR_DATABASE_URL|RESEND_API_KEY):'; then
+            echo "::error::Preview runtime env holds a forbidden name (owner/moderator/production-mail credential). See docs/DEPLOY.md env matrix."
+            exit 1
+          fi
+          echo "Runtime env audit ok: runtime credentials only."
+
+      - name: Create or reuse preview branch
+        id: branch
+        env:
+          BRANCH_NAME: preview-pr-${{ github.event.pull_request.number }}
+        run: bash scripts/neon-branch-create.sh
+
+      - name: Migrate preview branch (CI only, owner URL)
+        env:
+          DATABASE_MIGRATION_URL: ${{ steps.branch.outputs.owner_database_url }}
+        run: bash scripts/preview-migrate.sh
+
+      - name: Assert branch holds no production rows (fresh branches)
+        if: steps.branch.outputs.created == 'true'
+        env:
+          DATABASE_MIGRATION_URL: ${{ steps.branch.outputs.owner_database_url }}
+        run: npx tsx scripts/assert-no-prod-rows.ts
+
+      - name: Derive fixture target host
+        if: steps.branch.outputs.created == 'true'
+        env:
+          OWNER_URL: ${{ steps.branch.outputs.owner_database_url }}
+        run: |
+          host="$(node -e 'console.log(new URL(process.env.OWNER_URL).hostname)')"
+          echo "SEED_FIXTURES_CONFIRM_HOST=$host" >> "$GITHUB_ENV"
+
+      - name: Seed deterministic fixtures (fresh branches)
+        if: steps.branch.outputs.created == 'true'
+        env:
+          DATABASE_MIGRATION_URL: ${{ steps.branch.outputs.owner_database_url }}
+          SEED_FIXTURES: "1"
+        run: npx tsx scripts/seed-fixtures.ts
+
+      - name: Deploy preview (runtime env only)
+        id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          # preview-runtime-env:start
+          DATABASE_URL: ${{ steps.branch.outputs.database_url }}
+          BETTER_AUTH_SECRET: ${{ secrets.PREVIEW_BETTER_AUTH_SECRET }}
+          CRON_SECRET: ${{ secrets.PREVIEW_CRON_SECRET }}
+          EMAIL_HMAC_KEY: ${{ secrets.PREVIEW_EMAIL_HMAC_KEY }}
+          FEED_ORDER_SECRET: ${{ secrets.PREVIEW_FEED_ORDER_SECRET }}
+          MAIL_TRANSPORT: fake
+          TURNSTILE_SECRET_KEY: ${{ secrets.PREVIEW_TURNSTILE_SECRET_KEY }}
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+          POSTHOG_API_KEY: ${{ secrets.PREVIEW_POSTHOG_API_KEY }}
+          SENTRY_DSN: ${{ secrets.PREVIEW_SENTRY_DSN }}
+          # preview-runtime-env:end
+        run: |
+          npm install --global vercel@latest
+          vercel build
+          preview_url="$(vercel deploy --prebuilt | tail -n 1)"
+          echo "PREVIEW_URL=$preview_url" >> "$GITHUB_ENV"
+          {
+            echo "### Preview"
+            echo "Branch: preview-pr-${{ github.event.pull_request.number }}"
+            echo "URL: $preview_url"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke check preview /api/health
+        env:
+          PREVIEW_URL: ${{ env.PREVIEW_URL }}
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$PREVIEW_URL/api/health" >/dev/null; then
+              echo "Preview health ok."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Preview /api/health never returned ok at $PREVIEW_URL"
+          exit 1
+
+  delete-branch:
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEON_API_TOKEN: ${{ secrets.NEON_API_TOKEN }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+      NEON_TEMPLATE_BRANCH_ID: ${{ secrets.NEON_TEMPLATE_BRANCH_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Delete preview branch
+        run: bash scripts/neon-branch-delete.sh "preview-pr-${{ github.event.pull_request.number }}"
+
+  weekly-sweep:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEON_API_TOKEN: ${{ secrets.NEON_API_TOKEN }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+      NEON_TEMPLATE_BRANCH_ID: ${{ secrets.NEON_TEMPLATE_BRANCH_ID }}
+      NEON_PRODUCTION_BRANCH_ID: ${{ secrets.NEON_PRODUCTION_BRANCH_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect branches with open PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          open_branches="$(gh pr list -R "${{ github.repository }}" --state open --json number --jq '.[].number' | sed 's/^/preview-pr-/' | paste -sd, -)"
+          echo "OPEN_PR_BRANCHES=$open_branches" >> "$GITHUB_ENV"
+      - name: Sweep orphan branches (dry-run unless SWEEP_APPLY=1)
+        env:
+          SWEEP_APPLY: ${{ vars.SWEEP_APPLY }}
+        run: bash scripts/weekly-branch-sweep.sh
