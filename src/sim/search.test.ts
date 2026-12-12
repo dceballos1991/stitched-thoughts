@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HandMark, Stitch, Thread } from "@/domain/types";
+import { createSimClient, SIM_STORAGE_KEY } from "./client";
 import { runSearch, suggestTagsFromThreads } from "./search";
 
 let stitchSeq = 0;
@@ -79,17 +80,22 @@ describe("runSearch ranking", () => {
   it("then ranks by the opaque thread rank, never by hand", () => {
     const low = makeThread({
       id: "low-rank",
-      rank: 1,
       stitches: [makeStitch({ id: "l1", threadId: "low-rank", hand: "hand-zzz", text: "the harbour at dawn" })],
     });
     const high = makeThread({
       id: "high-rank",
-      rank: 9,
       createdAt: "2026-05-01T12:00:00Z",
       stitches: [makeStitch({ id: "h1", threadId: "high-rank", hand: "hand-aaa", text: "the harbour at dusk" })],
     });
-    const results = runSearch([low, high], { q: "harbour" }, []);
+    // Rank travels as the client's internal map (code#14), never on the
+    // snapshot thread handed to the UI.
+    const ranks = new Map([
+      ["low-rank", 1],
+      ["high-rank", 9],
+    ]);
+    const results = runSearch([low, high], { q: "harbour" }, [], ranks);
     expect(results.threads.map((entry) => entry.thread.id)).toEqual(["high-rank", "low-rank"]);
+    expect(results.threads[0]?.thread.rank).toBeUndefined();
   });
 
   it("matches accents folded and highlights in the original text", () => {
@@ -129,7 +135,43 @@ describe("runSearch ranking", () => {
       expect(entry.snippet).toBeNull();
       expect(entry.matchedStitchId).toBeNull();
     }
-    expect(results.tags).toEqual([{ tag: "lanterns", threadCount: 1 }]);
+    expect(results.tags).toEqual([{ tag: "lanterns" }]);
+  });
+});
+
+describe("runSearch CJK (flows#2)", () => {
+  it("finds a one-character Han query inside a longer clause", () => {
+    const thread = makeThread({
+      id: "ja-1",
+      lang: "ja",
+      stitches: [
+        makeStitch({ id: "j1", threadId: "ja-1", text: "海は港の外で待ち続けた" }),
+      ],
+    });
+    const results = runSearch([thread], { q: "港" }, []);
+    expect(results.threads.map((entry) => entry.thread.id)).toEqual(["ja-1"]);
+    const snippet = results.threads[0]?.snippet;
+    const [range] = snippet?.ranges ?? [];
+    expect(snippet?.text.slice(range?.[0] ?? -1, range?.[1] ?? -1)).toBe("港");
+  });
+
+  it("finds non-initial Kana and Hangul runs the same way", () => {
+    const kana = makeThread({
+      id: "ja-2",
+      lang: "ja",
+      stitches: [
+        makeStitch({ id: "j2", threadId: "ja-2", text: "朝の港は息を止めている" }),
+      ],
+    });
+    expect(runSearch([kana], { q: "の港" }, []).threads.map((e) => e.thread.id)).toEqual(["ja-2"]);
+    const hangul = makeThread({
+      id: "ko-1",
+      lang: "ko",
+      stitches: [
+        makeStitch({ id: "k1", threadId: "ko-1", text: "새벽항구는조용했다" }),
+      ],
+    });
+    expect(runSearch([hangul], { q: "항구" }, []).threads.map((e) => e.thread.id)).toEqual(["ko-1"]);
   });
 });
 
@@ -153,15 +195,19 @@ describe("runSearch scopes", () => {
   it("returns writers, tags and threads together for a plain query", () => {
     const results = runSearch([thread], { q: "night" }, []);
     expect(results.writers).toEqual([]);
-    expect(results.tags).toEqual([{ tag: "night bus", threadCount: 1 }]);
+    expect(results.tags).toEqual([{ tag: "night bus" }]);
     expect(results.threads.map((entry) => entry.thread.id)).toEqual(["t1"]);
   });
 
-  it("searches tags only for a # query and writers only for an @ query", () => {
+  it("searches tags and their threads for a # query, writers only for an @ query (flows#4)", () => {
     const tagged = runSearch([thread], { q: "#night" }, []);
-    expect(tagged.tags).toEqual([{ tag: "night bus", threadCount: 1 }]);
+    expect(tagged.tags).toEqual([{ tag: "night bus" }]);
     expect(tagged.writers).toEqual([]);
-    expect(tagged.threads).toEqual([]);
+    // The threads carrying the tag come with it, scored by the tag
+    // alone (no snippet, no matched stitch) — never other matches.
+    expect(tagged.threads.map((entry) => entry.thread.id)).toEqual(["t1"]);
+    expect(tagged.threads[0]?.snippet).toBeNull();
+    expect(tagged.threads[0]?.matchedStitchId).toBeNull();
     const writers = runSearch([thread], { q: "@marrow" }, []);
     expect(writers.writers).toEqual([{ penName: "marrow", handMark: MARK }]);
     expect(writers.tags).toEqual([]);
@@ -182,7 +228,10 @@ describe("runSearch scopes", () => {
   it("prefixes a # query wins over an explicit scope", () => {
     const results = runSearch([thread], { q: "#night", scope: "threads" }, []);
     expect(results.tags).toHaveLength(1);
-    expect(results.threads).toEqual([]);
+    // The prefix scope still applies (tags search: tag rows plus the
+    // threads carrying the tag), it is not downgraded to plain threads.
+    expect(results.threads.map((entry) => entry.thread.id)).toEqual(["t1"]);
+    expect(results.threads[0]?.snippet).toBeNull();
   });
 });
 
@@ -206,7 +255,7 @@ describe("runSearch languages", () => {
     expect(enOnly.tags).toEqual([]);
     const all = runSearch([en, es], { q: "faro", allLanguages: true }, ["en"]);
     expect(all.threads.map((entry) => entry.thread.id)).toEqual(["es-1"]);
-    expect(all.tags).toEqual([{ tag: "faros", threadCount: 1 }]);
+    expect(all.tags).toEqual([{ tag: "faros" }]);
     const esReader = runSearch([en, es], { q: "faro" }, ["es"]);
     expect(esReader.threads.map((entry) => entry.thread.id)).toEqual(["es-1"]);
     const noPreference = runSearch([en, es], { q: "faro" }, []);
@@ -329,49 +378,109 @@ describe("suggestTagsFromThreads", () => {
   });
 });
 
-describe("runSearch performance", () => {
-  it("searches 2,000 threads within budget and finds the needle", () => {
-    // Deterministic pseudo-random corpus: ~25-word stitches, varied words.
-    let seed = 123456789;
+describe("client.search performance (code#8)", () => {
+  it("searches 2,000 threads with a typo query through the real client path within budget", async () => {
+    // The shipped path, not runSearch alone: a ≥500-word vocabulary (so
+    // the trigram cache cannot memorise the corpus), a fuzzy typo query
+    // (the previous corpus word mostly took the reverse-prefix fast
+    // path), and client.search over a crafted persisted state — the
+    // projection, rank map and highlight-after-slice included.
+    let seed = 987654321;
     const rand = (): number => {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
       return seed / 4294967296;
     };
-    const pool = [
-      "river", "harbour", "kitchen", "lantern", "garden", "ferry", "letter",
-      "winter", "bread", "stair", "window", "morning", "paper", "stone",
-      "thunder", "village", "orchard", "ticket", "umbrella", "foxglove",
-      "copper", "willow", "harvest", "midnight", "platform", "sundown",
+    const syllables = [
+      "ba", "cor", "del", "fir", "gor", "hal", "jan", "kel", "lor", "mir",
+      "nas", "per", "qui", "ran", "sol", "tav", "ver", "wal", "yor", "zal",
+      "men", "tos", "vik", "sen",
     ];
-    const sentence = (): string =>
-      Array.from({ length: 25 }, () => pool[Math.floor(rand() * pool.length)] ?? "word").join(" ");
-    const threads: Thread[] = [];
-    for (let i = 0; i < 2000; i += 1) {
-      threads.push(
-        makeThread({
-          id: `perf-${i}`,
-          createdAt: "2026-06-01T12:00:00Z",
-          tags: [pool[Math.floor(rand() * pool.length)] ?? "misc"],
-          stitches: [0, 1, 2].map((s) =>
-            makeStitch({ id: `perf-${i}-s${s}`, threadId: `perf-${i}`, text: sentence() }),
-          ),
-        }),
-      );
+    const vocabSet = new Set<string>();
+    while (vocabSet.size < 600) {
+      let word = "";
+      for (let k = 0; k < 3; k += 1) {
+        word += syllables[Math.floor(rand() * syllables.length)] ?? "ba";
+      }
+      vocabSet.add(word);
     }
-    threads.push(
-      makeThread({
-        id: "needle",
-        tags: ["harbourmaster"],
-        stitches: [
-          makeStitch({ id: "needle-s1", threadId: "needle", text: "the harbourmaster counts the crates at dawn" }),
-        ],
-      }),
-    );
-    const started = performance.now();
-    const results = runSearch(threads, { q: "harbourmaster" }, []);
-    const elapsedMs = performance.now() - started;
-    expect(results.threads[0]?.thread.id).toBe("needle");
-    expect(elapsedMs).toBeLessThan(1000);
+    const vocab = [...vocabSet];
+    const pick = (): string => vocab[Math.floor(rand() * vocab.length)] ?? "misc";
+    const sentence = (): string =>
+      Array.from({ length: 25 }, () => pick()).join(" ");
+
+    globalThis.localStorage?.clear();
+    const seedClient = createSimClient();
+    seedClient.hydrate();
+    const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
+    seedClient.dispose();
+    const payload = JSON.parse(raw) as { state: { threads: unknown[] } };
+    expect(payload.state.threads.length).toBeGreaterThan(0);
+
+    const crafted: unknown[] = [];
+    for (let i = 0; i < 2000; i += 1) {
+      crafted.push({
+        id: `perf-${i}`,
+        form: "fragment",
+        title: null,
+        seed: null,
+        tags: [pick()],
+        lang: "en",
+        createdAt: "2026-06-01T12:00:00Z",
+        knottedAt: null,
+        stitches: [0, 1, 2].map((s) => ({
+          id: `perf-${i}-s${s}`,
+          threadId: `perf-${i}`,
+          hand: `hand-${i}-${s}`,
+          signature: "anonymous",
+          penName: null,
+          isMine: false,
+          handMarkRef: null,
+          ownerPenName: "someone",
+          text: sentence(),
+          createdAt: "2026-06-01T12:00:00Z",
+        })),
+      });
+    }
+    crafted.push({
+      id: "needle",
+      form: "fragment",
+      title: null,
+      seed: null,
+      tags: ["harbourmaster"],
+      lang: "en",
+      createdAt: "2026-06-01T12:00:00Z",
+      knottedAt: null,
+      stitches: [
+        {
+          id: "needle-s1",
+          threadId: "needle",
+          hand: "hand-needle",
+          signature: "anonymous",
+          penName: null,
+          isMine: false,
+          handMarkRef: null,
+          ownerPenName: "someone",
+          text: "the harbourmaster counts the crates at dawn",
+          createdAt: "2026-06-01T12:00:00Z",
+        },
+      ],
+    });
+    payload.state.threads = crafted;
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const client = createSimClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    try {
+      const started = performance.now();
+      const results = await client.search({ q: "harbourmst" });
+      const elapsedMs = performance.now() - started;
+      expect(results.threads[0]?.thread.id).toBe("needle");
+      expect(elapsedMs).toBeLessThan(1000);
+    } finally {
+      client.dispose();
+      globalThis.localStorage?.clear();
+    }
   });
 });
 

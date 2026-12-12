@@ -5,6 +5,11 @@
 // client.search runs. The client caps each group at `limit`; we ask for
 // one more than we will show so a truncated group is known exactly and
 // the sheet can offer see-all only when more rows truly exist.
+//
+// Results are keyed by the request that produced them (code#7): while a
+// new search is pending, the previous answer is never presented as
+// current under the new words — the panel shows "searching." instead,
+// and a late stale resolution is dropped by the sequence guard.
 import { useEffect, useRef, useState } from "react";
 import { useClient } from "@/data/provider";
 import { parseSearch } from "@/domain/rules";
@@ -14,7 +19,7 @@ import type { TruncatedGroups } from "./results";
 export const SEARCH_DEBOUNCE_MS = 150;
 
 export type SearchOutcome = {
-  /** Display rows, already sliced to the caller's limit; null before the first answer. */
+  /** Display rows, already sliced to the caller's limit; null before the first answer for the current request. */
   results: SearchResults | null;
   /** True per group when the client had (at least) one more row than shown. */
   truncated: TruncatedGroups;
@@ -23,6 +28,8 @@ export type SearchOutcome = {
 };
 
 const NO_TRUNCATION: TruncatedGroups = { writers: false, tags: false, threads: false };
+
+type Settled = { key: string; results: SearchResults; truncated: TruncatedGroups };
 
 export function useSearchResults({
   query,
@@ -37,44 +44,44 @@ export function useSearchResults({
   enabled: boolean;
 }): SearchOutcome {
   const client = useClient();
-  const [results, setResults] = useState<SearchResults | null>(null);
-  const [truncated, setTruncated] = useState<TruncatedGroups>(NO_TRUNCATION);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [settled, setSettled] = useState<Settled | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const sequenceRef = useRef(0);
 
   const term = parseSearch(query).term;
   const active = enabled && term.trim() !== "";
+  const requestKey = JSON.stringify([query, allLanguages, limit]);
 
   useEffect(() => {
     if (!active) {
       return;
     }
+    const key = requestKey;
     const timer = setTimeout(() => {
       sequenceRef.current += 1;
       const sequence = sequenceRef.current;
-      setLoading(true);
       void client
         .search({ q: query, allLanguages, limit: limit + 1 })
         .then((found) => {
           if (sequenceRef.current !== sequence) return;
-          setTruncated({
-            writers: found.writers.length > limit,
-            tags: found.tags.length > limit,
-            threads: found.threads.length > limit,
+          setSettled({
+            key,
+            truncated: {
+              writers: found.writers.length > limit,
+              tags: found.tags.length > limit,
+              threads: found.threads.length > limit,
+            },
+            results: {
+              writers: found.writers.slice(0, limit),
+              tags: found.tags.slice(0, limit),
+              threads: found.threads.slice(0, limit),
+            },
           });
-          setResults({
-            writers: found.writers.slice(0, limit),
-            tags: found.tags.slice(0, limit),
-            threads: found.threads.slice(0, limit),
-          });
-          setFailed(false);
-          setLoading(false);
+          setFailedKey(null);
         })
         .catch(() => {
           if (sequenceRef.current !== sequence) return;
-          setFailed(true);
-          setLoading(false);
+          setFailedKey(key);
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => {
@@ -82,16 +89,18 @@ export function useSearchResults({
       // A response for the previous words must never land after typing moved on.
       sequenceRef.current += 1;
     };
-  }, [client, query, term, limit, allLanguages, enabled, active]);
+  }, [client, query, term, limit, allLanguages, enabled, active, requestKey]);
 
   // While inactive the outcome is empty by derivation, never by an
-  // effect resetting state; while a fetch is pending the previous
-  // answer stays on screen and an old failure stands down.
+  // effect resetting state; while the current request has no answer
+  // yet the outcome is loading (or failed), never the previous rows.
+  const current = active && settled !== null && settled.key === requestKey ? settled : null;
+  const failed = active && failedKey === requestKey;
   return {
-    results: active ? results : null,
-    truncated: active ? truncated : NO_TRUNCATION,
-    loading: active && loading,
-    failed: active && failed && !loading,
+    results: current !== null ? current.results : null,
+    truncated: current !== null ? current.truncated : NO_TRUNCATION,
+    loading: active && current === null && !failed,
+    failed,
   };
 }
 

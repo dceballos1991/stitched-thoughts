@@ -2,10 +2,11 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
-import type { ClientState, HandMark, SearchResults, Stitch, Thread } from "@/domain/types";
+import type { ClientState, HandMark, Me, SearchResults, Stitch, Thread } from "@/domain/types";
 import {
   HighlightedText,
   ResultsGroups,
+  flatRowIds,
   resultCountText,
   scopeLineFor,
   type TruncatedGroups,
@@ -75,10 +76,10 @@ function thread(overrides: Partial<Thread> = {}): Thread {
   };
 }
 
-function fakeClient(): StitchedClient {
+function fakeClient(me: Me | null = null): StitchedClient {
   const state: ClientState = {
     ready: true,
-    me: null,
+    me,
     threads: [],
     notifications: [],
     seed: "ferry",
@@ -121,14 +122,19 @@ const NO_TRUNCATION: TruncatedGroups = { writers: false, tags: false, threads: f
 
 function renderGroups(
   results: SearchResults,
-  options: { variant?: "dialog" | "page"; truncated?: TruncatedGroups } = {},
+  options: {
+    variant?: "dialog" | "page";
+    truncated?: TruncatedGroups;
+    query?: string;
+    me?: Me | null;
+  } = {},
 ) {
   return render(
-    <StitchedProvider client={fakeClient()}>
+    <StitchedProvider client={fakeClient(options.me ?? null)}>
       <ResultsGroups
         results={results}
         variant={options.variant ?? "page"}
-        query="harbour"
+        query={options.query ?? "harbour"}
         truncated={options.truncated ?? NO_TRUNCATION}
         idPrefix="test"
         activeIndex={-1}
@@ -138,11 +144,25 @@ function renderGroups(
   );
 }
 
+function meWithBlockedHands(blockedHands: Me["blockedHands"]): Me {
+  return {
+    id: "me-1",
+    penName: "late_ferry",
+    keptDates: [],
+    wordsUsedToday: 0,
+    lastSignature: null,
+    following: [],
+    keeps: [],
+    readLanguages: [],
+    blockedHands,
+  };
+}
+
 describe("search result rows", () => {
   it("orders writers, then tags, then threads", () => {
     const { container } = renderGroups({
       writers: [{ penName: "moth", handMark: null }],
-      tags: [{ tag: "harbour", threadCount: 7 }],
+      tags: [{ tag: "harbour" }],
       threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
     });
     const text = container.textContent ?? "";
@@ -237,7 +257,7 @@ describe("search result rows", () => {
   it("links a tag row to its tag search without showing any count", () => {
     renderGroups({
       writers: [],
-      tags: [{ tag: "harbour", threadCount: 7 }],
+      tags: [{ tag: "harbour" }],
       threads: [],
     });
     const row = screen.getByRole("option");
@@ -268,6 +288,79 @@ describe("search result rows", () => {
     renderGroups({ writers, tags: [], threads: [] }, { variant: "page" });
     expect(screen.getAllByRole("option")).toHaveLength(6);
     expect(screen.queryByRole("link", { name: "see all." })).toBeNull();
+  });
+
+  it("keeps option links out of the tab order (code#6)", () => {
+    renderGroups({
+      writers: [{ penName: "moth", handMark: null }],
+      tags: [{ tag: "harbour" }],
+      threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+    });
+    for (const option of screen.getAllByRole("option")) {
+      expect(option.getAttribute("tabindex")).toBe("-1");
+      expect(option.closest('[role="listbox"]')).not.toBeNull();
+    }
+  });
+
+  it("renders see-all outside the listbox so it stays tabbable (code#6)", () => {
+    const writers = Array.from({ length: 6 }, (_, index) => ({
+      penName: `writer${index}`,
+      handMark: null,
+    }));
+    renderGroups(
+      { writers, tags: [], threads: [] },
+      { variant: "dialog", truncated: { writers: true, tags: false, threads: false } },
+    );
+    const seeAll = screen.getByRole("link", { name: "see all." });
+    expect(seeAll.closest('[role="listbox"]')).toBeNull();
+    expect(seeAll.getAttribute("tabindex")).toBeNull();
+  });
+
+  it("puts the threads before the tag row for a # search (flows#4)", () => {
+    const { container } = renderGroups(
+      {
+        writers: [],
+        tags: [{ tag: "harbour" }],
+        threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
+      },
+      { query: "#harbour" },
+    );
+    const text = container.textContent ?? "";
+    expect(text.indexOf("threads")).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf("threads")).toBeLessThan(text.indexOf("tags"));
+  });
+
+  it("orders flat row ids threads-first for a # search (flows#4)", () => {
+    const results: SearchResults = {
+      writers: [],
+      tags: [{ tag: "harbour" }],
+      threads: [{ thread: thread(), snippet: null, matchedStitchId: null }],
+    };
+    const ids = flatRowIds(results, "page", "test", "#harbour");
+    expect(ids[0]).toContain("-thread-");
+    expect(ids[1]).toContain("-tag-");
+  });
+
+  it("hides a blocked hand's heading and snippet like the reading view (code#18)", () => {
+    const blocked = stitch({
+      id: "sb",
+      hand: "h-blocked",
+      penName: "blockedwriter",
+      text: "secret blocked opening words",
+    });
+    const result: SearchResults["threads"][number] = {
+      thread: thread({ stitches: [blocked, stitch()] }),
+      snippet: { text: blocked.text, ranges: [[0, 6]] },
+      matchedStitchId: "sb",
+    };
+    renderGroups(
+      { writers: [], tags: [], threads: [result] },
+      { me: meWithBlockedHands([{ threadId: "t1", hand: "h-blocked" }]) },
+    );
+    const row = screen.getByRole("option");
+    expect(row.textContent).not.toContain("secret blocked");
+    expect(row.textContent).not.toContain("blockedwriter");
+    expect(row.textContent).toContain("warm milk at midnight.");
   });
 });
 

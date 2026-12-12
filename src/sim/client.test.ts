@@ -2199,7 +2199,8 @@ describe("thread tags and language", () => {
     for (const thread of snapshot.threads) {
       expect(thread.lang, `${thread.id} lang`).not.toBe("");
       expect(Array.isArray(thread.tags)).toBe(true);
-      expect(typeof thread.rank).toBe("number");
+      // Rank is server-internal (code#14): snapshots must not carry it.
+      expect(thread.rank).toBeUndefined();
     }
     const nonEnglish = snapshot.threads.filter((thread) => thread.lang !== "en");
     expect(nonEnglish.length).toBeGreaterThanOrEqual(8);
@@ -2354,8 +2355,11 @@ describe("search through the client", () => {
     expect(atQuery.writers).toEqual([]);
     expect(atQuery.threads).toEqual([]);
     const tagged = await client.search({ q: "#pier" });
-    expect(tagged.tags).toEqual([{ tag: "pier", threadCount: 1 }]);
-    expect(tagged.threads).toEqual([]);
+    expect(tagged.tags).toEqual([{ tag: "pier" }]);
+    // A # search lands on the threads carrying the tag (flows#4).
+    expect(tagged.threads).toHaveLength(1);
+    expect(tagged.threads[0]?.snippet).toBeNull();
+    expect(tagged.threads[0]?.matchedStitchId).toBeNull();
   });
 
   it("filters thread results by the reader languages unless asked for all", async () => {

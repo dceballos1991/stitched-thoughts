@@ -1,7 +1,8 @@
 "use client";
 
 // Shared search result rows (round 3, WP2): writers, tags and threads in
-// that order, the same in the header sheet and on /search. Anonymity is
+// that order — threads first for a `#` tag search (flows#4) — the same
+// in the header sheet and on /search. Anonymity is
 // structural here: a thread row takes any byline from the matched stitch
 // in its own thread, visible to this reader, and only when that stitch
 // was signed named. Anonymous matches show the words and nothing else —
@@ -9,8 +10,8 @@
 // signal and is never rendered.
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { parseSearch } from "@/domain/rules";
-import type { Me, SearchResults, Thread } from "@/domain/types";
+import { parseSearch, visibleStitches } from "@/domain/rules";
+import type { SearchResults, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
@@ -85,23 +86,21 @@ export function HighlightedText({
  * stitch is visible to this reader. Anything else shows no byline.
  */
 function matchedBylineName(
-  thread: Thread,
+  visible: Thread["stitches"],
   matchedStitchId: string | null,
-  me: Me | null,
 ): string | null {
   if (matchedStitchId === null) {
     return null;
   }
-  const stitch = thread.stitches.find((entry) => entry.id === matchedStitchId);
+  const stitch = visible.find((entry) => entry.id === matchedStitchId);
   if (stitch === undefined || stitch.signature !== "named" || stitch.penName === null) {
-    return null;
-  }
-  if (me !== null && me.blockedHands.some((entry) => entry.threadId === thread.id && entry.hand === stitch.hand)) {
     return null;
   }
   return stitch.penName;
 }
 
+// Rows are tabIndex -1 (code#6): focus stays in the combobox input and
+// aria-activedescendant names the row; Tab must never land on an option.
 const rowLink =
   "block min-h-11 rounded-xs px-2 py-2 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash";
 const rowActive = "bg-ink-wash";
@@ -124,6 +123,7 @@ export function WriterRow({
     <Link
       id={id}
       role="option"
+      tabIndex={-1}
       aria-selected={active}
       href={`/w/${encodeURIComponent(writer.penName)}`}
       onClick={onNavigate}
@@ -156,6 +156,7 @@ export function TagRow({
     <Link
       id={id}
       role="option"
+      tabIndex={-1}
       aria-selected={active}
       href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
       onClick={onNavigate}
@@ -176,12 +177,24 @@ export function ThreadRow({
 }: RowProps & { result: SearchResults["threads"][number] }): ReactNode {
   const me = useStitched((state) => state.me);
   const { thread, snippet, matchedStitchId } = result;
-  const heading = thread.title !== null && thread.title !== "" ? thread.title : openingWords(thread);
-  const byline = matchedBylineName(thread, matchedStitchId, me);
+  // Blocked hands stay hidden here exactly as in the reading view
+  // (code#18): the heading comes from the first visible stitch, and a
+  // snippet matched on a blocked stitch is not shown at all.
+  const visible = visibleStitches(thread, me);
+  const heading =
+    thread.title !== null && thread.title !== ""
+      ? thread.title
+      : openingWords({ ...thread, stitches: visible });
+  const byline = matchedBylineName(visible, matchedStitchId);
+  const showSnippet =
+    snippet !== null &&
+    matchedStitchId !== null &&
+    visible.some((entry) => entry.id === matchedStitchId);
   return (
     <Link
       id={id}
       role="option"
+      tabIndex={-1}
       aria-selected={active}
       href={`/t/${thread.id}`}
       onClick={onNavigate}
@@ -189,7 +202,7 @@ export function ThreadRow({
       className={active ? `${rowLink} ${rowActive}` : rowLink}
     >
       <span className="block font-serif text-piece text-ink">{heading}</span>
-      {snippet !== null ? (
+      {showSnippet && snippet !== null ? (
         <span className="mt-1 block font-serif text-piece whitespace-pre-line text-ink-soft">
           <HighlightedText text={snippet.text} ranges={snippet.ranges} />
         </span>
@@ -210,6 +223,8 @@ type ResultsGroupsProps = {
   query: string;
   truncated: TruncatedGroups;
   idPrefix: string;
+  /** DOM id for the listbox this component renders (the input's aria-controls). */
+  listId?: string;
   activeIndex: number;
   onActivate: (index: number) => void;
   onNavigate?: () => void;
@@ -217,13 +232,30 @@ type ResultsGroupsProps = {
 
 const DIALOG_GROUP_MAX = 5;
 
-/** Writers, then tags, then threads — each group only when it has rows. */
+/**
+ * Group order for the words: writers, tags, threads — except a `#` tag
+ * search, where the threads carrying the tag come first and the tag
+ * row last (flows#4). Shared by the groups and flatRowIds so arrow-key
+ * order always matches what is on screen.
+ */
+function groupOrderFor(query: string): SearchResultKind[] {
+  return parseSearch(query).scope === "tags"
+    ? ["thread", "tag", "writer"]
+    : ["writer", "tag", "thread"];
+}
+
+/**
+ * The result groups inside their listbox, each group only when it has
+ * rows. See-all links render after the listbox (code#6): a focusable
+ * non-option link never sits inside the listbox group.
+ */
 export function ResultsGroups({
   results,
   variant,
   query,
   truncated,
   idPrefix,
+  listId,
   activeIndex,
   onActivate,
   onNavigate,
@@ -233,12 +265,25 @@ export function ResultsGroups({
   const tags = results.tags.slice(0, cap);
   const threads = results.threads.slice(0, cap);
   const seeAllHref = `/search?q=${encodeURIComponent(query)}`;
-  const tagBase = writers.length;
-  const threadBase = writers.length + tags.length;
+  const order = groupOrderFor(query);
+  const counts: Record<SearchResultKind, number> = {
+    writer: writers.length,
+    tag: tags.length,
+    thread: threads.length,
+  };
+  const bases: Record<SearchResultKind, number> = { writer: 0, tag: 0, thread: 0 };
+  let nextBase = 0;
+  for (const kind of order) {
+    bases[kind] = nextBase;
+    nextBase += counts[kind];
+  }
 
-  const seeAll = (kind: "writers" | "tags" | "threads"): ReactNode =>
-    variant === "dialog" && truncated[kind] ? (
+  const seeAll = (kind: SearchResultKind): ReactNode => {
+    const groupKey =
+      kind === "writer" ? "writers" : kind === "tag" ? "tags" : "threads";
+    return variant === "dialog" && truncated[groupKey] ? (
       <Link
+        key={`see-all-${groupKey}`}
         href={seeAllHref}
         onClick={onNavigate}
         className="inline-flex min-h-11 items-center px-2 font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
@@ -246,92 +291,99 @@ export function ResultsGroups({
         see all.
       </Link>
     ) : null;
+  };
 
-  const groups: ReactNode[] = [];
-
-  if (writers.length > 0) {
-    const rows = writers.map((writer, index) => {
-      const rowIndex = index;
+  const sectionFor = (kind: SearchResultKind): ReactNode => {
+    if (kind === "writer") {
+      if (writers.length === 0) return null;
       return (
-        <WriterRow
-          key={writer.penName}
-          writer={writer}
-          id={searchRowId(idPrefix, "writer", index)}
-          active={rowIndex === activeIndex}
-          onActivate={() => onActivate(rowIndex)}
-          onNavigate={onNavigate}
-        />
+        <section key="writers" role="group" aria-labelledby={`${idPrefix}-writers-label`}>
+          <Text as="h2" variant="micro" id={`${idPrefix}-writers-label`} className="px-2">
+            writers
+          </Text>
+          <div className="mt-1 flex flex-col">
+            {writers.map((writer, index) => {
+              const rowIndex = bases.writer + index;
+              return (
+                <WriterRow
+                  key={writer.penName}
+                  writer={writer}
+                  id={searchRowId(idPrefix, "writer", index)}
+                  active={rowIndex === activeIndex}
+                  onActivate={() => onActivate(rowIndex)}
+                  onNavigate={onNavigate}
+                />
+              );
+            })}
+          </div>
+        </section>
       );
-    });
-    groups.push(
-      <section key="writers" role="group" aria-labelledby={`${idPrefix}-writers-label`}>
-        <Text as="h2" variant="micro" id={`${idPrefix}-writers-label`} className="px-2">
-          writers
-        </Text>
-        <div className="mt-1 flex flex-col">{rows}</div>
-        {seeAll("writers")}
-      </section>,
-    );
-  }
-
-  if (tags.length > 0) {
-    const rows = tags.map((tag, index) => {
-      const rowIndex = tagBase + index;
+    }
+    if (kind === "tag") {
+      if (tags.length === 0) return null;
       return (
-        <TagRow
-          key={tag.tag}
-          tag={tag.tag}
-          id={searchRowId(idPrefix, "tag", index)}
-          active={rowIndex === activeIndex}
-          onActivate={() => onActivate(rowIndex)}
-          onNavigate={onNavigate}
-        />
+        <section key="tags" role="group" aria-labelledby={`${idPrefix}-tags-label`}>
+          <Text as="h2" variant="micro" id={`${idPrefix}-tags-label`} className="px-2">
+            tags
+          </Text>
+          <div className="mt-1 flex flex-col">
+            {tags.map((tag, index) => {
+              const rowIndex = bases.tag + index;
+              return (
+                <TagRow
+                  key={tag.tag}
+                  tag={tag.tag}
+                  id={searchRowId(idPrefix, "tag", index)}
+                  active={rowIndex === activeIndex}
+                  onActivate={() => onActivate(rowIndex)}
+                  onNavigate={onNavigate}
+                />
+              );
+            })}
+          </div>
+        </section>
       );
-    });
-    groups.push(
-      <section key="tags" role="group" aria-labelledby={`${idPrefix}-tags-label`}>
-        <Text as="h2" variant="micro" id={`${idPrefix}-tags-label`} className="px-2">
-          tags
-        </Text>
-        <div className="mt-1 flex flex-col">{rows}</div>
-        {seeAll("tags")}
-      </section>,
-    );
-  }
-
-  if (threads.length > 0) {
-    const rows = threads.map((result, index) => {
-      const rowIndex = threadBase + index;
-      return (
-        <ThreadRow
-          key={result.thread.id}
-          result={result}
-          id={searchRowId(idPrefix, "thread", index)}
-          active={rowIndex === activeIndex}
-          onActivate={() => onActivate(rowIndex)}
-          onNavigate={onNavigate}
-        />
-      );
-    });
-    groups.push(
+    }
+    if (threads.length === 0) return null;
+    return (
       <section key="threads" role="group" aria-labelledby={`${idPrefix}-threads-label`}>
         <Text as="h2" variant="micro" id={`${idPrefix}-threads-label`} className="px-2">
           threads
         </Text>
-        <div className="mt-1 flex flex-col">{rows}</div>
-        {seeAll("threads")}
-      </section>,
+        <div className="mt-1 flex flex-col">
+          {threads.map((result, index) => {
+            const rowIndex = bases.thread + index;
+            return (
+              <ThreadRow
+                key={result.thread.id}
+                result={result}
+                id={searchRowId(idPrefix, "thread", index)}
+                active={rowIndex === activeIndex}
+                onActivate={() => onActivate(rowIndex)}
+                onNavigate={onNavigate}
+              />
+            );
+          })}
+        </div>
+      </section>
     );
-  }
+  };
 
+  const groups = order.map(sectionFor).filter((entry): entry is ReactNode => entry !== null);
   if (groups.length === 0) {
     return null;
   }
+  const seeAlls = order.map(seeAll).filter((entry): entry is ReactNode => entry !== null);
 
   return (
-    <div className="flex flex-col gap-6" role="presentation">
-      {groups}
-    </div>
+    <>
+      <div id={listId} role="listbox" aria-label="results" className="flex flex-col">
+        <div className="flex flex-col gap-6" role="presentation">
+          {groups}
+        </div>
+      </div>
+      {seeAlls.length > 0 ? <div className="flex flex-col">{seeAlls}</div> : null}
+    </>
   );
 }
 
@@ -340,12 +392,15 @@ export function flatRowIds(
   results: SearchResults,
   variant: "dialog" | "page",
   idPrefix: string,
+  query = "",
 ): string[] {
   const cap = variant === "dialog" ? DIALOG_GROUP_MAX : Number.POSITIVE_INFINITY;
   const ids: string[] = [];
-  results.writers.slice(0, cap).forEach((_, index) => ids.push(searchRowId(idPrefix, "writer", index)));
-  results.tags.slice(0, cap).forEach((_, index) => ids.push(searchRowId(idPrefix, "tag", index)));
-  results.threads.slice(0, cap).forEach((_, index) => ids.push(searchRowId(idPrefix, "thread", index)));
+  for (const kind of groupOrderFor(query)) {
+    const group =
+      kind === "writer" ? results.writers : kind === "tag" ? results.tags : results.threads;
+    group.slice(0, cap).forEach((_, index) => ids.push(searchRowId(idPrefix, kind, index)));
+  }
   return ids;
 }
 

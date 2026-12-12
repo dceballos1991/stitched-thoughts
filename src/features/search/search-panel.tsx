@@ -59,20 +59,67 @@ export function SearchPanel({
     enabled,
   });
   const term = parseSearch(query).term;
-  const startTags = useStartTags(enabled && term.trim() === "");
+  const startTags = useStartTags(enabled && query.trim() === "");
 
   const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const inputId = `${rawId}-search-input`;
   const listId = `${rawId}-search-results`;
   const idPrefix = rawId;
 
-  const [activeIndex, setActiveIndex] = useState(-1);
+  // A new request (words, language filter or page size) clears the
+  // active row (code#7/#16): it must never resurrect when the next
+  // result set lands or grows, and Enter must never open a row from
+  // the previous request's set. Keyed state, adjusted during render.
+  const requestKey = JSON.stringify([query, allLanguages, limit]);
+  const [activeRow, setActiveRow] = useState<{ key: string; index: number }>({
+    key: requestKey,
+    index: -1,
+  });
+  if (activeRow.key !== requestKey) {
+    setActiveRow({ key: requestKey, index: -1 });
+  }
+  const activeIndex = activeRow.key === requestKey ? activeRow.index : -1;
+  const setActiveIndex = (next: number | ((current: number) => number)): void => {
+    setActiveRow((prev) => ({
+      key: requestKey,
+      index:
+        typeof next === "function"
+          ? next(prev.key === requestKey ? prev.index : -1)
+          : next,
+    }));
+  };
   const rowIds = useMemo(
-    () => (results !== null ? flatRowIds(results, variant, idPrefix) : []),
-    [results, variant, idPrefix],
+    () => (results !== null ? flatRowIds(results, variant, idPrefix, query) : []),
+    [results, variant, idPrefix, query],
   );
   const active = activeIndex >= 0 && activeIndex < rowIds.length ? activeIndex : -1;
   const activeId = active >= 0 ? rowIds[active] : undefined;
+
+  // The sheet opens with focus in the search input, never on close
+  // (flows#1). double-rAF lands after the dialog's own initial focus.
+  useEffect(() => {
+    if (variant !== "dialog" || !enabled) {
+      return;
+    }
+    let first = 0;
+    let second = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const focusInput = (): void => {
+      document.getElementById(inputId)?.focus();
+    };
+    if (typeof requestAnimationFrame === "function") {
+      first = requestAnimationFrame(() => {
+        second = requestAnimationFrame(focusInput);
+      });
+    } else {
+      timer = setTimeout(focusInput, 0);
+    }
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [variant, enabled, inputId]);
 
   useEffect(() => {
     if (activeId === undefined) return;
@@ -102,11 +149,12 @@ export function SearchPanel({
         return current <= 0 ? rowIds.length - 1 : current - 1;
       });
     } else if (event.key === "Home") {
-      if (rowIds.length === 0) return;
+      // Home/End edit the query text until a row is active (code#6).
+      if (rowIds.length === 0 || activeIndex < 0) return;
       event.preventDefault();
       setActiveIndex(0);
     } else if (event.key === "End") {
-      if (rowIds.length === 0) return;
+      if (rowIds.length === 0 || activeIndex < 0) return;
       event.preventDefault();
       setActiveIndex(rowIds.length - 1);
     } else if (event.key === "Enter") {
@@ -131,7 +179,9 @@ export function SearchPanel({
     onLoadMore !== undefined &&
     (truncated.writers || truncated.tags || truncated.threads);
   const announcement =
-    results !== null && term.trim() !== "" && !loading ? resultCountText(results) : "";
+    results !== null && term.trim() !== "" && !loading && !failed
+      ? resultCountText(results)
+      : "";
 
   return (
     <div className="flex flex-col gap-3">
@@ -164,7 +214,7 @@ export function SearchPanel({
           ) : null}
         </div>
       ) : null}
-      {term.trim() === "" ? (
+      {query.trim() === "" ? (
         <SearchStartPoints
           seed={seed}
           tags={startTags}
@@ -173,6 +223,12 @@ export function SearchPanel({
             focusInput();
           }}
         />
+      ) : term.trim() === "" ? (
+        <p className="px-2 font-mono text-meta text-ink-faint">
+          {parseSearch(query).scope === "tags"
+            ? "type a tag to search."
+            : "type a pen name to search."}
+        </p>
       ) : failed ? (
         <p className="px-2 font-mono text-ui text-ink-soft">something went wrong. try again.</p>
       ) : results === null ? (
@@ -184,18 +240,17 @@ export function SearchPanel({
           <NoResultsLine />
         )
       ) : (
-        <div id={listId} role="listbox" aria-label="results" className="flex flex-col">
-          <ResultsGroups
-            results={results}
-            variant={variant}
-            query={query}
-            truncated={truncated}
-            idPrefix={idPrefix}
-            activeIndex={active}
-            onActivate={setActiveIndex}
-            onNavigate={onNavigate}
-          />
-        </div>
+        <ResultsGroups
+          results={results}
+          variant={variant}
+          query={query}
+          truncated={truncated}
+          idPrefix={idPrefix}
+          listId={listId}
+          activeIndex={active}
+          onActivate={setActiveIndex}
+          onNavigate={onNavigate}
+        />
       )}
       {showMore ? (
         <div className="flex justify-center pt-1">

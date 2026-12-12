@@ -162,7 +162,7 @@ describe("SearchPage", () => {
   it("never renders thread.rank on the page", async () => {
     const client = makeClient(async () => ({
       writers: [],
-      tags: [{ tag: "harbour", threadCount: 3 }],
+      tags: [{ tag: "harbour" }],
       threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
     }));
     renderPage(client);
@@ -176,7 +176,7 @@ describe("SearchPage", () => {
       expect(query.q).toBe("#harbour");
       return {
         writers: [],
-        tags: [{ tag: "harbour", threadCount: 4 }],
+        tags: [{ tag: "harbour" }],
         threads: [{ thread: thread({ title: "Harbour lights" }), snippet: null, matchedStitchId: null }],
       };
     });
@@ -184,6 +184,10 @@ describe("SearchPage", () => {
     expect(await screen.findByText("tags only.")).toBeTruthy();
     expect(await screen.findByText("#harbour")).toBeTruthy();
     expect(await screen.findByText("Harbour lights")).toBeTruthy();
+    // flows#4: a meta-line tag lands on the threads first, tag row last.
+    const threadRow = screen.getByRole("option", { name: /Harbour lights/ });
+    const tagRow = screen.getByRole("option", { name: "#harbour" });
+    expect(threadRow.compareDocumentPosition(tagRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("starts from the seed and tags with no words, and rewrites the address as words change", async () => {

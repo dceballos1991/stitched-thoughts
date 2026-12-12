@@ -143,14 +143,15 @@ and simulator below; WP1–WP3 build the UI on top. Where the plan left a shape 
 here is recorded so the UI work packages build to it.
 
 **Types (`src/domain/types.ts`).** `Thread.tags: string[]` (0–3, set once by the opener) and
-`Thread.lang: string` (a BCP-47 primary subtag) are required; `Thread.rank?: number` is an opaque
-ordering signal, never display. `Me.readLanguages: string[]` and `ClientState.readLanguages: string[]`
+`Thread.lang: string` (a BCP-47 primary subtag) are required; `Thread.rank?: number` is an opaque,
+server-internal ordering signal, never display — snapshots handed to the UI must not carry it
+(code#14). `Me.readLanguages: string[]` and `ClientState.readLanguages: string[]`
 (the effective list, so signed-out readers have one too) are required; `[]` means all languages.
 `WriterProfile.publicStats: PublicStats | null`, with `PublicStats = { threadsStitched; keptCount; asOf }`
 (`asOf` is the UTC date the snapshot was taken). `MyStats = { threadsStitched; keptCount;
 anonymousStitches; namedStitches }`. `SearchQuery = { q; scope?: "all" | "writers" | "tags" | "threads";
 allLanguages?: boolean; limit?: number }` and `SearchResults` groups writers (`{ penName; handMark }`),
-tags (`{ tag; threadCount }`) and threads (`{ thread; snippet; matchedStitchId }`). The snippet is
+tags (`{ tag }` — usage counts stay client-internal, code#14) and threads (`{ thread; snippet; matchedStitchId }`). The snippet is
 `{ text; ranges: [number, number][] }` into the original text and carries no author fields; any byline
 comes from the thread's own stitches, never from the match. `ClientState` also carries an optional
 `publicStatsSnapshot` map (pen name → `PublicStats`): the daily snapshot below, which is how
@@ -177,36 +178,45 @@ decision names those three feeds.
 name and keeps of those threads by everyone else (`keepsBy` maps thread id → keeper pen names);
 anonymous stitches never count. `myStats(state, keepsBy?)` counts my stitches live, anonymous included;
 its `keptCount` is 0 without `keepsBy` because a bare snapshot knows only my own keeps.
-`parseSearch(q)` returns `{ scope, term }`: a leading `#` means tags only, `@` writers only, else all.
-`foldForSearch` lowercases and strips accents (ß → ss, æ → ae, œ → oe); `trigramSimilarity(a, b)` is
-Jaccard over padded trigrams of the folded forms; `tokenMatchScore` tiers exact (1) above prefix (0.8)
-above fuzzy (trigram similarity × 0.6, floored at 0.35 similarity), so fuzzy can never outrank a prefix.
-`highlightRanges(text, q)` returns merged spans in the original text — accents and combining marks
-intact — for every token tied at each query token's best score.
+`parseSearch(q)` returns `{ scope, term }`: a leading `#` means the tags scope, `@` writers only,
+else all. `foldForSearch` lowercases and strips accents (ß → ss, æ → ae, œ → oe); `trigramSimilarity(a, b)` is
+Jaccard over padded trigrams of the folded forms; `tokenMatchScore` tiers exact (1) above prefix (0.8),
+then a Han/Kana/Hangul query found inside a longer token (0.7 — unigram/bigram substring, so a
+one-character or non-initial CJK query still matches, flows#2), then fuzzy (trigram similarity × 0.6,
+floored at 0.35 similarity, behind a length-ratio pre-filter), so fuzzy can never outrank a prefix; a
+query extending a token by over two characters is no prefix hit (flows#5). `highlightRanges(text, q)`
+returns merged spans in the original text — accents and combining marks intact — for every token tied
+at each query token's best score, marking only the matched characters on prefix and contained hits.
 
 **Client seam (`src/data/client.ts`, `src/data/errors.ts`).** `openThread` gains required `tags: string[]`
 and optional `lang?: string`; the client normalises tags (invalid, duplicate or over-many tags reject
 with the new `invalid-tags` error code) and auto-detects `lang` from the opening when omitted or
 unusable, reducing an override to its primary subtag. `search(query)` is async and backend-shaped; the
-client does the matching and the UI never searches the snapshot itself. `limit` caps each group
-(default 20). Thread results are filtered by the reader languages unless `allLanguages`; tag counts are
-computed over that same visible corpus; the writers group is not language-filtered (pen names have no
-language). Thread score is the best of title, tag and best stitch; the snippet and `matchedStitchId`
-come from the best stitch, or are both null when only a title or tag matched. Ordering is relevance,
-then `thread.rank`, then newest first, then id — never a hand. `suggestTags(prefix)` returns existing
+client does the matching and the UI never searches the snapshot itself (the full contract is the
+`search` docblock in `src/data/client.ts`, code#13). A `#`/`@` prefix in `q` wins over an explicit
+`scope`; the tags scope returns the matching tag rows plus the threads carrying a matching tag, scored
+by the tag alone. `limit` caps each group (default 20; ≤ 0 gives empty groups, non-finite falls back
+to the default). Thread results and the tag corpus are filtered by the reader languages unless
+`allLanguages`; the writers group is not language-filtered (pen names have no language). Thread score
+is the best of title, tag and best stitch; the snippet and `matchedStitchId` come from the best stitch,
+or are both null when only a title or tag matched. Ordering is relevance, then the client's internal
+rank, then newest first, then id — never a hand. `suggestTags(prefix)` returns existing
 tags: whole-tag prefix matches first (most-used first among them), then token matches, most-used tags
 for an empty prefix, at most 10. `setReadLanguages(langs)` normalises to primary subtags and applies
 signed in or out. `getMyStats()` is live and returns zeros while signed out.
 
 **Simulator (`src/sim/`).** Search lives in `src/sim/search.ts` (`runSearch`, `suggestTagsFromThreads`)
-over snapshot threads only, so an anonymous stitch's owner does not exist to leak; search is fast over
-2,000 threads (a perf test budgets 1s). Keeps are tracked per thread (`keepsBy`, seeded on the seed
+over a snapshot projection of the internal threads, so an anonymous stitch's owner does not exist to
+leak; the client projects threads for search without cloning a full snapshot (code#8), highlights
+only the returned page, and passes its rank as an internal map; search is fast over
+2,000 threads (a perf test through `client.search` budgets 1s). Keeps are tracked per thread (`keepsBy`, seeded on the seed
 threads, kept in step by `toggleKeep`). The public snapshot recomputes only when the UTC date of `now`
 rolls over — lazily, when a snapshot is taken — and is frozen into
 `ClientState.publicStatsSnapshot`; same-day named work stays out of the public numbers until the
-boundary, and anonymous work never enters them at any boundary. `rank` is computed per snapshot as
-keeps × 3 + continuations × 2 + recency × 2 (recency fading linearly over 7 days from the last stitch);
-it is never stored internally and never rendered (the DOM assertion belongs to the WP2/WP3 tests).
+boundary, and anonymous work never enters them at any boundary. `rank` is computed per search from
+keeps × 3 + continuations × 2 + recency × 2 (recency fading linearly over 7 days from the last stitch)
+and passed to `runSearch` as a map; it is never stored on snapshot threads and never rendered (the DOM
+assertion belongs to the WP2/WP3 tests).
 Persisted state is v6 (`st-sim-v6` keys): the migrator accepts v4/v5/v6 and fills threads with
 `tags: []` and `lang: detectLanguage(opening)`, identities and reader lists with `readLanguages: []`,
 `keepsBy: {}`, and an empty snapshot whose `asOf` forces recomputation. Seed corpus: all 27 original
@@ -236,8 +246,11 @@ One search entry lives in the header — a quiet icon button, and the `/` key fr
 not a text field — opening the same search on every width (centred sheet wide, bottom drawer on
 phones). `/search?q=…` is the shareable page for the same panel; typing there rewrites the address
 quietly, and arriving from a tag link, a see-all or a copied address lands on exactly those results.
-The words settle for 150ms, then `client.search` runs; the UI never searches the snapshot itself.
-Results come in three groups, in this order: writers, tags, threads. The sheet shows five per group
+The words settle for 150ms, then `client.search` runs; the UI never searches the snapshot itself, and
+while a new search is pending the panel says "searching." rather than presenting the previous rows as
+current. Results come in three groups, in this order: writers, tags, threads — except a `#` tag
+search, which shows the threads carrying that tag first and the tag row last (flows#4), so a meta-line
+tag link lands on threads, not only on the tag itself. The sheet shows five per group
 with a quiet "see all." to the page whenever a sixth exists (the fetch asks for one more than it
 shows, so see-all is exact); the page shows each group in full and pages by `limit` behind one
 "more." button.
@@ -247,8 +260,9 @@ highlight ranges marked. Any byline is taken from that matched stitch alone: "�
 only when the matched stitch was signed named and is visible to this reader. An anonymous match —
 and a title- or tag-only match — shows no byline, no hand and no "by", whatever else the thread
 holds. Writer rows are the pen name with the hand mark at small size, linked to the profile; tag
-rows are "#tag" linked to their tag search, with no counts anywhere. A leading `#` searches tags
-only and `@` writers only, said quietly under the input ("tags only." / "writers only."); when the
+rows are "#tag" linked to their tag search, with no counts anywhere. A leading `#` searches tags and
+the threads carrying them (above) and `@` writers only, said quietly under the input ("tags only." /
+"writers only."); when the
 reader's languages filter anything, an "all languages." toggle switches the search to every
 language. With no words yet, today's seed and a few much-used tags offer gentle starting points;
 with words that match nothing, the panel says "nothing here yet. try fewer letters."
@@ -256,7 +270,7 @@ with words that match nothing, the panel says "nothing here yet. try fewer lette
 Arrows move through the results with focus staying in the input (the active row is named to screen
 readers, and only the count is announced, in a screen-reader-only live line); Enter opens the row,
 or submits the words to the page; Escape closes the sheet. Typing keeps its nib sounds and the sheet
-its open/close sounds — no new sound names. `thread.rank` orders silently behind relevance and is
+its open/close sounds — no new sound names. The client's internal rank orders silently behind relevance and is
 never rendered; a DOM test asserts its value appears nowhere on the sheet or the page. Captures:
 `docs/shots/search-*.png`.
 ## Round 3 discovery — profiles, /me, languages (WP3)

@@ -223,7 +223,7 @@ async function openAndType(user: ReturnType<typeof userEvent.setup>, text: strin
 
 const harbourResults: SearchResults = {
   writers: [{ penName: "moth light", handMark }],
-  tags: [{ tag: "harbour", threadCount: 7 }],
+  tags: [{ tag: "harbour" }],
   threads: [{ thread: thread(), snippet: null, matchedStitchId: null }],
 };
 
@@ -269,6 +269,29 @@ describe("SearchEntry", () => {
     await screen.findByText("Harbour lights");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByLabelText("search", { selector: "input" })).toBeNull());
+  });
+
+  it("focuses the search input when the sheet opens (flows#1)", async () => {
+    renderEntry(makeClient());
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "search" }));
+    const input = await screen.findByLabelText("search", { selector: "input" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
+  it("does not open over another open dialog with the slash key (code#17)", async () => {
+    render(
+      <StitchedProvider client={makeClient()}>
+        <SearchEntry />
+        <div role="dialog" aria-label="compose">
+          <button type="button">inside a sheet</button>
+        </div>
+      </StitchedProvider>,
+    );
+    const user = userEvent.setup();
+    screen.getByRole("button", { name: "inside a sheet" }).focus();
+    await user.keyboard("/");
+    expect(screen.queryByLabelText("search", { selector: "input" })).toBeNull();
   });
 });
 
@@ -439,5 +462,120 @@ describe("search sheet", () => {
     await screen.findByText(/harbour/);
     expect(document.body.textContent).not.toContain("secretwriter");
     expect(document.body.textContent).not.toContain(String(RANK));
+  });
+
+  it("shows searching for the new words, never the previous rows (code#7)", async () => {
+    let calls = 0;
+    const pendingSecond: Array<(value: SearchResults) => void> = [];
+    const client = makeClient({
+      search: () => {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.resolve(harbourResults);
+        }
+        return new Promise<SearchResults>((resolve) => {
+          pendingSecond.push(resolve);
+        });
+      },
+    });
+    renderEntry(client);
+    const user = userEvent.setup();
+    const input = await openAndType(user, "harbour");
+    await screen.findByText("Harbour lights");
+    fireEvent.change(input, { target: { value: "harbourx" } });
+    // While the new search is pending the old rows stand down.
+    expect(await screen.findByText("searching.")).toBeTruthy();
+    expect(screen.queryByText("Harbour lights")).toBeNull();
+    await waitFor(() => expect(client.search).toHaveBeenCalledTimes(2));
+    pendingSecond[0]?.(harbourResults);
+    expect(await screen.findByText("Harbour lights")).toBeTruthy();
+  });
+
+  it("keeps the newer answer when the older search resolves late (code#7)", async () => {
+    const deferreds: Array<(value: SearchResults) => void> = [];
+    const client = makeClient({
+      search: () =>
+        new Promise<SearchResults>((resolve) => {
+          deferreds.push(resolve);
+        }),
+    });
+    renderEntry(client);
+    const user = userEvent.setup();
+    const input = await openAndType(user, "harbour");
+    await waitFor(() => expect(client.search).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, { target: { value: "harbourx" } });
+    await waitFor(() => expect(client.search).toHaveBeenCalledTimes(2));
+    const secondResults: SearchResults = {
+      writers: [],
+      tags: [],
+      threads: [
+        { thread: thread({ id: "t2", title: "Second lights" }), snippet: null, matchedStitchId: null },
+      ],
+    };
+    const firstResults: SearchResults = {
+      writers: [],
+      tags: [],
+      threads: [
+        { thread: thread({ id: "t1x", title: "First lights" }), snippet: null, matchedStitchId: null },
+      ],
+    };
+    deferreds[1]?.(secondResults);
+    expect(await screen.findByText("Second lights")).toBeTruthy();
+    deferreds[0]?.(firstResults);
+    // Give the late resolution its chance to (wrongly) land.
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByText("First lights")).toBeNull();
+    expect(screen.getByText("Second lights")).toBeTruthy();
+  });
+
+  it("lets Home edit the words until a row is active (code#6)", async () => {
+    const client = makeClient({ search: async () => harbourResults });
+    renderEntry(client);
+    const user = userEvent.setup();
+    const input = await openAndType(user, "harbour");
+    await screen.findByText("Harbour lights");
+    input.focus();
+    await user.keyboard("{Home}");
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+    await user.keyboard("{ArrowDown}");
+    const firstId = input.getAttribute("aria-activedescendant");
+    expect(firstId).toBeTruthy();
+    await user.keyboard("{ArrowDown}");
+    await user.keyboard("{Home}");
+    expect(input.getAttribute("aria-activedescendant")).toBe(firstId);
+  });
+
+  it("shows a quiet hint, not start points, for a bare prefix (code#16)", async () => {
+    const client = makeClient({ search: async () => harbourResults });
+    renderEntry(client);
+    const user = userEvent.setup();
+    const input = await openAndType(user, "#");
+    expect(await screen.findByText("type a tag to search.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "ferry" })).toBeNull();
+    fireEvent.change(input, { target: { value: "@" } });
+    expect(await screen.findByText("type a pen name to search.")).toBeTruthy();
+  });
+
+  it("clears the active row when the language filter changes (code#16)", async () => {
+    const client = makeClient({
+      readLanguages: ["es"],
+      search: async () => harbourResults,
+    });
+    renderEntry(client);
+    const user = userEvent.setup();
+    const input = await openAndType(user, "harbour");
+    await screen.findByText("Harbour lights");
+    input.focus();
+    await user.keyboard("{ArrowDown}");
+    await user.keyboard("{ArrowDown}");
+    expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /all languages/ }));
+    await waitFor(() =>
+      expect(client.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({ allLanguages: true }),
+      ),
+    );
+    await screen.findByText("Harbour lights");
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
   });
 });

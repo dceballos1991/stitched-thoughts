@@ -1387,10 +1387,7 @@ function trigramSet(folded: string): Set<string> {
   return set;
 }
 
-/** Trigram similarity (Jaccard over padded trigrams) of the folded forms, 0..1. */
-export function trigramSimilarity(a: string, b: string): number {
-  const fa = foldForSearch(a);
-  const fb = foldForSearch(b);
+function trigramSimilarityFolded(fa: string, fb: string): number {
   if (fa === fb) return 1;
   if (fa === "" || fb === "") return 0;
   const ta = trigramSet(fa);
@@ -1403,28 +1400,60 @@ export function trigramSimilarity(a: string, b: string): number {
   return union === 0 ? 1 : shared / union;
 }
 
+/** Trigram similarity (Jaccard over padded trigrams) of the folded forms, 0..1. */
+export function trigramSimilarity(a: string, b: string): number {
+  return trigramSimilarityFolded(foldForSearch(a), foldForSearch(b));
+}
+
+const CJK_TOKEN_RE =
+  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u;
+
+/** True when every character is Han, Kana or Hangul: no word spaces to tokenise on. */
+function isCjkToken(foldedToken: string): boolean {
+  return foldedToken !== "" && CJK_TOKEN_RE.test(foldedToken);
+}
+
 /**
- * How a query token matches a text token, both folded: exact 1, prefix
- * 0.8, otherwise trigram similarity scaled under the prefix tier (so
- * exact and prefix matches always rank above fuzzy ones), or 0 when the
- * fuzzy match is too weak to trust.
+ * Score two already-folded tokens. Tiers, highest first: exact 1;
+ * text token starts with the query 0.8; a Han/Kana/Hangul query found
+ * inside a longer token 0.7 (flows#2: unigram/bigram substring, so a
+ * one-character or non-initial CJK query still matches); the query
+ * extending a near-complete token by at most two characters 0.8 (a
+ * much longer query over a short token — "backerei" over "back" — is
+ * not a prefix hit, flows#5); otherwise trigram similarity scaled
+ * under every tier above, floored at 0.35 similarity. A length-ratio
+ * pre-filter (code#8) skips pairs whose trigram Jaccard cannot reach
+ * the floor: set sizes track token length, so the ratio bounds it.
  */
-export function tokenMatchScore(queryToken: string, token: string): number {
-  const q = foldForSearch(queryToken);
-  const t = foldForSearch(token);
+function scoreFoldedTokens(q: string, t: string, queryIsCjk?: boolean): number {
   if (q === "" || t === "") return 0;
   if (t === q) return 1;
   if (t.startsWith(q)) return 0.8;
-  if (q.startsWith(t) && t.length >= 3) return 0.8;
-  const similarity = trigramSimilarity(q, t);
+  if ((queryIsCjk ?? isCjkToken(q)) && t.includes(q)) return 0.7;
+  if (q.startsWith(t) && t.length >= 3 && q.length - t.length <= 2) return 0.8;
+  const lo = Math.min(q.length, t.length);
+  const hi = Math.max(q.length, t.length);
+  if (hi === 0 || lo / hi < 0.35) return 0;
+  const similarity = trigramSimilarityFolded(q, t);
   return similarity >= 0.35 ? similarity * 0.6 : 0;
+}
+
+/**
+ * How a query token matches a text token, both folded by this helper:
+ * exact 1, prefix 0.8, CJK contained 0.7, otherwise trigram similarity
+ * scaled under the prefix tier (so exact and prefix matches always
+ * rank above fuzzy ones), or 0 when the fuzzy match is too weak.
+ */
+export function tokenMatchScore(queryToken: string, token: string): number {
+  return scoreFoldedTokens(foldForSearch(queryToken), foldForSearch(token));
 }
 
 /**
  * Spans of `text` (original code units, accents intact) holding the best
  * matches for each query token: exact beats prefix beats fuzzy, and
- * every token tied at the best score rings. Ranges come back sorted
- * and merged.
+ * every token tied at the best score rings. A prefix or CJK-contained
+ * match marks only the matched characters, never the whole token
+ * (flows#5). Ranges come back sorted and merged.
  */
 export function highlightRanges(text: string, q: string): [number, number][] {
   const queryTokens = searchTokens(foldForSearch(q)).map((entry) => entry.token);
@@ -1443,18 +1472,34 @@ export function highlightRanges(text: string, q: string): [number, number][] {
   for (const queryToken of queryTokens) {
     // Every token tied at this query token's best score highlights, so
     // repeated exact matches ring through the snippet; a lone fuzzy
-    // match highlights only its one best word.
+    // match highlights only its one best word. Both sides are already
+    // folded here, so scoring never re-folds per pair (code#8).
+    const queryIsCjk = isCjkToken(queryToken);
     let bestScore = 0;
     const scores = tokens.map((token) => {
-      const score = tokenMatchScore(queryToken, token.token);
+      const score = scoreFoldedTokens(queryToken, token.token, queryIsCjk);
       if (score > bestScore) bestScore = score;
       return score;
     });
     if (bestScore === 0) continue;
     tokens.forEach((token, index) => {
       if (scores[index] !== bestScore) return;
-      const start = spans[token.start]?.[0] ?? 0;
-      const end = spans[token.end - 1]?.[1] ?? text.length;
+      // Folded-coordinate span of the match itself: the whole token for
+      // exact, fuzzy and reverse-prefix hits; only the matched prefix
+      // or the contained CJK characters otherwise (flows#5).
+      let from = token.start;
+      let to = token.end;
+      if (token.token !== queryToken && token.token.startsWith(queryToken)) {
+        to = token.start + queryToken.length;
+      } else if (queryIsCjk && token.token !== queryToken) {
+        const at = token.token.indexOf(queryToken);
+        if (at > 0) {
+          from = token.start + at;
+          to = from + queryToken.length;
+        }
+      }
+      const start = spans[from]?.[0] ?? 0;
+      const end = spans[to - 1]?.[1] ?? text.length;
       ranges.push([start, end]);
     });
   }

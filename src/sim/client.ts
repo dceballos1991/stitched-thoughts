@@ -26,6 +26,7 @@ import {
   publicStats as computePublicStats,
   threadWords,
   validatePenName,
+  validateTags,
   wordsLeftToday,
 } from "@/domain/rules";
 import { runSearch, suggestTagsFromThreads } from "./search";
@@ -277,7 +278,8 @@ function toSnapshot(
       seed: thread.seed,
       tags: [...(thread.tags ?? [])],
       lang: thread.lang ?? "und",
-      rank: threadRank(internal, thread),
+      // No rank on snapshot threads (code#14): the opaque ordering
+      // signal stays inside the client; search reads its own rank map.
       createdAt: thread.createdAt,
       knottedAt: thread.knottedAt,
       stitches: thread.stitches.map((stitch) => {
@@ -307,6 +309,45 @@ function toSnapshot(
     drafts: clone(internal.drafts ?? []),
     now: internal.now,
   };
+}
+
+/**
+ * Snapshot-shaped threads for search only (code#8): the same anonymity
+ * projection as toSnapshot — anonymous stitches carry no pen name and
+ * no hand mark field — but without cloning notifications, drafts or
+ * marks for the whole corpus. Marks are shared references here;
+ * runSearch copies writer marks out and the client copies the marks
+ * on returned thread rows, so nothing internal escapes by reference.
+ */
+function searchThreads(internal: InternalState): Thread[] {
+  const myName = internal.me?.penName ?? null;
+  return internal.threads.map((thread) => ({
+    id: thread.id,
+    form: thread.form,
+    title: thread.title,
+    seed: thread.seed,
+    tags: [...(thread.tags ?? [])],
+    lang: thread.lang ?? "und",
+    createdAt: thread.createdAt,
+    knottedAt: thread.knottedAt,
+    stitches: thread.stitches.map((stitch) => {
+      const base: Stitch = {
+        id: stitch.id,
+        threadId: stitch.threadId,
+        hand: stitch.hand,
+        signature: stitch.signature,
+        penName: stitch.signature === "anonymous" ? null : stitch.penName,
+        isMine: myName !== null && stitch.ownerPenName === myName,
+        text: stitch.text,
+        createdAt: stitch.createdAt,
+      };
+      if (stitch.signature === "anonymous") {
+        return base;
+      }
+      const ref = stitch.handMarkRef;
+      return { ...base, handMark: ref ? (internal.handMarks[ref] ?? null) : null };
+    }),
+  }));
 }
 
 // ---------- seed state ----------
@@ -814,11 +855,13 @@ export function createSimClient(): SimClient {
   let identities: Record<string, Identity> = {};
   let openingsIndex = 0;
   let sentInvites: SentInvite[] = [];
-  /** Snapshot with only my own sent invites (one per writer per thread). */
-  const snap = (target: InternalState): ClientState => {
-    // The daily snapshot boundary (decision 6): public numbers recompute
-    // only when the UTC day of `now` rolls over, never mid-day — so a
-    // same-day stitch, named or anonymous, cannot move them early.
+  /**
+   * The daily snapshot boundary (decision 6): public numbers recompute
+   * only when the UTC day of `now` rolls over, never mid-day — so a
+   * same-day stitch, named or anonymous, cannot move them early. Shared
+   * by snap and search (code#8) so neither clones to roll the day over.
+   */
+  const ensureDailySnapshot = (target: InternalState): void => {
     const asOf = utcDateOf(target.now);
     if (asOf !== "" && target.publicStatsAsOf !== asOf) {
       target.publicStatsSnapshot = computeStatsSnapshot(
@@ -828,6 +871,10 @@ export function createSimClient(): SimClient {
       );
       target.publicStatsAsOf = asOf;
     }
+  };
+  /** Snapshot with only my own sent invites (one per writer per thread). */
+  const snap = (target: InternalState): ClientState => {
+    ensureDailySnapshot(target);
     return toSnapshot(
       target,
       target.me === null
@@ -1629,11 +1676,18 @@ export function createSimClient(): SimClient {
         }
         normalizedTags.push(tag);
       }
-      if (normalizedTags.length > TAG_MAX) {
-        throw new StitchedError("invalid-tags", `at most ${TAG_MAX} tags`);
-      }
-      if (new Set(normalizedTags).size !== normalizedTags.length) {
-        throw new StitchedError("invalid-tags", "tags must be different");
+      // One definition (code#13/#14): normalise forgivingly above, then
+      // the domain's strict check arbitrates count and duplicates.
+      const tagCheck = validateTags(normalizedTags);
+      if (!tagCheck.ok) {
+        throw new StitchedError(
+          "invalid-tags",
+          tagCheck.reason === "too-many"
+            ? `at most ${TAG_MAX} tags`
+            : tagCheck.reason === "duplicate"
+              ? "tags must be different"
+              : "tags are lowercase words, up to 24 characters",
+        );
       }
       const langPrimary = lang !== undefined ? primaryLanguageSubtag(lang) : "";
       const threadLang = langPrimary !== "" ? langPrimary : detectLanguage(text);
@@ -1803,9 +1857,25 @@ export function createSimClient(): SimClient {
     },
 
     async search(query) {
-      // Over the snapshot only: anonymous stitches carry no owner there,
-      // so no query can correlate them with a writer (decision 5).
-      return runSearch(snap(state).threads, query, state.readLanguages ?? []);
+      // Over the snapshot projection only: anonymous stitches carry no
+      // owner there, so no query can correlate them with a writer
+      // (decision 5). No full snap (code#8): the day-rollover check
+      // still runs, threads are projected without cloning the corpus,
+      // and the opaque rank travels as its own map (code#14).
+      ensureDailySnapshot(state);
+      const ranks = new Map(state.threads.map((thread) => [thread.id, threadRank(state, thread)]));
+      const results = runSearch(
+        searchThreads(state),
+        query,
+        state.readLanguages ?? [],
+        ranks,
+      );
+      for (const entry of results.threads) {
+        for (const stitch of entry.thread.stitches) {
+          if (stitch.handMark) stitch.handMark = clone(stitch.handMark);
+        }
+      }
+      return results;
     },
 
     async suggestTags(prefix) {

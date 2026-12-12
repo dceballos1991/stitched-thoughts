@@ -2228,4 +2228,35 @@ describe("search helpers", () => {
     expect(ranges).toEqual([[0, 5], [16, 21]]);
     expect(highlightRanges("ferry", "ferry ferry")).toEqual([[0, 5]]);
   });
+
+  it("matches one-character and non-initial CJK queries inside a longer run (flows#2)", () => {
+    const clause = "朝の港は息を止めている";
+    expect(tokenMatchScore("港", clause)).toBeGreaterThan(0);
+    expect(tokenMatchScore("港の外", "海は港の外で待ち続けた")).toBe(0.7);
+    expect(tokenMatchScore("の港", clause)).toBe(0.7);
+    // A Latin substring inside a word is not a contained match.
+    expect(tokenMatchScore("our", "harbour")).toBe(0);
+    const harbour = "海は港の外で待ち続けた";
+    const [range] = highlightRanges(harbour, "港");
+    expect(range).toBeDefined();
+    expect(harbour.slice(range?.[0] ?? -1, range?.[1] ?? -1)).toBe("港");
+  });
+
+  it("marks only the matched characters on prefix and CJK hits (flows#5)", () => {
+    const latin = "the ferryboat waits";
+    expect(highlightRanges(latin, "ferry")).toEqual([[4, 9]]);
+    expect(latin.slice(4, 9)).toBe("ferry");
+    const clause = "窓辺に小さなろうそくが並んだ";
+    const ranges = highlightRanges(clause, "窓辺");
+    expect(ranges).toHaveLength(1);
+    expect(clause.slice(ranges[0]?.[0] ?? -1, ranges[0]?.[1] ?? -1)).toBe("窓辺");
+  });
+
+  it("demotes a long query over a short token below the prefix tier (flows#5)", () => {
+    expect(tokenMatchScore("backerei", "back")).toBeLessThan(0.8);
+    expect(tokenMatchScore("harbourmaster", "harbour")).toBeLessThan(0.8);
+    // Extending a token by a character or two still counts as prefix.
+    expect(tokenMatchScore("ferryx", "ferry")).toBe(0.8);
+    expect(tokenMatchScore("harbourmaster", "cat")).toBe(0);
+  });
 });

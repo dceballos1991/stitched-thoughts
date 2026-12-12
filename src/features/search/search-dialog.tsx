@@ -73,10 +73,26 @@ export function SearchEntry(): ReactNode {
       return;
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.repeat) {
+      if (
+        event.key !== "/" ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.repeat ||
+        event.defaultPrevented
+      ) {
         return;
       }
       const target = event.target as HTMLElement | null;
+      // Never layer the search sheet over an open dialog (code#17): a
+      // dialog that already claimed the key, focus inside a dialog, or
+      // any open dialog in the document all stand the shortcut down.
+      if (target !== null && typeof target.closest === "function" && target.closest('[role="dialog"]') !== null) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]') !== null) {
+        return;
+      }
       if (
         target !== null &&
         (target.tagName === "INPUT" ||

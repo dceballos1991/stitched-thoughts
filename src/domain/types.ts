@@ -38,7 +38,11 @@ export type Thread = {
   tags: string[];
   /** BCP-47 primary subtag of the thread's language, auto-detected from the opening stitch */
   lang: string;
-  /** opaque ordering signal, never display */
+  /**
+   * Opaque ordering signal, never display (code#14). Server-internal:
+   * snapshots handed to the UI must not carry it; search ordering reads
+   * the client's own rank map, not this field.
+   */
   rank?: number;
   createdAt: string;
   knottedAt: string | null;
@@ -163,22 +167,31 @@ export type SearchScope = "all" | "writers" | "tags" | "threads";
 
 export type SearchQuery = {
   q: string;
+  /**
+   * Which groups to search. A leading `#` or `@` in `q` wins over this
+   * field; see the StitchedClient contract (code#13).
+   */
   scope?: SearchScope;
   /** show threads in every language, ignoring readLanguages */
   allLanguages?: boolean;
-  /** cap per result group; the client picks a default when omitted */
+  /**
+   * Cap per result group (default 20; fractional values floor, values
+   * ≤ 0 give empty groups, a non-finite value falls back to the default).
+   */
   limit?: number;
 };
 
 export type SearchResults = {
   writers: { penName: string; handMark: HandMark | null }[];
-  tags: { tag: string; threadCount: number }[];
+  /** Matching tags only (code#14): usage counts stay client-internal. */
+  tags: { tag: string }[];
   threads: {
     thread: Thread;
     /**
-     * The matching words, highlighted by `ranges` into `text`.
-     * The snippet carries no author fields: any byline comes from the
-     * thread's own stitches, never from the match.
+     * The matching words, highlighted by `ranges` (code-unit spans into
+     * `text`) — null when only a title or tag matched. The snippet
+     * carries no author fields: any byline comes from the thread's own
+     * stitches, never from the match.
      */
     snippet: { text: string; ranges: [number, number][] } | null;
     matchedStitchId: string | null;
