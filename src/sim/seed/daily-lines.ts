@@ -49,7 +49,7 @@ export const DAILY_LINE_TABLES: Record<string, readonly string[]> = {
     "the allotment path flooded after every storm and",
     "he pinned the photograph to the corkboard with",
     "the satchel under the bench held a notebook and",
-    "frost had covered the car windows by the time",
+    "frost had covered the car windows before",
     "the stairwell smelled of paint and somebody's lunch because",
     "she carried the milk crate down the back stairs to",
     "the doormat hid a note written for",
