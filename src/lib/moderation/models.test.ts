@@ -136,6 +136,14 @@ describe("registry moderator construction", () => {
     expect(createModeratorFromEnv(parseEnv({}))).toBeNull();
   });
 
+  it("F-7: T2 alone does not build a moderator (T1 is the master switch)", () => {
+    expect(
+      createModeratorFromEnv(
+        parseEnv({ MODERATION_MODEL_T2: "groq/openai/gpt-oss-safeguard-20b" }),
+      ),
+    ).toBeNull();
+  });
+
   it("missing provider key resolves to unavailable, never a substitute", async () => {
     const { deps, calls } = depsWith(genResult({ verdict: "pass", reason: "sincere", confidence: 1 }));
     const env = parseEnv({ MODERATION_MODEL_T1: "deepinfra/openai/gpt-oss-20b" });
@@ -233,7 +241,11 @@ describe("tier-1 call shaping (stubbed generateText)", () => {
     const { deps } = depsWith(genResult({ verdict: "hold", reason: "derail", confidence: 0.7 }));
     const moderator = createModeratorFromEnv(anthropicEnv(), deps)!;
     const outcome = await moderateAtWriteDetailed(moderator, input, noReport);
-    expect(outcome.model).toBe("served-model-1");
+    // F-1: the stored/priced model is the configured registry id;
+    // the provider-reported id rides separately for audit.
+    expect(outcome.model).toBe("anthropic/claude-haiku-5-5");
+    expect(outcome.providerModel).toBe("served-model-1");
+    expect(estimateCostUsd(outcome.usage!, outcome.model!)).not.toBeNull();
     expect(outcome.usage).toEqual({ input: 350, output: 40, cacheRead: 2000, cacheCreation: 0 });
   });
 
@@ -385,7 +397,8 @@ describe("stubbed HTTP transport (deepinfra via openai-compatible)", () => {
     const moderator = createModeratorFromEnv(env, { fetch: fetchFn })!;
     const outcome = await moderateAtWriteDetailed(moderator, input, noReport);
     expect(outcome.disposition).toBe("pass");
-    expect(outcome.model).toBe("openai/gpt-oss-20b");
+    expect(outcome.model).toBe("deepinfra/openai/gpt-oss-20b");
+    expect(outcome.providerModel).toBe("openai/gpt-oss-20b");
     expect(outcome.usage).toEqual({ input: 350, output: 40, cacheRead: 2000, cacheCreation: 0 });
     expect(seen).toHaveLength(1);
     expect(seen[0]?.url).toContain("api.deepinfra.com");

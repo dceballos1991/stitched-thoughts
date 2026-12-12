@@ -3736,3 +3736,113 @@ Open issues:
   generally); keep clears stamps and fans out correctly.
 - Observe-mode attempt rows record `computedDisposition`; dashboards
   reading raw `disposition` must use the verdict/reason columns.
+
+## moderation review fixes
+
+Privacy/security re-review of AI moderation (findings F-1..F-17 in
+`stitched-workers/moderation/review.md`) fixed on `mod/fix`, with the
+binding Opus rulings from the brief. One regenerated baseline (D-27);
+grants stay in `drizzle-custom/0006_ai_moderation.sql`. No live model
+calls anywhere in tests (fakes/stubbed transport only).
+
+- F-1 (fixed): verdicts/attempts store the configured registry id we
+  called (`model`, the pricing key); new `provider_model` column keeps
+  the vendor-reported id for audit. `callModel` returns both;
+  `estimateCostUsd`/budget rollup price by registry id. Integration
+  test prices a real `anthropic/claude-haiku-5-5` row end to end:
+  80% alarm fires and drains, 100% hard-stops routine claims.
+- F-2 (fixed): `REVOKE EXECUTE ... FROM PUBLIC` on every 0006 definer
+  (`writer_repeat_bucket`, both `ai_notify_*` arms,
+  `ai_fanout_stitch_notifications`); grants only to app_runtime
+  (repeat bucket) / app_moderator (AI arms). DB test proves
+  app_runtime gets permission-denied on all three AI arms while the
+  repeat bucket stays callable.
+- F-3 (fixed): `aiPublishQuarantined` refuses to publish when a human
+  hide action exists at/after the quarantine minute; the tier-2 keep
+  verdict is recorded only. DB test: steward-hid quarantined stitch
+  stays hidden+quarantined after a keep, no fan-out.
+- F-4 (fixed): tier-2 hides need confidence >= REJECT_CONFIDENCE_MIN
+  and a hide-eligible reason (new `tier2HideEligible` +
+  `TIER2_HIDE_REASONS`); verdict/reason pairing validated server-side
+  in `validateTier2Result` and re-checked in the worker (fresh and
+  effect-due paths, second-read included). Ineligible hides become
+  steward suggestions (proposed-hide queue state), never applied.
+- F-5 (fixed): report intake reopens a stitch at most once per prompt
+  version unless new weighted reports arrived since the last same-
+  version verdict (M5 24h rule; minute-tie `>=` can reopen once, then
+  blocks). Refused/proposed stitches no longer loop every drain.
+  DB test: refusal -> no re-read -> new reports -> exactly one re-read.
+- F-6 (fixed, Opus ruling): legal-floor quarantine applies in BOTH
+  modes (wrapper, over-cap path, publish re-force; tier-2 keep
+  publishes a quarantined stitch in observe, AI hides stay
+  suggestions). Observe suppresses only low-effort rejects and AI
+  hides. Plan 20, D-53, `docs/moderation/plan.md` M8 note, DEPLOY.md,
+  and `.env.example` updated accordingly.
+- F-7 (fixed): unset `MODERATION_MODEL_T1` is the master off-switch:
+  `createModeratorFromEnv` returns null on T2 alone, the drain
+  no-ops before reclaim/rollup/intake, the cron route no-ops, and
+  `requestSecondRead` refuses. Documented in plan 20 §Env + DEPLOY.
+  Tests: unit (T2-only null) + DB (drain creates no jobs, reports stay
+  open).
+- F-8 (fixed): monotonic `seq` identity columns on
+  `moderation_actions` and `moderation_verdicts`; latest-hide,
+  queue `reversed`, and latest-verdict reads order by `seq desc`
+  (never uuid). DB test: same-minute AI hide then human confirm
+  leaves reversal owner-only; queue row reads reversed after unhide.
+- F-9 (fixed): monthly spend is one SQL aggregate grouped by model
+  over `(created_at, model)` index, priced per model — no full-month
+  in-memory scan per drain.
+- F-10 (fixed): reversal exports land only in gitignored
+  `docs/moderation/exports/` (added to `.gitignore`; `--export-out`
+  guarded by `resolveReversalExportPath`, committed set refused).
+  Eval runs merge that file but refuse to send production-derived
+  (`rev-`) items to any candidate without `--include-production`,
+  printing each vendor (model id + label) it would go to.
+- F-11 (fixed): `moderation_review_jobs.review_text_id` FK (short
+  explicit name `jobs_review_text_fk`); worker processes the job's
+  own text, done-marker makes crash retries finish-only (cache
+  insert idempotent, marker precedes the notice).
+- F-12 (fixed): observe-mode intake and already-hidden job handling
+  leave reports open for stewards (enforce still actions them).
+- F-13 (fixed): quarantined publishes fire no `stitch_published`
+  analytics (`PublishOutcome.quarantined`); keep-stamp and action
+  labels never derive from a hidden opening (`hidden_at is null`
+  filter; seq=1 self-label fallback in the AI hide arm).
+- F-14 (fixed): atomic `rateLimitAllowAndRecord` (single conditional
+  upsert) for the ai-write cap in publish + second-read submit, and
+  for burst attempts (refused attempts still count). Concurrent-open
+  DB test: exactly one judged call at the cap boundary.
+- F-15 (fixed): `unhideThread` clears the opening's `quarantined_at`.
+- F-16 (fixed): 0003 insert-guard exemption narrowed to the seq=1,
+  parentless opening of a just-created thread (`stitch_count = 0`).
+  DB test covers both the allowed opening and the refused seq=2.
+- F-17 (fixed): `writer_repeat_bucket` skips hidden stitches (DB
+  test: hidden exact text -> `none`, visible -> `exact`); worker
+  honours `aiHideStitch.applied` (`noop`, no hidden stat);
+  `validTier2Result` delegates to the full validator incl. note
+  string; `submitSecondRead` validates `form` against the closed
+  form set; tier-2 payload frames each stitch separately so a forged
+  `hand N:` line cannot pose as another entry. Rejected sub-item:
+  the global mash/spam reject-cache legal edge (cache hits already
+  require corroborated mash/spam and never override a fired legal
+  screen; the writer's second-read appeal remains, and the outcome
+  is still unpublished — recorded, not changed). The tier-1
+  pass-evasion residual noted under F-4 is likewise unchanged
+  (accepted in the review).
+
+Schema changes (one baseline regen): `provider_model` on verdicts +
+attempts, `seq` identities on verdicts + actions,
+`review_text_id` on jobs, `(created_at, model)` verdict index,
+actions `(stitch_id, seq)` index. The regenerated baseline keeps
+02a's prepended `CREATE EXTENSION pg_trgm` line, and the jobs FK
+carries an explicit short constraint name (auto-name exceeds 63
+bytes).
+
+Verification (port 4520 not needed — no server left running;
+Postgres 54520 via `TEST_DB_PORT=54520`, cluster stopped by harness;
+no live model API calls):
+
+- `npm run check` exit 0, zero warnings (1721 passed, 289 skipped).
+- `TEST_DB_PORT=54520 npm run test:db` exit 0 (348 passed).
+- `npm run check:migrations` exit 0 (one baseline matches schema).
+- `next build` exit 0.

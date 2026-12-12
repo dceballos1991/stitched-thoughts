@@ -38,7 +38,7 @@ M4 Reversal authority: AI hides are provisional — any steward may reverse an A
 M5 Verdict + job rows are written inside publishTx (atomic); tier-1 call happens BEFORE the thread lock. Tier 2 runs from a Vercel cron every minute plus after() kick; batch ≤ 20 per run; new reports re-review an already-kept stitch at most once per 24 h unless reports are weighted ≥3.
 M6 Money: per-writer cap 40 judged attempts/day (over cap: publish, no tier-2 queue, steward-visible flag); monthly budget env MODERATION_MONTHLY_BUDGET_USD with alarm at 80% and hard stop of tier 2 (not tier 1) at 100%; holds-rate tripwire alarm >10% over an hour. Tier-2 max_tokens 2048.
 M7 Sexual content in a 16+ house: sexual themes in a literary register pass; graphic sexual content whose evident purpose is explicitness, not writing, is low effort → hold → tier 2 may hide.
-M8 Production may run before the eval gate passes ONLY in "observe" mode: verdicts recorded, nothing rejected or hidden automatically, stewards see suggestions. Switching to "enforce" needs the gate green (founder runs it with their key).
+M8 Production may run before the eval gate passes ONLY in "observe" mode: verdicts recorded, nothing rejected or hidden automatically, stewards see suggestions. Switching to "enforce" needs the gate green (founder runs it with their key). (Superseded in part by moderation-review fix F-6: legal-floor quarantine applies in both modes; observe suppresses only low-effort rejects and AI hides.)
 M9 Vendor retention: founder step — request zero data retention from Anthropic before enforce mode; payload minimised either way.
 M10 Japanese/Spanish/dialect slices written by Muse are provisional; flag them `provisional: true` until a native speaker reviews (founder step).
 

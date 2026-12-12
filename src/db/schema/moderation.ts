@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   check,
+  index,
   pgTable,
   text,
   timestamp,
@@ -20,6 +22,11 @@ const minuteNow = sql`date_trunc('minute', now())`;
 export const moderationActions = pgTable(
   "moderation_actions",
   {
+    // Monotonic insertion order (review fix F-8): "latest hide" must
+    // never tie-break on a random uuid within the same truncated minute.
+    seq: bigint("seq", { mode: "number" })
+      .generatedAlwaysAsIdentity()
+      .notNull(),
     id: uuid("id").defaultRandom().primaryKey(),
     actorId: text("actor_id").references(() => users.id, {
       onDelete: "set null",
@@ -44,6 +51,7 @@ export const moderationActions = pgTable(
       .default(minuteNow),
   },
   (table) => [
+    index("moderation_actions_stitch_seq_idx").on(table.stitchId, table.seq),
     check(
       "moderation_actions_actor_kind_shape",
       sql`${table.actorKind} IN ('human', 'ai')`,

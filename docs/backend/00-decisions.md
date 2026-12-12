@@ -845,10 +845,14 @@ reverse (D-31 unchanged for human hides; the losing position, "every AI
 hide needs steward confirmation before it takes effect", is rejected in
 favour of provisional-and-reversible with a stitch-first queue). Modes:
 production runs `MODERATION_MODE=observe` (verdicts, attempts, and jobs
-recorded, suggested to stewards, nothing rejected/quarantined/hidden
-automatically) until the held-out eval gate passes on the test split;
-`enforce` then activates reject, quarantine, and hide. Absent mode ⇒
-observe. Reason: a reasonless terminal reject with no second-read path
+recorded, suggested to stewards; low-effort rejects publish and AI
+hides do not take effect) until the held-out eval gate passes on the
+test split; `enforce` then activates reject and hide. **Legal-floor
+quarantine applies in both modes** (review fix F-6, Opus ruling: M1
+fail-closed for the legal floor overrides observe; a tier-2 keep
+publishes a quarantined stitch in either mode). Absent mode ⇒ observe.
+Unset `MODERATION_MODEL_T1` is the master off-switch for every AI
+effect — tier 2, report intake, and second reads included (F-7). Reason: a reasonless terminal reject with no second-read path
 punishes exactly the writers the policy protects (second-language,
 dialect, testimony, short-form), forged steward authority breaks the
 restricted-schema guarantees, and an un-gated enforce launch cannot prove

@@ -32,6 +32,7 @@ import type { Form, HandMark, Signature, Stitch, Thread } from "@/domain/types";
 import { truncateToMinute } from "@/lib/time";
 import {
   rateLimitAllow,
+  rateLimitAllowAndRecord,
   rateLimitRecord,
   type RateLimitBucket,
 } from "@/lib/rate-limit";
@@ -98,7 +99,10 @@ export type WriteModerationResult = {
   verdict: Tier1Verdict | null;
   reason: Tier1Reason | null;
   confidence: number | null;
+  /** Configured registry id we called (pricing key, F-1). */
   model: string;
+  /** Vendor-reported serving model id, audit only (F-1). */
+  providerModel?: string | null;
   promptVersion: string;
   usage: Usage | null;
 };
@@ -173,9 +177,17 @@ export async function recordBurstAttempt(
   deps: WriteDeps,
   bucket: RateLimitBucket,
 ): Promise<void> {
-  const allowed = await rateLimitAllow(bucket, deps.writer.userId, deps.sql);
-  await rateLimitRecord(bucket, deps.writer.userId, deps.sql);
-  if (!allowed) throw new StitchedError("rate-limited");
+  // Atomic check-and-record (F-14); refused attempts still count,
+  // exactly as the separate record did before.
+  const allowed = await rateLimitAllowAndRecord(
+    bucket,
+    deps.writer.userId,
+    deps.sql,
+  );
+  if (!allowed) {
+    await rateLimitRecord(bucket, deps.writer.userId, deps.sql);
+    throw new StitchedError("rate-limited");
+  }
 }
 
 /** Success-bucket allow check (the hit is recorded inside the tx). */
@@ -473,7 +485,10 @@ export type PublishModeration = {
   verdict: Tier1Verdict | null;
   reason: Tier1Reason | null;
   confidence: number | null;
+  /** Configured registry id we called (pricing key, F-1). */
   model: string;
+  /** Vendor-reported serving model id, audit only (F-1). */
+  providerModel?: string | null;
   promptVersion: string;
   usage: Usage | null;
   screens: ScreenFlags;
@@ -513,6 +528,8 @@ export type PublishOutcome = {
   lang: string;
   /** A tier-2 job row was committed in publishTx (postPublish kicks it). */
   aiJobQueued: boolean;
+  /** Quarantined at insert (F-13: no publish analytics for it). */
+  quarantined: boolean;
 };
 
 type LockedThread = {
@@ -594,6 +611,7 @@ async function publishTx(
         form: locked?.form ?? params.open?.form ?? stitch.threadId,
         lang: locked?.lang ?? params.open?.lang ?? "",
         aiJobQueued: false,
+        quarantined: false,
       } satisfies PublishOutcome;
     }
 
@@ -854,10 +872,10 @@ async function publishTx(
       if (mod.disposition !== "cached-pass" && mod.disposition !== "cached-reject" && mod.disposition !== "over-cap") {
         await tx`
           insert into moderation_verdicts
-            (stitch_id, tier, verdict, reason, confidence, model,
+            (stitch_id, tier, verdict, reason, confidence, model, provider_model,
              prompt_version, mode, usage, created_at)
           values (${stitchId}, 1, ${verdictStored}, ${reasonStored},
-                  ${confidenceStored}::numeric, ${mod.model},
+                  ${confidenceStored}::numeric, ${mod.model}, ${mod.providerModel ?? null},
                   ${mod.promptVersion}, ${mod.mode},
                   ${mod.usage === null ? null : JSON.stringify(mod.usage)}::jsonb,
                   ${truncatedIso}::timestamptz)`;
@@ -865,10 +883,10 @@ async function publishTx(
       await tx`
         insert into moderation_attempts
           (stitch_id, disposition, verdict, reason, confidence, screens,
-           form, unit, units, model, prompt_version, mode, over_cap, created_at)
+           form, unit, units, model, provider_model, prompt_version, mode, over_cap, created_at)
         values (${stitchId}, ${mod.computedDisposition ?? mod.disposition}, ${mod.verdict}, ${mod.reason},
                 ${confidenceStored}::numeric, ${JSON.stringify(mod.screens)}::jsonb,
-                ${mod.form}, ${unit}, ${counted.units}, ${mod.model},
+                ${mod.form}, ${unit}, ${counted.units}, ${mod.model}, ${mod.providerModel ?? null},
                 ${mod.promptVersion}, ${mod.mode},
                 ${mod.disposition === "over-cap"}, ${truncatedIso}::timestamptz)`;
       if (mod.disposition === "pass") {
@@ -1043,6 +1061,7 @@ async function publishTx(
       form: locked?.form ?? params.open?.form ?? "",
       lang: locked?.lang ?? params.open?.lang ?? "",
       aiJobQueued,
+      quarantined,
     } satisfies PublishOutcome;
   });
 }
@@ -1085,6 +1104,7 @@ export async function runPublish(
           form: threadRows[0]?.form ?? params.open?.form ?? "",
           lang: threadRows[0]?.lang ?? params.open?.lang ?? "",
           aiJobQueued: false,
+          quarantined: false,
         } satisfies PublishOutcome;
       });
       if (replayed !== null) return replayed;
@@ -1107,26 +1127,30 @@ export async function postPublish(
   await emitPostCommit(route, () => {
     invalidate([outcome.threadId]);
   });
-  await emitPostCommit(route, async () => {
-    const track = deps.trackAggregate ?? trackAggregateFn;
-    const options = { secGpc: deps.secGpc };
-    if (outcome.mode === "open") {
-      await track("thread_opened", { form: outcome.form, lang: outcome.lang }, options);
-    }
-    await track(
-      "stitch_published",
-      {
-        signature,
-        form: outcome.form,
-        lang: outcome.lang,
-        count_bucket: countBucket(units),
-      },
-      options,
-    );
-    if (outcome.autoKnotted) {
-      await track("thread_knotted", { auto: true }, options);
-    }
-  });
+  // F-13: a quarantined stitch is unpublished — no publish analytics
+  // until tier 2 keeps it (which fires no postPublish of its own).
+  if (!outcome.quarantined) {
+    await emitPostCommit(route, async () => {
+      const track = deps.trackAggregate ?? trackAggregateFn;
+      const options = { secGpc: deps.secGpc };
+      if (outcome.mode === "open") {
+        await track("thread_opened", { form: outcome.form, lang: outcome.lang }, options);
+      }
+      await track(
+        "stitch_published",
+        {
+          signature,
+          form: outcome.form,
+          lang: outcome.lang,
+          count_bucket: countBucket(units),
+        },
+        options,
+      );
+      if (outcome.autoKnotted) {
+        await track("thread_knotted", { auto: true }, options);
+      }
+    });
+  }
   // Tier-2 wake-up (M5): best-effort; the durable queue is the mechanism.
   if (outcome.aiJobQueued) {
     await emitPostCommit(route, () => {
@@ -1197,7 +1221,10 @@ export async function defaultModerateAtWrite(
     verdict: outcome.result?.verdict ?? null,
     reason: outcome.result?.reason ?? outcome.attemptReason,
     confidence: outcome.result?.confidence ?? null,
+    // F-1: store the configured registry id we called; the detailed
+    // moderator reports it directly, plain moderators fall back here.
     model: outcome.model ?? model,
+    providerModel: outcome.providerModel ?? null,
     promptVersion,
     usage: outcome.usage,
   };
@@ -1248,6 +1275,7 @@ async function callModerate(
           ? Math.min(1, Math.max(0, result.confidence))
           : null,
       model: result.model || "unknown",
+      providerModel: result.providerModel ?? null,
       promptVersion: result.promptVersion || promptVersion,
       usage: result.usage,
     };
@@ -1279,11 +1307,11 @@ async function writeAttemptRow(
       await tx`
         insert into moderation_attempts
           (stitch_id, disposition, verdict, reason, confidence, screens,
-           form, unit, units, model, prompt_version, mode, over_cap, created_at)
+           form, unit, units, model, provider_model, prompt_version, mode, over_cap, created_at)
         values (null, ${moderation.computedDisposition ?? moderation.disposition}, ${moderation.verdict}, ${moderation.reason},
                 ${moderation.confidence === null ? null : moderation.confidence.toFixed(3)}::numeric,
                 ${JSON.stringify(moderation.screens)}::jsonb,
-                ${moderation.form}, ${counted.unit}, ${counted.units}, ${moderation.model},
+                ${moderation.form}, ${counted.unit}, ${counted.units}, ${moderation.model}, ${moderation.providerModel ?? null},
                 ${moderation.promptVersion}, ${moderation.mode},
                 ${moderation.disposition === "over-cap"},
                 date_trunc('minute', now()))`;
@@ -1450,15 +1478,21 @@ export async function prepareModeration(
   } satisfies Omit<PublishModeration, "disposition">;
 
   // Step 3: per-writer judged-attempt cap (M6), before any spend.
-  const allowed = await rateLimitAllow("ai-write", deps.writer.userId, deps.sql);
+  // Atomic check-and-record (F-14): concurrent publishes cannot all
+  // pass the allow check before a separate record lands.
+  const allowed = await rateLimitAllowAndRecord(
+    "ai-write",
+    deps.writer.userId,
+    deps.sql,
+  );
   if (!allowed) {
-    if (mode === "enforce" && screens.legal) {
-      // Deterministic legal suspicion quarantines even over cap (no spend).
+    // F-6: deterministic legal suspicion quarantines in BOTH modes,
+    // even over cap (no spend) — M1 fail-closed overrides observe.
+    if (screens.legal) {
       return { ...base, disposition: "quarantine" };
     }
     return { ...base, disposition: "over-cap" };
   }
-  await rateLimitRecord("ai-write", deps.writer.userId, deps.sql);
 
   // Exact-text cache (never overrides a fired legal screen).
   if (ctx.cache !== null && !screens.legal) {
@@ -1490,15 +1524,15 @@ export async function prepareModeration(
   };
   const result = await callModerate(deps, route, tier1, screens, mode);
   let disposition = result.disposition;
-  if (mode === "enforce" && screens.legal && disposition !== "quarantine") {
+  // F-6: legal-floor suspicion quarantines in BOTH modes. Observe
+  // suppresses only low-effort rejects (handled in the wrapper and by
+  // the enforce-only reject throw below); M1 fail-closed for the
+  // legal floor overrides observe.
+  if (screens.legal && disposition !== "quarantine") {
     disposition = "quarantine";
   }
-  if (mode === "enforce" && result.reason === "legal-floor" && disposition !== "quarantine") {
+  if (result.reason === "legal-floor" && disposition !== "quarantine") {
     disposition = "quarantine";
-  }
-  // Observe never quarantines: the computed verdict records, the stitch publishes.
-  if (mode === "observe" && disposition === "quarantine") {
-    disposition = result.verdict === "reject" ? "reject" : "hold";
   }
   const judged: PublishModeration = {
     disposition,
@@ -1507,6 +1541,7 @@ export async function prepareModeration(
     reason: result.reason,
     confidence: result.confidence,
     model: result.model,
+    providerModel: result.providerModel ?? null,
     promptVersion: result.promptVersion,
     usage: result.usage,
     screens,

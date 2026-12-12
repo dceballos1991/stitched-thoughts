@@ -13,15 +13,16 @@ import {
 // carry the same durable queue. Secret check first (401, zero
 // writes), then runJob's advisory lock + job_runs lifecycle on a
 // dedicated moderator-login connection: the worker writes
-// hidden_at, which app_runtime cannot. Tier 2 unset means the
-// drain is a recorded no-op (previews hold no provider keys).
+// hidden_at, which app_runtime cannot. Tier 1 unset is the master
+// switch (F-7); tier 2 unset likewise means the drain is a recorded
+// no-op (previews hold no provider keys).
 export async function GET(request: Request): Promise<Response> {
   if (!checkCronRequest(request)) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
   let client: ReturnType<typeof dedicatedModeratorClient> | null = null;
   try {
-    if (!getEnv().MODERATION_MODEL_T2) {
+    if (!getEnv().MODERATION_MODEL_T1 || !getEnv().MODERATION_MODEL_T2) {
       return Response.json(
         { ok: true, job: "ai-review", stats: emptyReviewStats() },
         { status: 200 },

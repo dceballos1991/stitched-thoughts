@@ -264,7 +264,7 @@ export async function enrichQueueRows(
     select distinct on (stitch_id, tier) stitch_id, tier, verdict, reason, confidence, mode
     from moderation_verdicts
     where stitch_id = any(${ids})
-    order by stitch_id, tier, created_at desc, id desc`) as unknown as {
+    order by stitch_id, tier, seq desc`) as unknown as {
     stitch_id: string;
     tier: number;
     verdict: string;
@@ -289,7 +289,8 @@ export async function enrichQueueRows(
   }[];
   const actions = (await moderatorSql`
     select s.id as stitch_id, a.action as action, a.actor_kind as actor_kind,
-           a.reason_internal as reason_internal, a.created_at as created_at
+           a.reason_internal as reason_internal, a.created_at as created_at,
+           a.seq as seq
     from moderation_actions a
     join stitches s
       on s.id = a.stitch_id
@@ -297,12 +298,13 @@ export async function enrichQueueRows(
           and a.thread_id = s.thread_id and s.seq = 1)
     where s.id = any(${ids})
       and a.action in ('hide_stitch', 'hide_thread', 'unhide_stitch', 'dismiss')
-    order by s.id, a.created_at desc, a.id desc`) as unknown as {
+    order by s.id, a.seq desc`) as unknown as {
     stitch_id: string;
     action: string;
     actor_kind: string;
     reason_internal: string;
     created_at: Date | string;
+    seq: number;
   }[];
 
   const attemptById = new Map(attempts.map((a) => [a.stitch_id, a]));
@@ -332,13 +334,12 @@ export async function enrichQueueRows(
       (a) => a.action === "hide_stitch" || a.action === "hide_thread",
     );
     const latestHide = hideActions[0];
+    // F-8: reversal order is the monotonic seq, never minute-tied
+    // timestamps or uuid order.
     const unhideAfterHide =
       latestHide !== undefined &&
       stitchActions.some(
-        (a) =>
-          a.action === "unhide_stitch" &&
-          new Date(a.created_at).getTime() >=
-            new Date(latestHide.created_at).getTime(),
+        (a) => a.action === "unhide_stitch" && a.seq > latestHide.seq,
       );
     const latestAiAction = stitchActions.find(
       (a) => a.actor_kind === "ai",

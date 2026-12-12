@@ -23,7 +23,7 @@ import type {
   ModerationCategory,
   Tier2Reason,
 } from "./moderate";
-import { rateLimitAllow, rateLimitRecord } from "@/lib/rate-limit";
+import { rateLimitAllowAndRecord } from "@/lib/rate-limit";
 import { validatePublishText } from "@/lib/writes/stitch";
 import { PROMPT_VERSION } from "./prompts";
 
@@ -145,7 +145,8 @@ async function stitchContext(
            s.quarantined_at as quarantined_at,
            s.display_pen_name as display_pen_name, t.title as thread_title,
            (select o.text from stitches o
-            where o.thread_id = s.thread_id and o.seq = 1) as opening_text
+            where o.thread_id = s.thread_id and o.seq = 1
+              and o.hidden_at is null) as opening_text
     from stitches s
     join threads t on t.id = s.thread_id
     where s.id = ${stitchId} limit 1
@@ -334,7 +335,7 @@ export async function unhideStitch(
         where (action = 'hide_stitch' and stitch_id = ${stitchId})
            or (action = 'hide_thread' and thread_id = ${stitch.thread_id}
                and ${stitch.seq} = 1)
-        order by created_at desc, id desc limit 1`) as unknown as {
+        order by seq desc limit 1`) as unknown as {
         actor_kind: string;
       }[];
       const latestHideKind = hideRows[0]?.actor_kind ?? null;
@@ -389,8 +390,10 @@ export async function unhideThread(
         throw new StitchedError("not-found");
       }
       await tx`update threads set hidden_at = null where id = ${threadId}`;
+      // F-15: unhiding a thread also clears the opening's quarantine,
+      // matching unhideStitch's both-stamps rule.
       await tx`
-        update stitches set hidden_at = null
+        update stitches set hidden_at = null, quarantined_at = null
         where thread_id = ${threadId} and seq = 1`;
       await recordAction(tx, deps, {
         action: "unhide_thread",
@@ -765,7 +768,10 @@ export async function aiHideStitch(
       await tx`
         select restricted.ai_notify_writer_of_hide(
           ${input.stitchId}::uuid,
-          ${threadLabel(stitch.thread_title, stitch.opening_text)},
+          ${threadLabel(
+            stitch.thread_title,
+            stitch.opening_text ?? (stitch.seq === 1 ? stitch.text : null),
+          )},
           ${input.category})`;
       await tx`
         update reports set status = 'actioned', decided_at = ${stamp}::timestamptz
@@ -867,6 +873,25 @@ export async function aiPublishQuarantined(
           applied: false,
         };
       }
+      // F-3: an AI keep never publishes a stitch a steward hid by hand
+      // after its quarantine. The verdict stands (recorded by the
+      // worker); publishing stays the steward's call alone (M4).
+      const quarantinedIso = new Date(stitch.quarantined_at).toISOString();
+      const humanHides = (await tx`
+        select 1 as hit from moderation_actions
+        where actor_kind = 'human'
+          and created_at >= ${quarantinedIso}::timestamptz
+          and ((action = 'hide_stitch' and stitch_id = ${input.stitchId})
+               or (action = 'hide_thread' and thread_id = ${stitch.thread_id}
+                   and ${stitch.seq} = 1))
+        limit 1`) as unknown as { hit: number }[];
+      if (humanHides.length > 0) {
+        return {
+          threadId: stitch.thread_id,
+          penName: stitch.display_pen_name,
+          applied: false,
+        };
+      }
       await tx`
         update stitches set hidden_at = null, quarantined_at = null
         where id = ${input.stitchId}`;
@@ -922,6 +947,13 @@ export type SecondReadDeps = {
   captureError?: (err: unknown, ctx: ServerErrorContext) => void;
 };
 
+const SECOND_READ_FORMS: ReadonlySet<string> = new Set([
+  "story",
+  "poem",
+  "lyric",
+  "fragment",
+]);
+
 /**
  * Writer-consented second read (plan 20 §Plan-10 integration): the
  * writer submits rejected words for a tier-2 read. Validates with
@@ -929,11 +961,8 @@ export type SecondReadDeps = {
  * hold attempt + the moderator-only review text + a NULL-stitch
  * second-read job in one runtime transaction. The optional thread
  * context rides the attempt's screens jsonb (`secondReadThreadId`);
- * the text row links by attempt_id. The jobs table carries no text
- * FK in v1 — the worker
- * matches pending jobs to unprocessed texts oldest-first under the
- * drain lock (recorded deviation; a jobs.review_text_id column via
- * baseline regen is the clean fix).
+ * the job names its text row directly (`review_text_id`, review fix
+ * F-11) so the worker never pairs by oldest-unprocessed order.
  */
 export async function submitSecondRead(
   deps: SecondReadDeps,
@@ -942,12 +971,20 @@ export async function submitSecondRead(
   const counted = validatePublishText(input.text);
   const formRaw =
     typeof input.form === "string" ? input.form.trim() : "";
-  const form = formRaw === "" ? "fragment" : formRaw.slice(0, 50);
+  // F-17: the form rides unframed into the tier-2 payload, so it must
+  // be one of the closed form values — never free-form text.
+  if (formRaw !== "" && !SECOND_READ_FORMS.has(formRaw)) {
+    throw new StitchedError("unknown");
+  }
+  const form = formRaw === "" ? "fragment" : formRaw;
   const threadId =
     typeof input.threadId === "string" && input.threadId.trim() !== ""
       ? input.threadId.trim()
       : null;
-  const allowed = await rateLimitAllow(
+  // F-14: atomic check-and-record up front; a later transaction
+  // failure spends the attempt honestly instead of making the
+  // submission free against the cap.
+  const allowed = await rateLimitAllowAndRecord(
     "ai-write",
     deps.writer.userId,
     deps.runtimeSql,
@@ -992,8 +1029,8 @@ export async function submitSecondRead(
       const reviewTextId = textRows[0]?.id;
       if (reviewTextId === undefined) throw new StitchedError("unknown");
       const jobRows = (await tx`
-        insert into moderation_review_jobs (stitch_id, source, status)
-        values (null, 'second-read', 'pending')
+        insert into moderation_review_jobs (stitch_id, source, status, review_text_id)
+        values (null, 'second-read', 'pending', ${reviewTextId})
         returning id`) as unknown as { id: string }[];
       const jobId = jobRows[0]?.id;
       if (jobId === undefined) throw new StitchedError("unknown");
@@ -1006,8 +1043,5 @@ export async function submitSecondRead(
     });
     throw new StitchedError("unknown");
   }
-  await rateLimitRecord("ai-write", deps.writer.userId, deps.runtimeSql).catch(
-    () => undefined,
-  );
   return ids;
 }

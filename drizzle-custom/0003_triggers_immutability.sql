@@ -17,6 +17,7 @@ AS $$
 DECLARE
   v_knotted timestamp with time zone;
   v_hidden timestamp with time zone;
+  v_stitch_count integer := 0;
   v_path_length integer := 0;
   v_path_word integer := 0;
   v_path_char integer := 0;
@@ -24,7 +25,8 @@ DECLARE
   v_hand_count integer;
   v_other_signature boolean;
 BEGIN
-  SELECT t.knotted_at, t.hidden_at INTO v_knotted, v_hidden
+  SELECT t.knotted_at, t.hidden_at, t.stitch_count
+    INTO v_knotted, v_hidden, v_stitch_count
   FROM public.threads t WHERE t.id = NEW.thread_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'stitch thread not found' USING ERRCODE = 'P0002';
@@ -34,10 +36,15 @@ BEGIN
   END IF;
   -- Plan 20 integrator exemption: a quarantined opening inserts its
   -- thread hidden_at-set together with the hidden+quarantined stitch,
-  -- so no empty thread is ever visible. Exempt exactly that stitch
-  -- shape; every other stitch into a hidden thread still refuses.
+  -- so no empty thread is ever visible. Exempt exactly that shape
+  -- (review fix F-16): the seq=1 opening with no parent into a
+  -- just-created thread (stitch_count still 0); every other stitch
+  -- into a hidden thread still refuses.
   IF v_hidden IS NOT NULL
-     AND NOT (NEW.hidden_at IS NOT NULL AND NEW.quarantined_at IS NOT NULL) THEN
+     AND NOT (NEW.seq = 1 AND NEW.parent_stitch_id IS NULL
+              AND v_stitch_count = 0
+              AND NEW.hidden_at IS NOT NULL
+              AND NEW.quarantined_at IS NOT NULL) THEN
     RAISE EXCEPTION 'thread is hidden' USING ERRCODE = '22023';
   END IF;
   IF NEW.parent_stitch_id IS NOT NULL THEN

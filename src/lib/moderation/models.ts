@@ -427,7 +427,7 @@ async function callModel(
   env: Env,
   deps: ModeratorFactoryDeps,
   spec: CallSpec,
-): Promise<{ object: unknown; model: string; usage: Usage }> {
+): Promise<{ object: unknown; model: string; providerModel: string | null; usage: Usage }> {
   const apiKey = env[spec.entry.providerKeyEnv as keyof Env] as string | undefined;
   if (!apiKey) throw new ModerationUnavailableError();
   const envelope =
@@ -473,7 +473,10 @@ async function callModel(
     }
     return {
       object: result.output,
-      model: result.response.modelId ?? spec.entry.id,
+      // F-1: price and store by the configured registry id we called;
+      // the vendor-reported id rides separately for audit.
+      model: spec.entry.id,
+      providerModel: result.response.modelId ?? null,
       usage: usageFromSdkUsage(result.usage),
     };
   } catch (error) {
@@ -505,6 +508,7 @@ function refusalTier2(model: string): JudgedTier2 {
       note: TIER2_REFUSAL_NOTE,
     },
     model,
+    providerModel: null,
     usage: null,
   };
 }
@@ -529,7 +533,7 @@ function buildModerator(
   ): Promise<JudgedTier1> => {
     const entry = resolve(tier1Id);
     if (!entry) throw new ModerationUnavailableError();
-    const { object, model, usage } = await callModel(env, deps, {
+    const { object, model, providerModel, usage } = await callModel(env, deps, {
       entry,
       system: TIER1_SYSTEM_PROMPT,
       user: buildModerationPayload(input),
@@ -545,7 +549,7 @@ function buildModerator(
     }
     const result = validateTier1Result(object);
     if (!result) throw new ModerationInvalidOutputError();
-    return { result, model, usage };
+    return { result, model, providerModel, usage };
   };
 
   const tier2Detailed = async (
@@ -555,7 +559,7 @@ function buildModerator(
     const entry = resolve(tier2Id);
     if (!entry) throw new ModerationUnavailableError();
     try {
-      const { object, model, usage } = await callModel(env, deps, {
+      const { object, model, providerModel, usage } = await callModel(env, deps, {
         entry,
         system: TIER2_SYSTEM_PROMPT,
         user: buildTier2ModerationPayload(input),
@@ -571,7 +575,7 @@ function buildModerator(
       }
       const result = validateTier2Result(object);
       if (!result) throw new ModerationInvalidOutputError();
-      return { result, model, usage };
+      return { result, model, providerModel, usage };
     } catch (error) {
       const kind = classifyModerationFailure(error);
       if (kind === "refusal" || kind === "invalid") {
@@ -595,12 +599,14 @@ function buildModerator(
 }
 
 /**
- * Production moderator from env. Returns null only when neither model
- * is configured (moderation off). A configured id that is unknown, or
- * whose provider key is missing, still builds a moderator whose calls
- * fail `ModerationUnavailableError` — the wrapper routes that to
- * fail-open (or quarantine under legal suspicion), never to a
- * substitute model.
+ * Production moderator from env. Returns null when `MODERATION_MODEL_T1`
+ * is unset — T1 is the master switch (review fix F-7): with no tier-1
+ * model configured there are no model calls and no AI effects anywhere
+ * (tier 2, report intake, and second-read drains all stay off, even if
+ * T2 is set). A configured id that is unknown, or whose provider key is
+ * missing, still builds a moderator whose calls fail
+ * `ModerationUnavailableError` — the wrapper routes that to fail-open
+ * (or quarantine under legal suspicion), never to a substitute model.
  */
 export function createModeratorFromEnv(
   env: Env,
@@ -608,7 +614,7 @@ export function createModeratorFromEnv(
 ): Moderator | null {
   const t1 = env.MODERATION_MODEL_T1;
   const t2 = env.MODERATION_MODEL_T2;
-  if (!t1 && !t2) return null;
+  if (!t1) return null;
   return buildModerator(env, t1, t2, deps);
 }
 

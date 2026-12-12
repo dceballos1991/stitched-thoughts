@@ -41,3 +41,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 docs/shots/
+
+# production-derived moderation reversal exports (F-10: never committed)
+docs/moderation/exports/

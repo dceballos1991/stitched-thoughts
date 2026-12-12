@@ -272,6 +272,7 @@ CREATE TABLE "reports" (
 );
 --> statement-breakpoint
 CREATE TABLE "moderation_actions" (
+	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "moderation_actions_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"actor_id" text,
 	"actor_kind" text DEFAULT 'human' NOT NULL,
@@ -300,6 +301,7 @@ CREATE TABLE "moderation_attempts" (
 	"unit" text NOT NULL,
 	"units" integer NOT NULL,
 	"model" text NOT NULL,
+	"provider_model" text,
 	"prompt_version" text NOT NULL,
 	"mode" text NOT NULL,
 	"over_cap" boolean DEFAULT false NOT NULL,
@@ -321,10 +323,12 @@ CREATE TABLE "moderation_review_jobs" (
 	"last_error_name" text,
 	"run_after" timestamp with time zone,
 	"verdict_id" uuid,
+	"review_text_id" uuid,
 	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
 	CONSTRAINT "moderation_review_jobs_source_shape" CHECK ("moderation_review_jobs"."source" IN ('hold','fail-open','sample','report','second-read')),
 	CONSTRAINT "moderation_review_jobs_stitch_shape" CHECK (("moderation_review_jobs"."source" = 'second-read' AND "moderation_review_jobs"."stitch_id" IS NULL) OR ("moderation_review_jobs"."source" <> 'second-read' AND "moderation_review_jobs"."stitch_id" IS NOT NULL)),
+	CONSTRAINT "moderation_review_jobs_text_shape" CHECK (("moderation_review_jobs"."source" = 'second-read' AND "moderation_review_jobs"."review_text_id" IS NOT NULL) OR ("moderation_review_jobs"."source" <> 'second-read' AND "moderation_review_jobs"."review_text_id" IS NULL)),
 	CONSTRAINT "moderation_review_jobs_status_shape" CHECK ("moderation_review_jobs"."status" IN ('pending','processing','done','failed','dead')),
 	CONSTRAINT "moderation_review_jobs_run_after_minute" CHECK ("moderation_review_jobs"."run_after" IS NULL OR "moderation_review_jobs"."run_after" = date_trunc('minute', "moderation_review_jobs"."run_after")),
 	CONSTRAINT "moderation_review_jobs_created_at_minute" CHECK ("moderation_review_jobs"."created_at" = date_trunc('minute', "moderation_review_jobs"."created_at")),
@@ -359,6 +363,7 @@ CREATE TABLE "moderation_text_cache" (
 );
 --> statement-breakpoint
 CREATE TABLE "moderation_verdicts" (
+	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "moderation_verdicts_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"stitch_id" uuid NOT NULL,
 	"tier" integer NOT NULL,
@@ -366,6 +371,7 @@ CREATE TABLE "moderation_verdicts" (
 	"reason" text NOT NULL,
 	"confidence" numeric(4, 3),
 	"model" text NOT NULL,
+	"provider_model" text,
 	"prompt_version" text NOT NULL,
 	"mode" text NOT NULL,
 	"usage" jsonb,
@@ -522,6 +528,7 @@ ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_hand_mark_id
 ALTER TABLE "moderation_attempts" ADD CONSTRAINT "moderation_attempts_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "moderation_review_jobs" ADD CONSTRAINT "moderation_review_jobs_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "moderation_review_jobs" ADD CONSTRAINT "moderation_review_jobs_verdict_id_moderation_verdicts_id_fk" FOREIGN KEY ("verdict_id") REFERENCES "public"."moderation_verdicts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_review_jobs" ADD CONSTRAINT "jobs_review_text_fk" FOREIGN KEY ("review_text_id") REFERENCES "public"."moderation_review_texts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "moderation_review_texts" ADD CONSTRAINT "moderation_review_texts_attempt_id_moderation_attempts_id_fk" FOREIGN KEY ("attempt_id") REFERENCES "public"."moderation_attempts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "moderation_review_texts" ADD CONSTRAINT "moderation_review_texts_writer_id_user_id_fk" FOREIGN KEY ("writer_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "moderation_text_cache" ADD CONSTRAINT "moderation_text_cache_writer_id_user_id_fk" FOREIGN KEY ("writer_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -559,6 +566,7 @@ CREATE UNIQUE INDEX "invites_thread_inviter_invitee_unique" ON "invites" USING b
 CREATE UNIQUE INDEX "reports_open_stitch_unique" ON "reports" USING btree ("reporter_id","stitch_id") WHERE "reports"."status" = 'open' AND "reports"."stitch_id" IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "reports_open_mark_unique" ON "reports" USING btree ("reporter_id","hand_mark_id") WHERE "reports"."status" = 'open' AND "reports"."hand_mark_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "reports_status_created_idx" ON "reports" USING btree ("status","created_at");--> statement-breakpoint
+CREATE INDEX "moderation_actions_stitch_seq_idx" ON "moderation_actions" USING btree ("stitch_id","seq");--> statement-breakpoint
 CREATE INDEX "moderation_attempts_created_idx" ON "moderation_attempts" USING btree ("created_at");--> statement-breakpoint
 CREATE INDEX "moderation_attempts_stitch_idx" ON "moderation_attempts" USING btree ("stitch_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "moderation_review_jobs_live_unique" ON "moderation_review_jobs" USING btree ("stitch_id") WHERE "moderation_review_jobs"."status" IN ('pending','processing');--> statement-breakpoint
@@ -567,6 +575,7 @@ CREATE INDEX "moderation_review_texts_created_idx" ON "moderation_review_texts" 
 CREATE UNIQUE INDEX "moderation_text_cache_global_unique" ON "moderation_text_cache" USING btree ("text_hash","form") WHERE "moderation_text_cache"."scope" = 'global';--> statement-breakpoint
 CREATE UNIQUE INDEX "moderation_text_cache_writer_unique" ON "moderation_text_cache" USING btree ("text_hash","form","writer_id") WHERE "moderation_text_cache"."scope" = 'writer';--> statement-breakpoint
 CREATE INDEX "moderation_verdicts_stitch_tier_created_idx" ON "moderation_verdicts" USING btree ("stitch_id","tier","created_at");--> statement-breakpoint
+CREATE INDEX "moderation_verdicts_created_model_idx" ON "moderation_verdicts" USING btree ("created_at","model");--> statement-breakpoint
 CREATE INDEX "tags_name_trgm_idx" ON "tags" USING gin ("name" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "thread_tags_tag_thread_idx" ON "thread_tags" USING btree ("tag_id","thread_id");--> statement-breakpoint
 CREATE INDEX "rate_limit_windows_expires_at_idx" ON "rate_limit_windows" USING btree ("expires_at");--> statement-breakpoint

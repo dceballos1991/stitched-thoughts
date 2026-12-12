@@ -22,6 +22,7 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
   Text,
+  StrandsMark,
   Toggle,
   cx,
   useSoundOptional,
@@ -237,23 +238,20 @@ export function CardFooter({
       : hasMore
         ? `read all ${totalStitches} ${totalStitches === 1 ? "stitch" : "stitches"}.`
         : "read the whole thread";
+  const strandCount = thread.strands.length;
+  /* Card footer (Opus card pass): two levels under the body, never three.
+     First what you can do — the read and add links at ui size, with the
+     strands mark when the thread has split — then one faint line that
+     carries everything about the thread: form, hands, time, and its tags
+     as quiet links in the same rhythm. */
   return (
     <>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <p className="flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
-          {parts.map((part, index) => (
-            <span key={index} className="inline-flex items-center whitespace-nowrap">
-              {part}
-              {index < parts.length - 1 ? (
-                <span aria-hidden="true" className="mx-2">
-                  ·
-                </span>
-              ) : null}
-            </span>
-          ))}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Link href={`/t/${thread.id}`} aria-label={readLabel} className={quietLink}>
+            {strandCount > 1 ? (
+              <StrandsMark count={strandCount >= 3 ? 3 : 2} className="text-ink-faint" />
+            ) : null}
             {readLabel}
           </Link>
           {door ? (
@@ -267,25 +265,31 @@ export function CardFooter({
           ) : reason ? (
             <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[reason]}</p>
           ) : null}
-          {children}
         </div>
+        {children ? <div className="flex items-center gap-x-1">{children}</div> : null}
       </div>
-      {thread.tags.length > 0 ? (
-        <div className="mt-1 overflow-hidden mask-fade-r">
-          <div className="flex flex-nowrap gap-x-3 whitespace-nowrap">
-            {thread.tags.map((tag) => (
-              <Link
-                key={tag}
-                href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
-                aria-label={`search #${tag}`}
-                className="inline-flex items-center whitespace-nowrap font-mono text-meta text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
-              >
-                {`#${tag}`}
-              </Link>
-            ))}
-          </div>
-        </div>
-      ) : null}
+      <p className="mt-1 flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
+        {parts.map((part, index) => (
+          <span key={`p${index}`} className="inline-flex items-center whitespace-nowrap">
+            {part}
+            {index < parts.length - 1 || thread.tags.length > 0 ? (
+              <span aria-hidden="true" className="mx-2">
+                ·
+              </span>
+            ) : null}
+          </span>
+        ))}
+        {thread.tags.map((tag, index) => (
+          <Link
+            key={tag}
+            href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
+            aria-label={`search #${tag}`}
+            className={`inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11 ${index < thread.tags.length - 1 ? "mr-3" : ""}`}
+          >
+            {`#${tag}`}
+          </Link>
+        ))}
+      </p>
     </>
   );
 }
