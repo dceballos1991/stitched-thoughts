@@ -1310,11 +1310,15 @@ describe("invites", () => {
     expect(client.inviteMeNow()).toBe(true);
     const invited = client.getSnapshot().notifications.filter((entry) => entry.kind === "invited");
     expect(invited).toHaveLength(1);
-    expect(WRITERS.map((writer) => writer.penName)).toContain(invited[0]?.penName);
+    // Privacy F12: an anonymous inviter (random in the sim) arrives as null.
+    const inviter = invited[0]?.penName ?? null;
     const thread = threadById(client, invited[0]?.threadId ?? "");
     expect(thread.knottedAt).toBeNull();
     expect(thread.stitches.some((stitch) => stitch.isMine)).toBe(false);
-    expect(thread.stitches.some((stitch) => stitch.penName === invited[0]?.penName)).toBe(true);
+    if (inviter !== null) {
+      expect(WRITERS.map((writer) => writer.penName)).toContain(inviter);
+      expect(thread.stitches.some((stitch) => stitch.penName === inviter)).toBe(true);
+    }
     expect(client.inviteMeNow()).toBe(true);
     expect(
       client.getSnapshot().notifications.filter((entry) => entry.kind === "invited"),

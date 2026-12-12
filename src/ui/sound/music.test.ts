@@ -191,7 +191,7 @@ describe("startMusic scheduling", () => {
     expect(ctx.oscillators.length).toBe(countAtHide);
 
     handle.setHidden(false);
-    advance(ctx, 140);
+    advance(ctx, 400); // long enough for any random rest to end
     expect(ctx.oscillators.length).toBeGreaterThan(countAtHide);
     handle.stop();
   });
