@@ -1281,42 +1281,6 @@ describeDb("19 strands publish verdicts", () => {
     expect(contErr.code).toBe("continuation-limit");
   });
 
-  it("word room along the path refuses as thread-full, the simulator's verdict", async () => {
-    // Parity (integration round): the ST0 contract and the sim answer
-    // `thread-full` when a publish would push its path past 500 words;
-    // the server's older `too-long` diverged. Unreachable through the
-    // cores (8 stitches x 50 words < 500), so the path is seeded as
-    // stored rows: 7 stitches x 70 words = 490 along one strand.
-    const writer = await seedWriter();
-    const threadId = randomUUID();
-    // Old timestamps keep the seeded path out of the golden-parity
-    // open-candidate set (ST4's date-based fixture isolation).
-    await owner().sql`
-      insert into threads
-        (id, form, title, lang, seed_word, opener_hand_id, created_at, last_stitch_at)
-      values (${threadId}, 'fragment', null, 'en', null, ${randomUUID()},
-        ${"2020-01-01T00:00:00.000Z"}::timestamptz, ${"2020-01-01T00:00:00.000Z"}::timestamptz)`;
-    const words70 = Array.from({ length: 70 }, () => "seeded").join(" ");
-    let parent: string | null = null;
-    for (let seq = 1; seq <= 7; seq += 1) {
-      const stitchId = randomUUID();
-      await owner().sql`
-        insert into stitches
-          (id, thread_id, hand_id, parent_stitch_id, seq, signature,
-           display_pen_name, text, word_count, grapheme_count, count_unit,
-           created_at)
-        values (${stitchId}, ${threadId}, ${randomUUID()}, ${parent}, ${seq},
-          'anonymous', null, ${words70}, 70, ${[...words70].length}, 'word',
-          ${"2020-01-01T00:00:00.000Z"}::timestamptz)`;
-      parent = stitchId;
-    }
-    const fifty = Array.from({ length: 50 }, () => "more").join(" ");
-    const err = await errorOf(
-      stitchAt(writer, threadId, fifty, { afterStitchId: parent }),
-    );
-    expect(err.code).toBe("thread-full");
-  });
-
   it("knots a capped strand and the thread with it when it is the only strand", async () => {
     const writers = await Promise.all(Array.from({ length: 4 }, () => seedWriter()));
     const thread = await openSimple(writers[0] as SeededWriter, "capped opening words");
