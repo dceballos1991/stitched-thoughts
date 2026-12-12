@@ -567,6 +567,10 @@ describe("AppHeader narrow-width structure", () => {
     expect(bar?.className).toContain("pl-10");
     expect(bar?.className).toContain("sm:pl-12");
     expect(bar?.className).toContain("wide:pl-6");
+    /* Signed in at 320px the right padding steps down so the account
+       button keeps breathing room instead of touching the edge (flows#7). */
+    expect(bar?.className).toContain("pr-2");
+    expect(bar?.className).toContain("sm:pr-6");
     /* The wordmark shrinks below sm instead of pushing the controls out. */
     const wordmark = screen.getByText("Stitched Thoughts");
     expect(wordmark.className).toContain("text-meta");

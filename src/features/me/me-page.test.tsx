@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
@@ -45,7 +45,10 @@ beforeAll(() => {
 
 function makeClient(
   initial: ClientState,
-  options: { myStats?: { threadsStitched: number; keptCount: number; anonymousStitches: number; namedStitches: number } } = {},
+  options: {
+    myStats?: { threadsStitched: number; keptCount: number; anonymousStitches: number; namedStitches: number };
+    getMyStats?: () => Promise<{ threadsStitched: number; keptCount: number; anonymousStitches: number; namedStitches: number }>;
+  } = {},
 ) {
   let state = initial;
   const listeners = new Set<() => void>();
@@ -99,17 +102,23 @@ function makeClient(
     search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
     suggestTags: vi.fn(async () => []),
     setReadLanguages,
-    getMyStats: vi.fn(
-      async () =>
-        options.myStats ?? {
-          threadsStitched: 0,
-          keptCount: 0,
-          anonymousStitches: 0,
-          namedStitches: 0,
-        },
-    ),
+    getMyStats:
+      options.getMyStats ??
+      vi.fn(
+        async () =>
+          options.myStats ?? {
+            threadsStitched: 0,
+            keptCount: 0,
+            anonymousStitches: 0,
+            namedStitches: 0,
+          },
+      ),
   };
-  return { client, toggleFollow, setReadLanguages };
+  const setThreads = (next: Thread[]): void => {
+    state = { ...state, threads: next };
+    notify();
+  };
+  return { client, toggleFollow, setReadLanguages, setThreads };
 }
 
 function makeMe(overrides: Partial<Me> = {}): Me {
@@ -450,6 +459,57 @@ describe("MePage", () => {
     expect(screen.getByText("1 named stitch.")).toBeTruthy();
     expect(screen.getByText("1 anonymous stitch.")).toBeTruthy();
     expect(screen.getByText("kept 1 time.")).toBeTruthy();
+  });
+
+  it("refetches the private counts when my writing changes, without remounting (code#19)", async () => {
+    const getMyStats = vi
+      .fn()
+      .mockResolvedValueOnce({
+        threadsStitched: 1,
+        keptCount: 1,
+        anonymousStitches: 0,
+        namedStitches: 1,
+      })
+      .mockResolvedValue({
+        threadsStitched: 2,
+        keptCount: 4,
+        anonymousStitches: 1,
+        namedStitches: 2,
+      });
+    const { client, setThreads } = makeClient(baseState(), { getMyStats });
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(await screen.findByText("1 thread stitched.")).toBeTruthy();
+    await act(async () => {
+      setThreads([makeThread("t9", true)]);
+    });
+    expect(await screen.findByText("2 threads stitched.")).toBeTruthy();
+    expect(screen.getByText("kept 4 times.")).toBeTruthy();
+    expect(getMyStats).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a quiet line instead of an empty section when the counts fail to load (code#19)", async () => {
+    const getMyStats = vi.fn(async () => {
+      throw new Error("down");
+    });
+    const { client } = makeClient(baseState(), { getMyStats });
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    const section = screen.getByText("your writing — only you see this.").closest("section");
+    if (section === null) throw new Error("missing your writing section");
+    expect(
+      await within(section).findByText("your counts could not load. try again in a moment."),
+    ).toBeTruthy();
   });
 
   it("lists threads with my anonymous stitches, newest anonymous stitch first", () => {

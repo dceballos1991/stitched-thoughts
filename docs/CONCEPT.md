@@ -163,14 +163,19 @@ remains is 1–24 characters of letters, numbers, single spaces and single hyphe
 `validateTags(tags)` is strict: at most 3, each tag exactly its own normalisation, no duplicates,
 returning `{ ok: true }` or `{ ok: false; reason }` with reason `too-many` | `invalid-tag` | `duplicate`.
 `detectLanguage(text)` decides by script first — Han, Kana, Hangul, Cyrillic, Greek, Arabic, Hebrew,
-Devanagari, Thai map to `zh` (Han alone), `ja` (any Kana, Han included), `ko`, `ru`, `el`, `ar`, `he`,
-`hi`, `th` — when the leading script holds at least half the letters (and at least 3), so a quoted
-phrase in another script does not flip a stitch. Latin text falls to stopword scores for en, es, fr,
-pt, de, it, nl, ca (lowercased NFC tokens, accents kept), nudged by characteristic letters (ñ → es,
-ã/õ → pt, ß and ä/ö/ü → de), ties broken en, de, fr, es, pt, it, ca, nl; nothing to go on is `"und"`.
+Devanagari, Thai map to `zh` (Han alone), `ja` (any Kana, Han included), `ko`, `ru`/`uk` (Cyrillic
+split by letter inventory and distinctive words), `el`, `ar`/`fa`/`ur` (Arabic script split the same
+way), `he`, `hi`, `th` — when the leading script holds at least half the letters (and at least 3), so a
+quoted phrase in another script does not flip a stitch; text in one script alone decides on a letter
+or two. Latin text falls to stopword scores for en, es, fr, pt, de, it, nl, ca (lowercased NFC tokens,
+exact and accent-folded readings both counting, so unaccented writing still lands), nudged by
+characteristic letters (ñ → es, ã/õ → pt, ß and ä/ö/ü → de), ties broken en, de, fr, es, pt, it, ca, nl
+except at low evidence (at most two points), where a tie reads `"und"` rather than guessing; nothing
+at all to go on is likewise `"und"`.
 `languageName(code)` uses `Intl.DisplayNames` and falls back to the code; `primaryLanguageSubtag` and
 `normalizeReadLanguages` reduce codes like `en-US` to primaries, de-duplicated. `inReaderLanguages(thread,
-langs)` is true for an empty list, else membership by primary subtag. The Open, Knotted and Following
+langs)` is true for an empty list, else membership by primary subtag — and true for an undetermined
+thread (`"und"` or `""`) under every list: no evidence of a mismatch, so it shows for all readers. The Open, Knotted and Following
 feeds filter by `state.readLanguages`; the seed strip (`seedFeed`) is deliberately not filtered — the
 decision names those three feeds.
 `publicStats(threads, penName, keepsBy, asOf)` counts threads with at least one named stitch by the pen
@@ -207,9 +212,15 @@ rolls over — lazily, when a snapshot is taken — and is frozen into
 boundary, and anonymous work never enters them at any boundary. `rank` is computed per snapshot as
 keeps × 3 + continuations × 2 + recency × 2 (recency fading linearly over 7 days from the last stitch);
 it is never stored internally and never rendered (the DOM assertion belongs to the WP2/WP3 tests).
-Persisted state is v6 (`st-sim-v6` keys): the migrator accepts v4/v5/v6 and fills threads with
-`tags: []` and `lang: detectLanguage(opening)`, identities and reader lists with `readLanguages: []`,
-`keepsBy: {}`, and an empty snapshot whose `asOf` forces recomputation. Seed corpus: all 27 original
+Persisted state is v6 (`st-sim-v6` keys): the migrator accepts v4/v5/v6, reading the v6 keys first
+and then the v5 and v4 keys those versions actually live under (clearing the legacy keys once the
+migrated state is persisted as v6). Older threads open with `tags: []` and `lang: detectLanguage(opening)`;
+stored tags and languages are normalised like the open path (tags through `normalizeTag`, de-duplicated
+and capped; language reduced to its primary subtag or re-detected). Identities and reader lists start
+with `readLanguages: []`, the snapshot starts empty (its `asOf` forces recomputation), and `keepsBy`
+is reconstructed from my own keeps alone — my pen name on every thread I kept — because other writers'
+pre-v6 keeps were never stored anywhere: their public kept counts genuinely restart at the upgrade,
+while threads-stitched carries over. Seed corpus: all 27 original
 threads carry tags (two were trimmed to the 8-stitch cap), plus 8 new non-English threads — es ×2,
 fr ×2, pt, ja, de, ko — with tags in their language, openings detected as their stated language;
 35 threads in all (12 knotted). Ambient openings (18, six non-English) carry tags and language;
@@ -276,9 +287,12 @@ newest anonymous stitch first, as ordinary reading cards — every thread holdin
 anonymous stitches. Anonymous work is listed only here, only to me; it never enters the public
 line at any snapshot boundary.
 
-**Languages I read.** A quiet checkbox list of twenty common languages (display names from
-`Intl.DisplayNames`, lowercased in UI copy) and an "all languages" row sits under "languages i
-read" on `/me` — signed in or signed out — with a shortcut to that section in the account menu.
+**Languages I read.** A quiet checkbox list of the common languages — one shared domain list of
+twenty-four (display names from `Intl.DisplayNames`, lowercased in UI copy) — and an "all languages"
+row sits under "languages i read" on `/me` — signed in or signed out — with a shortcut to that
+section in the account menu. Unticking "all languages" materialises the browser preselection;
+a browser outside the common list stands verbatim rather than materialising to the empty
+(all-languages) list.
 The stored list is `ClientState.readLanguages` (`Me.readLanguages` while signed in); an empty list
 means all languages. While the list is empty, the boxes show the browser's languages
 (`navigator.languages` as primaries) as the preselection, standing ready disabled under "all

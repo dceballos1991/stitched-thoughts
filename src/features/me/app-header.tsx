@@ -337,7 +337,10 @@ export function AppHeader(): ReactNode {
 
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-1 pl-10 pr-6 sm:gap-4 sm:pl-12 wide:pl-6">
+      {/* Below sm the right padding steps down (flows#7): signed in, the
+          cluster otherwise runs flush to the 320px edge with no breathing
+          room; at sm and up the header keeps its full padding. */}
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-1 pl-10 pr-2 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
         <Link
           href="/"
           className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-meta text-ink sm:text-title"
@@ -353,7 +356,7 @@ export function AppHeader(): ReactNode {
             </Button>
           </div>
         ) : (
-          <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-4">
+          <div className="flex min-w-0 shrink-0 items-center gap-0 sm:gap-4">
             <SearchEntry />
             <SpoolMeter wordsLeft={wordsLeft} />
             {keptToday(me, stateNow) ? (
@@ -364,7 +367,7 @@ export function AppHeader(): ReactNode {
                 className="size-2 shrink-0 rounded-full bg-seal"
               />
             ) : null}
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0 sm:gap-1">
               <span className="hidden sm:inline-flex">
                 <SoundToggle className="size-11 shrink-0" />
               </span>
@@ -381,7 +384,7 @@ export function AppHeader(): ReactNode {
                   }
                 }}
               >
-                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-11 shrink-0 px-2">
+                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-11 shrink-0 px-1 sm:px-2">
                   <span className="hidden max-w-32 truncate sm:block">{me.penName}</span>
                   <User className="size-4 sm:hidden" strokeWidth={1.5} aria-hidden="true" />
                 </MenuTrigger>

@@ -3,8 +3,10 @@ process.env.TZ = "America/New_York";
 import { describe, expect, it } from "vitest";
 import type { ClientState, HandMark, Me, Stitch, Thread } from "./types";
 import {
+  COMMON_LANGUAGES,
   STITCH_MAX_GRAPHEMES,
   THREAD_MAX_STITCHES,
+  browserReadLanguages,
   canAddStitch,
   canInvite,
   canKnot,
@@ -2017,6 +2019,9 @@ describe("detectLanguage", () => {
     ja: "フェリーは夜明け前に港を出て、カモメが手すりに止まり、船員は甲板の下に魚の箱を積み、老婦人は姉のためにパンを買って籠に入れた",
     ko: "페리는 새벽 전에 항구를 떠나고 갈매기가 난간에 앉으며 선원들은 갑판 아래에 생선 상자를 쌓고 할머니는 언니를 위해 빵을 사서 바구니에 넣었다",
     ru: "Паром покидает гавань перед рассветом, чайки садятся на перила, команда складывает ящики с рыбой под палубой, а пожилая женщина покупает хлеб для своей сестры",
+    uk: "Паром покидає гавань перед світанком, чайки сідають на перила, команда складає ящики з рибою під палубою, а літня жінка купує хліб для своєї сестри",
+    fa: "کشتی پیش از سپیده‌دم بندر را ترک می‌کند، مرغ‌های دریایی روی نرده‌ها می‌نشینند، خدمه جعبه‌های ماهی را زیر عرشه می‌چینند و زن سالخورده‌ای برای خواهرش از بازار نزدیک خانه نان می‌خرد",
+    ur: "کشتی صبح سے پہلے بندرگاہ چھوڑتی ہے، سمندری پرندے ریلنگ پر بیٹھتے ہیں، عملہ ڈیک کے نیچے مچھلی کے بکسے رکھتا ہے، اور ایک بوڑھی عورت اپنی بہن کے لیے قریب کے بازار سے روٹی خریدتی ہے",
     el: "Το πλοίο φεύγει από το λιμάνι πριν την αυγή, οι γλάροι κάθονται στα κάγκελα, το πλήρωμα στοιβάζει κιβώτια με ψάρια κάτω από το κατάστρωμα και μια ηλικιωμένη γυναίκα αγοράζει ψωμί για την αδελφή της",
     ar: "تغادر العبارة الميناء قبل الفجر، وتستقر النوارس على الدرابزين، ويكدّس الطاقم صناديق السمك تحت السطح، وتشتري امرأة مسنة الخبز لأختها في السوق القريب من البيت",
     he: "המעבורת עוזבת את הנמל לפני עלות השחר, השחפים מתיישבים על המעקה, הצוות מערם ארגזי דגים מתחת לסיפון, ואישה זקנה קונה לחם לאחותה בשוק הקרוב לבית",
@@ -2050,6 +2055,52 @@ describe("detectLanguage", () => {
     expect(detectLanguage("   ")).toBe("und");
     expect(detectLanguage("123 456")).toBe("und");
     expect(detectLanguage("?!...")).toBe("und");
+  });
+
+  it("tells scripts shared by several languages apart by their own cues (code#9)", () => {
+    // Kana anywhere is Japanese, Hangul Korean, Han alone Chinese — even
+    // in a word or two of pure script.
+    expect(detectLanguage("あい")).toBe("ja");
+    // Han with no kana is Chinese by the same rule, however Japanese
+    // the word looks; one kana syllable is enough to read Japanese.
+    expect(detectLanguage("窓辺")).toBe("zh");
+    expect(detectLanguage("窓辺に")).toBe("ja");
+    expect(detectLanguage("새벽")).toBe("ko");
+    expect(detectLanguage("港")).toBe("zh");
+    expect(detectLanguage("朝の港は息を止めている")).toBe("ja");
+    // Cyrillic: Ukrainian letters and words against Russian ones, and
+    // the Russian default still holds their samples above (ru, uk).
+    expect(detectLanguage("і та що це")).toBe("uk");
+    expect(detectLanguage("что это и как")).toBe("ru");
+    // The Arabic script: Persian and Urdu letters and words against
+    // Arabic ones (fa, ur, ar samples in the table above).
+    expect(detectLanguage("این خانه برای من است")).toBe("fa");
+    expect(detectLanguage("یہ گھر میرے لیے ہے")).toBe("ur");
+    expect(detectLanguage("هذا البيت لي")).toBe("ar");
+  });
+
+  it("reads short and unaccented Latin text, and stays undetermined on a low-evidence tie (code#9)", () => {
+    expect(detectLanguage("ja nao sei")).toBe("pt");
+    expect(detectLanguage("já não sei")).toBe("pt");
+    expect(detectLanguage("eu nao sei onde fica a casa")).toBe("pt");
+    expect(detectLanguage("no se nada de la casa")).toBe("es");
+    expect(detectLanguage("the ferry leaves at dawn")).toBe("en");
+    // Shared tokens alone cannot tell these apart; guessing English
+    // would mislabel them, and undetermined threads show for all.
+    expect(detectLanguage("a casa")).toBe("und");
+    expect(detectLanguage("no me digas nada")).toBe("und");
+    expect(detectLanguage("harbour")).toBe("und");
+  });
+
+  it("shares one common-language list and reads a browser's languages from any navigator (code#10)", () => {
+    expect(COMMON_LANGUAGES).toContain("uk");
+    expect(COMMON_LANGUAGES).toContain("en");
+    expect(browserReadLanguages({ languages: ["uk-UA", "en-US", "en-GB"] })).toEqual(["uk", "en"]);
+    expect(browserReadLanguages({ languages: [], language: "de-DE" })).toEqual(["de"]);
+    expect(browserReadLanguages({ languages: null, language: null })).toEqual([]);
+    expect(browserReadLanguages(null)).toEqual(
+      browserReadLanguages(globalThis.navigator),
+    );
   });
 
   it("names languages with Intl.DisplayNames and falls back to the code", () => {
@@ -2090,6 +2141,27 @@ describe("inReaderLanguages and the feeds", () => {
     const all = makeState({ ...state, readLanguages: [] });
     expect(openFeed(all).map((thread) => thread.id).sort()).toEqual(["en-t", "es-named", "es-t"]);
     expect(followingFeed(all).map((thread) => thread.id)).toEqual(["es-named"]);
+  });
+
+  it("shows undetermined threads to every reader in all three feeds (code#4)", () => {
+    const undThread = makeThread("und-t", [
+      makeStitch({ hand: "h-und", signature: "named", penName: "paloma" }),
+    ], { lang: "und" });
+    const blankThread = makeThread("blank-t", otherStitches(1), { lang: "" });
+    const knottedUnd = makeThread("und-k", otherStitches(2), {
+      lang: "und",
+      knottedAt: "2026-06-09T12:00:00Z",
+    });
+    expect(inReaderLanguages(undThread, ["es"])).toBe(true);
+    expect(inReaderLanguages(blankThread, ["es"])).toBe(true);
+    const state = makeState({
+      threads: [undThread, blankThread, knottedUnd],
+      readLanguages: ["en"],
+      me: makeMe({ following: ["paloma"] }),
+    });
+    expect(openFeed(state).map((thread) => thread.id).sort()).toEqual(["blank-t", "und-t"]);
+    expect(knottedFeed(state).map((thread) => thread.id)).toEqual(["und-k"]);
+    expect(followingFeed(state).map((thread) => thread.id)).toEqual(["und-t"]);
   });
 
   it("keeps a knotted thread out of the knotted feed when its language is unread", () => {

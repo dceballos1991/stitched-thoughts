@@ -2358,6 +2358,24 @@ describe("search through the client", () => {
     expect(tagged.threads).toEqual([]);
   });
 
+  it("includes undetermined-language threads in default search for any reader (code#4)", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    await client.openThread({
+      form: "fragment",
+      title: null,
+      text: "harbour",
+      signature: "named",
+      useSeed: false,
+      tags: [],
+    });
+    await client.setReadLanguages(["es"]);
+    const found = await client.search({ q: "harbour" });
+    expect(found.threads.map((entry) => entry.thread.lang)).toContain("und");
+  });
+
   it("filters thread results by the reader languages unless asked for all", async () => {
     const client = makeClient();
     client.hydrate();
@@ -2409,5 +2427,158 @@ describe("v6 migration", () => {
     expect(snapshot.readLanguages).toEqual([]);
     expect(snapshot.me?.readLanguages).toEqual([]);
     expect(readPayload().version).toBe(6);
+  });
+
+  type Payload = {
+    version: number;
+    state: Record<string, unknown> & {
+      threads: Array<Record<string, unknown> & { stitches: Array<Record<string, unknown>> }>;
+      me: Record<string, unknown> | null;
+    };
+  };
+
+  /** A real stored payload from a hydrated client, stripped to its v5 shape. */
+  async function capturedV5(): Promise<Payload> {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    await first.openThread({
+      form: "fragment",
+      title: null,
+      text: "a quokka glows under the pier at midnight",
+      signature: "named",
+      useSeed: false,
+      tags: ["pier"],
+    });
+    const payload = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as Payload;
+    payload.version = 5;
+    for (const thread of payload.state.threads) {
+      delete thread.tags;
+      delete thread.lang;
+    }
+    delete payload.state.readLanguages;
+    delete payload.state.keepsBy;
+    delete payload.state.publicStatsSnapshot;
+    delete payload.state.publicStatsAsOf;
+    if (payload.state.me !== null) delete payload.state.me.readLanguages;
+    return payload;
+  }
+
+  it("upgrades a payload held under the real v5 keys, then clears them (code#3)", async () => {
+    const payload = await capturedV5();
+    // Exactly as a pre-upgrade browser holds it: v5 keys only, no v6 keys.
+    globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
+    globalThis.localStorage?.setItem("st-sim-v5", JSON.stringify(payload));
+    globalThis.localStorage?.setItem("st-sim-v5-backup", JSON.stringify(payload));
+
+    const notices: SimPersistenceNotice[] = [];
+    const upgraded = makeClient();
+    upgraded.setPersistenceHandler((notice) => notices.push(notice));
+    upgraded.hydrate();
+    const snapshot = upgraded.getSnapshot();
+    expect(snapshot.me?.penName).toBe("tester_one");
+    expect(
+      snapshot.threads.some((thread) =>
+        thread.stitches.some((stitch) => stitch.text.includes("quokka")),
+      ),
+    ).toBe(true);
+    expect(notices).toEqual([]);
+    expect(readPayload().version).toBe(6);
+    expect(globalThis.localStorage?.getItem("st-sim-v5")).toBeNull();
+    expect(globalThis.localStorage?.getItem("st-sim-v5-backup")).toBeNull();
+  });
+
+  it("recovers the v5 payload when the v6 main is unreadable, quarantining it (code#3)", async () => {
+    const payload = await capturedV5();
+    globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, "{not json");
+    globalThis.localStorage?.setItem("st-sim-v5", JSON.stringify(payload));
+
+    const notices: SimPersistenceNotice[] = [];
+    const recovered = makeClient();
+    recovered.setPersistenceHandler((notice) => notices.push(notice));
+    recovered.hydrate();
+    expect(recovered.getSnapshot().me?.penName).toBe("tester_one");
+    expect(notices).toEqual(["recovered-backup"]);
+    expect(globalThis.localStorage?.getItem(SIM_QUARANTINE_KEY)).toBe("{not json");
+    expect(globalThis.localStorage?.getItem("st-sim-v5")).toBeNull();
+  });
+
+  it("upgrades a payload held under the real v4 keys (code#3)", async () => {
+    const payload = await capturedV5();
+    payload.version = 4;
+    globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
+    globalThis.localStorage?.setItem("st-sim-v4", JSON.stringify(payload));
+
+    const upgraded = makeClient();
+    upgraded.hydrate();
+    expect(upgraded.getSnapshot().me?.penName).toBe("tester_one");
+    expect(readPayload().version).toBe(6);
+    expect(globalThis.localStorage?.getItem("st-sim-v4")).toBeNull();
+  });
+
+  it("reconstructs my keeps into keepsBy when a v5 payload has none (code#11)", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    await first.toggleKeep("seed-thread-1");
+    const payload = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as Payload;
+    payload.version = 5;
+    delete payload.state.keepsBy;
+    delete payload.state.publicStatsSnapshot;
+    delete payload.state.publicStatsAsOf;
+    globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
+    globalThis.localStorage?.setItem("st-sim-v5", JSON.stringify(payload));
+
+    const migrated = makeClient();
+    migrated.hydrate();
+    const stored = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as { state: { keepsBy: Record<string, string[]> } };
+    expect(stored.state.keepsBy).toEqual({ "seed-thread-1": ["tester_one"] });
+    // late_ferry holds named stitches on seed-thread-1, so my reconstructed
+    // keep is the one keeper in their frozen public count.
+    expect(writerProfile(migrated.getSnapshot(), "late_ferry")?.publicStats?.keptCount).toBe(1);
+  });
+
+  it("normalises hostile migrated tags and languages instead of trusting them (code#12)", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const payload = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as Payload;
+    const [t0, t1, t2] = payload.state.threads;
+    if (t0 === undefined || t1 === undefined || t2 === undefined) {
+      throw new Error("seed threads missing");
+    }
+    t0.tags = ["CASA", "bad!", "a", "b", "c", "d", "Casa", " noche "];
+    t0.lang = "en-US";
+    t1.lang = "ES";
+    t2.lang = "";
+    t2.tags = ["Bad!"];
+    const opening = t2.stitches[0];
+    if (opening !== undefined) opening.text = SPANISH_OPENING;
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const migrated = makeClient();
+    migrated.hydrate();
+    const threads = migrated.getSnapshot().threads;
+    expect(threads[0]?.tags).toEqual(["casa", "a", "b"]);
+    expect(threads[0]?.lang).toBe("en");
+    expect(threads[1]?.lang).toBe("es");
+    expect(threads[2]?.tags).toEqual([]);
+    expect(threads[2]?.lang).toBe("es");
   });
 });

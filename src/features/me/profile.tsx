@@ -59,11 +59,34 @@ function stitchWord(count: number, one: string, many: string): string {
 /**
  * "your writing — only you see this.": my live counts, anonymous work
  * included (round 3, decision 7), as quiet mono lines. No big numbers.
+ * The counts refetch whenever the writing behind them changes (code#19):
+ * keyed on my stitches per thread plus my keeps, so a clock tick that
+ * only advances `now` never refetches pointlessly. A failed fetch leaves
+ * a quiet line in place of the numbers (and keeps any numbers already
+ * showing) instead of a heading over nothing.
  */
 function YourWriting(): ReactNode {
   const client = useClient();
   const toast = useToast();
+  const threads = useStitched((state) => state.threads);
+  const me = useStitched((state) => state.me);
   const [stats, setStats] = useState<MyStats | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const statsKey = ((): string => {
+    const parts: string[] = [me?.penName ?? "", [...(me?.keeps ?? [])].sort().join(",")];
+    for (const thread of threads) {
+      let named = 0;
+      let anonymous = 0;
+      for (const stitch of thread.stitches) {
+        if (!stitch.isMine) continue;
+        if (stitch.signature === "named") named += 1;
+        else anonymous += 1;
+      }
+      if (named + anonymous > 0) parts.push(`${thread.id}:${named}/${anonymous}`);
+    }
+    return parts.join("|");
+  })();
 
   useEffect(() => {
     let live = true;
@@ -72,17 +95,19 @@ function YourWriting(): ReactNode {
       .then((mine) => {
         if (live) {
           setStats(mine);
+          setFailed(false);
         }
       })
       .catch(() => {
         if (live) {
+          setFailed(true);
           toast("something went wrong. try again.");
         }
       });
     return () => {
       live = false;
     };
-  }, [client, toast]);
+  }, [client, statsKey, toast]);
 
   const lines: string[] =
     stats === null
@@ -107,6 +132,11 @@ function YourWriting(): ReactNode {
             </Text>
           ))}
         </div>
+      ) : null}
+      {failed ? (
+        <Text variant="meta" className="text-ink-faint">
+          your counts could not load. try again in a moment.
+        </Text>
       ) : null}
     </section>
   );

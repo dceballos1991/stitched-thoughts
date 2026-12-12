@@ -872,6 +872,8 @@ describe("NewThreadButton", () => {
     await user.type(box, "a plain opening");
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
+    // "a plain opening" ties at low evidence, so detection stays
+    // undetermined and no language is sent (code#9).
     expect(client.openThread).toHaveBeenCalledWith({
       form: "fragment",
       title: null,
@@ -879,7 +881,7 @@ describe("NewThreadButton", () => {
       signature: "anonymous",
       useSeed: false,
       tags: [],
-      lang: "en",
+      lang: undefined,
     });
   });
 
@@ -904,6 +906,7 @@ describe("NewThreadButton", () => {
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "a short opening");
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
+    // Undetermined at low evidence (code#9): no language sent.
     expect(client.openThread).toHaveBeenCalledWith({
       form: "fragment",
       title: null,
@@ -911,7 +914,7 @@ describe("NewThreadButton", () => {
       signature: "anonymous",
       useSeed: false,
       tags: [],
-      lang: "en",
+      lang: undefined,
     });
   });
 

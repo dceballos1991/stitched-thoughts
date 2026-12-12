@@ -85,11 +85,12 @@ describe("browserReadLanguages", () => {
 });
 
 describe("ReadLanguagesControl", () => {
-  it("lists twenty common languages by their lowercase display names, plus all languages", () => {
+  it("lists the common languages by their lowercase display names, plus all languages", () => {
     stubNavigatorLanguages(["en-US"]);
     renderControl(["en"]);
-    expect(COMMON_READ_LANGUAGES).toHaveLength(20);
-    expect(screen.getAllByRole("checkbox")).toHaveLength(21);
+    expect(COMMON_READ_LANGUAGES).toHaveLength(24);
+    expect(COMMON_READ_LANGUAGES).toContain("uk");
+    expect(screen.getAllByRole("checkbox")).toHaveLength(25);
     expect(checkbox("english")).toBeTruthy();
     expect(checkbox("spanish")).toBeTruthy();
     expect(checkbox("japanese")).toBeTruthy();
@@ -145,7 +146,25 @@ describe("ReadLanguagesControl", () => {
     expect(onChange).toHaveBeenLastCalledWith([]);
   });
 
-  it("keeps stored codes outside the common twenty when toggling", async () => {
+  it("materializes a ukrainian-only browser when all languages is unticked (code#10)", async () => {
+    stubNavigatorLanguages(["uk-UA"]);
+    const { onChange } = renderControl([]);
+    expect(isChecked("ukrainian")).toBe(true);
+    const user = userEvent.setup();
+    await user.click(checkbox("all languages"));
+    expect(onChange).toHaveBeenCalledWith(["uk"]);
+  });
+
+  it("keeps browser languages outside the common list verbatim when all is unticked (code#10)", async () => {
+    stubNavigatorLanguages(["nb-NO"]);
+    const { onChange } = renderControl([]);
+    const user = userEvent.setup();
+    await user.click(checkbox("all languages"));
+    // [] would mean all languages again; the off-list browser stands as-is.
+    expect(onChange).toHaveBeenCalledWith(["nb"]);
+  });
+
+  it("keeps stored codes outside the common list when toggling", async () => {
     stubNavigatorLanguages(["en-US"]);
     const { onChange } = renderControl(["en", "nb"]);
     const user = userEvent.setup();
