@@ -25,7 +25,7 @@ import { useClient, useStitched } from "@/data/provider";
 import { STITCH_BLOCK_COPY } from "@/features/compose/controls";
 import { ShareButton } from "@/features/share";
 import { ThreadBody } from "./thread-body";
-import { threadLabel } from "./format";
+import { openingWords, threadLabel, threadLangAttrs } from "./format";
 import { Colophon, KeepToggle, MetaLine, quietLink } from "./thread-view";
 
 /** The card as a thread-shaped view model for the shared card pieces. */
@@ -123,7 +123,7 @@ export function FeedCardView({ card }: { card: FeedCard }) {
   }));
 
   return (
-    <article data-testid="thread-card">
+    <article data-testid="thread-card" {...threadLangAttrs(card)}>
       <div className="flex items-start justify-between gap-4">
         <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} linkTime={!titled} />
         <div className="flex shrink-0 items-center gap-1">
@@ -141,7 +141,11 @@ export function FeedCardView({ card }: { card: FeedCard }) {
             {card.title}
           </Link>
         </h2>
-      ) : null}
+      ) : (
+        /* Untitled cards carry a visually-hidden h2 (seo-c, Q10),
+           mirroring CardThread and the full page's sr-only h1. */
+        <h2 className="sr-only">{openingWords(thread)}</h2>
+      )}
 
       <div className="mt-3">
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />

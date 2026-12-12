@@ -77,3 +77,41 @@ describe("ink token contrast (a11y#13, a11y#14)", () => {
     });
   }
 });
+
+/*
+ * seo-c additions (quality §4): the dyes and the seal pairing were
+ * measured once in the audit (lightest dye thread-3 at 4.79:1) but
+ * guarded nowhere — a future token lightening would have passed
+ * silently. Same gamma-space model as above.
+ */
+describe("thread dye and seal contrast (seo-c)", () => {
+  const css = readFileSync(join(process.cwd(), "src/styles/tokens.css"), "utf8");
+
+  for (const dark of [false, true]) {
+    it(`keeps every thread dye at AA as text in the ${dark ? "dark" : "light"} theme`, () => {
+      const theme = parseTheme(css, dark);
+      const paper = theme.get("paper");
+      if (!paper) throw new Error("paper token missing");
+      for (let n = 1; n <= 6; n += 1) {
+        const dye = theme.get(`thread-${n}`);
+        if (!dye) throw new Error(`thread-${n} token missing`);
+        expect(contrast(dye.color, dye.alpha, paper.color), `thread-${n} on paper`).toBeGreaterThanOrEqual(4.5);
+      }
+      const soft = theme.get("ink-soft");
+      const ink = theme.get("ink");
+      if (!soft || !ink) throw new Error("ink-soft/ink token missing");
+      expect(contrast(ink.color, soft.alpha, paper.color), "ink-soft on paper").toBeGreaterThanOrEqual(4.5);
+    });
+
+    it(`keeps the seal pairing and danger at AA in the ${dark ? "dark" : "light"} theme`, () => {
+      const theme = parseTheme(css, dark);
+      const seal = theme.get("seal");
+      const sealInk = theme.get("seal-ink");
+      const danger = theme.get("danger");
+      const paper = theme.get("paper");
+      if (!seal || !sealInk || !danger || !paper) throw new Error("seal/danger token missing");
+      expect(contrast(sealInk.color, sealInk.alpha, seal.color), "seal-ink on seal").toBeGreaterThanOrEqual(4.5);
+      expect(contrast(danger.color, danger.alpha, paper.color), "danger on paper").toBeGreaterThanOrEqual(4.5);
+    });
+  }
+});

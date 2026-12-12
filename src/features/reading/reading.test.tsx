@@ -776,12 +776,14 @@ describe("ThreadView card", () => {
     expect(screen.queryByRole("link", { name: /add a stitch/ })).toBeNull();
   });
 
-  it("has no title line when untitled; the meta time links into the thread", () => {
+  it("has no visible title line when untitled (sr-only h2, seo-c Q10); the meta time links into the thread", () => {
     renderWith(makeState(), <ThreadView thread={longThread} variant="card" />);
-    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    const heading = screen.getByRole("heading", { level: 2 });
+    expect(heading.getAttribute("class")).toContain("sr-only");
+    expect(heading.textContent).toContain("w1 w2 w3");
     const time = screen.getByRole("link", { name: "open thread from 5h ago" });
     expect(time.getAttribute("href")).toBe("/t/long-1");
-    expect(screen.getByText(/w1 w2 w3/)).toBeTruthy();
+    expect(screen.getByText(/w1 w2 w3 w4 w5 w6 w7/)).toBeTruthy();
   });
 
   it("toasts mapped copy (never the error message) when keep fails", async () => {

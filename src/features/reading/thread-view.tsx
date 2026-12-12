@@ -33,7 +33,7 @@ import { ShareButton } from "@/features/share";
 import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel, threadLangAttrs } from "./format";
 
 export function MetaLine({
   thread,
@@ -85,7 +85,7 @@ export function MetaLine({
             <Link
               href={part.href}
               aria-label={part.ariaLabel}
-              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
+              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
             >
               {part.text}
             </Link>
@@ -316,7 +316,7 @@ function CardThread({ thread }: { thread: Thread }) {
   const titled = hasTitle(thread);
 
   return (
-    <article>
+    <article {...threadLangAttrs(thread)}>
       <div className="flex items-start justify-between gap-4">
         <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} linkTime={!titled} />
         <div className="flex shrink-0 items-center gap-1">
@@ -334,7 +334,13 @@ function CardThread({ thread }: { thread: Thread }) {
             {thread.title}
           </Link>
         </h2>
-      ) : null}
+      ) : (
+        /* Untitled cards still carry a heading (seo-c, Q10): the
+           opening words, visually hidden — mirroring the full
+           thread page's sr-only h1 — so heading navigation does
+           not skip untitled threads. */
+        <h2 className="sr-only">{openingWords(thread)}</h2>
+      )}
 
       <div className="mt-3">
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
@@ -596,7 +602,7 @@ function FullThread({ thread }: { thread: Thread }) {
   }, [thread.id, pathname, showTick]);
 
   return (
-    <article ref={articleRef}>
+    <article ref={articleRef} {...threadLangAttrs(thread)}>
       <Link href="/" className={quietLink}>
         <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
         back to all threads
