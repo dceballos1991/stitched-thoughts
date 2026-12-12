@@ -772,6 +772,11 @@ function FullThread({ thread }: { thread: Thread }) {
      (ST1 draws on), then the diagram folds to the strip — a held
      beat so the lighting is seen, instant under reduced motion. */
   const pickFromDiagram = (endId: string) => {
+    /* Freeze the diagram open before the URL lands: with the state
+       held, the ?s= arrival cannot fold it at once (the auto rule
+       reads the frozen state), so the lit path draws on in the full
+       diagram for its beat before the timer folds to the strip. */
+    setDiagramOpen(true);
     replaceStrandParam(endId);
     if (foldTimerRef.current !== null) {
       clearTimeout(foldTimerRef.current);

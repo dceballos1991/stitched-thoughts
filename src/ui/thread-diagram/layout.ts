@@ -52,15 +52,19 @@ export const FULL_METRICS: DiagramMetrics = {
  * reads as the diagram (trunk, parting strands, fringe), not a row.
  */
 export const STRIP_METRICS: DiagramMetrics = {
-  width: 360,
+  // Wide frame (integration round): at the strip's fixed 40px display
+  // height the old 360-wide frame letterboxed to a ~110px scribble in
+  // the column. 480 wide with lanes near the edges fills a phone's
+  // width at that height and stays a legible miniature on desktop.
+  width: 480,
   height: 54,
   knotY: 8,
   topY: 13,
   bottomY: 38,
   trunkStep: 2.5,
-  laneMargin: 0.3,
-  dotRadius: 3.6,
-  openingDotRadius: 4.2,
+  laneMargin: 0.18,
+  dotRadius: 5,
+  openingDotRadius: 5.5,
 };
 
 export type DiagramLayout = {
