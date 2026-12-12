@@ -1,5 +1,10 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
-import type { ClientState, HandMark, Me, MyStats, PublicStats, SearchScope, Stitch, Thread, HandId, WriterProfile } from "./types";
+import type { ClientState, FeedCard, HandMark, Me, MyStats, PublicStats, SearchScope, Stitch, Thread, HandId, WriterProfile } from "./types";
+import { LIMITS, unitForText, type CountUnit } from "./script-limits";
+
+// The per-script config and its pure helpers live in script-limits.ts
+// (plan 04); re-exported here so every counting import has one home.
+export { LIMITS, hasForbiddenControls, unitForText, type CountUnit } from "./script-limits";
 
 export const SPOOL_WORDS = 100;
 export const STITCH_MAX_WORDS = 50;
@@ -106,11 +111,118 @@ export function localDate(iso: string): string {
   return formatLocalDate(new Date(iso));
 }
 
-export function wordsLeftToday(me: Me | null): number {
+/**
+ * Units left in my spool today for one counting mode: the mode's daily
+ * pool minus what I have spent in that mode. Word and char pools are
+ * independent, so a char-heavy day never eats the word spool.
+ */
+export function spoolLeftToday(me: Me | null, unit: CountUnit): number {
   if (me === null) {
     return 0;
   }
-  return Math.max(0, SPOOL_WORDS - me.wordsUsedToday);
+  // Both arms keep wordsUsedToday === spoolByUnit.word; the max also
+  // tolerates pre-freeze states that only carry the scalar.
+  const byUnit = me.spoolByUnit?.[unit] ?? 0;
+  const used = unit === "word" ? Math.max(byUnit, me.wordsUsedToday ?? 0) : byUnit;
+  return Math.max(0, LIMITS[unit].spool - used);
+}
+
+/** Words left today: the word-pool view of `spoolLeftToday` existing callers keep. */
+export function wordsLeftToday(me: Me | null): number {
+  return spoolLeftToday(me, "word");
+}
+
+/**
+ * How a text counts: words and graphemes are always both computed, and
+ * `units` is the count in the text's own unit — graphemes for
+ * character-mode scripts (no mega-token division), words otherwise.
+ */
+export function countForText(text: string): {
+  units: number;
+  unit: CountUnit;
+  graphemes: number;
+  words: number;
+} {
+  const unit = unitForText(text);
+  const graphemes = countGraphemes(text);
+  const words = countWords(text);
+  return { units: unit === "char" ? graphemes : words, unit, graphemes, words };
+}
+
+/** A title passes when it is absent/empty or within its unit's title cap. */
+export function validateTitle(title: string | null | undefined): boolean {
+  if (title === null || title === undefined || title === "") {
+    return true;
+  }
+  const counted = countForText(title);
+  return counted.units <= LIMITS.title[counted.unit];
+}
+
+/** Thread units in one counting mode, summed over stitches of that mode only. */
+export function threadUnits(thread: Thread, unit: CountUnit): number {
+  let total = 0;
+  for (const stitch of thread.stitches) {
+    const counted = countForText(stitch.text);
+    if (counted.unit === unit) {
+      total += counted.units;
+    }
+  }
+  return total;
+}
+
+/**
+ * How many leading whole stitches fit a feed card: cumulative units at
+ * most 90 and cumulative graphemes at most 270, with the first stitch
+ * always counted whole however large it is. The sim and the server
+ * serialize both call this, so card slices never diverge.
+ */
+export function cardSliceCount(texts: readonly string[]): number {
+  let count = 0;
+  let usedUnits = 0;
+  let usedGraphemes = 0;
+  for (const text of texts) {
+    const counted = countForText(text);
+    const fits = usedUnits + counted.units <= 90 && usedGraphemes + counted.graphemes <= 270;
+    if (!fits && count > 0) {
+      break;
+    }
+    count += 1;
+    usedUnits += counted.units;
+    usedGraphemes += counted.graphemes;
+    if (usedUnits >= 90 || usedGraphemes >= 270) {
+      break;
+    }
+  }
+  return count;
+}
+
+/**
+ * A feed-card snippet cut from one stitch: unit-aware at 6 words for
+ * word-mode text (the `openingWords` rule, ellipsis only when cut) and
+ * at 18 graphemes for character-mode text.
+ */
+export function cardSnippet(text: string): string {
+  const trimmed = text.trim();
+  if (unitForText(trimmed) === "char") {
+    const clusters = Array.from(graphemeSegmenter.segment(trimmed), (part) => part.segment);
+    if (clusters.length <= 18) {
+      return trimmed;
+    }
+    return `${clusters.slice(0, 18).join("")}...`;
+  }
+  let counted = 0;
+  for (const match of trimmed.matchAll(/\S+/gu)) {
+    if (!hasLetterOrDigit(match[0])) {
+      continue;
+    }
+    counted += 1;
+    if (counted === 6) {
+      const end = (match.index ?? 0) + match[0].length;
+      const cut = trimmed.slice(0, end);
+      return countWords(trimmed) > 6 ? `${cut}...` : cut;
+    }
+  }
+  return trimmed;
 }
 
 /** True once I have published today (local day of `nowIso`); the seal holds until local midnight. */
@@ -139,15 +251,20 @@ export function myHand(thread: Thread): HandId | null {
 }
 
 export function isFull(thread: Thread): boolean {
+  // Mixed-unit threads cap each mode independently: 500 words of
+  // word-mode stitches and 1500 graphemes of char-mode stitches, with
+  // no conversion between the pools.
   return (
     thread.stitches.length >= THREAD_MAX_STITCHES ||
-    threadWords(thread) >= THREAD_MAX_WORDS
+    threadUnits(thread, "word") >= LIMITS.word.thread ||
+    threadUnits(thread, "char") >= LIMITS.char.thread
   );
 }
 
 export function canAddStitch(
   thread: Thread,
   me: Me | null,
+  unit: CountUnit = "word",
 ): { ok: true } | { ok: false; reason: StitchBlock } {
   if (me === null) {
     return { ok: false, reason: "signed-out" };
@@ -168,7 +285,7 @@ export function canAddStitch(
   if (myStitches >= MAX_STITCHES_PER_HAND) {
     return { ok: false, reason: "max-per-hand" };
   }
-  if (wordsLeftToday(me) === 0) {
+  if (spoolLeftToday(me, unit) === 0) {
     return { ok: false, reason: "no-words" };
   }
   return { ok: true };
@@ -422,11 +539,20 @@ export function validatePenName(
   }
   return null;
 }
-/** words allowed in the next stitch: min(STITCH_MAX_WORDS, words left today, THREAD_MAX_WORDS - thread words), floored at 0 */
-export function stitchWordLimit(thread: Thread, me: Me | null): number {
+/**
+ * Units allowed in the next stitch of one counting mode: the mode's
+ * per-stitch cap, my remaining spool in that mode, and the thread's
+ * remaining room in that mode — whichever binds, floored at 0. The
+ * default word mode keeps existing callers unchanged.
+ */
+export function stitchWordLimit(thread: Thread, me: Me | null, unit: CountUnit = "word"): number {
   return Math.max(
     0,
-    Math.min(STITCH_MAX_WORDS, wordsLeftToday(me), THREAD_MAX_WORDS - threadWords(thread)),
+    Math.min(
+      LIMITS[unit].stitch,
+      spoolLeftToday(me, unit),
+      LIMITS[unit].thread - threadUnits(thread, unit),
+    ),
   );
 }
 export function isHandBlocked(me: Me | null, threadId: string, hand: HandId): boolean {
@@ -528,13 +654,74 @@ export const OPEN_AGEING_MIN_STITCHES = 3;
  * nearly-knotted bucket is always the final stretch before auto-knotting.
  */
 export function openBucket(thread: Thread): OpenBucket {
-  if (thread.stitches.length <= OPEN_BUCKET_JUST_OPENED_MAX) {
+  return openBucketForCount(thread.stitches.length);
+}
+
+/** The bucket thresholds on a bare stitch count (a card's visible count). */
+export function openBucketForCount(count: number): OpenBucket {
+  if (count <= OPEN_BUCKET_JUST_OPENED_MAX) {
     return "just-opened";
   }
-  if (thread.stitches.length >= THREAD_MAX_STITCHES - 3) {
+  if (count >= THREAD_MAX_STITCHES - 3) {
     return "nearly-knotted";
   }
   return "moving";
+}
+
+/**
+ * One feed card assembled from a thread over its per-viewer visible
+ * stitches (the caller applies blocks/hidden filtering first): every
+ * count, snippet and the bounded slice derive from that same visible
+ * set. Slice stitches carry their hand's first-appearance colour rank
+ * (0–5 over the full visible thread), never a raw hand id. No
+ * keep count and no rank ever appear on a card.
+ */
+export function feedCardForThread(thread: Thread, visible: readonly Stitch[]): FeedCard {
+  let wordCount = 0;
+  let charCount = 0;
+  const hands = new Set<HandId>();
+  const colorByHand = new Map<HandId, number>();
+  for (const stitch of visible) {
+    hands.add(stitch.hand);
+    if (!colorByHand.has(stitch.hand)) {
+      colorByHand.set(stitch.hand, colorByHand.size % THREAD_COLORS);
+    }
+    const counted = countForText(stitch.text);
+    if (counted.unit === "word") {
+      wordCount += counted.units;
+    } else {
+      charCount += counted.units;
+    }
+  }
+  const sliceCount = cardSliceCount(visible.map((stitch) => stitch.text));
+  const first = visible[0];
+  const last = visible[visible.length - 1];
+  return {
+    id: thread.id,
+    form: thread.form,
+    title: thread.title,
+    lang: thread.lang,
+    seed: thread.seed,
+    tags: [...thread.tags],
+    stitchCount: visible.length,
+    wordCount,
+    charCount,
+    handCount: hands.size,
+    knottedAt: thread.knottedAt,
+    lastStitchAt: last?.createdAt ?? thread.createdAt,
+    lastSnippet: last === undefined ? null : cardSnippet(last.text),
+    openingSnippet: first === undefined ? null : cardSnippet(first.text),
+    bucket: openBucketForCount(visible.length),
+    visibleStitches: visible.slice(0, sliceCount).map((stitch) => ({
+      id: stitch.id,
+      text: stitch.text,
+      signature: stitch.signature,
+      penName: stitch.penName,
+      isMine: stitch.isMine,
+      handMarkId: stitch.signature === "anonymous" ? null : (stitch.handMark?.id ?? null),
+      colorSeq: colorByHand.get(stitch.hand) ?? 0,
+    })),
+  };
 }
 
 /** Whole local days from `iso` to `nowIso`, or null when either date is unparsable. */
@@ -797,7 +984,11 @@ export function writerProfile(
     penName,
     isMe,
     isFollowing: state.me !== null && state.me.following.includes(penName),
-    threads: matched.map((entry) => entry.thread),
+    // Profile threads are feed cards over the reader-visible set
+    // (plan 04): whole threads ship only on the thread page.
+    threads: matched.map((entry) =>
+      feedCardForThread(entry.thread, visibleStitches(entry.thread, state.me)),
+    ),
     namedStitchCount,
     handMark: currentHandMark(state, isMe, newestNamed),
     // The per-profile daily snapshot supplied by the caller (F7). Never
@@ -1517,7 +1708,9 @@ export function myStats(
 ): MyStats {
   const me = state.me;
   if (me === null) {
-    return { threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 };
+    // Signed out there is no recent-auth identity at all: the
+    // anonymous count is null (never a fabricated 0) in both arms.
+    return { threadsStitched: 0, keptCount: 0, anonymousStitches: null, namedStitches: 0 };
   }
   let threadsStitched = 0;
   let keptCount = 0;

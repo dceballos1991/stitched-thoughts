@@ -7,16 +7,21 @@ import {
   STITCH_MAX_GRAPHEMES,
   THREAD_MAX_STITCHES,
   browserReadLanguages,
+  LIMITS,
   canAddStitch,
   canInvite,
   canKnot,
+  cardSliceCount,
+  cardSnippet,
   collapseBlankLines,
   colophon,
+  countForText,
   countGraphemes,
   countWords,
   detectLanguage,
   followingFeed,
   firstUnseenStitchIndex,
+  hasForbiddenControls,
   highlightRanges,
   inReaderLanguages,
   inviteCandidates,
@@ -42,14 +47,18 @@ import {
   publicStats,
   recentLineByWriter,
   seedFeed,
+  spoolLeftToday,
   stitchWordLimit,
   threadColors,
+  threadUnits,
   threadWords,
   tokenMatchScore,
   trigramSimilarity,
+  unitForText,
   unseenStitches,
   validatePenName,
   validateTags,
+  validateTitle,
   visibleStitches,
   wordsLeftToday,
   writerProfile,
@@ -82,6 +91,7 @@ function makeThread(id: string, stitches: Stitch[], overrides: Partial<Thread> =
     lang: "en",
     createdAt: "2026-06-01T12:00:00Z",
     knottedAt: null,
+    keptByMe: false,
     stitches,
     ...overrides,
   };
@@ -93,6 +103,8 @@ function makeMe(overrides: Partial<Me> = {}): Me {
     penName: "me",
     keptDates: [],
     wordsUsedToday: 0,
+    claimed: true,
+    spoolByUnit: { word: 0, char: 0 },
     lastSignature: null,
     following: [],
     keeps: [],
@@ -1258,6 +1270,13 @@ describe("penNameSkeleton", () => {
     expect(penNameSkeleton("ren\u00E9e")).toBe("renee");
     expect(penNameSkeleton("rene\u0301e")).toBe("renee");
   });
+
+  it("folds Greek lookalikes (omicron, alpha) onto their Latin twins", () => {
+    expect(penNameSkeleton("m\u03BFth")).toBe("moth");
+    expect(penNameSkeleton("\u03B1lpha")).toBe(penNameSkeleton("alpha"));
+    expect(validatePenName("m\u03BFth", ["moth"])).toBe("taken");
+    expect(validatePenName("m\u0430rrow", ["marrow"])).toBe("taken");
+  });
 });
 
 describe("STITCH_MAX_GRAPHEMES", () => {
@@ -2252,10 +2271,12 @@ describe("publicStats and myStats", () => {
     });
     // Without keepsBy, keptCount is 0: a bare snapshot knows only my keeps.
     expect(myStats(state).keptCount).toBe(0);
+    // Signed out: named counts are zero, the anonymous count is null
+    // (never a fabricated 0, plan 04).
     expect(myStats(makeState({ me: null, threads }))).toEqual({
       threadsStitched: 0,
       keptCount: 0,
-      anonymousStitches: 0,
+      anonymousStitches: null,
       namedStitches: 0,
     });
   });
@@ -2355,5 +2376,150 @@ describe("search helpers", () => {
     // Extending a token by a character or two still counts as prefix.
     expect(tokenMatchScore("ferryx", "ferry")).toBe(0.8);
     expect(tokenMatchScore("harbourmaster", "cat")).toBe(0);
+  });
+});
+
+// --- per-script counting (plan 04, D-15) ---
+
+describe("per-script counting", () => {
+  const ja = (n: number): string => "\u6D77".repeat(n);
+
+  it("counts an English sentence in words, with graphemes alongside", () => {
+    const counted = countForText("the harbour light held steady");
+    expect(counted.unit).toBe("word");
+    expect(counted.units).toBe(5);
+    expect(counted.words).toBe(5);
+    expect(counted.graphemes).toBe(countGraphemes("the harbour light held steady"));
+  });
+
+  it("counts a 130-character Japanese string as char units over the stitch limit", () => {
+    const counted = countForText(ja(130));
+    expect(counted.unit).toBe("char");
+    expect(counted.units).toBe(130);
+    expect(counted.graphemes).toBe(130);
+    expect(LIMITS.char.stitch).toBe(120);
+    expect(counted.units).toBeGreaterThan(LIMITS.char.stitch);
+    expect(stitchWordLimit(makeThread("t", []), makeMe(), "char")).toBe(120);
+    expect(stitchWordLimit(makeThread("t", []), makeMe(), "word")).toBe(50);
+  });
+
+  it("counts Chinese characters as char units", () => {
+    const counted = countForText("\u6D77\u6E2F\u5916\u6B7B\u7ED5");
+    expect(counted.unit).toBe("char");
+    expect(counted.units).toBe(5);
+  });
+
+  it("Korean stays word-mode (spaced script)", () => {
+    expect(unitForText("\uB9CC\uC740 \uD56D\uAD50")).toBe("word");
+    expect(countForText("\uC0C8\uBCA9 \uD56D\uAD6C")).toMatchObject({ unit: "word", units: 2 });
+  });
+
+  it("decides the unit by the first letter or digit, ignoring leading punctuation and emoji", () => {
+    expect(unitForText("\u2014 \u2014 \u6D77\u306F")).toBe("char");
+    expect(unitForText("\u{1F600}\u{1F600} \u6D77\u306F")).toBe("char");
+    expect(unitForText("... 123 abc")).toBe("word");
+    expect(unitForText("  \u{1F600} hello")).toBe("word");
+    expect(unitForText("\u2014 \u2014")).toBe("word");
+    expect(unitForText("")).toBe("word");
+  });
+
+  it("counts emoji graphemes as single clusters", () => {
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    expect(countForText(family).graphemes).toBe(1);
+    expect(countForText(`${family} family`)).toMatchObject({ graphemes: 8, words: 2 });
+  });
+
+  it("keeps a long fused Latin token bounded in word units", () => {
+    const counted = countForText("a".repeat(5000));
+    expect(counted.unit).toBe("word");
+    expect(counted.units).toBe(417);
+    expect(counted.units).toBeGreaterThan(LIMITS.word.stitch);
+  });
+
+  it("caps word and char subtotals independently in a mixed thread", () => {
+    const nearBoth = makeThread("t", [
+      makeStitch({ text: words(499) }),
+      makeStitch({ text: ja(1499), hand: "hand-ja" }),
+    ]);
+    expect(threadUnits(nearBoth, "word")).toBe(499);
+    expect(threadUnits(nearBoth, "char")).toBe(1499);
+    expect(isFull(nearBoth)).toBe(false);
+    expect(stitchWordLimit(nearBoth, makeMe(), "word")).toBe(1);
+    expect(stitchWordLimit(nearBoth, makeMe(), "char")).toBe(1);
+    const wordFull = makeThread("t", [
+      makeStitch({ text: words(500) }),
+      makeStitch({ text: ja(100), hand: "hand-ja" }),
+    ]);
+    expect(isFull(wordFull)).toBe(true);
+    const charFull = makeThread("t", [
+      makeStitch({ text: words(10) }),
+      makeStitch({ text: ja(1500), hand: "hand-ja" }),
+    ]);
+    expect(isFull(charFull)).toBe(true);
+  });
+
+  it("validates titles at 6 words and 30 graphemes", () => {
+    expect(validateTitle(null)).toBe(true);
+    expect(validateTitle("")).toBe(true);
+    expect(validateTitle("one two three four five six")).toBe(true);
+    expect(validateTitle("one two three four five six seven")).toBe(false);
+    expect(validateTitle(ja(30))).toBe(true);
+    expect(validateTitle(ja(31))).toBe(false);
+  });
+
+  it("rejects forbidden controls and bidi marks, allows newline, tab and joiners", () => {
+    expect(hasForbiddenControls("bad\u0007text")).toBe(true);
+    expect(hasForbiddenControls("carriage\rreturn")).toBe(true);
+    expect(hasForbiddenControls("del\u007Fhere")).toBe(true);
+    expect(hasForbiddenControls("embed\u202Etext")).toBe(true);
+    expect(hasForbiddenControls("isolate\u2066text")).toBe(true);
+    expect(hasForbiddenControls("mark\u200Ftext")).toBe(true);
+    expect(hasForbiddenControls("line\nbreak\ttab")).toBe(false);
+    expect(hasForbiddenControls("\u{1F468}\u200D\u{1F469}\u200D\u{1F467} family")).toBe(false);
+    expect(hasForbiddenControls("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645")).toBe(false);
+    expect(hasForbiddenControls("ordinary text.")).toBe(false);
+  });
+
+  it("keeps per-unit spools and the wordsLeftToday wrapper in parity", () => {
+    const me = makeMe({ spoolByUnit: { word: 30, char: 120 } });
+    expect(spoolLeftToday(me, "word")).toBe(70);
+    expect(spoolLeftToday(me, "char")).toBe(180);
+    expect(wordsLeftToday(me)).toBe(spoolLeftToday(me, "word"));
+    expect(wordsLeftToday(me)).toBe(70);
+    expect(spoolLeftToday(null, "word")).toBe(0);
+    expect(spoolLeftToday(null, "char")).toBe(0);
+    expect(spoolLeftToday(makeMe({ spoolByUnit: { word: 0, char: 300 } }), "char")).toBe(0);
+  });
+
+  it("canAddStitch checks the spool of the mode being written", () => {
+    const thread = makeThread("t", [makeStitch({ hand: "other" })]);
+    const wordSpent = makeMe({ spoolByUnit: { word: 100, char: 0 } });
+    expect(canAddStitch(thread, wordSpent)).toEqual({ ok: false, reason: "no-words" });
+    expect(canAddStitch(thread, wordSpent, "char")).toEqual({ ok: true });
+    const charSpent = makeMe({ spoolByUnit: { word: 0, char: 300 } });
+    expect(canAddStitch(thread, charSpent, "char")).toEqual({ ok: false, reason: "no-words" });
+    expect(canAddStitch(thread, charSpent)).toEqual({ ok: true });
+  });
+
+  it("slices cards by cumulative units and graphemes, first stitch always whole", () => {
+    expect(cardSliceCount([])).toBe(0);
+    expect(cardSliceCount([words(10)])).toBe(1);
+    // Short tokens keep graphemes under the 270 budget so units bind.
+    const w = (n: number): string => Array.from({ length: n }, () => "w").join(" ");
+    expect(cardSliceCount([w(50), w(50)])).toBe(1);
+    expect(cardSliceCount([w(50), w(40), w(10)])).toBe(2);
+    expect(cardSliceCount([w(91), w(1)])).toBe(1);
+    // Grapheme budget binds before the unit budget here.
+    const longWords = Array.from({ length: 45 }, () => "aaaa").join(" ");
+    const shortWords = Array.from({ length: 45 }, () => "aa").join(" ");
+    expect(cardSliceCount([longWords, shortWords])).toBe(1);
+    expect(cardSliceCount([shortWords, shortWords, shortWords])).toBe(2);
+  });
+
+  it("cuts card snippets unit-aware at 6 words or 18 graphemes", () => {
+    expect(cardSnippet("one two three four five six seven")).toBe("one two three four five six...");
+    expect(cardSnippet("one two three")).toBe("one two three");
+    expect(cardSnippet(ja(20))).toBe(`${ja(18)}...`);
+    expect(cardSnippet(ja(18))).toBe(ja(18));
   });
 });

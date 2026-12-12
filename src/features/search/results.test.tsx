@@ -44,18 +44,55 @@ const handMark: HandMark = {
   createdAt: "2026-12-01T00:00:00Z",
 };
 
-/** A minimal search projection (privacy F3): only what the row renders. */
-function searchThread(overrides: Partial<SearchThreadResult> = {}): SearchThreadResult {
+/**
+ * A minimal v2 search projection (D-36). The fixture keeps the old
+ * heading/byline/threadId override vocabulary and maps it onto the
+ * card + matched stitch id, so call sites read as before.
+ */
+function searchThread(
+  overrides: Partial<SearchThreadResult> & {
+    heading?: string;
+    byline?: string | null;
+    threadId?: string;
+  } = {},
+): SearchThreadResult {
+  const { heading, byline, threadId, card, ...rest } = overrides;
+  const title = heading ?? "warm milk at midnight.";
   return {
-    threadId: "t1",
-    heading: "warm milk at midnight.",
-    form: "story",
-    lang: "en",
-    tags: ["harbour"],
+    card: {
+      id: threadId ?? "t1",
+      form: "story",
+      title,
+      lang: "en",
+      seed: null,
+      tags: ["harbour"],
+      stitchCount: 1,
+      wordCount: 0,
+      charCount: 0,
+      handCount: 0,
+      knottedAt: null,
+      lastStitchAt: "2026-12-10T09:00:00.000Z",
+      lastSnippet: null,
+      openingSnippet: title,
+      bucket: "just-opened",
+      visibleStitches: byline
+        ? [
+            {
+              id: "matched-1",
+              text: "",
+              signature: "named",
+              penName: byline,
+              isMine: false,
+              handMarkId: null,
+              colorSeq: 0,
+            },
+          ]
+        : [],
+      ...card,
+    },
     snippet: null,
-    byline: null,
-    day: "2026-12-10",
-    ...overrides,
+    ...(byline ? { matchedStitchId: "matched-1" } : {}),
+    ...rest,
   };
 }
 
@@ -75,6 +112,17 @@ function fakeClient(me: Me | null = null): StitchedClient {
     getServerSnapshot: () => state,
     signIn: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}),
+    signOutEverywhere: vi.fn(async () => {}),
+    requestMagicLink: vi.fn(async () => {}),
+    claimPenName: vi.fn(async () => {}),
+    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
+    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
+    fetchThread: vi.fn(async () => null),
+    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
+    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
+    getInviteCandidates: vi.fn(async () => []),
+    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
+    fetchSentInvites: vi.fn(async () => []),
     openThread: vi.fn(async () => {
       throw new Error("not used");
     }),
@@ -133,6 +181,8 @@ function meWithBlockedHands(blockedHands: Me["blockedHands"]): Me {
     penName: "late_ferry",
     keptDates: [],
     wordsUsedToday: 0,
+    claimed: true,
+    spoolByUnit: { word: 0, char: 0 },
     lastSignature: null,
     following: [],
     keeps: [],
@@ -163,10 +213,9 @@ describe("search result rows", () => {
       snippet: { text: "the harbour light held steady.", ranges: [[4, 11]] },
       byline: "moth",
     });
-    // The projection carries no rank, thread, hands or stitch ids.
-    expect(Object.keys(result).sort()).toEqual(
-      ["byline", "day", "form", "heading", "lang", "snippet", "tags", "threadId"],
-    );
+    // The v2 projection carries the card, the snippet window and the
+    // one named matched stitch id — no rank, thread counts or hands.
+    expect(Object.keys(result).sort()).toEqual(["card", "matchedStitchId", "snippet"]);
     renderGroups({ writers: [], tags: [], threads: [result] });
     const row = screen.getByRole("option");
     expect(row.textContent).toContain("Harbour lights");

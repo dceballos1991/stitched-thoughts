@@ -20,6 +20,7 @@ import {
 import { HandMarkPad, type HandMarkDraft } from "./hand-mark-pad";
 
 function errorCopy(code: StitchedErrorCode): string {
+  if (code === "invalid-hand-mark") return "that hand mark does not work. try drawing it again.";
   if (code === "not-found") return "your hand mark could not be saved. try again.";
   if (code === "not-allowed") return "you cannot change your hand mark right now.";
   return "something went wrong. try again.";

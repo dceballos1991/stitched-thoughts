@@ -50,6 +50,12 @@ function serverCopy(code: StitchedErrorCode, raw: string, takenNames?: Iterable<
   if (code === "not-allowed") {
     return "you are already signed in.";
   }
+  if (code === "rate-limited") {
+    return "too many tries. wait a moment and try again.";
+  }
+  if (code === "offline") {
+    return "you appear to be offline.";
+  }
   return "something went wrong. try again.";
 }
 

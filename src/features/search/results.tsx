@@ -155,17 +155,24 @@ export function ThreadRow({
   onActivate,
   onNavigate,
 }: RowProps & { result: SearchResults["threads"][number] }): ReactNode {
-  // The projection is already reader-filtered (privacy F3/F8): heading,
-  // snippet and byline arrive ready to render, and a byline exists
-  // only when the matched stitch was named and visible to this reader.
-  const { threadId, heading, snippet, byline } = result;
+  // The v2 projection is already reader-filtered (D-36): the card
+  // carries the thread, the snippet carries the match, and a byline
+  // exists only when a matched stitch id named a visible named stitch.
+  // (Interim render until plan 14b rewires this surface.)
+  const { card, snippet, matchedStitchId } = result;
+  const heading = card.title ?? card.openingSnippet ?? "";
+  const byline =
+    matchedStitchId !== undefined
+      ? (card.visibleStitches.find((stitch) => stitch.id === matchedStitchId)?.penName ??
+        null)
+      : null;
   return (
     <Link
       id={id}
       role="option"
       tabIndex={-1}
       aria-selected={active}
-      href={`/t/${threadId}`}
+      href={`/t/${card.id}`}
       onClick={onNavigate}
       onMouseEnter={onActivate}
       className={active ? `${rowLink} ${rowActive}` : rowLink}
@@ -324,7 +331,7 @@ export function ResultsGroups({
             const rowIndex = bases.thread + index;
             return (
               <ThreadRow
-                key={result.threadId}
+                key={result.card.id}
                 result={result}
                 id={searchRowId(idPrefix, "thread", index)}
                 active={rowIndex === activeIndex}

@@ -115,7 +115,10 @@ function YourWriting(): ReactNode {
       : [
           `${stitchWord(stats.threadsStitched, "thread", "threads")} stitched.`,
           `${stitchWord(stats.namedStitches, "named stitch", "named stitches")}.`,
-          `${stitchWord(stats.anonymousStitches, "anonymous stitch", "anonymous stitches")}.`,
+          // Null without recent auth: the line simply stays home.
+          ...(stats.anonymousStitches !== null
+            ? [`${stitchWord(stats.anonymousStitches, "anonymous stitch", "anonymous stitches")}.`]
+            : []),
           `kept ${stats.keptCount} ${stats.keptCount === 1 ? "time" : "times"}.`,
         ];
 

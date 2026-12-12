@@ -52,13 +52,17 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     lang: "en",
     createdAt: "2026-06-01T12:00:00.123Z",
     knottedAt: null,
+    keptByMe: false,
     stitches: [],
     ...partial,
   };
 }
 
+let mutationSeq = 0;
+const nextMutationId = (): string => `mutation-${(mutationSeq += 1)}`;
+
 describe("F3: search results carry only what the row renders", () => {
-  it("returns a minimal projection for an anonymous match: no full stitch, stitch id, hands, rank or exact time", () => {
+  it("returns a v2 projection for an anonymous match: card + snippet, no matched id, hands, rank or pen name", () => {
     const stitchWords = [
       ...Array.from({ length: 24 }, (_, i) => `filler${i}`),
       "quixotic",
@@ -72,31 +76,30 @@ describe("F3: search results carry only what the row renders", () => {
           threadId: "anon-thread",
           hand: "hand-secret-1",
           text: stitchWords,
+          createdAt: "2026-06-01T12:00:00.000Z",
         }),
       ],
     });
     const results = runSearch([thread], { q: "quixotic" }, []);
     expect(results.threads).toHaveLength(1);
     const row = results.threads[0];
-    expect(row?.threadId).toBe("anon-thread");
-    expect(row?.byline).toBeNull();
-    expect(Object.keys(row ?? {}).sort()).toEqual(
-      ["byline", "day", "form", "heading", "lang", "snippet", "tags", "threadId"],
-    );
+    expect(row?.card.id).toBe("anon-thread");
+    expect(row?.matchedStitchId).toBeUndefined();
+    // Anonymous match: the matched stitch id key is omitted entirely.
+    expect(Object.keys(row ?? {}).sort()).toEqual(["card", "snippet"]);
     // Windowed around the match, never the whole 50-word stitch.
     const snippetWords = (row?.snippet?.text ?? "").split(/\s+/u).filter(Boolean);
     expect(snippetWords.length).toBeLessThan(50);
     expect(snippetWords).toContain("quixotic");
     const [range] = row?.snippet?.ranges ?? [];
     expect(row?.snippet?.text.slice(range?.[0] ?? -1, range?.[1] ?? -1)).toBe("quixotic");
-    // Nothing to correlate with: no stitch id, hand id, rank, exact time.
+    // Nothing to correlate with: no hand id, rank or pen name; the
+    // slice stitch is anonymous and the card time is minute-truncated.
     const json = JSON.stringify(row);
-    expect(json).not.toContain("anon-stitch-1");
     expect(json).not.toContain("hand-secret-1");
     expect(json).not.toContain("\"rank\"");
-    expect(json).not.toContain("12:00:00.123");
-    expect(json).not.toContain("stitches");
-    expect(row?.day).toBe("2026-06-01");
+    expect(row?.card.visibleStitches[0]?.penName).toBeNull();
+    expect(row?.card.lastStitchAt).toBe("2026-06-01T12:00:00.000Z");
   });
 
   it("names a byline only when the matched stitch itself was signed named", () => {
@@ -123,7 +126,11 @@ describe("F3: search results carry only what the row renders", () => {
     // Either stitch may win the tie; a byline appears only for a named
     // winner — never from the other stitch in the thread.
     const row = byNamed.threads[0];
-    expect(row?.byline === null || row?.byline === "moth").toBe(true);
+    expect(
+      row?.matchedStitchId === undefined ||
+        row?.card.visibleStitches.find((stitch) => stitch.id === row?.matchedStitchId)
+          ?.penName === "moth",
+    ).toBe(true);
     const onlyNamed = makeThread({
       id: "only-named",
       stitches: [
@@ -136,7 +143,11 @@ describe("F3: search results carry only what the row renders", () => {
         }),
       ],
     });
-    expect(runSearch([onlyNamed], { q: "lanternfish" }, []).threads[0]?.byline).toBe("moth");
+    const onlyNamedRow = runSearch([onlyNamed], { q: "lanternfish" }, []).threads[0];
+    expect(onlyNamedRow?.matchedStitchId).toBe("o1");
+    expect(
+      onlyNamedRow?.card.visibleStitches.find((stitch) => stitch.id === "o1")?.penName,
+    ).toBe("moth");
   });
 
   it("headings are the title or the first opening words", () => {
@@ -145,7 +156,7 @@ describe("F3: search results carry only what the row renders", () => {
       title: "Harbour lights",
       stitches: [makeStitch({ id: "t1", threadId: "titled", text: "unrelated opening words here" })],
     });
-    expect(runSearch([titled], { q: "harbour" }, []).threads[0]?.heading).toBe("Harbour lights");
+    expect(runSearch([titled], { q: "harbour" }, []).threads[0]?.card.title).toBe("Harbour lights");
     const untitled = makeThread({
       id: "untitled",
       stitches: [
@@ -157,16 +168,16 @@ describe("F3: search results carry only what the row renders", () => {
       ],
     });
     const row = runSearch([untitled], { q: "three" }, []).threads[0];
-    expect(row?.heading).toBe("one two three four five six...");
-    expect(row?.form).toBe("fragment");
-    expect(row?.lang).toBe("en");
-    expect(row?.tags).toEqual([]);
+    expect(row?.card.openingSnippet).toBe("one two three four five six...");
+    expect(row?.card.form).toBe("fragment");
+    expect(row?.card.lang).toBe("en");
+    expect(row?.card.tags).toEqual([]);
   });
 
-  it("client.search returns the same minimal shape, with the day coarsened", async () => {
+  it("client.search returns the same v2 shape, with minute-truncated card times", async () => {
     const client = makeClient();
     await client.signIn({ penName: "tester_one" });
-    const thread = await client.openThread({
+    const thread = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "a quokka glows under the pier at midnight tonight",
@@ -177,9 +188,9 @@ describe("F3: search results carry only what the row renders", () => {
     const results = await client.search({ q: "quokka" });
     expect(results.threads).toHaveLength(1);
     const row = results.threads[0];
-    expect(row?.threadId).toBe(thread.id);
-    expect(row?.byline).toBeNull();
-    expect(row?.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(row?.card.id).toBe(thread.id);
+    expect(row?.matchedStitchId).toBeUndefined();
+    expect(row?.card.lastStitchAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/);
     const json = JSON.stringify(results);
     expect(json).not.toContain(thread.stitches[0]?.hand ?? "no-hand");
     expect(json).not.toContain("\"rank\"");
@@ -254,7 +265,7 @@ describe("F8: search honours the reader's blocks", () => {
     const row = results.threads[0];
     expect(row?.snippet?.text).toContain("visible hand");
     expect(row?.snippet?.text).not.toContain("blocked hand");
-    expect(row?.byline).toBeNull();
+    expect(row?.matchedStitchId).toBeUndefined();
     expect(JSON.stringify(results)).not.toContain("blockedwriter");
   });
 
@@ -284,7 +295,7 @@ describe("F8: search honours the reader's blocks", () => {
     await client.block({ threadId: target.id, hand: blockedStitch.hand });
     const results = await client.search({ q: distinctive ?? "" });
     for (const row of results.threads) {
-      if (row.threadId === target.id) {
+      if (row.card.id === target.id) {
         expect(row.snippet?.text).not.toContain(blockedStitch.text);
       }
     }
@@ -313,7 +324,7 @@ describe("F9: no tag counts anywhere in the contract", () => {
     const enOnly = runSearch(threads, { q: "harbour" }, ["en"]);
     const all = runSearch(threads, { q: "harbour", allLanguages: true }, ["en"]);
     expect(enOnly.tags).toEqual(all.tags);
-    expect(JSON.stringify(enOnly)).not.toContain("count");
+    expect(JSON.stringify(enOnly)).not.toContain("threadCount");
   });
 });
 
@@ -326,7 +337,7 @@ describe("F4: rank never leaves the boundary and ordering is frozen daily", () =
     }
     expect(JSON.stringify(snapshot)).not.toContain("\"rank\"");
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "harbourwatch alpha words here now",
@@ -341,7 +352,7 @@ describe("F4: rank never leaves the boundary and ordering is frozen daily", () =
   it("a same-day keep cannot move search order (frozen at the boundary)", async () => {
     const client = makeClient();
     await client.signIn({ penName: "tester_one" });
-    const first = await client.openThread({
+    const first = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "harbourwatch alpha words here now",
@@ -349,7 +360,7 @@ describe("F4: rank never leaves the boundary and ordering is frozen daily", () =
       useSeed: false,
       tags: [],
     });
-    const second = await client.openThread({
+    const second = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "harbourwatch beta words here now",
@@ -358,7 +369,7 @@ describe("F4: rank never leaves the boundary and ordering is frozen daily", () =
       tags: [],
     });
     const before = (await client.search({ q: "harbourwatch" })).threads.map(
-      (row) => row.threadId,
+      (row) => row.card.id,
     );
     expect(before).toEqual(expect.arrayContaining([first.id, second.id]));
     // A keep moved this thread's live rank by exactly 3 under the old
@@ -366,7 +377,7 @@ describe("F4: rank never leaves the boundary and ordering is frozen daily", () =
     await client.toggleKeep(first.id);
     await client.toggleKeep(first.id);
     const after = (await client.search({ q: "harbourwatch" })).threads.map(
-      (row) => row.threadId,
+      (row) => row.card.id,
     );
     expect(after).toEqual(before);
   });
@@ -377,7 +388,7 @@ describe("F5: the daily snapshot freezes at the UTC boundary instant", () => {
     vi.setSystemTime(new Date(Date.UTC(2026, 5, 10, 23, 30, 0)));
     const client = makeClient();
     await client.signIn({ penName: "tester_one" });
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "boundary alpha words before midnight",
@@ -389,7 +400,7 @@ describe("F5: the daily snapshot freezes at the UTC boundary instant", () => {
     // first commit after the boundary — the old mechanism counted it
     // in the snapshot labelled as of this day.
     vi.setSystemTime(new Date(Date.UTC(2026, 5, 11, 0, 1, 0)));
-    await client.openThread({
+    await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: "boundary beta words after midnight",
@@ -464,6 +475,7 @@ describe("F12: invite notices never name an anonymous-only inviter", () => {
       lang: "en",
       createdAt: "2026-06-10T12:00:00.000Z",
       knottedAt: null,
+      keptByMe: false,
       stitches: [
         {
           id: "crafted-stitch",
@@ -520,7 +532,7 @@ describe("F15: ids are random and non-sequential", () => {
     await client.signIn({ penName: "tester_one" });
     const meId = client.getSnapshot().me?.id ?? "";
     expect(meId).not.toMatch(/^me-\d+$/);
-    const first = await client.openThread({
+    const first = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(5),
@@ -528,7 +540,7 @@ describe("F15: ids are random and non-sequential", () => {
       useSeed: false,
       tags: [],
     });
-    const second = await client.openThread({
+    const second = await client.openThread({ clientMutationId: nextMutationId(),
       form: "fragment",
       title: null,
       text: words(4),

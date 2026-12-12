@@ -390,6 +390,7 @@ function NewThreadEntry({
         /* The detected language, or the writer's pick; undetected is
            left to the client, which detects from the opening itself. */
         lang: publishPrimary === "" || publishPrimary === "und" ? undefined : publishPrimary,
+        clientMutationId: globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`,
       });
       sound?.play("thread.open");
       publishSequel({

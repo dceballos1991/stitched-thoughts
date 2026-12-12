@@ -211,6 +211,7 @@ export function NewThreadForm({
     lang,
     createdAt: now,
     knottedAt: null,
+    keptByMe: false,
     stitches: count > 0 ? [openingStitch] : [],
   };
 

@@ -85,6 +85,8 @@ function makeClient(initialThreads: ClientState["threads"] = []) {
           penName,
           keptDates: [],
           wordsUsedToday: 0,
+          claimed: true,
+          spoolByUnit: { word: 0, char: 0 },
           lastSignature: null,
           following: [],
           keeps: [],
@@ -95,6 +97,17 @@ function makeClient(initialThreads: ClientState["threads"] = []) {
       notify();
     }),
     signOut: vi.fn(async () => {}),
+    signOutEverywhere: vi.fn(async () => {}),
+    requestMagicLink: vi.fn(async () => {}),
+    claimPenName: vi.fn(async () => {}),
+    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
+    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
+    fetchThread: vi.fn(async () => null),
+    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
+    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
+    getInviteCandidates: vi.fn(async () => []),
+    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
+    fetchSentInvites: vi.fn(async () => []),
     openThread: vi.fn(async () => {
       throw new Error("not used");
     }),
@@ -272,6 +285,7 @@ describe("SignInDialog", () => {
         lang: "en",
         createdAt: "2026-12-11T10:00:00",
         knottedAt: null,
+        keptByMe: false,
         stitches: [
           {
             id: "s1",
