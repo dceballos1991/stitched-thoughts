@@ -1,11 +1,11 @@
 "use client";
 
 /*
- * The sound bell (ui1): a small hand-drawn-feeling bell drawn for this
- * app's icon set — round caps, a slightly uneven lip and an off-centre
- * clapper, so it reads as ink rather than a pictogram. Three states:
- * muted (a soft diagonal stroke, no clapper ring), plain (sounds on),
- * and with a sound arc (sounds and music on).
+ * The sound chime (ui1, Opus): a small hand-drawn wind chime — an uneven
+ * bar, three hollow tubes of different lengths and a striker — so it never reads
+ * as the notification bell. Three states: muted (tubes hang straight, a
+ * soft diagonal stroke), sounds on (tubes sway apart), and sounds and
+ * music on (two faint sound arcs).
  */
 import type { SVGProps } from "react";
 import { cx } from "../cx";
@@ -28,15 +28,23 @@ export function SoundBellIcon({
       className={cx("size-4 shrink-0", className)}
       {...props}
     >
-      <circle cx="12" cy="3.6" r="1.05" />
-      <path d="M6.9 16.8 C6.7 12.6 7.3 9.3 9.1 7.2 C10.1 6.1 11 5.7 12 5.7 C13 5.7 13.9 6.1 14.9 7.2 C16.7 9.3 17.3 12.6 17.1 16.8" />
-      <path d="M5.6 18.9 C8.2 19.8 15.8 19.6 18.4 18.7" />
-      {muted ? (
-        <path d="M4.8 4.4 C8.5 9.6 14.5 15.4 19.2 19.6" />
-      ) : (
-        <circle cx="12.7" cy="20.8" r="1.1" />
-      )}
-      {music && !muted ? <path d="M19.6 5.6 C20.4 6.9 20.4 8.4 19.6 9.7" /> : null}
+      {/* the cord and an uneven hanging bar */}
+      <path d="M12 1.8 V3.6" />
+      <path d="M4.6 4.1 C8.4 3.5 15.6 3.6 19.4 4.2" />
+      {/* three hollow tubes of different lengths; they sway when sound is on */}
+      <rect x="5.3" y="6" width="2.4" height="9.4" rx="1.2" transform={muted ? undefined : "rotate(6 6.5 6)"} />
+      <rect x="10.8" y="6" width="2.4" height="7" rx="1.2" />
+      <rect x="16.3" y="6" width="2.4" height="11.6" rx="1.2" transform={muted ? undefined : "rotate(-5 17.5 6)"} />
+      {/* the striker on its own cord, below the short middle tube */}
+      <path d="M12 13 V17.6" />
+      <circle cx="12" cy="19.4" r="1.7" />
+      {muted ? <path d="M3.6 21.4 C8.6 16 15 9.2 20.4 2.8" /> : null}
+      {music && !muted ? (
+        <>
+          <path d="M21.2 15.2 C22 16.2 22 17.6 21.2 18.6" />
+          <path d="M2.8 13.2 C2 14.2 2 15.6 2.8 16.6" />
+        </>
+      ) : null}
     </svg>
   );
 }
