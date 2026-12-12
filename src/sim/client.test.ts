@@ -2797,6 +2797,10 @@ describe("daily line contract (daily line round, WP0)", () => {
     });
     expect(opened.dailyLineId).toBe(today.id);
     expect(threadById(client, opened.id).dailyLineId).toBe(today.id);
+    /* Integration round: the served thread derives its head words from
+       the id at serve time, and the snapshot agrees with the return. */
+    expect(opened.dailyLineHead).toBe(today.text);
+    expect(threadById(client, opened.id).dailyLineHead).toBe(today.text);
 
     for (const stale of [yesterday.id, spanishToday.id, "en-999", "bogus", ""]) {
       const thread = await client.openThread({
@@ -2811,6 +2815,28 @@ describe("daily line contract (daily line round, WP0)", () => {
       text: "a continuation with no line at all",
     });
     expect(headless.dailyLineId).toBeNull();
+    expect(headless.dailyLineHead).toBeNull();
+  });
+
+  it("resolves every served thread's head from its line id, and never stores head words", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const snapshot = client.getSnapshot();
+    for (const thread of snapshot.threads) {
+      expect(thread.dailyLineHead).toBe(
+        resolveDailyLine(thread.dailyLineId)?.text ?? null,
+      );
+    }
+    // The persisted state carries ids only: no stored thread holds head
+    // words, so a past day's head resolves from the table, never a copy.
+    const payload = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as { state: { threads: Array<Record<string, unknown>> } };
+    for (const stored of payload.state.threads) {
+      expect("dailyLineHead" in stored).toBe(false);
+    }
   });
 
   it("serves the wall as words-only cards, stable within the day, never mine", async () => {
@@ -2976,5 +3002,36 @@ describe("v7 migration (daily line round, WP0)", () => {
     ) as { version: number };
     expect(stored.version).toBe(7);
     expect(globalThis.localStorage?.getItem("st-sim-v6")).toBeNull();
+  });
+
+  it("serves a past day's head resolved by id, dropping any stored copy", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const payload = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as {
+      state: { threads: Array<Record<string, unknown> & { id: string }> };
+    };
+    const [t0, t1] = payload.state.threads;
+    if (t0 === undefined || t1 === undefined) {
+      throw new Error("seed threads missing");
+    }
+    /* A stored head is never trusted: the serve path derives the words
+       from the id alone, for past lines exactly as for today's. */
+    t0.dailyLineId = "en-001";
+    t0.dailyLineHead = "forged words that must not serve";
+    t1.dailyLineId = "en-999";
+    t1.dailyLineHead = "forged as well";
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const migrated = makeClient();
+    migrated.hydrate();
+    expect(threadById(migrated, t0.id).dailyLineHead).toBe(
+      resolveDailyLine("en-001")?.text,
+    );
+    expect(threadById(migrated, t1.id).dailyLineHead).toBeNull();
+    expect(threadById(migrated, t1.id).dailyLineId).toBeNull();
   });
 });

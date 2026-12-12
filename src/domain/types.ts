@@ -48,6 +48,15 @@ export type Thread = {
    */
   dailyLineId: string | null;
   /**
+   * The head words for `dailyLineId`, resolved from the line table when
+   * the thread is served — derived at read time, never stored on the
+   * thread, so a past day's thread still shows its head. Null exactly
+   * when `dailyLineId` is null or no longer resolves. The head is a
+   * given of its day: never a hand, never counted toward either cap or
+   * the spool, and carrying no colour or byline.
+   */
+  dailyLineHead: string | null;
+  /**
    * No `rank` field (privacy F4): the opaque ordering signal never
    * leaves the server/sim boundary. Clients receive already-ordered
    * projections only; nothing in a snapshot or search payload carries it.

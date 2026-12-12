@@ -220,9 +220,10 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   whole body, line included.
 - **The line part**: mono `text-micro uppercase text-ink-faint` "today's line" label, the
   line in serif italic `text-piece`, then mono `text-ui text-ink-soft` "continue it, if you
-  want." with the quiet new-thread button pulled to the text edge (`-ml-4`, like the seed
-  door). At zero spool the invitation is replaced by the footer "no words left today." in
-  the same mono voice. A null line renders nothing in this slot.
+  want." with WP2's primary small `DailyLineButton` ("continue the line") at the text edge —
+  the block's one line action (integration round; no second plain "start a thread" door, the
+  seed door below stays as it was). At zero spool the invitation is replaced by the footer
+  "no words left today." in the same mono voice. A null line renders nothing in this slot.
 - **Doors strip**: a `border-b border-rule` band (`pt-4 pb-2`) of hairline-divided rows —
   no cards, nothing heavier than the feed. Each row is one whole-row link (`min-h-11`,
   `py-2`): the opening words in serif (`text-ui`, `sm:text-piece`) clipped to one line
@@ -253,8 +254,8 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 
 - **Door**: one quiet `ResponsiveDialogTrigger` ("see other lines from today.") in the full
   thread's action row, beside share, keep and invite — never on feed cards, never auto-opened.
-  It renders only on today's line thread after a publish today, so the row is unchanged for
-  every other thread.
+  It renders on the thread landed in after any first publish today (integration round), and
+  never on a past day's line thread, so the row is unchanged before a publish today.
 - **Sheet** (`src/features/reading/wall-sheet.tsx`): the shared `ResponsiveDialog` (centred
   sheet wide, bottom drawer on phones). Title "other lines from today.", description
   "tap a line to open its thread.", then today's line as context — a `today's line.` micro
@@ -267,8 +268,8 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   itself stays silent, like search (ruling T6); no new sound tokens.
 - **Head and meta on the thread**: "began with today's line." is one mono `text-meta`
   `text-ink-faint` row under the meta line, in card and full views alike (line threads only).
-  Today's head stands above stitch one in both views: the same micro label over serif italic
-  `text-ink-soft` words, with no knot and no `data-thread` colour — a given, typeset quieter
-  than any hand's ink. Past days show the meta row without the block (the seam carries no
-  past head words). No new tokens and no new `src/ui` primitives; every part is token classes
-  in the feature over the existing kit. Captures: `docs/shots/wall-*.png`.
+  The derived head (`Thread.dailyLineHead`, integration round) stands above stitch one in
+  both views on every day alike: the same micro label over serif italic `text-ink-soft`
+  words, with no knot and no `data-thread` colour — a given, typeset quieter than any hand's
+  ink. No new tokens and no new `src/ui` primitives; every part is token classes in the
+  feature over the existing kit. Captures: `docs/shots/wall-*.png`, `docs/shots/dl-*.png`.

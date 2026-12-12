@@ -146,7 +146,10 @@ type InternalStitch = Omit<Stitch, "handMark"> & {
   handMarkRef?: string | null;
 };
 type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
-type InternalThread = Omit<Thread, "stitches"> & { stitches: InternalStitch[] };
+/* Stored threads never carry the head words: `dailyLineHead` is derived
+   from the line table at serve time (see `dailyLineHeadFor`), so copies
+   cannot drift and a past day's head still resolves. */
+type InternalThread = Omit<Thread, "stitches" | "dailyLineHead"> & { stitches: InternalStitch[] };
 type InternalState = Omit<ClientState, "threads" | "me"> & {
   threads: InternalThread[];
   me: InternalMe | null;
@@ -370,7 +373,7 @@ function computeStatsSnapshot(
   }
   const snapshot: Record<string, PublicStats> = {};
   for (const penName of names) {
-    const stats = computePublicStats(frozen, penName, keepsBy, asOf);
+    const stats = computePublicStats(frozen.map(serveThread), penName, keepsBy, asOf);
     if (stats.threadsStitched > 0) snapshot[penName] = stats;
   }
   return snapshot;
@@ -412,6 +415,16 @@ function dailyLineForInternal(internal: InternalState): DailyLine | null {
   return dailyLineForDate(localDate(internal.now), shard);
 }
 
+/** The head words a stored line id resolves to, or null when headless. */
+function dailyLineHeadFor(thread: InternalThread): string | null {
+  return resolveDailyLine(thread.dailyLineId)?.text ?? null;
+}
+
+/** A stored thread as the domain rules read it: head derived, never stored. */
+function serveThread(thread: InternalThread): Thread {
+  return { ...thread, dailyLineHead: dailyLineHeadFor(thread) };
+}
+
 function toSnapshot(
   internal: InternalState,
   sentInvites: ClientState["sentInvites"] = [],
@@ -432,6 +445,9 @@ function toSnapshot(
       tags: [...(thread.tags ?? [])],
       lang: thread.lang ?? "und",
       dailyLineId: thread.dailyLineId ?? null,
+      /* Derived at serve time (integration round): the head words for
+         this thread's line id, every day alike, never stored. */
+      dailyLineHead: dailyLineHeadFor(thread),
       // No rank on snapshot threads (code#14): the opaque ordering
       // signal stays inside the client; search reads its own rank map.
       createdAt: thread.createdAt,
@@ -484,6 +500,7 @@ function searchThreads(internal: InternalState): Thread[] {
     tags: [...(thread.tags ?? [])],
     lang: thread.lang ?? "und",
     dailyLineId: thread.dailyLineId ?? null,
+    dailyLineHead: dailyLineHeadFor(thread),
     createdAt: thread.createdAt,
     knottedAt: thread.knottedAt,
     stitches: thread.stitches.map((stitch) => {
@@ -787,8 +804,13 @@ function migrateState(raw: unknown): InternalState | null {
     // resolves against the shard tables is dropped to null, never kept
     // as a dangling reference.
     const resolvedLine = resolveDailyLine(thread.dailyLineId);
+    /* The head words are derived at serve time and never stored: any
+       stored copy a hostile or older payload carries is dropped here,
+       so the snapshot alone decides what a head reads. */
+    const storedThread = { ...thread };
+    delete storedThread.dailyLineHead;
     return {
-      ...thread,
+      ...storedThread,
       tags,
       lang,
       dailyLineId: resolvedLine !== null ? resolvedLine.id : null,
@@ -2328,7 +2350,7 @@ export function createSimClient(): SimClient {
     async suggestTags(prefix) {
       // Scoped to the reader-visible corpus (privacy F17): the
       // session's languages and blocks filter exactly as in search.
-      return suggestTagsFromThreads(state.threads, prefix, {
+      return suggestTagsFromThreads(searchThreads(state), prefix, {
         readLanguages: state.readLanguages ?? [],
         blockedHands: state.me?.blockedHands ?? [],
       });

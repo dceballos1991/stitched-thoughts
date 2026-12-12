@@ -28,6 +28,12 @@ export type StitchedClient = {
    * headless thread instead (`dailyLineId: null` on the result) and
    * never blocks publishing. Head words never spend spool and never
    * count toward either thread cap.
+   *
+   * Every thread the seam serves (snapshots, open results, profiles)
+   * also carries `dailyLineHead`: the head words resolved from the
+   * line table by its `dailyLineId` at serve time — derived, never
+   * stored on the thread, and null for headless threads — so a past
+   * day's thread still shows the head it began with.
    */
   openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean; tags: string[]; lang?: string; dailyLineId?: string }): Promise<Thread>;
   /**

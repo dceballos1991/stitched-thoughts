@@ -105,6 +105,7 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     tags: [],
     lang: "en",
     dailyLineId: null,
+    dailyLineHead: null,
     createdAt: hoursAgo(30),
     knottedAt: null,
     stitches: [],
@@ -115,6 +116,7 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
 const lineThread = makeThread({
   id: "line-1",
   dailyLineId: HEAD.id,
+  dailyLineHead: HEAD.text,
   stitches: [
     makeStitch({ id: "s1", text: "we waited on the wet platform together" }),
     makeStitch({ id: "s2", hand: "hand-2", text: "and the announcement said nothing at all", createdAt: hoursAgo(2) }),
@@ -124,6 +126,9 @@ const lineThread = makeThread({
 const yesterdayThread = makeThread({
   id: "line-yesterday",
   dailyLineId: "en-001",
+  /* The derived head for en-001 (integration round): served for every
+     day alike, so a past thread typesets the head it began with. */
+  dailyLineHead: "she left the kettle on while",
   stitches: [makeStitch({ id: "y1", threadId: "line-yesterday", text: "yesterday's continuation, still open" })],
 });
 
@@ -135,6 +140,7 @@ const ordinaryThread = makeThread({
 const knottedLineThread = makeThread({
   id: "line-knotted",
   dailyLineId: HEAD.id,
+  dailyLineHead: HEAD.text,
   knottedAt: hoursAgo(1),
   stitches: [
     makeStitch({ id: "k1", threadId: "line-knotted", text: "the first hand begins" }),
@@ -514,9 +520,22 @@ describe("ThreadView wall door, head and meta (WP3)", () => {
     expect(screen.queryByRole("button", { name: "see other lines from today." })).toBeNull();
   });
 
-  it("hides the door on an ordinary thread, published today or not", () => {
+  it("shows the door on an ordinary thread after a publish today (any publish unlocks the wall)", () => {
     renderThread(ordinaryThread, makeState());
+    expect(screen.getByRole("button", { name: "see other lines from today." })).toBeTruthy();
+  });
+
+  it("hides the door on an ordinary thread before any publish today", () => {
+    renderThread(ordinaryThread, makeState({ me: makeMe({ keptDates: [] }) }));
     expect(screen.queryByRole("button", { name: "see other lines from today." })).toBeNull();
+  });
+
+  it("opens today's wall from an ordinary thread after an ordinary publish today", async () => {
+    const user = userEvent.setup();
+    const fake = renderThread(ordinaryThread, makeState());
+    await user.click(screen.getByRole("button", { name: "see other lines from today." }));
+    expect(await screen.findByText("first wall words about the harbour lights")).toBeTruthy();
+    expect(fake.getDailyWall).toHaveBeenCalledWith(HEAD.id);
   });
 
   it("hides the door on yesterday's line thread: yesterday's wall does not exist", () => {
@@ -558,16 +577,26 @@ describe("ThreadView wall door, head and meta (WP3)", () => {
     expect(screen.queryByRole("button", { name: /stitch 3/ })).toBeNull();
   });
 
-  it("keeps the meta line on yesterday's thread but shows no head words", () => {
+  it("keeps the meta line on yesterday's thread and typesets its past head from the derived field", () => {
     renderThread(yesterdayThread, makeState());
     expect(screen.getByText("began with today's line.")).toBeTruthy();
-    expect(document.querySelector("[data-daily-line-head]")).toBeNull();
+    const head = document.querySelector<HTMLElement>("[data-daily-line-head]");
+    expect(head?.textContent).toContain("she left the kettle on while");
+    // Still a given, not a hand: no knot button of its own.
+    expect(head?.querySelectorAll("button").length).toBe(0);
+    expect(head?.querySelectorAll("[data-thread]").length).toBe(0);
   });
 
   it("shows neither head nor meta on an ordinary thread", () => {
     renderThread(ordinaryThread, makeState());
     expect(screen.queryByText("began with today's line.")).toBeNull();
     expect(document.querySelector("[data-daily-line-head]")).toBeNull();
+  });
+
+  it("typesets a past day's head on the feed card too, from the derived field", () => {
+    renderWith(<ThreadView thread={yesterdayThread} variant="card" />, {}, makeState());
+    expect(document.querySelector("[data-daily-line-head]")?.textContent).toContain("she left the kettle on while");
+    expect(screen.getByText("began with today's line.")).toBeTruthy();
   });
 
   it("carries head and meta on the feed card too", () => {

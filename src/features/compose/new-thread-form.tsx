@@ -228,6 +228,7 @@ export function NewThreadForm({
     tags: [...tags],
     lang,
     dailyLineId: pinnedHead?.id ?? null,
+    dailyLineHead: pinnedHead?.text ?? null,
     createdAt: now,
     knottedAt: null,
     stitches: count > 0 ? [openingStitch] : [],

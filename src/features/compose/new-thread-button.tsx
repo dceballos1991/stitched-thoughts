@@ -526,12 +526,17 @@ function NewThreadEntry({
          button is reachable before any reveal wall exists and exactly
          one sheet ever covers the thread. An ordinary thread, or a
          line id the client no longer accepts, finishes at once. */
+      /* The head the sheet quotes is the one the seam served with the
+         thread (derived from its line id); the pinned/today words are
+         the fallback for a client that serves ids without heads. */
       const publishedHead =
-        thread.dailyLineId !== null && pinnedLine !== null && thread.dailyLineId === pinnedLine.id
-          ? pinnedLine.text
-          : thread.dailyLineId !== null && todayLine?.id === thread.dailyLineId
-            ? todayLine.text
-            : "";
+        thread.dailyLineHead !== null && thread.dailyLineHead.trim() !== ""
+          ? thread.dailyLineHead
+          : thread.dailyLineId !== null && pinnedLine !== null && thread.dailyLineId === pinnedLine.id
+            ? pinnedLine.text
+            : thread.dailyLineId !== null && todayLine?.id === thread.dailyLineId
+              ? todayLine.text
+              : "";
       if (thread.dailyLineId !== null && publishedHead.trim() !== "") {
         pendingFinishRef.current = {
           thread,

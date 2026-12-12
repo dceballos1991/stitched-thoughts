@@ -25,7 +25,7 @@ import { canAddStitch, dailyDoors, openBucket, wordsLeftToday } from "@/domain/r
 import type { OpenBucket } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
-import { NewThreadButton } from "@/features/compose";
+import { DailyLineButton } from "@/features/compose";
 import { STITCH_BLOCK_COPY } from "@/features/compose/controls";
 import { SeedStrip } from "./seed-strip";
 
@@ -38,9 +38,11 @@ const STRETCH_LABELS: Record<OpenBucket, string> = {
 
 /**
  * Today's line inside the today block: the line itself in serif italic,
- * then the invitation. The button is the ordinary new-thread entry point;
- * WP2 pins today's line as the thread's head through this same door
- * (`dailyLineId` in `openThread`), so one seam collects it here.
+ * then the invitation with the block's one line action. The button is
+ * WP2's `DailyLineButton`: it opens the line composer with today's line
+ * pinned as the head (`dailyLineId` through drafts and publish), so
+ * "continue it, if you want." never opens an ordinary headless sheet.
+ * The block's only other door is the seed strip's own, below.
  */
 function LinePart(): React.ReactNode {
   const state = useStitched((clientState) => clientState);
@@ -58,10 +60,8 @@ function LinePart(): React.ReactNode {
       ) : (
         <>
           <p className="font-mono text-ui text-ink-soft">continue it, if you want.</p>
-          {/* Pull the quiet button to the column's text edge, like every
-              other quiet action (the seed door does the same). */}
-          <div className="-ml-4">
-            <NewThreadButton variant="inline" />
+          <div>
+            <DailyLineButton />
           </div>
         </>
       )}

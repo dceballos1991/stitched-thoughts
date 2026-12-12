@@ -27,6 +27,7 @@ function lineThread(overrides: Partial<Thread> = {}): Thread {
     tags: [],
     lang: "en",
     dailyLineId: "en-017",
+    dailyLineHead: "the receipt in her pocket listed the total before",
     createdAt: "2026-12-12T09:00:00.000Z",
     knottedAt: null,
     stitches: [opening()],

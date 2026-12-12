@@ -104,6 +104,7 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     tags: [],
     lang: "en",
     dailyLineId: null,
+    dailyLineHead: null,
     createdAt: "2026-12-01T09:00:00.000Z",
     knottedAt: null,
     stitches: [],
@@ -311,7 +312,10 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     expect(within(block).getByText("tide")).toBeTruthy();
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
     expect(within(block).getByText("continue it, if you want.")).toBeTruthy();
-    expect(within(block).getByRole("button", { name: "start a thread" })).toBeTruthy();
+    /* One line action only (integration round): WP2's line button, never
+       a second plain "start a thread" beside the seed door. */
+    expect(within(block).getByRole("button", { name: "continue the line" })).toBeTruthy();
+    expect(within(block).queryByRole("button", { name: "start a thread" })).toBeNull();
 
     const text = block.textContent ?? "";
     const seedAt = text.indexOf("tide");
@@ -354,7 +358,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
     expect(within(block).getByText("no words left today.")).toBeTruthy();
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
-    expect(within(block).queryByRole("button", { name: "start a thread" })).toBeNull();
+    expect(within(block).queryByRole("button", { name: "continue the line" })).toBeNull();
   });
 
   it("offers the line signed out too (the button opens sign-in)", () => {
@@ -362,7 +366,18 @@ describe("the today block (daily line WP1, ruling T1)", () => {
 
     const block = todayBlock();
     expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
-    expect(within(block).getByRole("button", { name: "start a thread" })).toBeTruthy();
+    expect(within(block).getByRole("button", { name: "continue the line" })).toBeTruthy();
+  });
+
+  it("opens the line composer with today's line pinned from the block's one line action", async () => {
+    const user = userEvent.setup();
+    renderStrip(makeState());
+
+    await user.click(screen.getByRole("button", { name: "continue the line" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("today's line.")).toBeTruthy();
+    /* The pinned head typesets quoted, as it stands in the artifact. */
+    expect(dialog.textContent).toContain(LINE_TEXT);
   });
 
   it("collapses as one block: the seed word stays, the line goes with it", async () => {

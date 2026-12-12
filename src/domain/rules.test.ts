@@ -85,6 +85,7 @@ function makeThread(id: string, stitches: Stitch[], overrides: Partial<Thread> =
     tags: [],
     lang: "en",
     dailyLineId: null,
+    dailyLineHead: null,
     createdAt: "2026-06-01T12:00:00Z",
     knottedAt: null,
     stitches,

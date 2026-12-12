@@ -13,6 +13,7 @@ const thread: Thread = {
   tags: [],
   lang: "en",
   dailyLineId: null,
+  dailyLineHead: null,
   createdAt: "2026-12-11T09:00:00.000Z",
   knottedAt: null,
   stitches: [

@@ -120,12 +120,12 @@ function DailyLineMeta({ thread }: { thread: Thread }) {
 }
 
 /**
- * The given head above stitch one, typeset as a given: the day's words in
- * serif italic under a quiet label, with no knot, number, colour or byline
- * — the head is never a hand. The words are today's line from the snapshot
- * when this thread was opened on it; a past day's head has no words on the
- * seam (threads store the id only), so yesterday's threads show the meta
- * line above without the block.
+ * The given head above stitch one, typeset as a given: the words in
+ * serif italic under a quiet label, with no knot, number, colour or
+ * byline — the head is never a hand. The words are `dailyLineHead`,
+ * resolved from the line table by the thread's line id when the thread
+ * is served (integration round), so every day's head stands here, not
+ * only today's; the meta line above names it whenever the id is set.
  */
 function DailyLineHead({ headText }: { headText: string | null }) {
   if (headText === null || headText === "") {
@@ -137,11 +137,6 @@ function DailyLineHead({ headText }: { headText: string | null }) {
       <p className="font-serif text-piece italic wrap-anywhere text-ink-soft">{headText}</p>
     </div>
   );
-}
-
-/** Today's line words for this thread, or null when it was not opened on today's line. */
-function todayHeadText(thread: Thread, dailyLineId: string | null, dailyLineText: string): string | null {
-  return thread.dailyLineId !== null && thread.dailyLineId === dailyLineId ? dailyLineText : null;
 }
 
 const quietLink =
@@ -341,7 +336,6 @@ function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full
 
 function CardThread({ thread }: { thread: Thread }) {
   const client = useClient();
-  const dailyLine = useStitched((state) => state.dailyLine ?? null);
   const { me, now, readLanguages } = useStitched((state) => ({ me: state.me, now: state.now, readLanguages: state.readLanguages }));
   const visible = visibleStitches(thread, me);
   const { stitches, hasMore, moreCount } = cardStitches(thread, visible);
@@ -381,7 +375,7 @@ function CardThread({ thread }: { thread: Thread }) {
       ) : null}
 
       <div className="mt-3">
-        <DailyLineHead headText={todayHeadText(thread, dailyLine?.id ?? null, dailyLine?.text ?? "")} />
+        <DailyLineHead headText={thread.dailyLineHead} />
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
       </div>
 
@@ -566,17 +560,20 @@ function FullThread({ thread }: { thread: Thread }) {
   const visible = visibleStitches(thread, me);
   const stitches = visible.map((stitch, index) => ({ stitch, index }));
   const titled = hasTitle(thread);
-  /* The wall door (WP3): only on a thread opened on today's line, and only
-     once I have published today — any publish unlocks it, and it is offered
-     here on the thread, never imposed over the thread or its share slip.
-     Yesterday's line has no wall. A client without getDailyWall hides it
+  /* The wall door (WP3, integration round): once I have published
+     today — any publish unlocks it, a new thread, a door stitch or an
+     ordinary stitch alike, never the line stitch itself — the door
+     stands on the thread I land in, offering today's wall. It stays
+     off threads opened on a past day's line: yesterday's wall does
+     not exist, and today's wall is not offered from yesterday's
+     thread. Offered here on the thread, never imposed over the
+     thread or its share slip. A client without getDailyWall hides it
      inside WallSheet. */
   const wallLineId =
-    thread.dailyLineId !== null &&
     dailyLine !== null &&
-    thread.dailyLineId === dailyLine.id &&
-    keptToday(me, now)
-      ? thread.dailyLineId
+    keptToday(me, now) &&
+    (thread.dailyLineId === null || thread.dailyLineId === dailyLine.id)
+      ? dailyLine.id
       : null;
 
   /* Entering the thread: remember that I have seen it up to now (the
@@ -672,7 +669,7 @@ function FullThread({ thread }: { thread: Thread }) {
       )}
 
       <div className="mt-4">
-        <DailyLineHead headText={todayHeadText(thread, dailyLine?.id ?? null, dailyLine?.text ?? "")} />
+        <DailyLineHead headText={thread.dailyLineHead} />
         <ThreadBody
           thread={thread}
           stitches={stitches}

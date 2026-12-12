@@ -81,6 +81,7 @@ function makeThread(): Thread {
     tags: [],
     lang: "en",
     dailyLineId: null,
+    dailyLineHead: null,
     createdAt: NOW,
     knottedAt: null,
     stitches: [
@@ -389,6 +390,7 @@ describe("publish sounds", () => {
       tags: base.tags,
       lang: base.lang,
       dailyLineId: base.dailyLineId,
+      dailyLineHead: base.dailyLineHead,
       createdAt: base.createdAt,
       knottedAt: null,
       stitches: [{ ...opening, text: "word ".repeat(459).trim() }],

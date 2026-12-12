@@ -349,6 +349,9 @@ WP1–WP3 build the daily block, the line composer and the wall on top.
 line the thread was opened on, or null for an ordinary thread. The head words are never stored on
 the thread — they resolve from the shard line table by id, so copies cannot drift — and the head
 is never a hand among the stitches: no colour, no colophon place, no word or stitch count.
+`Thread.dailyLineHead: string | null` is that resolution, derived at serve time whenever the
+seam serves a thread (integration round) and null exactly when the id is null or no longer
+resolves; stored threads carry the id only, and a stored copy of the words is dropped unread.
 `ClientState.dailyLine?: DailyLine | null` (`{ id; text; date; lang }`, date the local spool day)
 carries today's line for the reader's shard; null hides the card. `DailyWallCard = { threadId;
 text }` is the wall's whole projection. `NewThreadDraft.dailyLineId?: string | null` makes a
@@ -415,8 +418,9 @@ the seed strip did — the explanation line, the compact seed rows, the "start a
 <seed>" door, the session collapse, `seed.reveal` on the first showing only — works
 unchanged underneath (ruling T7: the seed keeps working exactly as today for writers who
 ignore the line). Under the seed line sits today's line: a quiet micro label, the line in
-serif italic, then "continue it, if you want." with the new-thread button (the ordinary
-entry point; WP2 pins the line as the head through it). Collapsing hides the whole block
+serif italic, then "continue it, if you want." with WP2's `DailyLineButton` — the block's one
+line action, opening the line composer with the head pinned (integration round; the seed
+door below remains the block's only other door). Collapsing hides the whole block
 body, line included, for the session. A null line hides only the line part; no seed shows
 a line-only band; neither renders nothing. At zero words left (signed in) the invitation
 gives way to the footer "no words left today." — the line still shows, the door does not.
@@ -473,7 +477,10 @@ wall exists and never depends on it. A confirmed copy plays the existing `share`
 a failure is stated in words ("couldn't copy the text. try again.") and the sheet stays.
 The hand-mark offer, when one is due, is deferred until the sheet closes, so exactly one
 sheet ever covers the thread; the toast and the focus landing ride along with the delayed
-navigation. Ordinary publishes finish at once, as before.
+navigation. Ordinary publishes finish at once, as before — and so does a stitch published
+into an existing line thread: the chair plan gives the share-first sheet to the line
+opening only, so no sheet follows a continuation (integration round, checked against the
+plan and left as WP2 built it).
 
 **The artifact (`src/features/share/daily-share.ts`).** Plain text, built on the device,
 copied only by the writer, quoting only the shared line — never any stitch, including the
@@ -499,10 +506,11 @@ Binding decisions live in `docs/plans/daily-line.md`; the Opus rulings at its to
 any conflict with the chair text. WP3 landed the reveal wall and the reading of a line thread;
 WP1 (the daily block and doors) and WP2 (the line composer and published sheet) build beside it.
 
-**The door.** On a thread opened on today's line, one quiet door sits in the thread's action row —
-"see other lines from today." — beside share, keep and invite. It appears only once I have
-published today (any publish unlocks the wall, never the line stitch itself), only on today's
-line (yesterday's wall does not exist), and only when the client serves the wall seam
+**The door.** One quiet door sits in the thread's action row — "see other lines from today." —
+beside share, keep and invite. It appears on the thread I land in after any first publish
+today (integration round: a new thread, a door stitch and an ordinary stitch all unlock it,
+never the line stitch itself), but never on a thread opened on a past day's line
+(yesterday's wall does not exist), and only when the client serves the wall seam
 (`getDailyWall`); a client without it has no door. It is offered, never imposed: nothing opens
 over the thread or its share slip, and the feed cards carry no wall door.
 
@@ -522,10 +530,12 @@ one it fills).
 **Reading a line thread.** A line thread carries one meta line, "began with today's line.",
 in the feed card and on the thread page alike. On the day itself the head stands above stitch
 one as a given — today's words in serif italic under "today's line.", with no knot, number,
-colour or byline, and never a place in the colophon. Threads store only the line id, and the
-seam carries words only for today's line, so a past day's thread keeps its meta line while its
-head words rest off-seam; resolving them for every day is a backend convenience, not a reader
-need. Yesterday's line threads stay open and stitchable exactly as ordinary threads.
+colour or byline, and never a place in the colophon. Threads store only the line id; the seam
+derives `dailyLineHead` from it at serve time (integration round), so a past day's thread
+typesets the head it began with above stitch one exactly as today's does, under the same
+meta line — the head words still never count toward caps or spool and carry no hand. Yesterday's
+line threads stay open and stitchable exactly as ordinary threads. Captures:
+`docs/shots/dl-*.png`.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).

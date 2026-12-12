@@ -51,6 +51,7 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     tags: [],
     lang: "en",
     dailyLineId: null,
+    dailyLineHead: null,
     createdAt: "2026-06-01T12:00:00.123Z",
     knottedAt: null,
     stitches: [],

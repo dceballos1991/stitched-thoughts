@@ -179,6 +179,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     tags: [],
     lang: "en",
     dailyLineId: null,
+    dailyLineHead: null,
     createdAt: NOW,
     knottedAt: null,
     stitches: [makeStitch({})],
@@ -240,8 +241,10 @@ function makeFakeClient(initial: ClientState) {
         seed: input.useSeed ? state.seed : null,
         tags: input.tags,
         lang: input.lang ?? "en",
-        /* Mirrors the sim: the id sticks only when it is today's line. */
+        /* Mirrors the sim: the id sticks only when it is today's line,
+           and the head words derive from it at serve time. */
         dailyLineId: input.dailyLineId !== undefined && input.dailyLineId === state.dailyLine?.id ? input.dailyLineId : null,
+        dailyLineHead: input.dailyLineId !== undefined && input.dailyLineId === state.dailyLine?.id ? (state.dailyLine?.text ?? null) : null,
         createdAt: state.now,
         knottedAt: null,
         stitches: [opening],

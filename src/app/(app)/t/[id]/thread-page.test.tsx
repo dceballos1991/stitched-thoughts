@@ -23,6 +23,7 @@ const thread: Thread = {
   tags: [],
   lang: "en",
   dailyLineId: null,
+  dailyLineHead: null,
   createdAt: NOW,
   knottedAt: null,
   stitches: [

@@ -121,7 +121,7 @@ export function keptToday(me: Me | null, nowIso: string): boolean {
   return me.keptDates.includes(localDate(nowIso));
 }
 
-export function threadWords(thread: Thread): number {
+export function threadWords(thread: { stitches: readonly { text: string }[] }): number {
   let total = 0;
   for (const stitch of thread.stitches) {
     total += countWords(stitch.text);
@@ -138,7 +138,7 @@ export function myHand(thread: Thread): HandId | null {
   return null;
 }
 
-export function isFull(thread: Thread): boolean {
+export function isFull(thread: { stitches: readonly { text: string }[] }): boolean {
   return (
     thread.stitches.length >= THREAD_MAX_STITCHES ||
     threadWords(thread) >= THREAD_MAX_WORDS

@@ -127,6 +127,7 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     tags: [],
     lang: "en",
     dailyLineId: null,
+    dailyLineHead: null,
     createdAt: hoursAgo(30),
     knottedAt: null,
     stitches: [],
