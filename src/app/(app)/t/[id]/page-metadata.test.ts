@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicThreadBody } from "@/lib/reads/thread-body";
 
-// SEO-A thread metadata (P0-1/P0-2): http mode reads the cached
-// public body; missing/hidden is a real 404; sim/preview modes
-// never touch the database and return the generic noindex title.
-// OpenGraph images stay unset here (the file convention is
-// SEO-B's), and no pen name, hand or timestamp may enter the tags.
+// Thread metadata (SEO-A + SEO-B integrated): http mode reads the
+// cached public body (the real-404 gate) and the share projection
+// (headline, excerpt, locale, versioned image paths); a null
+// projection (first-minute opening) falls back to the body-derived
+// head with no image override. Sim/preview modes never touch the
+// database and return the generic noindex title. No pen name, hand
+// or timestamp may enter the tags.
 const hostRef = vi.hoisted(() => ({ current: "localhost:4482" }));
 vi.mock("next/headers", () => ({
   headers: async () => ({ get: () => hostRef.current }),
@@ -19,6 +21,11 @@ vi.mock("next/navigation", () => ({
 const bodyMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/reads/thread-body", () => ({
   getPublicThreadBody: bodyMock,
+}));
+
+const projectionMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/reads/share", () => ({
+  getPublicShareProjection: projectionMock,
 }));
 
 import { generateMetadata } from "./page";
@@ -56,6 +63,8 @@ beforeEach(() => {
   hostRef.current = "localhost:4482";
   process.env.DATABASE_URL = "postgres://127.0.0.1/db";
   bodyMock.mockReset();
+  projectionMock.mockReset();
+  projectionMock.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -75,7 +84,7 @@ describe("thread generateMetadata in http mode", () => {
       url: `/t/${THREAD_ID}`,
       locale: "en_US",
     });
-    // No image override, no article times, no authors.
+    // Null projection: no image override, no article times, no authors.
     const og = metadata.openGraph as Record<string, unknown>;
     expect(og.images).toBeUndefined();
     expect(JSON.stringify(metadata)).not.toContain("published_time");
@@ -87,6 +96,44 @@ describe("thread generateMetadata in http mode", () => {
     const metadata = await generateMetadata({ params: params() });
     expect(metadata.title).toBe("el faro");
     expect(metadata.openGraph).toMatchObject({ locale: "es_ES" });
+  });
+
+  it("shapes social fields from the share projection when it exists", async () => {
+    bodyMock.mockResolvedValue(body({ lang: "es" }));
+    projectionMock.mockResolvedValue({
+      id: THREAD_ID,
+      title: null,
+      lang: "es",
+      openingText: "from the doorway i had only watched the rain come down hard.",
+      openingSignature: "anonymous",
+      openingPenName: null,
+      openingDay: "2026-06-09",
+      version: "abc123version",
+    });
+    const metadata = await generateMetadata({ params: params() });
+    expect(metadata.title).toBe("from the doorway i had only...");
+    expect(metadata.description).toBe(
+      "from the doorway i had only watched the rain come down hard.",
+    );
+    const og = metadata.openGraph as {
+      locale?: string;
+      images?: { url: string; width: number; height: number; type: string }[];
+    };
+    expect(og.locale).toBe("es_ES");
+    expect(og.images).toHaveLength(1);
+    expect(og.images?.[0]?.url).toContain(`/t/${THREAD_ID}/opengraph-image-`);
+    expect(og.images?.[0]?.url).toContain("?v=abc123version");
+    expect(og.images?.[0]).toMatchObject({
+      width: 1200,
+      height: 630,
+      type: "image/png",
+    });
+    const twitter = metadata.twitter as {
+      images?: { url: string }[];
+    };
+    expect(twitter.images?.[0]?.url).toContain(`/t/${THREAD_ID}/twitter-image-`);
+    expect(twitter.images?.[0]?.url).toContain("?v=abc123version");
+    expect(JSON.stringify(metadata)).not.toContain("published_time");
   });
 
   it("never puts a named opening's pen name in the head", async () => {
@@ -124,6 +171,7 @@ describe("thread generateMetadata in sim and preview modes", () => {
     delete process.env.DATABASE_URL;
     const metadata = await generateMetadata({ params: params() });
     expect(bodyMock).not.toHaveBeenCalled();
+    expect(projectionMock).not.toHaveBeenCalled();
     expect(metadata.title).toEqual({ absolute: "stitched thoughts" });
     expect(metadata.robots).toMatchObject({ index: false, follow: false });
   });
@@ -132,6 +180,7 @@ describe("thread generateMetadata in sim and preview modes", () => {
     hostRef.current = "stitched-git-x.vercel.app";
     const metadata = await generateMetadata({ params: params() });
     expect(bodyMock).not.toHaveBeenCalled();
+    expect(projectionMock).not.toHaveBeenCalled();
     expect(metadata.robots).toMatchObject({ index: false });
   });
 });

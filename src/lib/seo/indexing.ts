@@ -20,10 +20,13 @@ import { headers } from "next/headers";
 import { resolveClientMode, type ClientModeEnv } from "@/data/client-mode";
 import { countWords, primaryLanguageSubtag } from "@/domain/rules";
 import type { PublicThreadBody } from "@/lib/reads/thread-body";
+// The site constants have exactly one literal home (seo-B's
+// site.ts, S1); this module re-exports them under the names the
+// layout, robots and sitemap already read.
+import { SITE_DESCRIPTION, SITE_NAME, SITE_ORIGIN } from "@/features/seo/site";
 
-export const SITE_URL = "https://www.stitchedthoughts.com";
-export const SITE_NAME = "stitched thoughts";
-export const SITE_DESCRIPTION = "a few words a day, stitched together.";
+export { SITE_DESCRIPTION, SITE_NAME };
+export const SITE_URL = SITE_ORIGIN;
 
 export type IndexingMode = "index" | "noindex";
 

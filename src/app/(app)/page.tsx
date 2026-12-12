@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Feed } from "@/features/reading";
+import { HomeJsonLd } from "@/features/seo/json-ld";
 import { SITE_DESCRIPTION } from "@/lib/seo/indexing";
 
 // Home metadata (SEO-A): the absolute site title (the root template
@@ -12,5 +13,10 @@ export const metadata: Metadata = {
 };
 
 export default function Home() {
-  return <Feed />;
+  return (
+    <>
+      <HomeJsonLd />
+      <Feed />
+    </>
+  );
 }

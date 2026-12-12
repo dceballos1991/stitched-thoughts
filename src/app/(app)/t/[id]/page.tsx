@@ -1,6 +1,18 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { ThreadJsonLd } from "@/features/seo/json-ld";
+import { ogLocale } from "@/features/seo/locale";
+import {
+  OG_CONTENT_TYPE,
+  OG_HEIGHT,
+  OG_WIDTH,
+  threadExcerpt,
+  threadHeadline,
+  threadOgImagePath,
+  threadTwitterImagePath,
+} from "@/features/seo/og-text";
+import { getPublicShareProjection } from "@/lib/reads/share";
 import { ThreadPage } from "./thread-page";
 import { getThreadOverlay } from "@/lib/reads/overlay";
 import { signedOutViewer } from "@/lib/reads/serialize";
@@ -29,9 +41,15 @@ const GENERIC_NOINDEX: Metadata = {
  * or hidden thread (hidden opening included, via the body loader)
  * is a real 404 before any HTML streams. Simulator and preview
  * modes never touch the database here: they return the generic
- * noindex title and the client island carries the thread. Social
- * images are the opengraph-image file convention (SEO-B), so this
- * metadata deliberately sets no images.
+ * noindex title and the client island carries the thread.
+ *
+ * Social fields come from the share projection (SEO-B): headline,
+ * excerpt, locale and the versioned (?v=) image paths, so unfurler
+ * caches key on content and a hide mints a new URL. The projection
+ * withholds an opening still inside its first minute, so when it
+ * resolves null for a body-visible thread (that window, or a read
+ * hiccup) the body-derived label/description/locale below carry the
+ * head and the file-convention image applies unversioned.
  */
 export async function generateMetadata({
   params,
@@ -51,6 +69,49 @@ export async function generateMetadata({
   }
   if (body === null) {
     notFound();
+  }
+  const projection = await getPublicShareProjection(id).catch(() => null);
+  if (projection !== null) {
+    const headline = threadHeadline(projection.title, projection.openingText);
+    const description = threadExcerpt(projection.openingText);
+    const locale = ogLocale(projection.lang);
+    const title = headline === "" ? undefined : headline;
+    return {
+      title,
+      description,
+      alternates: { canonical: `/t/${id}` },
+      robots: INDEX_ROBOTS,
+      openGraph: {
+        type: "website",
+        url: `/t/${id}`,
+        title,
+        description,
+        ...(locale === undefined ? {} : { locale }),
+        images: [
+          {
+            url: threadOgImagePath(id, projection.version),
+            width: OG_WIDTH,
+            height: OG_HEIGHT,
+            type: OG_CONTENT_TYPE,
+            alt: headline,
+          },
+        ],
+      },
+      twitter: {
+        card: "summary_large_image",
+        title,
+        description,
+        images: [
+          {
+            url: threadTwitterImagePath(id, projection.version),
+            width: OG_WIDTH,
+            height: OG_HEIGHT,
+            type: OG_CONTENT_TYPE,
+            alt: headline,
+          },
+        ],
+      },
+    };
   }
   const label = threadBodyLabel(body);
   const description = threadBodyDescription(body);
@@ -103,9 +164,18 @@ async function ResolvedThread({ params }: { params: Params }) {
   return <ThreadPage id={id} initialThread={initialThread} />;
 }
 
+/* Structured data from the share projection (seo-B): renders nothing
+   when no projection exists (sim mode, hidden, or missing thread). */
+async function ThreadJsonLdLoader({ params }: { params: Params }) {
+  const { id } = await params;
+  const projection = await getPublicShareProjection(id).catch(() => null);
+  return <ThreadJsonLd projection={projection} />;
+}
+
 export default function ThreadRoute({ params }: { params: Params }) {
   return (
     <Suspense fallback={null}>
+      <ThreadJsonLdLoader params={params} />
       <ResolvedThread params={params} />
     </Suspense>
   );

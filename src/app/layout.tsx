@@ -10,8 +10,8 @@ import {
   resolveRequestIndexing,
   SITE_DESCRIPTION,
   SITE_NAME,
-  SITE_URL,
 } from "@/lib/seo/indexing";
+import { SITE_ORIGIN } from "@/features/seo/site";
 import { Providers } from "./providers";
 
 /* preload stays off (perf#1): Shippori generates hundreds of unicode-range
@@ -38,7 +38,7 @@ const serif = Shippori_Mincho({
 export async function generateMetadata(): Promise<Metadata> {
   const { mode } = await resolveRequestIndexing();
   return {
-    metadataBase: new URL(SITE_URL),
+    metadataBase: new URL(SITE_ORIGIN),
     title: { default: SITE_NAME, template: "%s · stitched thoughts" },
     description: SITE_DESCRIPTION,
     applicationName: SITE_NAME,
