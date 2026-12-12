@@ -2221,3 +2221,107 @@ publish (first pin), `invalidateHandMarks` in
 `invalidate.ts` is the entry point. Founder — nothing owed:
 no env, migration, or token changes; the lookup ships in
 the same deploy as the HTTP client.
+
+## seo-b social & structured data
+
+Shipped: the public share projection (`src/lib/reads/share.ts`:
+viewer-independent, `thread:<id>` tag, 60 s/300 s life, current-minute
+withholding, null in sim/no-DB), pure OG helpers + locale +
+palette/fonts + JSON-LD builders/components (`src/features/seo/*`),
+and eight image routes (root, thread, writer, tag × OG/Twitter).
+Cards are typographic 1200×630 (paper tokens as sRGB mirrors in
+`og-palette.ts`, Shippori fetched as TTF at runtime): title or opening
+words + seam/knot + wordmark only — no pen names, marks, counts, or
+dates, verified visually (named + anonymous fixtures). Missing/hidden
+thread or hidden opening answers a real 404; root/writer/tag answer
+the static generic card. JSON-LD: WebSite+Organization on home (no
+SearchAction), thread CreativeWork/DiscussionForumPosting with
+headline/excerpt/day-date only, `author` Person+profile URL solely
+when the opening stitch is named. Verification: `npm run check`
+green (1303 tests; one pre-existing sim timeout flake passes
+standalone and once passed in-suite — plan 06 documented it);
+`TEST_DB_PORT=54483 npm run test:db` green (255 tests incl. 6 new
+projection cases); no-env production build + http-mode run against
+local Postgres on port 4483 via curl: images 200 PNG
+`Cache-Control: public, max-age=3600`, thread 404s in sim/hidden/
+missing, hide→404 and unhide→200 at the same URL, home/thread
+JSON-LD in initial HTML with no author for anonymous openings. All
+servers and Postgres stopped. No new tokens; no env changes.
+
+Deviations and plan-conflict rulings (plan wins over the papers):
+
+- **Loader placement.** The DB-reading projection lives in
+  `src/lib/reads/share.ts` (plan 06 layer), not `src/features/seo/`
+  as the package list literally says; features cannot read the
+  database. Pure shaping (headline/excerpt/version/locale/JSON-LD
+  builders) is in `src/features/seo/`. `lib/reads/share.ts` imports
+  `shareVersion` from features/seo (one pure helper; cf. the
+  bell-payload test precedent).
+- **404 over generic card (S3 over social R3/R6, privacy R6, F11).**
+  Missing/hidden thread image = 404 text, including sim mode.
+  Root/writer/tag fallbacks are the static generic card exactly as
+  S3 says: no writer pen-name card and no profile loader (social
+  R4 dropped); the URL pen name/tag is never read or rendered.
+- **Versioning via `?v=`, not `generateImageMetadata`.** Probed on
+  Next 16.5.1 + Cache Components: metadata-id routes prerender (SSG)
+  and keep serving the stale PNG after a hide — `updateTag` does not
+  purge them, and `connection()` in the handler 500s prerendering.
+  Thread routes are therefore dynamic (ƒ) handlers that re-read the
+  projection per request (real hides purge `thread:<id>` instantly;
+  my raw-SQL probe needed the 60 s cache life to lapse). The page
+  metadata must carry `?v=<projection.version>` — helpers
+  `threadOgImagePath`/`threadTwitterImagePath` in `og-text.ts` mint
+  `/t/<id>/opengraph-image-1vhq0h?v=…` (Next's per-route hash;
+  stable across 3 builds, re-verify in the build table if the
+  segment moves). With no explicit metadata images the file
+  convention still emits the working unversioned URL.
+- **Fonts are a runtime fetch, wordless fallback intact.** Satori
+  takes ttf/otf/woff only, so `og-fonts.ts` fetches the full
+  Shippori Mincho TTF (~8.3 MB) from Google Fonts once per instance
+  behind `'use cache'` (uncached IO 500s the SSG attempt). Scripts
+  the serif lacks (Hangul, non-ja Han, Arabic, Hebrew, Cyrillic,
+  Greek, Devanagari, Thai, Vietnamese stacked diacritics, emoji)
+  render the wordless card — never tofu; words still travel in
+  text tags/JSON-LD. No font files committed.
+- **Palette and styles.** Hexes live only in `og-palette.ts` with
+  per-line token-mirror comments (tokens-ok); card styles are named
+  consts, so no `style={{…}}` appears. `check:tokens` untouched.
+- **`runtime` export removed.** Cache Components rejects
+  `export const runtime` at build; the default runtime serves the
+  postgres-backed routes fine.
+- **Mounts in routes-package files (minimal, recorded).** Home
+  `page.tsx` gained `<HomeJsonLd/>`; thread `page.tsx` gained a
+  `ThreadJsonLdLoader` rendering `<ThreadJsonLd/>` from the
+  projection (nothing in sim/hidden). SEO-A: preserve or re-mount
+  these when rewriting both pages for SSR/metadata.
+- **Invalidation: zero edits to plan 06/10 files.** The projection
+  shares the `thread:<id>` tag and its 60 s life, so existing
+  post-commit `invalidateThreads` calls (publish/knot/hide/unhide/
+  delete) already purge it; `invalidateShareProjection()` in
+  `share.ts` names the dependency. The plan's one-import-line
+  allowance was not needed.
+
+For the other packages (must know):
+
+- **SEO-A:** set `metadataBase` from `SITE_ORIGIN`
+  (`src/features/seo/site.ts`, www per S1) — until then og:image
+  resolves to localhost:3000 (build warning). Thread
+  `generateMetadata`: load `getPublicShareProjection(id)`; null →
+  generic + 404 handling per your package; title via
+  `threadHeadline`, description via `threadExcerpt`, locale via
+  `ogLocale(lang)`, images via `threadOgImagePath(id, version)` /
+  `threadTwitterImagePath(id, version)` (1200×630, `image/png`,
+  alt = headline). Writer/tag pages: set no images (static generic
+  file cards apply; writer existence must not leak through OG).
+  Tag hub (S6): B's `tag/[tag]/opengraph-image` already sits in the
+  segment and applies once your page lands; it renders no tag text.
+- **SEO-C:** server-side font fetch (`fonts.googleapis.com` /
+  `fonts.gstatic.com`) is unaffected by browser CSP; no header
+  changes needed from B. Image `Cache-Control: public,
+  max-age=3600` is set on the responses themselves.
+- **Integrator:** grep the build table for
+  `opengraph-image-1vhq0h` when confirming `THREAD_OG_ROUTE_HASH`.
+  Pre-existing warnings in `npm run check` output (Vite CJS-config
+  notice, jsdom canvas/navigation notices, metadataBase warning
+  until A lands) are base-tree noise; no new warnings from seo-B
+  files. Simulator untouched.
