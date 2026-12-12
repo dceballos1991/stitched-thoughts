@@ -290,6 +290,7 @@ export {
 export { SoundProvider, useSound, useSoundOptional, type SoundApi } from "./sound/provider";
 export { SoundToggle, SOUND_CHOICE_LABELS } from "./sound/sound-toggle";
 export { SoundBellIcon } from "./icons/sound-bell";
+export { StrandsMark } from "./icons/strands-mark";
 export {
   renderSoundOffline,
   renderBrushOffline,

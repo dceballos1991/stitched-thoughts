@@ -282,6 +282,12 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     const read = screen.getByRole("link", { name: "read 2 strands." });
     expect(read.getAttribute("href")).toBe("/t/ui1-split");
     expect(screen.getAllByText(/2 strands\./)).toHaveLength(1);
+    // The strands mark (Opus card pass) rides the read link: a split
+    // thread is visible from the feed at a glance; its two strand ends show.
+    const mark = read.querySelector("svg");
+    expect(mark).not.toBeNull();
+    expect(mark?.getAttribute("aria-hidden")).toBe("true");
+    expect(mark?.querySelectorAll("circle")).toHaveLength(2);
   });
 
   it("folds the cut count into the read action", () => {
