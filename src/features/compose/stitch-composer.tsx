@@ -6,6 +6,7 @@ import {
   canAddStitch,
   countWords,
   isFull,
+  keptDays,
   stitchWordLimit,
   THREAD_MAX_WORDS,
   threadWords,
@@ -15,7 +16,8 @@ import {
 import type { Signature, Thread } from "@/domain/types";
 import { SignInDialog } from "@/features/me";
 import { KnotMark } from "@/features/reading/knot-mark";
-import { Button, Textarea, useToast } from "@/ui";
+import { Button, Textarea, useSoundOptional, useToast } from "@/ui";
+import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
   composeErrorCopy,
   NO_WORDS_COPY,
@@ -40,10 +42,19 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const toast = useToast();
   const me = useStitched((state) => state.me);
   const seed = useStitched((state) => state.seed);
+  const now = useStitched((state) => state.now);
+  const sound = useSoundOptional();
+  const typing = useTypingSound();
+  const publishSequel = usePublishSequelSounds();
   const [text, setText] = useState("");
   const [signatureChoice, setSignatureChoice] = useState<Signature | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
+
+  /* Sound hooks run before the gate return, on the same pure counts. */
+  const draftCount = countWords(text);
+  const draftLimit = stitchWordLimit(thread, me);
+  useWordLimitSound(draftCount, draftLimit);
 
   const gate = canAddStitch(thread, me);
   if (!gate.ok) {
@@ -77,17 +88,26 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       return;
     }
     setPublishing(true);
+    const keptTodayBefore = keptDays(me.keptDates, now).keptToday;
+    const wordsLeftBefore = wordsLeftToday(me);
     try {
       const stitch = await client.addStitch({ threadId: thread.id, text: text.trim(), signature });
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
       setText("");
+      sound?.play("stitch.publish");
       if (isFull(updated)) {
+        sound?.play("thread.autoknot");
         const hands = new Set(updated.stitches.map((entry) => entry.hand)).size;
         toast(`stitched. the thread is knotted — ${hands === 1 ? "1 hand" : `${hands} hands`}.`);
       } else {
         toast("stitched.");
       }
+      publishSequel({
+        seal: !keptTodayBefore,
+        spoolEmpty: wordsLeftBefore - countWords(stitch.text) === 0,
+      });
     } catch (error) {
+      /* The toast explains the failure on screen, so no error sound. */
       toast(composeErrorCopy(error));
     } finally {
       setPublishing(false);
@@ -118,6 +138,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           autosize
           value={text}
           onValueChange={setText}
+          onKeyDown={typing.onKeyDown}
         />
       </div>
       {punctuationOnly ? <ZeroWordsHint /> : null}

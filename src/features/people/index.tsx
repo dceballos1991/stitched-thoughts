@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useClient, useStitched } from "@/data/provider";
-import { cx, Toggle, useToast } from "@/ui";
+import { cx, Toggle, useSoundOptional, useToast } from "@/ui";
 import { errorToastCopy } from "@/features/reading/format";
 
 /**
@@ -32,6 +32,7 @@ export function PenNameLink(props: { penName: string; className?: string }): Rea
 export function FollowButton(props: { penName: string }): ReactNode {
   const client = useClient();
   const toast = useToast();
+  const sound = useSoundOptional();
   const me = useStitched((state) => state.me);
 
   if (me === null || me.penName === props.penName) {
@@ -43,9 +44,10 @@ export function FollowButton(props: { penName: string }): ReactNode {
     <Toggle
       className="-ml-3"
       pressed={following}
-      onPressedChange={async () => {
+      onPressedChange={async (next) => {
         try {
           await client.toggleFollow(props.penName);
+          sound?.play(next ? "follow.on" : "follow.off");
         } catch (error) {
           toast(errorToastCopy(error));
         }

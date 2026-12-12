@@ -39,7 +39,7 @@ export interface SoundApi {
   reducedMotion: boolean;
 }
 
-const SoundContext = createContext<SoundApi | null>(null);
+export const SoundContext = createContext<SoundApi | null>(null);
 
 function readStoredSetting(): SoundSetting {
   try {
@@ -162,6 +162,16 @@ export function SoundProvider({ children }: { children: ReactNode }) {
   );
 
   return <SoundContext.Provider value={value}>{children}</SoundContext.Provider>;
+}
+
+/*
+  Non-throwing read for wrappers and product surfaces that also render in
+  isolation (unit tests, the kit): inside the app a SoundProvider is
+  always mounted, so this returns the live api there and null only where
+  no provider was put above — where silence is the right behaviour.
+*/
+export function useSoundOptional(): SoundApi | null {
+  return useContext(SoundContext);
 }
 
 export function useSound(): SoundApi {

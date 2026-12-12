@@ -284,14 +284,26 @@ export class SoundEngine {
       void this.ctx.resume().catch(() => {});
     }
     playRecipe(this.ctx, this.graph.uiBus, this.graph.roomIn, name, opts);
+    this.devLog(name);
     return true;
   }
 
+  /** Dev-only record of what actually sounded, for the browser walk and audition checks. */
+  private devLog(entry: string): void {
+    if (process.env.NODE_ENV === "production" || typeof window === "undefined") {
+      return;
+    }
+    const target = window as unknown as { __soundLog?: string[] };
+    (target.__soundLog ??= []).push(entry);
+  }
+
   musicDuck(reason: "typing" | "sheet", active: boolean): void {
+    this.devLog(`musicDuck:${reason}:${active}`);
     this.music?.duck(reason, active);
   }
 
   musicEvent(name: "thread-knotted"): void {
+    this.devLog(`musicEvent:${name}`);
     this.music?.event(name);
   }
 

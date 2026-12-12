@@ -4,17 +4,18 @@
 // explanation, compact rows for seed threads, and a quiet start link that
 // opens the new-thread sheet with "use today's seed" on. Collapsible; the
 // collapsed choice is remembered for the session (sessionStorage).
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
-import { seedFeed, visibleStitches } from "@/domain/rules";
+import { localDate, seedFeed, visibleStitches } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
-import { Button, cx } from "@/ui";
+import { Button, cx, useSoundOptional } from "@/ui";
 import { NewThreadButton } from "@/features/compose";
 import { handsLabel, truncateWords } from "./format";
 
 const COLLAPSED_KEY = "st-seed-collapsed";
+const SEED_HEARD_KEY = "st-seed-heard";
 const CHANGE_EVENT = "st-seed-collapsed-change";
 
 /** The collapsed choice lives in sessionStorage (the session), read as an external store so server and first client render agree on expanded. */
@@ -75,6 +76,7 @@ type ThreadViewMe = Parameters<typeof visibleStitches>[1];
 
 export function SeedStrip(): React.ReactNode {
   const state = useStitched((clientState) => clientState);
+  const sound = useSoundOptional();
   const collapsed = useSyncExternalStore(
     subscribeToCollapsed,
     collapsedSnapshot,
@@ -82,6 +84,31 @@ export function SeedStrip(): React.ReactNode {
   );
 
   const threads = useMemo(() => seedFeed(state), [state]);
+
+  /* seed.reveal the first time the strip shows on a local day; the date
+     is remembered in localStorage so remounts stay silent that day. */
+  const seedWord = state.seed;
+  useEffect(() => {
+    if (seedWord === "") {
+      return;
+    }
+    const today = localDate(new Date().toISOString());
+    let heard = false;
+    try {
+      heard = window.localStorage.getItem(SEED_HEARD_KEY) === today;
+    } catch {
+      heard = false;
+    }
+    if (heard) {
+      return;
+    }
+    sound?.play("seed.reveal");
+    try {
+      window.localStorage.setItem(SEED_HEARD_KEY, today);
+    } catch {
+      /* storage unavailable: the reveal still sounded for this showing */
+    }
+  }, [seedWord, sound]);
 
   if (state.seed === "") {
     return null;

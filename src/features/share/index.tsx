@@ -15,6 +15,7 @@ import {
   ResponsiveDialogDescription,
   ResponsiveDialogTitle,
   Text,
+  useSoundOptional,
   useToast,
 } from "@/ui";
 import { cardFileName, cardHeading, renderCardBlob } from "./render-card";
@@ -34,6 +35,7 @@ function downloadImage(url: string, fileName: string): void {
 
 export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
   const toast = useToast();
+  const sound = useSoundOptional();
   const [open, setOpen] = useState(false);
   const [canNativeShare, setCanNativeShare] = useState(false);
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -66,6 +68,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
         throw new Error("clipboard unavailable");
       }
       await clipboard.writeText(threadUrl(thread.id));
+      sound?.play("share");
       toast("link copied.");
     } catch {
       toast("couldn't copy the link. try again.");
@@ -79,6 +82,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
         data.title = heading;
       }
       await navigator.share(data);
+      sound?.play("share");
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         return;
@@ -98,6 +102,7 @@ export function ShareButton({ thread }: { thread: Thread }): React.ReactNode {
       previewUrlRef.current = url;
       setPreviewUrl(url);
       downloadImage(url, cardFileName(thread));
+      sound?.play("share");
       toast("image saved.");
     } catch {
       toast("couldn't make the image. try again.");

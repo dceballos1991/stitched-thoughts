@@ -249,7 +249,7 @@ export {
   type MeterValueProps,
 } from "./meter";
 
-export { SoundProvider, useSound, type SoundApi } from "./sound/provider";
+export { SoundProvider, useSound, useSoundOptional, type SoundApi } from "./sound/provider";
 export { SoundToggle } from "./sound/sound-toggle";
 export { renderSoundOffline } from "./sound/engine";
 export type { MusicHandle } from "./sound/music";

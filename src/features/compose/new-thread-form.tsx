@@ -14,6 +14,7 @@ import {
   Toggle,
 } from "@/ui";
 import { SignatureControl, WordCounts, ZeroWordsHint } from "./controls";
+import { useTypingSound, useWordLimitSound } from "./sound-hooks";
 
 /** The fields of the new-thread sheet. All values are controlled by the caller, so a draft survives closing the sheet. */
 export function NewThreadForm({
@@ -53,6 +54,8 @@ export function NewThreadForm({
   onSignatureChange: (signature: Signature) => void;
   penName: string;
 }) {
+  const typing = useTypingSound();
+  useWordLimitSound(count, limit);
   const titleOver = titleCount > TITLE_MAX_WORDS;
   const titlePunctuationOnly = title.trim() !== "" && titleCount === 0;
   const titleError = titleOver
@@ -110,6 +113,7 @@ export function NewThreadForm({
           autosize
           value={text}
           onValueChange={onTextChange}
+          onKeyDown={typing.onKeyDown}
         />
         {punctuationOnly ? <ZeroWordsHint /> : null}
       </div>

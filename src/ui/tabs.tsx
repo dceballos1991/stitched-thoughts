@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
 import {
   Tabs as SdkTabs,
   TabsIndicator as SdkTabsIndicator,
@@ -10,6 +10,7 @@ import {
   TabsTabIcon as SdkTabsTabIcon,
 } from "@ui-sdk/react/tabs";
 import { cx } from "./cx";
+import { useSoundOptional } from "./sound/provider";
 
 export type TabsProps = Omit<ComponentProps<typeof SdkTabs>, "className"> & { className?: string };
 export type TabsListProps = Omit<ComponentProps<typeof SdkTabsList>, "className"> & { className?: string };
@@ -18,8 +19,38 @@ export type TabsTabIconProps = Omit<ComponentProps<typeof SdkTabsTabIcon>, "clas
 export type TabsIndicatorProps = Omit<ComponentProps<typeof SdkTabsIndicator>, "className"> & { className?: string };
 export type TabsPanelProps = Omit<ComponentProps<typeof SdkTabsPanel>, "className"> & { className?: string };
 
-export function Tabs({ className, ...props }: TabsProps) {
-  return <SdkTabs {...props} className={cx("flex flex-col", className)} />;
+/* User-caused selection changes only: a press or list navigation. The SDK
+   also reports find-in-page, item-removed and imperative (controller)
+   changes, which are not a tab switch by the user (docs/SOUND.md). */
+const USER_TAB_REASONS = new Set(["item-press", "list-navigation"]);
+
+export function Tabs({ className, value, defaultValue, onValueChange, ...props }: TabsProps) {
+  const sound = useSoundOptional();
+  const previousRef = useRef<string | null>(value ?? defaultValue ?? null);
+
+  const handleValueChange: TabsProps["onValueChange"] = (next, details) => {
+    const changed = next !== null && next !== previousRef.current;
+    onValueChange?.(next, details);
+    const userCaused =
+      details === undefined ||
+      (USER_TAB_REASONS.has(details.reason) && details.canceled !== true);
+    if (next !== previousRef.current) {
+      previousRef.current = next;
+    }
+    if (changed && userCaused) {
+      sound?.play("nav.tab");
+    }
+  };
+
+  return (
+    <SdkTabs
+      {...props}
+      value={value}
+      defaultValue={defaultValue}
+      onValueChange={handleValueChange}
+      className={cx("flex flex-col", className)}
+    />
+  );
 }
 
 export function TabsList({ className, ...props }: TabsListProps) {
