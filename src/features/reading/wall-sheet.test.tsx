@@ -601,9 +601,10 @@ describe("ThreadView wall door, head and meta (WP3)", () => {
     renderThread(lineThread, makeState());
     const head = document.querySelector<HTMLElement>("[data-daily-line-head]");
     expect(head).not.toBeNull();
-    /* No label stands over the head (Opus taste round): the meta line
-       below already names it. */
-    expect(head?.textContent).not.toContain("today's line.");
+    /* No label stands over the head, but on the full page the naming
+       trails the words on their own line (F10), so the fragment reads
+       as a given rather than a truncated stitch. */
+    expect(head?.textContent).toContain("began with today's line.");
     expect(head?.textContent).toContain(HEAD.text);
     expect(head?.querySelectorAll("button").length).toBe(0);
     expect(head?.querySelectorAll("[data-thread]").length).toBe(0);

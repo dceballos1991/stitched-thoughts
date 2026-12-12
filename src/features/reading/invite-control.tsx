@@ -18,6 +18,7 @@ import {
   ResponsiveDialogDescription,
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
+  cx,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -91,7 +92,15 @@ function InviteSheet({
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
       {trigger}
-      <ResponsiveDialogContent>
+      {/* As in the share sheet (F1): focus entering this sheet must
+          not settle the stitch note that owns it. */}
+      <ResponsiveDialogContent
+        onBlur={(event) => {
+          if (open) {
+            event.stopPropagation();
+          }
+        }}
+      >
         <ResponsiveDialogTitle>invite a writer</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
           they get a quiet invitation to this thread.
@@ -107,7 +116,14 @@ function InviteSheet({
         ) : shown.length === 0 ? (
           <p aria-live="polite" className="font-mono text-ui text-ink-soft">no pen names match.</p>
         ) : (
-          <div className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
+          <div
+            /* The bottom fade stands only where the list actually
+               scrolls (F25), so a short list never fades its last row. */
+            className={cx(
+              "flex max-h-80 flex-col divide-y divide-rule overflow-y-auto",
+              shown.length > 6 ? "mask-fade-b" : null,
+            )}
+          >
             {shown.map((penName) => {
               const alreadyInvited = invited.has(penName);
               const isFollowing = followed.has(penName);
@@ -126,7 +142,7 @@ function InviteSheet({
                   }
                   disabled={inviting !== null || alreadyInvited}
                   onClick={() => void invite(penName)}
-                  className="h-auto w-full flex-col items-stretch justify-center gap-0.5 px-2 py-2 text-left whitespace-normal"
+                  className="h-auto w-full flex-col items-stretch justify-center gap-0.5 border-t border-t-rule px-2 py-3 text-left whitespace-normal first:border-t-0 hover:bg-ink-wash"
                 >
                   <span className="flex w-full min-w-0 items-center justify-between gap-3">
                     <span className="min-w-0 truncate">{penName}</span>

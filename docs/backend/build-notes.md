@@ -3846,3 +3846,87 @@ no live model API calls):
 - `TEST_DB_PORT=54520 npm run test:db` exit 0 (348 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
 - `next build` exit 0.
+
+## ux apply — cross-package requests
+
+From package ua-thread (port 4563). Each item names the exact change
+in a file ua-thread does not own; ua-thread's owned-side guards are
+already in (share/invite dialog blur stopPropagation), but the root
+cause lives in the named file.
+
+1. ux-thread F1 — gate note settle on an open sheet
+   (`src/features/reading/thread-body.tsx`). `sheetOpen` already
+   exists (set from both note buttons' `onOpenChange`, ~line 91) but
+   nothing reads it, so blur/pointer-leave unmounts the note that
+   owns the open dialog. Exact change: add a ref mirror and gate
+   every settle path on it:
+
+   ```ts
+   const sheetOpenRef = useRef(false);
+   useEffect(() => { sheetOpenRef.current = sheetOpen; }, [sheetOpen]);
+
+   const settle = useCallback(() => {
+     if (sheetOpenRef.current) return;
+     setActive(null);
+     setPinned(null);
+   }, []);
+   ```
+
+   and in the container handlers add the same early return:
+   `onPointerLeave={() => { if (sheetOpenRef.current) return; ... }}`
+   and `onBlur={(event) => { if (sheetOpenRef.current) return; ... }}`.
+   The Escape effect and the read-back-open effect already route
+   through `settle`, so gating `settle` covers them. Regression test:
+   hover a stitch, click "share this stitch" with a real pointer,
+   expect a `role="dialog"` heading "share this stitch".
+
+2. ux-thread F2/R5 — blocked copy in mono, never serif
+   (`src/features/compose/stitch-composer.tsx`, blocked branch
+   ~line 531). Exact change: the blocked `<p>` class
+   `font-serif text-piece text-ink-soft outline-none` becomes
+   `font-mono text-ui text-ink-soft outline-none`. (ua-thread already
+   hides the composer entirely on knotted threads in thread-view,
+   so this covers twice-in-row / max-per-hand / no-words.)
+
+3. ux-thread F3 — scroll `#add` landings on soft navigation
+   (`src/app/(app)/t/[id]/thread-page.tsx`, `attemptFocus` ~line
+   136). Exact change: drop the `invited` guard so both entries
+   scroll before focusing:
+
+   ```ts
+   composer.scrollIntoView?.({ block: "center" });
+   composer.focus({ preventScroll: true });
+   ```
+
+4. ux-thread F17 — toast width (`src/ui/toast.tsx`,
+   `ToastRegion` placement, ~lines 111-118). Exact change: wide
+   placement `"bottom-4 right-4 w-full max-w-72"` becomes
+   `"bottom-4 right-4 w-max max-w-80"`, and the centred placements'
+   `w-full max-w-sm` become `w-max max-w-80`. Alternative accepted
+   by the audit: shorten the publish toast copy in
+   `stitch-composer.tsx` ("stitched. N words left.") — width fix
+   preferred, it covers the knotted variant too.
+
+5. ux-thread F23 — touch pin scrolls the stitch into view
+   (`src/features/reading/thread-body.tsx`, `togglePin` ~line 214).
+   Exact change: in the pin branch, when the note is the narrow
+   below-stitch variant, centre the stitch so stitch + note open
+   together:
+
+   ```ts
+   if (!sideNote) {
+     requestAnimationFrame(() => {
+       containerRef.current
+         ?.querySelector<HTMLElement>(`[data-stitch-index="${index}"]`)
+         ?.scrollIntoView?.({ block: "center" });
+     });
+   }
+   ```
+
+   (The keyboard-focus path already centres, ~line 437.)
+
+6. ux-thread F24 — thread page loading line
+   (`src/app/(app)/t/[id]/thread-page.tsx` ~line 168). Exact change:
+   the unseeded loading branch returns
+   `<p className="py-6 font-mono text-ui text-ink-soft">loading.</p>`
+   instead of `null`, matching the error line's voice below it.
