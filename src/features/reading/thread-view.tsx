@@ -7,8 +7,9 @@
 // knots and stitch numbers hang outside that edge to the left.
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { ArrowLeft, Bookmark } from "lucide-react";
-import { canAddStitch, canKnot, colophon, visibleStitches } from "@/domain/rules";
+import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, visibleStitches } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import {
@@ -371,6 +372,23 @@ function FullThread({ thread }: { thread: Thread }) {
   /* The knot sheet stays mounted while open even after knotting makes
      canKnot false, so its delayed close (and sheet.close) can land. */
   const [knotOpen, setKnotOpen] = useState(false);
+  const articleRef = useRef<HTMLElement | null>(null);
+  /* What was new when I entered this thread, frozen for the visit: the
+     entry effect below then marks the thread read, so the rule and the
+     feed lines clear from the next look without moving mid-visit. The
+     capture is keyed by pathname, not mount: the router cache keeps a
+     visited thread mounted (hidden), so a soft navigation back to it is
+     a new entry even though nothing remounts and no pageshow fires.
+     Captured by adjusting state during render when the entry changes. */
+  const pathname = usePathname();
+  const activePath = `/t/${thread.id}`;
+  const entryKey = `${thread.id}:${pathname ?? ""}`;
+  const [capture, setCapture] = useState<{ key: string; firstIndex: number | null } | null>(null);
+  if (capture === null || capture.key !== entryKey) {
+    setCapture({ key: entryKey, firstIndex: firstUnseenStitchIndex(thread, me) });
+  }
+  const newSinceIndex = capture !== null && capture.key === entryKey ? capture.firstIndex : null;
+  const [landingWash, setLandingWash] = useState(false);
 
   /* Opening a thread lifts a fresh sheet (docs/SOUND.md). Keyed on the
      pathname rather than mount: the router cache keeps a visited thread
@@ -383,7 +401,7 @@ function FullThread({ thread }: { thread: Thread }) {
      rather than unmounting them), so showing the thread again sounds.
      Back/forward revisits fire pageshow/popstate without an unmount, so
      those reset too and a state tick re-runs the play below (sound#12). */
-  const [, setShowTick] = useState(0);
+  const [showTick, setShowTick] = useState(0);
   useEffect(() => {
     openedRef.current = null;
     return () => {
@@ -393,6 +411,8 @@ function FullThread({ thread }: { thread: Thread }) {
   useEffect(() => {
     const revisit = () => {
       openedRef.current = null;
+      setCapture(null);
+      setLandingWash(false);
       setShowTick((tick) => tick + 1);
     };
     window.addEventListener("pageshow", revisit);
@@ -414,8 +434,82 @@ function FullThread({ thread }: { thread: Thread }) {
   const stitches = visible.map((stitch, index) => ({ stitch, index }));
   const titled = hasTitle(thread);
 
+  /* Entering the thread: remember that I have seen it up to now (the
+     frozen capture above still rules this visit), and land a "#new"
+     arrival — scrolled to the first new stitch, washed once, focus in
+     the composer when there is one to write in, else on that stitch's
+     knot. Entry-keyed on purpose: state ticks during the visit must
+     neither re-mark nor steal focus. A failed read mark only means the
+     lines stay for the next look; the landing itself still works. */
+  useEffect(() => {
+    /* Only the active entry marks and lands: the router cache keeps this
+       page mounted while hidden on other routes. A hash change while I
+       am here (a bell row for this very thread) is a fresh entry too. */
+    if (pathname !== activePath) {
+      return;
+    }
+    const onHashChange = () => {
+      setCapture(null);
+      setLandingWash(false);
+      setShowTick((tick) => tick + 1);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    if (me !== null) {
+      void client.markThreadRead?.(thread.id).catch(() => undefined);
+    }
+    if (window.location.hash !== "#new") {
+      return () => window.removeEventListener("hashchange", onHashChange);
+    }
+    let cancelled = false;
+    const washFrame = requestAnimationFrame(() => {
+      if (!cancelled) {
+        setLandingWash(true);
+      }
+    });
+    const washTimer = setTimeout(() => setLandingWash(false), 2600);
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const land = (attempt = 0) => {
+      if (cancelled) {
+        return;
+      }
+      const root = articleRef.current;
+      const target = newSinceIndex ?? visible.length - 1;
+      const stitchEl =
+        root === null || target < 0
+          ? null
+          : root.querySelector<HTMLElement>(`[data-stitch-index="${target}"]`);
+      if (root === null || stitchEl === null) {
+        if (attempt < 20) {
+          retry = setTimeout(() => land(attempt + 1), 50);
+        }
+        return;
+      }
+      stitchEl.scrollIntoView?.({ block: "center" });
+      const composer = [...root.querySelectorAll<HTMLTextAreaElement>("textarea")].find(
+        (area) => (area.getAttribute("aria-label") ?? "").toLowerCase() === "add a stitch",
+      );
+      if (composer !== undefined) {
+        composer.focus({ preventScroll: true });
+      } else {
+        root.querySelector<HTMLElement>(`[data-knot="${target}"]`)?.focus({ preventScroll: true });
+      }
+    };
+    land();
+    return () => {
+      cancelled = true;
+      window.removeEventListener("hashchange", onHashChange);
+      cancelAnimationFrame(washFrame);
+      clearTimeout(washTimer);
+      if (retry !== null) {
+        clearTimeout(retry);
+      }
+    };
+    // Entry-keyed: thread.id + pathname + the revisit tick are the entries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thread.id, pathname, showTick]);
+
   return (
-    <article>
+    <article ref={articleRef}>
       <Link href="/" className={quietLink}>
         <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
         back to all threads
@@ -432,7 +526,15 @@ function FullThread({ thread }: { thread: Thread }) {
       )}
 
       <div className="mt-4">
-        <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
+        <ThreadBody
+          thread={thread}
+          stitches={stitches}
+          me={me}
+          client={client}
+          now={now}
+          newSinceIndex={newSinceIndex}
+          landingWash={landingWash}
+        />
       </div>
 
       <Colophon thread={thread} variant="full" />

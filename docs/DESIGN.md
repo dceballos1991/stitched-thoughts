@@ -56,6 +56,23 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Knot focus ring** hugs the dot, not the 44px hit area.
 - **Knot it** lives right under the thread (opener only): "You opened this thread. Knot it when it feels complete." + secondary "knot it".
 
+## Your move and the seal (playtest ideas 1 and 12)
+
+- **Your-move lines**: at most three, above the tab strip, mono `text-ui` quiet links (`text-ink-soft`,
+  underline on hover), newest move first. The sentence is lowercase prose with a terminal period
+  ("marrow added to warm milk at midnight."); the thread label is lowercased inside it. No counts.
+- **New-since rule** (full thread view only): a `border-rule-strong` hairline either side of mono
+  `text-meta` "new since you last read", directly above the first unseen stitch. No count.
+- **Landing (`#new`)**: the first new stitch scrolls to centre, the new stitches take the soft
+  `bg-thread/8` wash once (~2.6 s, settling out over `duration-slow`), and focus lands in the composer
+  when one renders, else on that stitch's knot. `#add` composer landings are unchanged.
+- **Bell rows**: whole-row links. Stitched rows carry a 2px thread-colour left rule (`data-thread` +
+  `border-thread`), then actor + "continued:" in mono with the stitch's first six words in serif
+  italic quotation (original casing, ellipsis when cut), then thread label · relative time in meta.
+  Invited rows land on `#add`; knotted rows on `#new`. No new tokens.
+- **Seal dot**: `size-2 rounded-full bg-seal` beside the spool meter, only on a kept day, `role="img"`
+  with aria-label "today is kept." It clears at local midnight with the spool.
+
 ## The reveal (original spec)
 - Thread body: stitches flow as one text. A seam (1px `border-rule-strong` line) runs down the left gutter.
 - Each stitch starts with a **knot**: a `size-2.5 rounded-full` dot on the seam, `bg-thread` when revealed, `bg-rule-strong` at rest; its hit area is 44px. Next to it, on reveal, a `text-micro` stitch number.

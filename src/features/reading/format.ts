@@ -116,6 +116,29 @@ export function openingWords(thread: Thread): string {
   return hasMore ? `${text}...` : text;
 }
 
+/** Who moved a thread, in words: the pen name when signed, else someone. */
+export function stitchActorName(stitch: Stitch): string {
+  return stitch.signature === "named" && stitch.penName !== null ? stitch.penName : "someone";
+}
+
+/**
+ * The first few words of a stitch, as a quotation: original casing kept,
+ * whitespace folded to single spaces. `hasMore` marks a cut, so callers
+ * can end the quote with an ellipsis.
+ */
+export function quoteLead(text: string, maxWords = 6): { text: string; hasMore: boolean } {
+  const { text: cut, hasMore } = truncateWords(text.trim(), maxWords);
+  return { text: cut.replace(/\s+/gu, " ").trim(), hasMore };
+}
+
+/** One quiet your-move line: "marrow added to warm milk at midnight." */
+export function yourMoveText(actor: string, thread: Thread): string {
+  const label = threadLabel(thread).toLowerCase();
+  // An opening-words label already ends in an ellipsis; a second stop
+  // after it would read as four dots.
+  return label.endsWith("...") ? `${actor} added to ${label}` : `${actor} added to ${label}.`;
+}
+
 export type DisplayStitch = { stitch: Stitch; index: number };
 
 /**

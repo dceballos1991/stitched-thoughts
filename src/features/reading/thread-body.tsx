@@ -9,7 +9,7 @@
 // opens its note — wide screens in the left margin beside the knot, narrower
 // screens directly below the active stitch at full column width, so the note
 // never covers the stitch it reveals. Blocked hands' stitches never render.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { collapseBlankLines, countWords, threadColors, visibleStitches } from "@/domain/rules";
 import { errorCode } from "@/data/errors";
 import type { Me, Thread } from "@/domain/types";
@@ -39,12 +39,18 @@ export function ThreadBody({
   me,
   client,
   now,
+  newSinceIndex = null,
+  landingWash = false,
 }: {
   thread: Thread;
   stitches: DisplayStitch[];
   me: Me | null;
   client: StitchedClient;
   now: string;
+  /** Visible index of the first stitch new since I last read; null shows no rule. */
+  newSinceIndex?: number | null;
+  /** Wash the new stitches once (a landing from the feed or the bell), then settle. */
+  landingWash?: boolean;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
@@ -309,13 +315,25 @@ export function ThreadBody({
           </div>
         ) : null;
 
+        const isNew = newSinceIndex !== null && index >= newSinceIndex;
+        const isLandingWash = landingWash && isNew;
+
         return (
+          <Fragment key={original.id}>
+          {isNew && index === newSinceIndex ? (
+            <div data-new-since-rule="" className="mb-3 mt-5 flex items-center gap-3">
+              <span aria-hidden="true" className="h-px flex-1 bg-rule-strong" />
+              <span className="font-mono text-meta text-ink-faint">new since you last read</span>
+              <span aria-hidden="true" className="h-px flex-1 bg-rule-strong" />
+            </div>
+          ) : null}
           <article
             key={original.id}
             data-thread={color}
             data-stitch-index={index}
             {...(isActive ? { "data-active": "true" } : {})}
             {...(isDimmed ? { "data-dimmed": "true" } : {})}
+            {...(isNew ? { "data-new-stitch": "true" } : {})}
             className="relative flex"
             onPointerEnter={(event) => {
               // Touch taps fire a synthetic mouseenter first; only a real
@@ -428,8 +446,9 @@ export function ThreadBody({
             <div className={`min-w-0 flex-1 ${index > 0 ? "mt-2" : ""}`}>
               <div
                 data-stitch-text=""
+                {...(isLandingWash ? { "data-landing-wash": "true" } : {})}
                 className={`-mx-1 rounded-xs px-1 transition-colors duration-slow ease-ink ${
-                  isActive ? "bg-thread/8" : "bg-transparent"
+                  isActive || isLandingWash ? "bg-thread/8" : "bg-transparent"
                 }`}
                 onPointerUp={(event) => {
                   if (event.pointerType !== "mouse") {
@@ -446,6 +465,7 @@ export function ThreadBody({
               {sideNote ? null : note}
             </div>
           </article>
+          </Fragment>
         );
       })}
 

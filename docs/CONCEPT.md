@@ -59,5 +59,22 @@ plus the knot shows the stitch number so colour is never the only signal.
 
 **Signature moment:** tap a knot and one stranger's stitch quietly lifts out of the whole, then settles back into a single thread.
 
+## Your move; land on the new stitch — and the seal where you are (playtest ideas 1 and 12)
+
+**Your move.** Each writer keeps a last-read marker per thread (the last stitch seen on opening the
+thread or on publishing in it; older states fall back to my last stitch in the thread). When an open
+thread I stitched in or opened has moved since that marker, up to three uncounted lines sit above the
+Open tab — "marrow added to warm milk at midnight." — newest move first, nothing when nothing moved.
+Inside a thread, a quiet "new since you last read" rule sits above the first unseen stitch (no count).
+Both the feed lines and the bell rows land the same way (`#new`): scrolled to the first new stitch,
+washed once in its thread colour, focus in the composer when there is one to write in. Bell rows quote
+the new stitch's first words in serif italic behind the thread-colour rule — `late_ferry continued:
+"from the doorway i'd only watched..."` — original casing kept; anonymous stitches say "someone
+continued". Relative time sits under the quote. No numbers anywhere in these lines.
+
+**Seal where you are.** After my first stitch of the day, a small vermilion seal dot sits beside the
+spool until local midnight (aria: "today is kept."). It is the kept day itself, read where I am —
+never a streak, never a count.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.

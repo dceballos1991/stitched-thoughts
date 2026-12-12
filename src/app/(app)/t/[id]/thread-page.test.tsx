@@ -7,6 +7,7 @@ import { Toaster } from "@/ui";
 import { ThreadPage } from "./thread-page";
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => window.location.pathname,
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND");
   },

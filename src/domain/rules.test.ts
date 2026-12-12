@@ -12,10 +12,12 @@ import {
   countGraphemes,
   countWords,
   followingFeed,
+  firstUnseenStitchIndex,
   inviteCandidates,
   isFull,
   isHandBlocked,
   keptDays,
+  keptToday,
   knottedFeed,
   localDate,
   myHand,
@@ -26,6 +28,7 @@ import {
   stitchWordLimit,
   threadColors,
   threadWords,
+  unseenStitches,
   validatePenName,
   visibleStitches,
   wordsLeftToday,
@@ -1571,5 +1574,66 @@ describe("seedFeed", () => {
     });
     seedFeed(state);
     expect(state.threads.map((thread) => thread.id)).toEqual(["three", "one"]);
+  });
+});
+
+describe("unseen stitches (your move)", () => {
+  function movedThread(): Thread {
+    return makeThread("moved", [
+      makeStitch({ id: "a", hand: "h1", text: "opening by a stranger" }),
+      makeStitch({ id: "b", hand: "h2", isMine: true, signature: "named", penName: "me", text: "my stitch" }),
+      makeStitch({ id: "c", hand: "h3", signature: "named", penName: "marrow", text: "marrow answered" }),
+      makeStitch({ id: "d", hand: "h4", text: "an anonymous answer" }),
+    ]);
+  }
+
+  it("falls back to my last stitch when there is no read marker", () => {
+    const thread = movedThread();
+    expect(unseenStitches(thread, makeMe()).map((stitch) => stitch.id)).toEqual(["c", "d"]);
+    expect(firstUnseenStitchIndex(thread, makeMe())).toBe(2);
+  });
+
+  it("uses the read marker for a thread I only opened", () => {
+    const thread = movedThread();
+    const me = makeMe({ lastReadStitchIds: { moved: "a" } });
+    // My own later stitch is never unseen; the answers after it are.
+    expect(unseenStitches(thread, me).map((stitch) => stitch.id)).toEqual(["c", "d"]);
+  });
+
+  it("is empty when the marker is at the latest stitch", () => {
+    const thread = movedThread();
+    const me = makeMe({ lastReadStitchIds: { moved: "d" } });
+    expect(unseenStitches(thread, me)).toEqual([]);
+    expect(firstUnseenStitchIndex(thread, me)).toBeNull();
+  });
+
+  it("claims nothing in a thread I have neither opened nor stitched in", () => {
+    const thread = makeThread("stranger", [
+      makeStitch({ id: "a" }),
+      makeStitch({ id: "b", hand: "h2" }),
+    ]);
+    const me = makeMe({ lastReadStitchIds: { elsewhere: "a" } });
+    expect(unseenStitches(thread, me)).toEqual([]);
+    expect(firstUnseenStitchIndex(thread, me)).toBeNull();
+    expect(unseenStitches(thread, null)).toEqual([]);
+  });
+
+  it("never counts a blocked hand's stitch as unseen", () => {
+    const thread = movedThread();
+    const me = makeMe({
+      lastReadStitchIds: { moved: "b" },
+      blockedHands: [{ threadId: "moved", hand: "h3" }],
+    });
+    expect(unseenStitches(thread, me).map((stitch) => stitch.id)).toEqual(["d"]);
+    expect(firstUnseenStitchIndex(thread, me)).toBe(2);
+  });
+});
+
+describe("keptToday", () => {
+  it("holds only on the local day of the last kept date", () => {
+    const me = makeMe({ keptDates: ["2026-06-01"] });
+    expect(keptToday(me, "2026-06-01T23:59:00")).toBe(true);
+    expect(keptToday(me, "2026-06-02T00:01:00")).toBe(false);
+    expect(keptToday(null, "2026-06-01T12:00:00")).toBe(false);
   });
 });

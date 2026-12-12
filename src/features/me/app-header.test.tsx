@@ -216,45 +216,79 @@ describe("AppHeader notifications", () => {
     await waitFor(() => expect(container.querySelector(".bg-seal")).toBeNull());
   });
 
-  it("marks all notifications read when the popover opens and links each entry", async () => {
-    const client = makeClient(baseState({ notifications: [unread] }));
+  it("marks all notifications read when the popover opens and links the whole row to the new stitch", async () => {
+    const quotedThread = makeThread({
+      stitches: [
+        {
+          id: "s1",
+          threadId: "t1",
+          hand: "h1",
+          signature: "named",
+          penName: "late_ferry",
+          isMine: true,
+          text: "The ferry was late again.",
+          createdAt: "2026-12-10T09:00:00",
+        },
+        {
+          id: "s2",
+          threadId: "t1",
+          hand: "h2",
+          signature: "named",
+          penName: "moth",
+          isMine: false,
+          text: "From the doorway I'd only watched the light do its work.",
+          createdAt: "2026-12-11T10:00:00",
+        },
+      ],
+    });
+    const quoted: Notification = { ...unread, penName: "moth", stitchId: "s2" };
+    const client = makeClient(baseState({ threads: [quotedThread], notifications: [quoted] }));
     renderHeader(client);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
 
     expect(client.markNotificationsRead).toHaveBeenCalledTimes(1);
-    const penNameLink = await screen.findByRole("link", { name: "late_ferry", hidden: true });
-    expect(penNameLink.getAttribute("href")).toBe("/w/late_ferry");
-    const threadLink = screen.getByRole("link", { name: "Harbour lights", hidden: true });
-    expect(threadLink.getAttribute("href")).toBe("/t/t1");
-    expect(penNameLink.closest("li")?.textContent).toBe(
-      "late_ferry added a stitch to Harbour lights",
+    const row = await screen.findByRole("link", {
+      name: /moth continued:/,
+      hidden: true,
+    });
+    expect(row.getAttribute("href")).toBe("/t/t1#new");
+    // The second hand's colour rules the row, and only the row links.
+    expect(row.getAttribute("data-thread")).toBe("2");
+    expect(row.className).toContain("border-thread");
+    expect(screen.getAllByRole("link", { hidden: true }).filter((link) => link.getAttribute("href")?.startsWith("/t/t1"))).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: "moth", hidden: true })).toBeNull();
+    // Quote keeps the stitch's own casing, in serif italic, with relative time under it.
+    const quote = row.querySelector(".font-serif.italic");
+    expect(quote?.textContent).toBe(`"From the doorway I'd only watched..."`);
+    expect(row.closest("li")?.textContent).toBe(
+      `moth continued: "From the doorway I'd only watched..."Harbour lights · 2h ago`,
     );
   });
 
-  it("links an invited pen name to its profile and names the invitation", async () => {
+  it("lands an invitation in the composer as one whole-row link", async () => {
     const invited: Notification = { ...unread, id: "n-invited", kind: "invited", penName: "moth" };
     renderHeader(makeClient(baseState({ notifications: [invited] })));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
-    const penNameLink = await screen.findByRole("link", { name: "moth", hidden: true });
-    expect(penNameLink.getAttribute("href")).toBe("/w/moth");
-    expect(penNameLink.closest("li")?.textContent).toBe(
-      "moth invited you to add a stitch to Harbour lights",
+    const row = await screen.findByRole("link", { name: /invited you to add a stitch/, hidden: true });
+    expect(row.getAttribute("href")).toBe("/t/t1#" + "add");
+    expect(row.closest("li")?.textContent).toBe(
+      "moth invited you to add a stitchHarbour lights · 2h ago",
     );
-    expect(screen.getByRole("link", { name: "Harbour lights", hidden: true }).getAttribute("href")).toBe("/t/t1");
+    expect(screen.queryByRole("link", { name: "moth", hidden: true })).toBeNull();
   });
 
-  it("names an anonymous stitcher as someone", async () => {
+  it("names an anonymous stitcher as someone continued", async () => {
     const anonymous: Notification = { ...unread, id: "n2", penName: null };
     renderHeader(makeClient(baseState({ notifications: [anonymous] })));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
-    const threadLink = await screen.findByRole("link", { name: "Harbour lights", hidden: true });
-    expect(threadLink.closest("li")?.textContent).toBe(
-      "someone added a stitch to Harbour lights",
+    const row = await screen.findByRole("link", { name: /someone continued:/, hidden: true });
+    expect(row.getAttribute("href")).toBe("/t/t1#new");
+    expect(row.closest("li")?.textContent).toBe(
+      `someone continued: "The ferry was late again."Harbour lights · 2h ago`,
     );
-    expect(screen.queryByRole("link", { name: "someone", hidden: true })).toBeNull();
   });
 
   it("reports a knotted thread with its hands", async () => {
@@ -279,9 +313,9 @@ describe("AppHeader notifications", () => {
     renderHeader(makeClient(baseState({ threads: [makeThread(), knottedThread], notifications: [knotted] })));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
-    const threadLink = await screen.findByRole("link", { name: "Night train", hidden: true });
-    expect(threadLink.getAttribute("href")).toBe("/t/t2");
-    expect(threadLink.closest("li")?.textContent).toBe("Night train was knotted. 2 hands.");
+    const row = await screen.findByRole("link", { name: /Night train was knotted/, hidden: true });
+    expect(row.getAttribute("href")).toBe("/t/t2#new");
+    expect(row.closest("li")?.textContent).toBe("Night train was knotted. 2 hands.4h ago");
   });
 
   it("lists notifications newest first, capped at 20, with a short untitled label", async () => {
@@ -313,12 +347,14 @@ describe("AppHeader notifications", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
 
-    expect(
-      await screen.findByRole("link", { name: "one two three four five...", hidden: true }),
-    ).toBeTruthy();
+    const row = await screen.findByRole("link", {
+      name: /someone continued: "one two three four five six\.\.\."/,
+      hidden: true,
+    });
+    expect(row.getAttribute("href")).toBe("/t/t9#new");
     const items = document.querySelectorAll("li");
     expect(items.length).toBe(20);
-    expect(items[0]?.textContent).toBe("someone added a stitch to one two three four five...");
+    expect(items[0]?.textContent).toContain("one two three four five... · 1h ago");
   });
 
   it("shows nothing yet when there are no notifications", async () => {
@@ -326,6 +362,36 @@ describe("AppHeader notifications", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /notifications/ }));
     expect(await screen.findByText("nothing yet.")).toBeTruthy();
+  });
+});
+
+describe("AppHeader seal where you are", () => {
+  it("shows the vermilion seal dot beside the spool once today is kept", () => {
+    renderHeader(makeClient(baseState({ me: makeMe({ keptDates: ["2026-12-11"] }) })));
+    const seal = screen.getByRole("img", { name: "today is kept." });
+    expect(seal.className).toContain("bg-seal");
+    expect(seal.className).toContain("size-2");
+    expect(seal.className).toContain("rounded-full");
+    const meter = screen.getByRole("meter", { name: "words left today" });
+    const bell = screen.getByRole("button", { name: /notifications/ });
+    expect(meter.compareDocumentPosition(seal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(seal.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows no seal before the first stitch of the day, or once midnight has passed", () => {
+    renderHeader(makeClient(baseState()));
+    expect(screen.queryByRole("img", { name: "today is kept." })).toBeNull();
+
+    cleanup();
+    renderHeader(
+      makeClient(
+        baseState({
+          me: makeMe({ keptDates: ["2026-12-10"] }),
+          now: "2026-12-11T12:00:00",
+        }),
+      ),
+    );
+    expect(screen.queryByRole("img", { name: "today is kept." })).toBeNull();
   });
 });
 

@@ -4,8 +4,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Bell, User } from "lucide-react";
 import { useClient, useStitched } from "@/data/provider";
-import { SPOOL_WORDS, wordsLeftToday } from "@/domain/rules";
-import type { Notification, Thread } from "@/domain/types";
+import { SPOOL_WORDS, keptToday, threadColors, wordsLeftToday } from "@/domain/rules";
+import type { Notification, Stitch, Thread } from "@/domain/types";
 import {
   Button,
   IconButton,
@@ -32,8 +32,7 @@ import {
   type SoundSetting,
 } from "@/ui";
 import { nextSoundSetting } from "@/styles/sound-tokens";
-import { PenNameLink } from "@/features/people";
-import { truncateWords } from "../reading/format";
+import { ago, quoteLead, stitchActorName, truncateWords } from "../reading/format";
 import { useNotificationSounds } from "./notification-sounds";
 import { SignInDialog } from "./sign-in-dialog";
 
@@ -52,51 +51,124 @@ function threadLabel(thread: Thread | undefined): string {
   return hasMore ? `${text}...` : text;
 }
 
-function NotificationLabel({
+/** The stitch a bell row quotes: the notice's own stitch when recorded, else the latest other hand's stitch at or before the notice. */
+function bellStitch(notification: Notification, thread: Thread | undefined): Stitch | undefined {
+  if (thread === undefined) {
+    return undefined;
+  }
+  if (notification.stitchId !== undefined) {
+    const hit = thread.stitches.find((stitch) => stitch.id === notification.stitchId);
+    if (hit !== undefined) {
+      return hit;
+    }
+  }
+  if (notification.kind !== "stitched") {
+    return thread.stitches[thread.stitches.length - 1];
+  }
+  const at = Date.parse(notification.createdAt);
+  const before = thread.stitches.filter(
+    (stitch) => !stitch.isMine && (Number.isNaN(at) || Date.parse(stitch.createdAt) <= at),
+  );
+  if (before.length > 0) {
+    return before[before.length - 1];
+  }
+  const others = thread.stitches.filter((stitch) => !stitch.isMine);
+  return others[others.length - 1] ?? thread.stitches[thread.stitches.length - 1];
+}
+
+const bellRowLink =
+  "block min-h-11 rounded-xs px-2 py-2 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash";
+
+/**
+ * One bell row, whole-row link: stitched rows quote the new stitch's
+ * first words in serif italic behind its thread-colour rule and land on
+ * the new stitches (#new); invited rows land in the composer;
+ * knotted rows land on the thread's end (#new, nothing new to rule).
+ */
+function NotificationRow({
   notification,
   thread,
+  now,
   onNavigate,
 }: {
   notification: Notification;
   thread: Thread | undefined;
+  now: string;
   onNavigate: () => void;
 }): ReactNode {
-  const title = (
-    <Link
-      href={`/t/${notification.threadId}`}
-      onClick={onNavigate}
-      className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
-    >
-      {threadLabel(thread)}
-    </Link>
-  );
-  if (notification.kind === "knotted") {
-    const hands = new Set((thread?.stitches ?? []).map((stitch) => stitch.hand)).size;
+  const label = threadLabel(thread);
+  const when = ago(notification.createdAt, now).long;
+  const stitch = bellStitch(notification, thread);
+  const color =
+    thread !== undefined && stitch !== undefined
+      ? (threadColors(thread).get(stitch.hand) ?? 1)
+      : null;
+  const ruleProps =
+    color === null
+      ? { className: `${bellRowLink} border-l-2 border-rule-strong` }
+      : {
+          "data-thread": color,
+          className: `${bellRowLink} border-l-2 border-thread`,
+        };
+
+  if (notification.kind === "stitched") {
+    const lead = stitch !== undefined ? quoteLead(stitch.text, 6) : null;
+    // A recorded stitch is authoritative for its signature; without one a
+    // null pen name on the notice itself means an anonymous stitcher.
+    const actor =
+      notification.penName ??
+      (notification.stitchId !== undefined && stitch !== undefined
+        ? stitchActorName(stitch)
+        : "someone");
     return (
-      <>
-        {title}
-        {` was knotted. ${hands} ${hands === 1 ? "hand" : "hands"}.`}
-      </>
-    );
-  }
-  if (notification.penName !== null) {
-    return (
-      <>
-        <span onClick={onNavigate}>
-          <PenNameLink penName={notification.penName} />
+      <Link
+        href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
+        onClick={onNavigate}
+        {...ruleProps}
+      >
+        <span className="block font-mono text-ui text-ink">
+          {`${actor} continued: `}
+          {lead !== null && lead.text !== "" ? (
+            <span className="font-serif italic">{`"${lead.text}${lead.hasMore ? "..." : ""}"`}</span>
+          ) : null}
         </span>
-        {notification.kind === "invited"
-          ? " invited you to add a stitch to "
-          : " added a stitch to "}
-        {title}
-      </>
+        <span className="mt-0.5 block font-mono text-meta text-ink-faint">
+          {label} · <span className="whitespace-nowrap">{when}</span>
+        </span>
+      </Link>
     );
   }
+
+  if (notification.kind === "knotted") {
+    const hands = new Set((thread?.stitches ?? []).map((entry) => entry.hand)).size;
+    return (
+      <Link
+        href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
+        onClick={onNavigate}
+        {...ruleProps}
+      >
+        <span className="block font-mono text-ui text-ink">
+          {`${label} was knotted. ${hands} ${hands === 1 ? "hand" : "hands"}.`}
+        </span>
+        <span className="mt-0.5 block font-mono text-meta text-ink-faint">{when}</span>
+      </Link>
+    );
+  }
+
+  const actor = notification.penName ?? "someone";
   return (
-    <>
-      {"someone added a stitch to "}
-      {title}
-    </>
+    <Link
+      href={{ pathname: `/t/${notification.threadId}`, hash: "add" }}
+      onClick={onNavigate}
+      className={`${bellRowLink} border-l-2 border-rule-strong`}
+    >
+      <span className="block font-mono text-ui text-ink">
+        {`${actor} invited you to add a stitch`}
+      </span>
+      <span className="mt-0.5 block font-mono text-meta text-ink-faint">
+        {label} · <span className="whitespace-nowrap">{when}</span>
+      </span>
+    </Link>
   );
 }
 
@@ -146,6 +218,7 @@ function NotificationsButton(): ReactNode {
   const toast = useToast();
   const notifications = useStitched((state) => state.notifications);
   const threads = useStitched((state) => state.threads);
+  const now = useStitched((state) => state.now);
   const [open, setOpen] = useState(false);
 
   const threadsById = useMemo(() => new Map(threads.map((thread) => [thread.id, thread])), [threads]);
@@ -193,15 +266,12 @@ function NotificationsButton(): ReactNode {
             <ul className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
               {visible.map((notification) => (
                 <li key={notification.id}>
-                  <div className="flex min-h-11 items-center rounded-xs px-2 py-2 font-mono text-ui text-ink">
-                    <span className="min-w-0">
-                      <NotificationLabel
-                        notification={notification}
-                        thread={threadsById.get(notification.threadId)}
-                        onNavigate={() => setOpen(false)}
-                      />
-                    </span>
-                  </div>
+                  <NotificationRow
+                    notification={notification}
+                    thread={threadsById.get(notification.threadId)}
+                    now={now}
+                    onNavigate={() => setOpen(false)}
+                  />
                 </li>
               ))}
             </ul>
@@ -219,6 +289,7 @@ export function AppHeader(): ReactNode {
   const sound = useSoundOptional();
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
+  const stateNow = useStitched((state) => state.now);
   const [signInOpen, setSignInOpen] = useState(false);
   useNotificationSounds();
 
@@ -260,6 +331,14 @@ export function AppHeader(): ReactNode {
         ) : (
           <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-4">
             <SpoolMeter wordsLeft={wordsLeft} />
+            {keptToday(me, stateNow) ? (
+              <span
+                data-seal-dot=""
+                role="img"
+                aria-label="today is kept."
+                className="size-2 shrink-0 rounded-full bg-seal"
+              />
+            ) : null}
             <div className="flex shrink-0 items-center gap-1">
               <span className="hidden sm:inline-flex">
                 <SoundToggle className="size-11 shrink-0" />

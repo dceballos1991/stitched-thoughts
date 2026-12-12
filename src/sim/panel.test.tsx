@@ -102,7 +102,7 @@ describe("SimPanel", () => {
     for (const heading of ["identity", "world", "time", "settings"]) {
       expect(screen.getByText(heading)).toBeTruthy();
     }
-    expect(screen.getAllByText("sign in first")).toHaveLength(6);
+    expect(screen.getAllByText("sign in first")).toHaveLength(7);
     const stitchRow = screen.getByText("someone stitches my thread").closest("button");
     expect((stitchRow as HTMLButtonElement).disabled).toBe(true);
 

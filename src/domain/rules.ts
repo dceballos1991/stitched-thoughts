@@ -1,5 +1,5 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
-import type { ClientState, HandMark, Me, Thread, HandId, WriterProfile } from "./types";
+import type { ClientState, HandMark, Me, Stitch, Thread, HandId, WriterProfile } from "./types";
 
 export const SPOOL_WORDS = 100;
 export const STITCH_MAX_WORDS = 50;
@@ -111,6 +111,14 @@ export function wordsLeftToday(me: Me | null): number {
     return 0;
   }
   return Math.max(0, SPOOL_WORDS - me.wordsUsedToday);
+}
+
+/** True once I have published today (local day of `nowIso`); the seal holds until local midnight. */
+export function keptToday(me: Me | null, nowIso: string): boolean {
+  if (me === null) {
+    return false;
+  }
+  return me.keptDates.includes(localDate(nowIso));
 }
 
 export function threadWords(thread: Thread): number {
@@ -430,6 +438,67 @@ export function isHandBlocked(me: Me | null, threadId: string, hand: HandId): bo
 /** stitches minus blocked hands' (for display) */
 export function visibleStitches(thread: Thread, me: Me | null): Thread["stitches"] {
   return thread.stitches.filter((stitch) => !isHandBlocked(me, thread.id, stitch.hand));
+}
+
+/**
+ * The full-thread position my reading starts from: the last-read marker
+ * when I have opened (or published in) this thread, else my last stitch
+ * in it (states written before read markers), else -1 with no claim —
+ * a thread I have neither opened nor stitched in has nothing "new".
+ * Resolved against the full stitch list so a blocked marker stitch
+ * still anchors correctly.
+ */
+function readCursorIndex(thread: Thread, me: Me | null): number | null {
+  if (me === null) {
+    return null;
+  }
+  const markedId = me.lastReadStitchIds?.[thread.id];
+  if (markedId === undefined) {
+    let mine = -1;
+    for (let index = 0; index < thread.stitches.length; index += 1) {
+      if (thread.stitches[index]?.isMine) {
+        mine = index;
+      }
+    }
+    return mine >= 0 ? mine : null;
+  }
+  const at = thread.stitches.findIndex((stitch) => stitch.id === markedId);
+  // A marker whose stitch has left the thread anchors at the start:
+  // everything visible after it counts as unseen rather than nothing.
+  return at >= 0 ? at : -1;
+}
+
+/**
+ * Visible stitches I have not yet seen in this thread (after my last-read
+ * marker, never my own), in thread order. Empty when I have neither
+ * opened nor stitched in the thread, or when nothing has moved since.
+ */
+export function unseenStitches(thread: Thread, me: Me | null): Stitch[] {
+  const cursor = readCursorIndex(thread, me);
+  if (cursor === null || me === null) {
+    return [];
+  }
+  const unseen: Stitch[] = [];
+  for (let index = cursor + 1; index < thread.stitches.length; index += 1) {
+    const stitch = thread.stitches[index];
+    if (stitch !== undefined && !stitch.isMine && !isHandBlocked(me, thread.id, stitch.hand)) {
+      unseen.push(stitch);
+    }
+  }
+  return unseen;
+}
+
+/**
+ * Index (within the visible stitch list) of the first unseen stitch,
+ * or null when nothing in this thread is new to me.
+ */
+export function firstUnseenStitchIndex(thread: Thread, me: Me | null): number | null {
+  const unseen = unseenStitches(thread, me);
+  const first = unseen[0];
+  if (first === undefined) {
+    return null;
+  }
+  return visibleStitches(thread, me).findIndex((stitch) => stitch.id === first.id);
 }
 
 /** A thread leaves every feed only when its opening stitch is by a blocked hand. */

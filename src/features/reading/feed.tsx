@@ -4,11 +4,13 @@
 // hairline. Signed out, a quiet three-line intro sits above the tabs.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { followingFeed, knottedFeed, openFeed, wordsLeftToday } from "@/domain/rules";
-import type { ClientState, Thread } from "@/domain/types";
+import Link from "next/link";
+import { followingFeed, knottedFeed, openFeed, unseenStitches, wordsLeftToday } from "@/domain/rules";
+import type { ClientState, Stitch, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@/ui";
 import { NewThreadPrompt } from "@/features/compose";
+import { stitchActorName, yourMoveText } from "./format";
 import { SeedStrip } from "./seed-strip";
 import { ThreadView } from "./thread-view";
 
@@ -76,6 +78,36 @@ export function Feed(): React.ReactNode {
   // At zero words left, starting a thread is a dead end: name the spool instead.
   const spoolSpent = state.me !== null && wordsLeftToday(state.me) === 0;
 
+  /* Your move: at most three uncounted lines for open threads that moved
+     since I last looked (stitched or opened by me) — newest move first.
+     Nothing moved, nothing shows; knotted threads leave with the Open
+     shell and still arrive through the bell. */
+  const yourMove = useMemo((): { thread: Thread; stitch: Stitch }[] => {
+    if (state.me === null) {
+      return [];
+    }
+    const openIds = new Set(open.map((thread) => thread.id));
+    const moved: { thread: Thread; stitch: Stitch }[] = [];
+    for (const thread of state.threads) {
+      if (!openIds.has(thread.id)) {
+        continue;
+      }
+      const unseen = unseenStitches(thread, state.me);
+      const stitch = unseen[unseen.length - 1];
+      if (stitch !== undefined) {
+        moved.push({ thread, stitch });
+      }
+    }
+    moved.sort((a, b) => {
+      const byTime = Date.parse(b.stitch.createdAt) - Date.parse(a.stitch.createdAt);
+      if (byTime !== 0) {
+        return byTime;
+      }
+      return a.thread.id < b.thread.id ? -1 : a.thread.id > b.thread.id ? 1 : 0;
+    });
+    return moved.slice(0, 3);
+  }, [state, open]);
+
   // Until the client is ready the snapshot may be the server one; render
   // nothing rather than flashing signed-out or empty states (flows#1).
   if (!state.ready) {
@@ -91,6 +123,23 @@ export function Feed(): React.ReactNode {
           <p className="font-serif text-title text-balance text-ink-soft">Continue someone’s thread.</p>
           <p className="font-serif text-title text-balance text-ink-soft">...or start a thread for others.</p>
         </div>
+      ) : null}
+
+      {yourMove.length > 0 ? (
+        <section data-your-move="" aria-label="your move" className="mb-6">
+          <ul className="flex flex-col">
+            {yourMove.map(({ thread, stitch }) => (
+              <li key={thread.id}>
+                <Link
+                  href={{ pathname: `/t/${thread.id}`, hash: "new" }}
+                  className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                >
+                  {yourMoveText(stitchActorName(stitch), thread)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
 
       <Tabs defaultValue="open">

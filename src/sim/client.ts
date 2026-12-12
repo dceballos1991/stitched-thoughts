@@ -48,6 +48,7 @@ export type SimClient = StitchedClient & {
   setAutoActivity(on: boolean): void;
   isAutoActivityOn(): boolean;
   stitchLatestMineNow(): boolean;
+  stitchOpenedThreadNow(): boolean;
   inviteMeNow(): boolean;
   newThreadArrivesNow(): boolean;
   knotRandomOpenThreadImIn(): boolean;
@@ -495,6 +496,13 @@ function pruneThreadsFrom(target: InternalState, count: number): boolean {
   const dropIds = new Set(drop.map((thread) => thread.id));
   target.threads = target.threads.filter((thread) => !dropIds.has(thread.id));
   target.notifications = target.notifications.filter((entry) => !dropIds.has(entry.threadId));
+  if (target.me !== null && target.me.lastReadStitchIds !== undefined) {
+    const reads = { ...target.me.lastReadStitchIds };
+    for (const id of dropIds) {
+      delete reads[id];
+    }
+    target.me.lastReadStitchIds = reads;
+  }
   return true;
 }
 
@@ -513,6 +521,12 @@ function isValidState(value: unknown): value is InternalState {
       typeof me.handMarkRef !== "string"
     ) {
       return false;
+    }
+    if (me.lastReadStitchIds !== undefined) {
+      if (!isRecord(me.lastReadStitchIds)) return false;
+      for (const [threadId, stitchId] of Object.entries(me.lastReadStitchIds)) {
+        if (threadId === "" || typeof stitchId !== "string" || stitchId === "") return false;
+      }
     }
   }
   if (
@@ -838,11 +852,17 @@ export function createSimClient(): SimClient {
     me.lastSignature = signature;
   }
 
+  /** Remember that my own writing has seen this thread up to `stitchId`. */
+  function markReadUpTo(me: InternalMe, threadId: string, stitchId: string): void {
+    me.lastReadStitchIds = { ...(me.lastReadStitchIds ?? {}), [threadId]: stitchId };
+  }
+
   function pushNotification(
     target: InternalState,
     kind: Notification["kind"],
     threadId: string,
     penName: string | null,
+    stitchId?: string,
   ): void {
     target.notifications = pruneNotificationList(
       [
@@ -852,6 +872,7 @@ export function createSimClient(): SimClient {
           kind,
           threadId,
           penName,
+          ...(stitchId === undefined ? {} : { stitchId }),
           createdAt: target.now,
           read: false,
         },
@@ -968,7 +989,7 @@ export function createSimClient(): SimClient {
     };
     thread.stitches.push(stitch);
     if (target.me !== null && threadHasMine(thread, target.me.penName)) {
-      pushNotification(target, "stitched", thread.id, stitch.penName);
+      pushNotification(target, "stitched", thread.id, stitch.penName, stitch.id);
     }
     if (isFull(thread)) {
       thread.knottedAt = target.now;
@@ -1261,6 +1282,7 @@ export function createSimClient(): SimClient {
           following: [],
           keeps: [],
           blockedHands: [],
+          lastReadStitchIds: {},
         };
         notifications = [];
       }
@@ -1331,6 +1353,7 @@ export function createSimClient(): SimClient {
       };
       draft.threads.push(thread);
       recordPublish(me, words, signature);
+      markReadUpTo(me, threadId, stitch.id);
       commit(draft);
       scheduleReply(threadId);
       const returned = snapshot.threads.find((entry) => entry.id === threadId);
@@ -1370,6 +1393,7 @@ export function createSimClient(): SimClient {
       };
       thread.stitches.push(stitch);
       recordPublish(me, words, signature);
+      markReadUpTo(me, thread.id, stitch.id);
       if (isFull(thread)) {
         thread.knottedAt = draft.now;
         maybeNotifyKnotted(draft, thread, me.penName);
@@ -1488,6 +1512,17 @@ export function createSimClient(): SimClient {
         ...entry,
         read: true,
       }));
+      commit(draft);
+    },
+
+    async markThreadRead(threadId) {
+      const draft = freshDraft();
+      const me = requireMe(draft);
+      const thread = findThread(draft, threadId);
+      const last = thread.stitches[thread.stitches.length - 1];
+      if (last === undefined) return;
+      if (me.lastReadStitchIds?.[threadId] === last.id) return;
+      markReadUpTo(me, threadId, last.id);
       commit(draft);
     },
 
@@ -1656,6 +1691,36 @@ export function createSimClient(): SimClient {
       if (!addFakeStitch(draft, draftThread)) return false;
       commit(draft);
       return true;
+    },
+
+    stitchOpenedThreadNow() {
+      if (state.me === null) return false;
+      const reads = state.me.lastReadStitchIds ?? {};
+      const candidates = state.threads
+        .filter(
+          (thread) =>
+            reads[thread.id] !== undefined &&
+            thread.knottedAt === null &&
+            !isFull(thread) &&
+            thread.stitches.length > 0 &&
+            !thread.stitches.some((stitch) => stitch.ownerPenName === state.me?.penName),
+        )
+        .sort((a, b) => {
+          const lastA = a.stitches[a.stitches.length - 1];
+          const lastB = b.stitches[b.stitches.length - 1];
+          return Date.parse(lastB?.createdAt ?? "") - Date.parse(lastA?.createdAt ?? "");
+        });
+      if (candidates.length === 0) return false;
+      const draft = clone(state);
+      applyNow(draft);
+      for (const candidate of candidates) {
+        const thread = draft.threads.find((entry) => entry.id === candidate.id);
+        if (thread !== undefined && addFakeStitch(draft, thread)) {
+          commit(draft);
+          return true;
+        }
+      }
+      return false;
     },
 
     inviteMeNow() {

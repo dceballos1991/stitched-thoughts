@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canAddStitch,
+  firstUnseenStitchIndex,
   localDate,
   penNameSkeleton,
   seedFeed,
+  unseenStitches,
   validatePenName,
   wordsLeftToday,
 } from "@/domain/rules";
@@ -1711,5 +1713,95 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     second.hydrate();
     expect(second.newThreadArrivesNow()).toBe(true);
     expect(second.getSnapshot().threads.length).toBeLessThanOrEqual(MAX_THREADS);
+  });
+});
+
+describe("last-read markers (your move)", () => {
+  it("marks my opening and my stitches read, then a fake reply is unseen with its notice stamped", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "named",
+      useSeed: false,
+    });
+    const openingId = thread.stitches[0]?.id ?? "";
+    expect(client.getSnapshot().me?.lastReadStitchIds?.[thread.id]).toBe(openingId);
+
+    expect(client.stitchLatestMineNow()).toBe(true);
+    const after = threadById(client, thread.id);
+    const reply = after.stitches[after.stitches.length - 1];
+    expect(reply?.isMine).toBe(false);
+    const me = client.getSnapshot().me;
+    expect(unseenStitches(after, me).map((stitch) => stitch.id)).toEqual([reply?.id]);
+    expect(firstUnseenStitchIndex(after, me)).toBe(after.stitches.length - 1);
+
+    const notice = client
+      .getSnapshot()
+      .notifications.find((entry) => entry.kind === "stitched" && entry.threadId === thread.id);
+    expect(notice?.stitchId).toBe(reply?.id);
+
+    // Opening the thread now clears the unseen stitch for the next look.
+    await client.markThreadRead?.(thread.id);
+    expect(unseenStitches(threadById(client, thread.id), client.getSnapshot().me)).toEqual([]);
+  });
+
+  it("tracks a thread I only opened, and the panel control stitches it", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const target = client
+      .getSnapshot()
+      .threads.find(
+        (thread) =>
+          thread.knottedAt === null &&
+          thread.stitches.length >= 1 &&
+          !thread.stitches.some((stitch) => stitch.isMine),
+      );
+    if (!target) throw new Error("no untouched open seed thread");
+    const before = threadById(client, target.id).stitches.length;
+    await client.markThreadRead?.(target.id);
+    expect(client.stitchOpenedThreadNow()).toBe(true);
+    const afterThread = threadById(client, target.id);
+    expect(afterThread.stitches.length).toBe(before + 1);
+    const reply = afterThread.stitches[afterThread.stitches.length - 1];
+    expect(unseenStitches(afterThread, client.getSnapshot().me).map((stitch) => stitch.id)).toEqual([
+      reply?.id,
+    ]);
+    // A thread with no marker and no stitch of mine claims nothing.
+    const untouched = client
+      .getSnapshot()
+      .threads.find(
+        (thread) =>
+          thread.id !== target.id &&
+          thread.knottedAt === null &&
+          !thread.stitches.some((stitch) => stitch.isMine) &&
+          client.getSnapshot().me?.lastReadStitchIds?.[thread.id] === undefined,
+      );
+    if (untouched) {
+      expect(unseenStitches(untouched, client.getSnapshot().me)).toEqual([]);
+    }
+  });
+
+  it("keeps the marker across sign-out and sign-in", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: words(3),
+      signature: "anonymous",
+      useSeed: false,
+    });
+    await client.signOut();
+    await client.signIn({ penName: "tester_one" });
+    expect(client.getSnapshot().me?.lastReadStitchIds?.[thread.id]).toBe(thread.stitches[0]?.id);
   });
 });

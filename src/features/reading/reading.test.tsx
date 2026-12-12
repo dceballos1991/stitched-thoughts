@@ -67,7 +67,10 @@ vi.mock("@/features/share", async () => {
 });
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: nav.push }),
+  usePathname: () => window.location.pathname,
+}));
 
 const NOW = "2026-12-11T12:00:00.000Z";
 
@@ -307,6 +310,20 @@ function makeFakeClient(initial: ClientState) {
     report: vi.fn(async () => {}),
     invite: vi.fn(async () => {}),
     markNotificationsRead: vi.fn(async () => {}),
+    markThreadRead: vi.fn(async (threadId: string) => {
+      const me = state.me;
+      const thread = state.threads.find((entry) => entry.id === threadId);
+      const last = thread?.stitches[thread.stitches.length - 1];
+      if (me === null || last === undefined) return;
+      state = {
+        ...state,
+        me: {
+          ...me,
+          lastReadStitchIds: { ...(me.lastReadStitchIds ?? {}), [threadId]: last.id },
+        },
+      };
+      emit();
+    }),
     setHandMark: vi.fn(async () => {}),
   };
   return client;
@@ -1441,5 +1458,174 @@ describe("knot sound gates", () => {
     const knot = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
     fireEvent.focusIn(knot);
     expect(fake.count("knot.hover")).toBe(0);
+  });
+});
+
+describe("your move; land on the new stitch", () => {
+  const movedMine = makeThread({
+    id: "moved-mine",
+    title: "Warm Milk at Midnight",
+    stitches: [
+      makeStitch({ id: "m1", threadId: "moved-mine", text: "A stranger opened this thread." }),
+      makeStitch({
+        id: "m2",
+        threadId: "moved-mine",
+        hand: "hand-mine",
+        isMine: true,
+        signature: "named",
+        penName: "wren",
+        text: "I stitched here once.",
+        createdAt: hoursAgo(4),
+      }),
+      makeStitch({
+        id: "m3",
+        threadId: "moved-mine",
+        hand: "hand-marrow",
+        signature: "named",
+        penName: "marrow",
+        text: "Marrow added the newest stitch.",
+        createdAt: hoursAgo(1),
+      }),
+    ],
+  });
+
+  const movedOpened = makeThread({
+    id: "moved-opened",
+    title: "Quiet Harbour",
+    stitches: [
+      makeStitch({ id: "o1", threadId: "moved-opened", text: "I only read the opening." }),
+      makeStitch({
+        id: "o2",
+        threadId: "moved-opened",
+        hand: "hand-other",
+        text: "Someone unsigned continued it.",
+        createdAt: hoursAgo(2),
+      }),
+    ],
+  });
+
+  function movedState(extra: Partial<ClientState> = {}): ClientState {
+    return makeState({
+      threads: [movedMine, movedOpened, openThread],
+      me: makeMe({ lastReadStitchIds: { "moved-opened": "o1" } }),
+      ...extra,
+    });
+  }
+
+  it("shows uncounted your-move lines above the open tab for threads I stitched or opened", () => {
+    renderWith(movedState(), <Feed />);
+
+    const marrow = screen.getByRole("link", { name: "marrow added to warm milk at midnight." });
+    expect(marrow.getAttribute("href")).toBe("/t/moved-mine#new");
+    expect(marrow.textContent).not.toMatch(/\d/);
+    const someone = screen.getByRole("link", { name: "someone added to quiet harbour." });
+    expect(someone.getAttribute("href")).toBe("/t/moved-opened#new");
+    // Newest move first.
+    expect(
+      marrow.compareDocumentPosition(someone) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const section = document.querySelector("[data-your-move]");
+    expect(section).toBeTruthy();
+    expect(
+      section!.compareDocumentPosition(screen.getByRole("tab", { name: "open" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows at most three lines and nothing when nothing moved since I looked", () => {
+    const threads = ["alpha", "bravo", "charlie", "delta"].map((name, index) =>
+      makeThread({
+        id: `cap-${name}`,
+        title: `${name} thread`,
+        stitches: [
+          makeStitch({ id: `cap-${name}-1`, threadId: `cap-${name}`, isMine: true, text: "Mine." }),
+          makeStitch({
+            id: `cap-${name}-2`,
+            threadId: `cap-${name}`,
+            hand: `hand-${name}`,
+            signature: "named",
+            penName: "marrow",
+            text: "Moved.",
+            createdAt: hoursAgo(index + 1),
+          }),
+        ],
+      }),
+    );
+    renderWith(makeState({ threads }), <Feed />);
+    expect(document.querySelectorAll("[data-your-move] a")).toHaveLength(3);
+
+    cleanup();
+    renderWith(
+      movedState({
+        me: makeMe({
+          lastReadStitchIds: { "moved-opened": "o2", "moved-mine": "m3" },
+        }),
+      }),
+      <Feed />,
+    );
+    expect(document.querySelector("[data-your-move]")).toBeNull();
+  });
+
+  it("rules above the first unseen stitch in the full thread and marks the thread read", async () => {
+    window.history.pushState(null, "", "/t/moved-mine");
+    const client = renderWith(
+      makeState({
+        threads: [movedMine],
+        me: makeMe({ lastReadStitchIds: { "moved-mine": "m2" } }),
+      }),
+      <ThreadView thread={movedMine} variant="full" />,
+    );
+
+    expect(screen.getByText("new since you last read")).toBeTruthy();
+    const rule = document.querySelector("[data-new-since-rule]");
+    const firstNew = document.querySelector('[data-stitch-index="2"]');
+    expect(rule).toBeTruthy();
+    expect(firstNew).toBeTruthy();
+    expect(
+      rule!.compareDocumentPosition(firstNew as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(firstNew?.getAttribute("data-new-stitch")).toBe("true");
+
+    // Opening marks the thread read, but the frozen rule stays for this visit.
+    await waitFor(() => expect(client.markThreadRead).toHaveBeenCalledWith("moved-mine"));
+    expect(screen.getByText("new since you last read")).toBeTruthy();
+    window.history.pushState(null, "", "/");
+  });
+
+  it("shows no rule on a feed card", () => {
+    renderWith(
+      makeState({
+        threads: [movedMine],
+        me: makeMe({ lastReadStitchIds: { "moved-mine": "m2" } }),
+      }),
+      <ThreadView thread={movedMine} variant="card" />,
+    );
+    expect(screen.queryByText("new since you last read")).toBeNull();
+    expect(document.querySelector("[data-new-since-rule]")).toBeNull();
+  });
+
+  it("lands a #new arrival scrolled to the new stitch, washed once, focus in the composer", async () => {
+    window.history.pushState(null, "", "/t/moved-mine#new");
+    try {
+      renderWith(
+        makeState({
+          threads: [movedMine],
+          me: makeMe({ lastReadStitchIds: { "moved-mine": "m2" } }),
+        }),
+        <ThreadView thread={movedMine} variant="full" />,
+      );
+
+      await waitFor(() => {
+        const washed = document.querySelectorAll("[data-landing-wash]");
+        expect(washed).toHaveLength(1);
+        expect(washed[0]?.closest("[data-stitch-index]")?.getAttribute("data-stitch-index")).toBe("2");
+      });
+      await waitFor(() => {
+        expect(document.activeElement?.getAttribute("aria-label")).toBe("add a stitch");
+      });
+    } finally {
+      window.history.pushState(null, "", "/");
+    }
   });
 });

@@ -52,6 +52,13 @@ export type Me = {
   following: string[];
   keeps: string[];
   blockedHands: { threadId: string; hand: HandId }[];
+  /**
+   * Per-thread last-read marker: threadId -> id of the last stitch I had
+   * seen when I last opened the thread (or last published in it). Absent
+   * for threads I have neither opened nor stitched in, so their stitches
+   * are not "new" to me. Optional for states written before read markers.
+   */
+  lastReadStitchIds?: Record<string, string>;
 };
 
 export type Notification = {
@@ -60,6 +67,8 @@ export type Notification = {
   threadId: string;
   /** stitched: the stitcher (null if anonymous); invited: who invited you; knotted: null */
   penName: string | null;
+  /** stitched: the stitch that arrived, so the bell can quote and land on it. Absent on older notices. */
+  stitchId?: string;
   createdAt: string;
   read: boolean;
 };

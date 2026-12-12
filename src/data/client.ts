@@ -20,6 +20,13 @@ export type StitchedClient = {
   block(input: { threadId: string; hand: HandId }): Promise<void>;
   report(stitchId: string): Promise<void>;
   markNotificationsRead(): Promise<void>;
+  /**
+   * Remember that I have now seen every stitch currently in this thread:
+   * later stitches are "new since I last read" until I open it again.
+   * Optional so clients without read state need not invent any; the
+   * simulator implements it and a real client must be able to.
+   */
+  markThreadRead?(threadId: string): Promise<void>;
   /** set (or clear with null) my hand mark; future named stitches pin the new version */
   setHandMark(mark: Omit<HandMark, "id" | "createdAt"> | null): Promise<void>;
 };
