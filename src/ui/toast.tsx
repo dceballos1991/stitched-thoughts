@@ -107,7 +107,7 @@ export function ToastRegion({ className, side = "bottom", children, ...props }: 
             <ToastTitle />
             <ToastDescription />
             <ToastAction />
-            <ToastClose aria-label="Dismiss">×</ToastClose>
+            <ToastClose aria-label="dismiss">×</ToastClose>
             <ToastProgress />
           </Toast>
         ))}

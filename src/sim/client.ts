@@ -23,12 +23,23 @@ import { WRITERS } from "./seed/writers";
 import { SEED_WORDS } from "./seed/seeds";
 import { INCOMING, OPENINGS } from "./seed/incoming";
 
-export const SIM_STORAGE_KEY = "st-sim-v4";
+export const SIM_STORAGE_KEY = "st-sim-v5";
+export const SIM_BACKUP_KEY = "st-sim-v5-backup";
+export const SIM_QUARANTINE_KEY = "st-sim-v5-quarantine";
+
+/** Stored-list caps (perf#14/perf#15): nothing in the sim grows forever. */
+export const MAX_NOTIFICATIONS = 100;
+export const MAX_SENT_INVITES = 100;
+export const MAX_THREADS = 400;
+
+/** Quiet persistence notices for the host to toast (perf#2/perf#3). */
+export type SimPersistenceNotice = "save-failed" | "recovered-backup" | "reseeded";
 
 export type SimClient = StitchedClient & {
   hydrate(): void;
   dispose(): void;
   reset(): void;
+  setPersistenceHandler(handler: ((notice: SimPersistenceNotice) => void) | null): void;
   signInRandom(): Promise<void>;
   setAutoActivity(on: boolean): void;
   isAutoActivityOn(): boolean;
@@ -79,16 +90,29 @@ export function randomPenName(except?: string | null): string {
 
 // ---------- internal state: stitches carry their owning pen name ----------
 
-type InternalStitch = Stitch & { ownerPenName?: string | null };
+/*
+ * Hand marks are stored once per writer+version in `handMarks` and pinned
+ * by reference (perf#7): internal stitches and `me` carry a ref, never a
+ * copy. Snapshots resolve refs back to the full mark for the UI.
+ */
+type InternalStitch = Omit<Stitch, "handMark"> & {
+  ownerPenName?: string | null;
+  handMarkRef?: string | null;
+};
+type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
 type InternalThread = Omit<Thread, "stitches"> & { stitches: InternalStitch[] };
-type InternalState = Omit<ClientState, "threads"> & { threads: InternalThread[] };
+type InternalState = Omit<ClientState, "threads" | "me"> & {
+  threads: InternalThread[];
+  me: InternalMe | null;
+  handMarks: Record<string, HandMark>;
+};
 
 type Identity = { me: Me; notifications: Notification[]; day: string };
 
 type SentInvite = { threadId: string; penName: string; invitedBy: string; at: string };
 
 type StoredSim = {
-  version: 4;
+  version: 5;
   state: InternalState;
   seq: number;
   dayOffsetDays: number;
@@ -148,11 +172,23 @@ function clone<T>(value: T): T {
  * identity. Anonymous stitches never carry a hand mark in a snapshot —
  * not even a field — whatever internal state (or crafted storage) holds.
  */
+/** Resolve a mark reference to its stored mark (a copy), or null. */
+function resolveMark(internal: InternalState, ref: string | null | undefined): HandMark | null {
+  if (!ref) return null;
+  const mark = internal.handMarks[ref];
+  return mark ? clone(mark) : null;
+}
+
+function snapshotMe(internal: InternalState): Me | null {
+  if (internal.me === null) return null;
+  const { handMarkRef, ...rest } = internal.me;
+  return { ...clone(rest), handMark: resolveMark(internal, handMarkRef) };
+}
+
 function toSnapshot(internal: InternalState): ClientState {
-  const me = internal.me;
   return {
     ready: internal.ready,
-    me: me === null ? null : clone(me),
+    me: snapshotMe(internal),
     threads: internal.threads.map((thread) => ({
       id: thread.id,
       form: thread.form,
@@ -167,7 +203,7 @@ function toSnapshot(internal: InternalState): ClientState {
           hand: stitch.hand,
           signature: stitch.signature,
           penName: stitch.penName,
-          isMine: me !== null && stitch.ownerPenName === me.penName,
+          isMine: internal.me !== null && stitch.ownerPenName === internal.me.penName,
           text: stitch.text,
           createdAt: stitch.createdAt,
         };
@@ -176,7 +212,7 @@ function toSnapshot(internal: InternalState): ClientState {
         }
         return {
           ...base,
-          handMark: stitch.handMark ? clone(stitch.handMark) : null,
+          handMark: resolveMark(internal, stitch.handMarkRef),
         };
       }),
     })),
@@ -189,6 +225,7 @@ function toSnapshot(internal: InternalState): ClientState {
 // ---------- seed state ----------
 
 function buildSeedState(now: Date): InternalState {
+  const handMarks: Record<string, HandMark> = {};
   const threads: InternalThread[] = SEED_THREADS.map((seedThread, threadIndex) => {
     const threadId = `seed-thread-${threadIndex + 1}`;
     const handByWriter = new Map<string, HandId>();
@@ -204,6 +241,9 @@ function buildSeedState(now: Date): InternalState {
       }
       const signature: Signature = seedStitch.anonymous ? "anonymous" : "named";
       const fakeMark = signature === "named" ? fakeHandMarkFor(seedStitch.by) : null;
+      if (fakeMark !== null && handMarks[fakeMark.id] === undefined) {
+        handMarks[fakeMark.id] = fakeMark;
+      }
       return {
         id: `stitch-seed-${threadIndex + 1}-${stitchIndex + 1}`,
         threadId,
@@ -211,7 +251,7 @@ function buildSeedState(now: Date): InternalState {
         signature,
         penName: seedStitch.anonymous ? null : seedStitch.by,
         isMine: false,
-        handMark: fakeMark ? clone(fakeMark) : undefined,
+        handMarkRef: fakeMark?.id ?? null,
         ownerPenName: seedStitch.by,
         text: seedStitch.text,
         createdAt: new Date(cursor).toISOString(),
@@ -252,6 +292,7 @@ function buildSeedState(now: Date): InternalState {
     notifications: [],
     seed: todaySeed,
     now: now.toISOString(),
+    handMarks,
   };
 }
 
@@ -356,6 +397,97 @@ function validateHandMarkInput(mark: Omit<HandMark, "id" | "createdAt">): void {
   }
 }
 
+/**
+ * Normalise a stored state (v5 by-reference, or v4 with a full mark copy
+ * embedded in every stitch) to the v5 internal shape: embedded marks are
+ * registered once in the store and stitches keep only the reference.
+ */
+function migrateState(raw: unknown): InternalState | null {
+  if (!isRecord(raw)) return null;
+  const store: Record<string, HandMark> = {};
+  let migratedSeq = 0;
+  const registerEmbedded = (mark: unknown): string | null => {
+    if (!isHandMarkShape(mark)) return null;
+    const candidate = mark as HandMark;
+    const id =
+      typeof candidate.id === "string" && candidate.id !== ""
+        ? candidate.id
+        : `handmark-migrated-${(migratedSeq += 1)}`;
+    if (store[id] === undefined) {
+      store[id] = { ...clone(candidate), id };
+    }
+    return id;
+  };
+  if (isRecord(raw.handMarks)) {
+    for (const [id, mark] of Object.entries(raw.handMarks)) {
+      if (isHandMarkShape(mark)) {
+        store[id] = clone(mark) as HandMark;
+      }
+    }
+  }
+  if (!Array.isArray(raw.threads)) return null;
+  const threads = raw.threads.map((thread) => {
+    if (!isRecord(thread) || !Array.isArray(thread.stitches)) return thread;
+    return {
+      ...thread,
+      stitches: thread.stitches.map((stitch) => {
+        if (!isRecord(stitch)) return stitch;
+        const { handMark, ...rest } = stitch;
+        const embedded = registerEmbedded(handMark);
+        return {
+          ...rest,
+          handMarkRef: embedded ?? (typeof rest.handMarkRef === "string" ? rest.handMarkRef : null),
+        };
+      }),
+    };
+  });
+  let me: unknown = raw.me ?? null;
+  if (isRecord(me)) {
+    const { handMark, ...rest } = me;
+    const embedded = registerEmbedded(handMark);
+    me = {
+      ...rest,
+      handMarkRef: embedded ?? (typeof rest.handMarkRef === "string" ? rest.handMarkRef : null),
+    };
+  }
+  return { ...raw, threads, me, handMarks: store } as InternalState;
+}
+
+/** Drop the oldest notifications first (read ones before unread) down to `keep`. */
+function pruneNotificationList(list: Notification[], keep: number): Notification[] {
+  if (list.length <= keep) return list;
+  let excess = list.length - keep;
+  const read = list.filter((entry) => entry.read);
+  const unread = list.filter((entry) => !entry.read);
+  const dropRead = Math.min(read.length, excess);
+  excess -= dropRead;
+  const kept = new Set<Notification>([...read.slice(dropRead), ...unread.slice(excess)]);
+  return list.filter((entry) => kept.has(entry));
+}
+
+/**
+ * Remove up to `count` oldest knotted threads that hold none of my stitches
+ * and are not kept by me, with their notifications. Returns whether any went.
+ */
+function pruneThreadsFrom(target: InternalState, count: number): boolean {
+  const myName = target.me?.penName ?? null;
+  const keepIds = new Set(target.me?.keeps ?? []);
+  const candidates = target.threads
+    .filter(
+      (thread) =>
+        thread.knottedAt !== null &&
+        !keepIds.has(thread.id) &&
+        !(myName !== null && thread.stitches.some((stitch) => stitch.ownerPenName === myName)),
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const drop = candidates.slice(0, count);
+  if (drop.length === 0) return false;
+  const dropIds = new Set(drop.map((thread) => thread.id));
+  target.threads = target.threads.filter((thread) => !dropIds.has(thread.id));
+  target.notifications = target.notifications.filter((entry) => !dropIds.has(entry.threadId));
+  return true;
+}
+
 function isValidState(value: unknown): value is InternalState {
   if (!isRecord(value)) return false;
   if (typeof value.now !== "string" || typeof value.ready !== "boolean") return false;
@@ -365,9 +497,17 @@ function isValidState(value: unknown): value is InternalState {
     if (!isRecord(me) || typeof me.penName !== "string") return false;
     if (!Array.isArray(me.keptDates) || !Array.isArray(me.blockedHands)) return false;
     if (!Array.isArray(me.following) || !Array.isArray(me.keeps)) return false;
-    if (me.handMark !== undefined && me.handMark !== null && !isHandMarkShape(me.handMark)) {
+    if (
+      me.handMarkRef !== undefined &&
+      me.handMarkRef !== null &&
+      typeof me.handMarkRef !== "string"
+    ) {
       return false;
     }
+  }
+  if (!isRecord(value.handMarks)) return false;
+  for (const mark of Object.values(value.handMarks)) {
+    if (!isHandMarkShape(mark)) return false;
   }
   for (const thread of value.threads) {
     if (!isRecord(thread) || !Array.isArray(thread.stitches)) return false;
@@ -377,9 +517,9 @@ function isValidState(value: unknown): value is InternalState {
       if (typeof stitch.id !== "string" || typeof stitch.hand !== "string") return false;
       if (typeof stitch.text !== "string") return false;
       if (
-        stitch.handMark !== undefined &&
-        stitch.handMark !== null &&
-        !isHandMarkShape(stitch.handMark)
+        stitch.handMarkRef !== undefined &&
+        stitch.handMarkRef !== null &&
+        typeof stitch.handMarkRef !== "string"
       ) {
         return false;
       }
@@ -398,6 +538,8 @@ export function createSimClient(): SimClient {
   let identities: Record<string, Identity> = {};
   let openingsIndex = 0;
   let sentInvites: SentInvite[] = [];
+  let persistenceHandler: ((notice: SimPersistenceNotice) => void) | null = null;
+  let saveFailedNotified = false;
 
   const listeners = new Set<() => void>();
   let tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -435,36 +577,121 @@ export function createSimClient(): SimClient {
 
   function freshDraft(): InternalState {
     const draft = clone(state);
+    // The mark store only grows by reference (perf#7); drafts share it rather
+    // than deep-cloning every mark on every commit.
+    draft.handMarks = state.handMarks;
     applyNow(draft);
     return draft;
   }
 
-  function persist(): void {
+  function storageGet(key: string): string | null {
     try {
-      const stored: StoredSim = {
-        version: 4,
-        state,
-        seq,
-        dayOffsetDays,
-        autoActivity,
-        identities,
-        openingsIndex,
-        invites: sentInvites,
-      };
-      globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(stored));
+      return globalThis.localStorage?.getItem(key) ?? null;
     } catch {
-      // storage unavailable (private mode, tests): the sim stays in memory
+      return null;
     }
   }
 
-  function loadPersisted(): StoredSim | null {
+  function storageSet(key: string, value: string): boolean {
     try {
-      const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as Partial<StoredSim>;
-      if (parsed.version !== 4 || !isValidState(parsed.state)) {
-        return null;
+      globalThis.localStorage?.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Copy the current main payload to the backup key (best effort). */
+  function rotateBackup(): void {
+    const current = storageGet(SIM_STORAGE_KEY);
+    if (current !== null) {
+      storageSet(SIM_BACKUP_KEY, current);
+    }
+  }
+
+  function notifySaveFailed(): void {
+    if (saveFailedNotified) return;
+    saveFailedNotified = true;
+    persistenceHandler?.("save-failed");
+  }
+
+  /*
+   * Persist, never silently (perf#2): a quota refusal prunes the oldest
+   * notifications, invites, then knotted threads and retries; only when
+   * nothing is left to give does the host hear "save-failed" (once).
+   */
+  function persist(): void {
+    if (typeof globalThis.localStorage === "undefined") return;
+    const write = (): boolean => {
+      let payload: string;
+      try {
+        const stored: StoredSim = {
+          version: 5,
+          state,
+          seq,
+          dayOffsetDays,
+          autoActivity,
+          identities,
+          openingsIndex,
+          invites: sentInvites,
+        };
+        payload = JSON.stringify(stored);
+      } catch {
+        return false;
       }
+      return storageSet(SIM_STORAGE_KEY, payload);
+    };
+    if (write()) {
+      saveFailedNotified = false;
+      return;
+    }
+    const prunes: Array<() => boolean> = [
+      () => {
+        const next = pruneNotificationList(state.notifications, 20);
+        if (next.length === state.notifications.length) return false;
+        state.notifications = next;
+        return true;
+      },
+      () => {
+        if (sentInvites.length <= 20) return false;
+        sentInvites = sentInvites.slice(-20);
+        return true;
+      },
+      () => pruneThreadsFrom(state, 50),
+      () => {
+        if (state.notifications.length === 0) return false;
+        state.notifications = [];
+        return true;
+      },
+      () => pruneThreadsFrom(state, Number.POSITIVE_INFINITY),
+    ];
+    for (const prune of prunes) {
+      if (!prune()) continue;
+      snapshot = toSnapshot(state);
+      if (write()) {
+        saveFailedNotified = false;
+        return;
+      }
+    }
+    notifySaveFailed();
+  }
+
+  function parseStored(raw: string | null): StoredSim | null {
+    if (raw === null) return null;
+    try {
+      const parsed = JSON.parse(raw) as {
+        version?: unknown;
+        state?: unknown;
+        invites?: unknown;
+        seq?: unknown;
+        dayOffsetDays?: unknown;
+        autoActivity?: unknown;
+        identities?: unknown;
+        openingsIndex?: unknown;
+      };
+      if (parsed.version !== 4 && parsed.version !== 5) return null;
+      const migrated = migrateState(parsed.state);
+      if (migrated === null || !isValidState(migrated)) return null;
       const invites = Array.isArray(parsed.invites)
         ? parsed.invites.filter(
             (entry): entry is SentInvite =>
@@ -476,8 +703,8 @@ export function createSimClient(): SimClient {
           )
         : [];
       return {
-        version: 4,
-        state: parsed.state,
+        version: 5,
+        state: migrated,
         seq: typeof parsed.seq === "number" ? parsed.seq : 10_000,
         dayOffsetDays: typeof parsed.dayOffsetDays === "number" ? parsed.dayOffsetDays : 0,
         autoActivity: parsed.autoActivity !== false,
@@ -488,6 +715,33 @@ export function createSimClient(): SimClient {
     } catch {
       return null;
     }
+  }
+
+  /*
+   * Load with a safety net (perf#3): a valid main payload rotates into the
+   * backup key; an unreadable main is quarantined verbatim, the backup is
+   * tried next, and only then is a fresh seed started — each step reported
+   * through the persistence handler, never silently reseeded.
+   */
+  function loadPersisted(): { stored: StoredSim | null; notice: SimPersistenceNotice | null } {
+    const mainRaw = storageGet(SIM_STORAGE_KEY);
+    const backupRaw = storageGet(SIM_BACKUP_KEY);
+    const main = parseStored(mainRaw);
+    if (main !== null) {
+      rotateBackup();
+      return { stored: main, notice: null };
+    }
+    if (mainRaw !== null) {
+      storageSet(SIM_QUARANTINE_KEY, mainRaw);
+    }
+    const backup = parseStored(backupRaw);
+    if (backup !== null) {
+      return { stored: backup, notice: "recovered-backup" };
+    }
+    if (mainRaw !== null || backupRaw !== null) {
+      return { stored: null, notice: "reseeded" };
+    }
+    return { stored: null, notice: null };
   }
 
   function commit(next: InternalState): void {
@@ -501,7 +755,7 @@ export function createSimClient(): SimClient {
     for (const listener of [...listeners]) listener();
   }
 
-  function requireMe(target: InternalState): Me {
+  function requireMe(target: InternalState): InternalMe {
     if (target.me === null) throw new StitchedError("signed-out", "signed out");
     return target.me;
   }
@@ -535,15 +789,27 @@ export function createSimClient(): SimClient {
     return words;
   }
 
-  /**
-   * The hand mark version a new stitch pins: the writer's current mark for
-   * named stitches, nothing at all for anonymous ones — ever.
-   */
-  function pinnedMark(signature: Signature, mark: HandMark | null | undefined): HandMark | undefined {
-    return signature === "named" && mark ? clone(mark) : undefined;
+  /** Register a mark version once in the store and return its id (perf#7). */
+  function registerMark(target: InternalState, mark: HandMark): string {
+    if (target.handMarks[mark.id] === undefined) {
+      target.handMarks[mark.id] = clone(mark);
+    }
+    return mark.id;
   }
 
-  function recordPublish(me: Me, words: number, signature: Signature): void {
+  /**
+   * The hand mark version a new stitch pins, by reference: the writer's
+   * current mark for named stitches, nothing at all for anonymous ones — ever.
+   */
+  function pinnedMarkRef(
+    target: InternalState,
+    signature: Signature | null,
+    mark: HandMark | null | undefined,
+  ): string | null {
+    return signature === "named" && mark ? registerMark(target, mark) : null;
+  }
+
+  function recordPublish(me: InternalMe, words: number, signature: Signature): void {
     me.wordsUsedToday += words;
     const today = todayString();
     if (!me.keptDates.includes(today)) {
@@ -558,17 +824,20 @@ export function createSimClient(): SimClient {
     threadId: string,
     penName: string | null,
   ): void {
-    target.notifications = [
-      ...target.notifications,
-      {
-        id: `notif-${nextSeq()}`,
-        kind,
-        threadId,
-        penName,
-        createdAt: target.now,
-        read: false,
-      },
-    ];
+    target.notifications = pruneNotificationList(
+      [
+        ...target.notifications,
+        {
+          id: `notif-${nextSeq()}`,
+          kind,
+          threadId,
+          penName,
+          createdAt: target.now,
+          read: false,
+        },
+      ],
+      MAX_NOTIFICATIONS,
+    );
   }
 
   /** No knotted notification for a knot I caused myself; actorPenName is the knotting hand. */
@@ -672,7 +941,7 @@ export function createSimClient(): SimClient {
       signature,
       penName: signature === "named" ? penName : null,
       isMine: false,
-      handMark: pinnedMark(signature, fakeHandMarkFor(penName)),
+      handMarkRef: pinnedMarkRef(target, signature, fakeHandMarkFor(penName)),
       ownerPenName: penName,
       text,
       createdAt: target.now,
@@ -690,6 +959,10 @@ export function createSimClient(): SimClient {
 
   function addNewThread(target: InternalState): boolean {
     if (OPENINGS.length === 0) return false;
+    // The ambient world is capped (perf#15): prune oldest knotted threads first.
+    if (target.threads.length >= MAX_THREADS) {
+      pruneThreadsFrom(target, target.threads.length - MAX_THREADS + 1);
+    }
     const opening = OPENINGS[openingsIndex % OPENINGS.length];
     openingsIndex += 1;
     if (!opening) return false;
@@ -716,7 +989,7 @@ export function createSimClient(): SimClient {
           signature,
           penName: signature === "named" ? penName : null,
           isMine: false,
-          handMark: pinnedMark(signature, fakeHandMarkFor(penName)),
+          handMarkRef: pinnedMarkRef(target, signature, fakeHandMarkFor(penName)),
           ownerPenName: penName,
           text: opening.text,
           createdAt: target.now,
@@ -925,11 +1198,15 @@ export function createSimClient(): SimClient {
       if (state.me !== null) throw new StitchedError("not-allowed", "already signed in");
       const draft = freshDraft();
       const saved = identities[name];
-      let me: Me;
+      let me: InternalMe;
       let notifications: Notification[];
       if (saved !== undefined) {
-        me = clone(saved.me);
-        notifications = clone(saved.notifications);
+        const { handMark: savedMark, ...restMe } = clone(saved.me);
+        me = {
+          ...restMe,
+          handMarkRef: savedMark ? registerMark(draft, savedMark) : null,
+        };
+        notifications = pruneNotificationList(clone(saved.notifications), MAX_NOTIFICATIONS);
         if (saved.day !== todayString()) me.wordsUsedToday = 0;
       } else {
         me = {
@@ -938,7 +1215,7 @@ export function createSimClient(): SimClient {
           keptDates: [],
           wordsUsedToday: 0,
           lastSignature: null,
-          handMark: null,
+          handMarkRef: null,
           following: [],
           keeps: [],
           blockedHands: [],
@@ -954,11 +1231,14 @@ export function createSimClient(): SimClient {
       if (state.me === null) return;
       const draft = freshDraft();
       const me = requireMe(draft);
-      identities[me.penName] = {
-        me: clone(me),
-        notifications: clone(draft.notifications),
-        day: todayString(),
-      };
+      const snapMe = snapshotMe(draft);
+      if (snapMe !== null) {
+        identities[me.penName] = {
+          me: snapMe,
+          notifications: clone(draft.notifications),
+          day: todayString(),
+        };
+      }
       draft.me = null;
       draft.notifications = [];
       commit(draft);
@@ -993,7 +1273,7 @@ export function createSimClient(): SimClient {
         signature,
         penName: signature === "named" ? me.penName : null,
         isMine: true,
-        handMark: pinnedMark(signature, me.handMark),
+        handMarkRef: pinnedMarkRef(draft, signature, resolveMark(draft, me.handMarkRef)),
         ownerPenName: me.penName,
         text,
         createdAt: draft.now,
@@ -1041,7 +1321,7 @@ export function createSimClient(): SimClient {
         signature,
         penName: signature === "named" ? me.penName : null,
         isMine: true,
-        handMark: pinnedMark(signature, me.handMark),
+        handMarkRef: pinnedMarkRef(draft, signature, resolveMark(draft, me.handMarkRef)),
         ownerPenName: me.penName,
         text,
         createdAt: draft.now,
@@ -1098,7 +1378,7 @@ export function createSimClient(): SimClient {
       sentInvites = [
         ...sentInvites,
         { threadId: thread.id, penName: name, invitedBy: me.penName, at: draft.now },
-      ];
+      ].slice(-MAX_SENT_INVITES);
       commit(draft);
       scheduleInviteReply(thread.id, name);
     },
@@ -1170,11 +1450,11 @@ export function createSimClient(): SimClient {
       if (mark === null) {
         // Clearing is the one retroactive act: the mark leaves my profile
         // and every stitch of mine, going forward and already written.
-        me.handMark = null;
+        me.handMarkRef = null;
         for (const thread of draft.threads) {
           for (const stitch of thread.stitches) {
             if (stitch.ownerPenName === me.penName) {
-              stitch.handMark = null;
+              stitch.handMarkRef = null;
             }
           }
         }
@@ -1184,20 +1464,27 @@ export function createSimClient(): SimClient {
       validateHandMarkInput(mark);
       // Redoing never rewrites the past: past stitches keep the version
       // they pinned; only future named stitches pin this new one.
-      me.handMark = {
+      me.handMarkRef = registerMark(draft, {
         id: `handmark-${nextSeq()}`,
         width: mark.width,
         height: mark.height,
         strokes: clone(mark.strokes),
         createdAt: draft.now,
-      };
+      });
       commit(draft);
+    },
+
+    setPersistenceHandler(handler) {
+      persistenceHandler = handler;
     },
 
     hydrate() {
       if (hydrated) return;
       hydrated = true;
-      const loaded = loadPersisted();
+      const { stored: loaded, notice } = loadPersisted();
+      if (notice !== null) {
+        persistenceHandler?.(notice);
+      }
       if (loaded !== null) {
         state = loaded.state;
         seq = loaded.seq;
@@ -1205,7 +1492,7 @@ export function createSimClient(): SimClient {
         autoActivity = loaded.autoActivity;
         identities = loaded.identities;
         openingsIndex = loaded.openingsIndex;
-        sentInvites = loaded.invites;
+        sentInvites = loaded.invites.slice(-MAX_SENT_INVITES);
         for (const thread of state.threads) {
           for (const stitch of thread.stitches) {
             if (stitch.ownerPenName === undefined) {
@@ -1238,6 +1525,10 @@ export function createSimClient(): SimClient {
       clearAmbient();
       clearInviteTimer();
       clearReplies();
+      if (hydrated) {
+        persist();
+        rotateBackup();
+      }
       hydrated = false;
     },
 
@@ -1248,6 +1539,10 @@ export function createSimClient(): SimClient {
       clearReplies();
       try {
         globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
+        globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
+        globalThis.localStorage?.removeItem(SIM_QUARANTINE_KEY);
+        globalThis.localStorage?.removeItem("st-sim-v4");
+        globalThis.localStorage?.removeItem("st-sim-v4-backup");
       } catch {
         // ignore unavailable storage
       }

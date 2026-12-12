@@ -31,6 +31,17 @@ afterEach(() => {
 });
 
 describe("SimPanel", () => {
+  it("is a labelled dialog: focus moves in on open, Escape closes and returns it (a11y#29)", async () => {
+    renderPanel();
+    const toggle = screen.getByRole("button", { name: /simulator/i });
+    fireEvent.click(toggle);
+    const dialog = screen.getByRole("dialog", { name: "simulator" });
+    expect(document.activeElement).toBe(dialog);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "simulator" })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+  });
+
   it("opens from the launcher and signs in as a random pen name", async () => {
     renderPanel();
     fireEvent.click(screen.getByRole("button", { name: /simulator/i }));

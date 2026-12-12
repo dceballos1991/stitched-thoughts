@@ -50,7 +50,7 @@ export type MenuContextTriggerProps = Omit<ComponentProps<typeof SdkMenuContextT
 export type MenuSubProps = ComponentProps<typeof SdkMenuSub>;
 
 const itemClasses =
-  "flex min-h-9 cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-calm ease-ink pointer-coarse:min-h-11 data-highlighted:bg-ink-ghost data-disabled:text-ink-faint data-disabled:opacity-60 data-destructive:text-danger";
+  "flex min-h-9 cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-calm ease-ink pointer-coarse:min-h-11 data-highlighted:bg-ink-wash data-disabled:text-ink-faint data-disabled:opacity-60 data-destructive:text-danger";
 
 export function Menu(props: MenuProps) {
   return <SdkMenu {...props} />;

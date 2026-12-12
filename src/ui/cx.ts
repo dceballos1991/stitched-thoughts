@@ -19,6 +19,7 @@ const twMerge = extendTailwindMerge({
         "ink-soft",
         "ink-faint",
         "ink-ghost",
+        "ink-wash",
         "rule",
         "rule-strong",
         "seal",

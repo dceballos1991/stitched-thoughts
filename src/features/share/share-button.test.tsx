@@ -109,6 +109,15 @@ describe("ShareButton", () => {
     expect(screen.queryByText("share...")).toBeNull();
   });
 
+  it("shows the thread URL in a read-only selectable input (a11y#21)", async () => {
+    stubMatchMedia(false);
+    renderShare();
+    await openShareDialog();
+    const input = screen.getByLabelText("thread link") as HTMLInputElement;
+    expect(input.readOnly).toBe(true);
+    expect(input.value).toBe(`${window.location.origin}/t/thread-1`);
+  });
+
   it("offers include hand marks as a checkbox, off by default", async () => {
     stubMatchMedia(false);
     renderShare();

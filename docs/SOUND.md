@@ -5,7 +5,7 @@ Source: three Muse persona proposals in `docs/sound/` (foley artist, cozy-game a
 
 ## Principles
 1. **Everything is on the desk.** Interaction sounds are tactile objects (nib, paper, thread, wood, cloth, ribbon, stamp) — use the **foley** recipes (`docs/sound/foley-proposal.md`) as the base for every event.
-2. **One room, one key.** Any *pitched* component of any sound is tuned to **D Dorian** (D E F G A B C), and everything shares ONE synthetic convolver room (composer's rule). UI sends are nearly dry (typing ~2%, seal and knot get the room).
+2. **One room, one key.** Any *pitched* component of any sound is tuned to **D Dorian** (D E F G A B C) — every oscillator in every recipe is snapped to the nearest Dorian note at play time, thumps included — and everything shares ONE synthetic convolver room (composer's rule). UI sends are nearly dry (typing ~2%, seal and knot get the room).
 3. **Earned, not constant** (game designer): big moments are rare — seal (once per kept day), knot, auto-knot. Everything repeated (typing, hover) is tiny, randomized every play (pitch/filter/decay/gain/pan), rate-limited and coalesced; never louder when faster.
 4. **Silence is a mix element.** Nothing plays before a user gesture, in hidden tabs, for programmatic/background changes, or when the screen already explains an error.
 5. Banned: gongs, singing bowls, shakuhachi/koto pastiche, wind chimes, UI dings, 8-bit, boings, spa rain.
@@ -31,7 +31,7 @@ Source: three Muse persona proposals in `docs/sound/` (foley artist, cozy-game a
 | `follow.on` / `follow.off` | follow | Thread Tie On / Untie |
 | `invite.send` | invite sent | Envelope Slide and Seal Flap |
 | `share` | share confirmed | Sheet Handed Over |
-| `notify.stitched` / `notify.invited` / `notify.knotted` | notification arrives | Thread Tug / Peg Tap / Distant Knot Tighten (coalesce 5 s; priority stitched > knotted > invited; silent if that thread is on screen) |
+| `notify.stitched` / `notify.invited` / `notify.knotted` | notification arrives | Thread Tug / Peg Tap / Distant Knot Tighten (coalesce 5 s: one tug per window, whatever arrived; silent if that thread is on screen) |
 | `seed.reveal` | today's seed first shown that day | Folded Seed Slip |
 | `spool.empty` | words run out | Empty Spool Rattle |
 | `error` | blocked action w/o on-screen explanation | Cloth Snag |
@@ -50,4 +50,6 @@ Generative, never looped: D pedal (crossfading to A over minutes), soft FM middl
 Master → limiter (−1 dBTP). UI bus −18 dBFS; typing ≤ −14 dB re bus; seal ≤ −6 dB re bus. Music bus 8–12 dB under UI peaks. One foreground event at a time by priority (seal > knot > publish > notification > hover); repeats within 80 ms coalesce. Mono-safe, no hard pans.
 
 ## Controls
-A header control cycles **sound off → sounds → sounds + music** (icon + label for screen readers), persisted in localStorage (`st-sound`) — this is a real product setting, not simulator code. Default: **sounds** on, music off; the AudioContext starts on the first user gesture. `prefers-reduced-motion` → no hover sounds (focus only).
+A header control cycles **sound off → sounds → sounds + music** (icon + label for screen readers), persisted in localStorage (`st-sound`) — this is a real product setting, not simulator code. Default: **sounds** on, music off; the AudioContext starts on the first user gesture, and no context is built at all while sound is off. `prefers-reduced-motion` → no hover sounds (focus only).
+
+`error` plays on blocked actions the UI layer owns (failed copy, share, image, hand-mark save, a mark that cannot be made from the typed initials); features play it the same way for their own unexplained blocks. Plain dialog inputs get the same nib sounds as the composer (the ui Input owns them). Silence is a decision for hand-pad undo / start over and seed hide/show — no token exists for those, and none is invented.

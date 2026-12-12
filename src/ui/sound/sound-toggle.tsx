@@ -22,12 +22,14 @@ export function SoundToggle({ className }: { className?: string }) {
 
   const cycle = () => {
     const next = nextSoundSetting(setting);
+    /* No force (sound#13): rapid cycling coalesces like any other event
+       instead of churning toggle bursts and music engines. */
     if (next === "off") {
-      play("sound.off", { force: true });
+      play("sound.off");
       setSetting("off");
     } else {
       setSetting(next);
-      play("sound.on", { force: true });
+      play("sound.on");
     }
   };
 

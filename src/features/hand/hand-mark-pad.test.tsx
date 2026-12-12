@@ -51,7 +51,7 @@ function drawStroke(surface: HTMLElement, y: number, x0 = 60, x1 = 540) {
 }
 
 function keepButton(): HTMLButtonElement {
-  return screen.getByRole("button", { name: "keep" }) as HTMLButtonElement;
+  return screen.getByRole("button", { name: "use this mark" }) as HTMLButtonElement;
 }
 
 describe("HandMarkPad", () => {
@@ -99,7 +99,7 @@ describe("HandMarkPad", () => {
     fireEvent.pointerDown(surface, { pointerId: 3, pointerType: "mouse", clientX: 300, clientY: 100 });
     fireEvent.pointerUp(surface, { pointerId: 3, pointerType: "mouse", clientX: 300, clientY: 100 });
     expect(keepButton().disabled).toBe(true);
-    expect(screen.queryByText("that's enough ink")).toBeNull();
+    expect(screen.queryByText("that's enough ink.")).toBeNull();
   });
 
   it("stops taking ink after six strokes and says so quietly", async () => {
@@ -107,7 +107,7 @@ describe("HandMarkPad", () => {
     render(<HandMarkPad onSave={onSave} onCancel={() => {}} />);
     const surface = screen.getByTestId("hand-mark-pad");
     for (let i = 0; i < 6; i++) drawStroke(surface, 40 + i * 22);
-    expect(screen.getByText("that's enough ink")).toBeTruthy();
+    expect(screen.getByText("that's enough ink.")).toBeTruthy();
 
     const user = userEvent.setup();
     await user.click(keepButton());
@@ -236,6 +236,78 @@ describe("HandMarkPad", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("is focusable with a hairline border and says why use is unavailable from the start (a11y#3, a11y#23)", () => {
+    render(<HandMarkPad onSave={() => {}} onCancel={() => {}} />);
+    const surface = screen.getByTestId("hand-mark-pad");
+    expect(surface.tabIndex).toBe(0);
+    expect(surface.className).toContain("border-rule");
+    expect(screen.getByText("draw something to use this mark.")).toBeTruthy();
+  });
+
+  it("draws with the keyboard: arrows move the nib, Space lays ink, Enter lifts (a11y#3)", async () => {
+    const onSave = vi.fn();
+    render(<HandMarkPad onSave={onSave} onCancel={() => {}} />);
+    const surface = screen.getByTestId("hand-mark-pad");
+    surface.focus();
+    await userEvent.setup().keyboard(" ");
+    for (let i = 0; i < 8; i++) {
+      fireEvent.keyDown(surface, { key: "ArrowRight" });
+    }
+    for (let i = 0; i < 3; i++) {
+      fireEvent.keyDown(surface, { key: "ArrowDown", shiftKey: true });
+    }
+    fireEvent.keyDown(surface, { key: "Enter" });
+    expect(keepButton().disabled).toBe(false);
+    await userEvent.setup().click(keepButton());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const mark = onSave.mock.calls[0][0] as HandMarkDraft;
+    expect(mark.strokes.length).toBeGreaterThan(0);
+  });
+
+  it("space toggles ink off as well as on", () => {
+    render(<HandMarkPad onSave={() => {}} onCancel={() => {}} />);
+    const surface = screen.getByTestId("hand-mark-pad");
+    surface.focus();
+    fireEvent.keyDown(surface, { key: " " });
+    for (let i = 0; i < 8; i++) fireEvent.keyDown(surface, { key: "ArrowRight" });
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(surface, { key: "ArrowDown", shiftKey: true });
+    fireEvent.keyDown(surface, { key: " " });
+    expect(keepButton().disabled).toBe(false);
+    // A second space starts a new stroke rather than drawing through.
+    fireEvent.keyDown(surface, { key: " " });
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(surface, { key: "ArrowDown", shiftKey: true });
+    fireEvent.keyDown(surface, { key: "Enter" });
+    expect(keepButton().disabled).toBe(false);
+  });
+
+  it("makes a mark from typed initials in the fixed hand (a11y#3)", async () => {
+    const onSave = vi.fn();
+    render(<HandMarkPad onSave={onSave} onCancel={() => {}} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("type your initials"), "mj");
+    await user.click(screen.getByRole("button", { name: "make a mark" }));
+    expect(keepButton().disabled).toBe(false);
+    await user.click(keepButton());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const mark = onSave.mock.calls[0][0] as HandMarkDraft;
+    expect(mark.strokes.length).toBeGreaterThan(0);
+    expect(mark.strokes.length).toBeLessThanOrEqual(6);
+  });
+
+  it("asks for letters when initials make no mark, and sounds error (sound#11)", async () => {
+    const fake = makeFakeSound();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <HandMarkPad onSave={() => {}} onCancel={() => {}} />
+      </FakeSoundProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "make a mark" }));
+    expect(screen.getByText("type one to three letters.")).toBeTruthy();
+    expect(fake.names()).toEqual(["error"]);
+    expect(keepButton().disabled).toBe(true);
   });
 
   it("previews the mark at colophon size while drawing", () => {

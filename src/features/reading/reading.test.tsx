@@ -860,15 +860,15 @@ describe("inviting a writer", () => {
 
     await user.click(screen.getByRole("button", { name: "invite a writer" }));
     const dialog = await screen.findByRole("dialog", { hidden: true });
-    expect(within(dialog).getByText("invite someone to continue")).toBeTruthy();
+    expect(within(dialog).getByText("invite a writer")).toBeTruthy();
 
     const candidates = within(dialog).getAllByRole("button", {
-      name: /^(heron|moth light|pale finch)$/,
+      name: /^(heron \(following\)|moth light \(following\)|pale finch)$/,
       hidden: true,
     });
     expect(candidates.map((button) => button.getAttribute("aria-label"))).toEqual([
-      "heron",
-      "moth light",
+      "heron (following)",
+      "moth light (following)",
       "pale finch",
     ]);
     expect((candidates[0] as HTMLElement).textContent).toContain("following");
@@ -877,15 +877,13 @@ describe("inviting a writer", () => {
     const filter = within(dialog).getByPlaceholderText("filter pen names");
     await user.type(filter, "FIN");
     expect(within(dialog).getByRole("button", { name: "pale finch", hidden: true })).toBeTruthy();
-    expect(within(dialog).queryByRole("button", { name: "heron", hidden: true })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "heron (following)", hidden: true })).toBeNull();
     await user.clear(filter);
 
-    await user.click(within(dialog).getByRole("button", { name: "heron", hidden: true }));
+    await user.click(within(dialog).getByRole("button", { name: "heron (following)", hidden: true }));
     expect(client.invite).toHaveBeenCalledWith({ threadId: "invite-1", penName: "heron" });
     expect(await screen.findByText("invited heron.")).toBeTruthy();
-    await waitFor(() =>
-      expect(screen.queryByText("invite someone to continue")).toBeNull(),
-    );
+    await waitFor(() => expect(document.body.contains(dialog)).toBe(false));
   });
 
   it("maps invite errors to quiet copy, never the client message, and stays open", async () => {
@@ -897,11 +895,11 @@ describe("inviting a writer", () => {
 
     await user.click(screen.getByRole("button", { name: "invite a writer" }));
     const dialog = await screen.findByRole("dialog", { hidden: true });
-    await user.click(within(dialog).getByRole("button", { name: "heron", hidden: true }));
+    await user.click(within(dialog).getByRole("button", { name: "heron (following)", hidden: true }));
 
     expect(await screen.findByText("that isn't allowed here.")).toBeTruthy();
     expect(screen.queryByText("raw invite prose")).toBeNull();
-    expect(screen.getByText("invite someone to continue")).toBeTruthy();
+    expect(within(dialog).getByText("invite a writer")).toBeTruthy();
   });
 
   it("is hidden for non-participants, signed-out readers, and knotted threads", () => {

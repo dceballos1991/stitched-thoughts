@@ -65,7 +65,7 @@ export function InviteControl({ thread }: { thread: Thread }): React.ReactNode {
     <ResponsiveDialog open={open} onOpenChange={setOpen}>
       <ResponsiveDialogTrigger variant="quiet">invite a writer</ResponsiveDialogTrigger>
       <ResponsiveDialogContent>
-        <ResponsiveDialogTitle>invite someone to continue</ResponsiveDialogTitle>
+        <ResponsiveDialogTitle>invite a writer</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
           they get a quiet invitation to this thread.
         </ResponsiveDialogDescription>
@@ -76,9 +76,9 @@ export function InviteControl({ thread }: { thread: Thread }): React.ReactNode {
           onValueChange={setFilter}
         />
         {candidates.length === 0 ? (
-          <p className="font-mono text-ui text-ink-soft">no one to invite yet.</p>
+          <p aria-live="polite" className="font-mono text-ui text-ink-soft">no one to invite yet.</p>
         ) : shown.length === 0 ? (
-          <p className="font-mono text-ui text-ink-soft">no pen names match.</p>
+          <p aria-live="polite" className="font-mono text-ui text-ink-soft">no pen names match.</p>
         ) : (
           <div className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
             {shown.map((penName) => (
@@ -86,7 +86,7 @@ export function InviteControl({ thread }: { thread: Thread }): React.ReactNode {
                 key={penName}
                 type="button"
                 variant="quiet"
-                aria-label={penName}
+                aria-label={followed.has(penName) ? `${penName} (following)` : penName}
                 disabled={inviting !== null}
                 onClick={() => void invite(penName)}
                 className="w-full justify-between px-2"

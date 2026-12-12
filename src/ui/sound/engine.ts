@@ -20,7 +20,7 @@ import {
   type SoundSetting,
   type VoiceName,
 } from "@/styles/sound-tokens";
-import { startMusic, type MusicHandle } from "./music";
+import type { MusicHandle } from "./music";
 import { playRecipe, startBrushVoice, type BrushVoiceHandle } from "./recipes";
 
 export type { BrushVoiceHandle };
@@ -32,7 +32,7 @@ function dbToLin(db: number): number {
 /**
  * The desk rules, without any audio: master gates (setting on, gesture
  * seen, tab visible), same-name coalescing, per-name rate limits with
- * shared lockouts, the 5 s notification coalesce resolved by priority,
+ * shared lockouts, the 5 s notification coalesce (one tug per window),
  * and one foreground event at a time by priority.
  */
 export class SoundScheduler {
@@ -85,12 +85,9 @@ export class SoundScheduler {
 
     if (!opts.force) {
       if (token.group === "notify") {
-        /* Within the coalesce window only a higher-priority notify replaces the last. */
-        if (
-          this.notifyLast !== null &&
-          at - this.notifyLast.at < NOTIFY_COALESCE_MS &&
-          token.priority <= this.notifyLast.priority
-        ) {
+        /* One tug per window, whatever arrived (sound#8): a higher-priority
+           arrival inside the 5 s coalesce stays silent instead of tugging twice. */
+        if (this.notifyLast !== null && at - this.notifyLast.at < NOTIFY_COALESCE_MS) {
           return false;
         }
       } else {
@@ -193,6 +190,9 @@ export class SoundEngine {
   private focusOnlyHover = false;
   private disposed = false;
   private activeBrushVoice: BrushVoiceHandle | null = null;
+  private musicLoading = false;
+  private musicTimer: ReturnType<typeof setTimeout> | null = null;
+  private musicStopUntil = 0;
 
   private readonly gestureHandler = (): void => {
     this.unlock();
@@ -230,6 +230,8 @@ export class SoundEngine {
       this.stopBrushVoice();
       this.music?.stop(300);
       this.music = null;
+      /* A restart inside the 300 ms fade waits it out, so two pedals never overlap (sound#13). */
+      this.musicStopUntil = performance.now() + 300;
       return;
     }
     if (this.scheduler.hasGesture) {
@@ -247,6 +249,10 @@ export class SoundEngine {
       return false;
     }
     this.scheduler.setHasGesture(true);
+    /* Sound off: record the gesture but build no context or room (sound#14). */
+    if (this.setting === "off") {
+      return false;
+    }
     if (!this.ctx) {
       const AudioContextCtor = globalThis.AudioContext;
       if (typeof AudioContextCtor === "undefined") {
@@ -365,13 +371,35 @@ export class SoundEngine {
     this.music?.event(name);
   }
 
+  /* The music engine loads on first need (perf#11), never in the main
+     chunk; a restart waits out the outgoing fade so pedals cannot overlap. */
   private startMusicIfNeeded(): void {
-    if (this.music !== null || !this.ctx || !this.graph) {
+    if (this.music !== null || this.musicLoading || !this.ctx || !this.graph || this.setting !== "music") {
       return;
     }
-    this.music = startMusic(this.ctx, this.graph.musicBus, this.graph.roomIn);
-    if (typeof document !== "undefined" && document.hidden) {
-      this.music.setHidden(true);
+    this.musicLoading = true;
+    const load = () => {
+      this.musicTimer = null;
+      void import("./music")
+        .then((mod) => {
+          this.musicLoading = false;
+          if (this.disposed || this.music !== null || !this.ctx || !this.graph || this.setting !== "music") {
+            return;
+          }
+          this.music = mod.startMusic(this.ctx, this.graph.musicBus, this.graph.roomIn);
+          if (typeof document !== "undefined" && document.hidden) {
+            this.music.setHidden(true);
+          }
+        })
+        .catch(() => {
+          this.musicLoading = false;
+        });
+    };
+    const waitMs = this.musicStopUntil - performance.now();
+    if (waitMs > 0) {
+      this.musicTimer = setTimeout(load, waitMs);
+    } else {
+      load();
     }
   }
 
@@ -394,6 +422,11 @@ export class SoundEngine {
 
   dispose(): void {
     this.disposed = true;
+    if (this.musicTimer !== null) {
+      clearTimeout(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.musicLoading = false;
     if (typeof document !== "undefined") {
       document.removeEventListener("pointerdown", this.gestureHandler, { capture: true });
       document.removeEventListener("keydown", this.gestureHandler, { capture: true });

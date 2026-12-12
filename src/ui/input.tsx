@@ -1,12 +1,23 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import type { ComponentProps, KeyboardEvent } from "react";
 import {
   Input as SdkInput,
   InputClear as SdkInputClear,
   InputGroup as SdkInputGroup,
 } from "@ui-sdk/react/input";
 import { cx } from "./cx";
+import { useSoundOptional } from "./sound/provider";
+import type { SoundName } from "@/styles/sound-tokens";
+
+/** The nib sound for a keydown, or null when the key makes none (sound#17). */
+function typingSoundForKey(key: string): SoundName | null {
+  if (key === "Backspace" || key === "Delete") return "type.erase";
+  if (key === "Enter") return "type.newline";
+  if (key === " ") return "type.space";
+  if (key.length !== 1) return null;
+  return /[\p{L}\p{N}]/u.test(key) ? "type.letter" : "type.punct";
+}
 
 export type InputProps = Omit<ComponentProps<typeof SdkInput>, "className"> & { className?: string };
 export type InputGroupProps = Omit<ComponentProps<typeof SdkInputGroup>, "className"> & { className?: string };
@@ -16,10 +27,22 @@ export type InputClearProps = Omit<ComponentProps<typeof SdkInputClear>, "classN
  * Focus shows as the ink border alone — no offset outline ring around a
  * bordered field (design#15). Buttons keep the global :focus-visible ring.
  */
-export function Input({ className, ...props }: InputProps) {
+export function Input({ className, onKeyDown, readOnly, ...props }: InputProps) {
+  const sound = useSoundOptional();
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (sound !== null && !readOnly && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const name = typingSoundForKey(event.key);
+      if (name !== null) {
+        sound.play(name);
+      }
+    }
+    onKeyDown?.(event);
+  };
   return (
     <SdkInput
       {...props}
+      readOnly={readOnly}
+      onKeyDown={handleKeyDown}
       className={cx(
         "h-11 w-full rounded-xs border border-rule bg-paper-sunken px-3 font-mono text-ui text-ink transition-colors duration-calm ease-ink placeholder:text-ink-faint hover:border-rule-strong focus:border-ink focus:outline-none aria-invalid:border-danger aria-invalid:focus:border-danger data-disabled:bg-transparent data-disabled:text-ink-faint",
         className,
@@ -45,7 +68,7 @@ export function InputClear({ className, ...props }: InputClearProps) {
     <SdkInputClear
       {...props}
       className={cx(
-        "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-xs text-ink-faint transition-colors duration-calm ease-ink pointer-coarse:size-11 hover:bg-ink-ghost hover:text-ink",
+        "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-xs text-ink-faint transition-colors duration-calm ease-ink pointer-coarse:size-11 hover:bg-ink-wash hover:text-ink",
         className,
       )}
     />

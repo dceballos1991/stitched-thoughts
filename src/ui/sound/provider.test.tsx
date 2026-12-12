@@ -3,6 +3,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOUND_STORAGE_KEY } from "@/styles/sound-tokens";
 import { SoundProvider, useSound, type SoundApi } from "./provider";
+import { SoundToggle } from "./sound-toggle";
 import { installFakeAudioContext } from "./fake-audio.test-util";
 
 let captured: SoundApi | null = null;
@@ -93,6 +94,31 @@ describe("SoundProvider", () => {
       sounded = captured?.play("type.letter", { force: true }) ?? false;
     });
     expect(sounded).toBe(false);
+  });
+
+  it("coalesces rapid sound-toggle clicks instead of forcing every burst (sound#13)", () => {
+    render(
+      <SoundProvider>
+        <SoundToggle />
+      </SoundProvider>,
+    );
+    const win = window as unknown as { __soundLog?: string[] };
+    win.__soundLog = [];
+    act(() => {
+      document.dispatchEvent(new window.Event("pointerdown"));
+    });
+    const button = screen.getByRole("button", { name: "sounds on" });
+    act(() => {
+      button.click();
+    });
+    act(() => {
+      button.click();
+    });
+    act(() => {
+      button.click();
+    });
+    const toggleBursts = (win.__soundLog ?? []).filter((entry) => entry.startsWith("sound."));
+    expect(toggleBursts.length).toBe(1);
   });
 
   it("exposes the reduced-motion flag and gates hover plays to keyboard focus", () => {

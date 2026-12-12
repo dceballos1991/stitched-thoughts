@@ -171,9 +171,11 @@ export function playRecipe(
 
     const osc = ctx.createOscillator();
     osc.type = voice.type ?? "sine";
-    osc.frequency.setValueAtTime(voice.freq, start);
+    /* Every pitched component lands in D Dorian (sound#16): thumps and
+       clicks snap too, so no oscillator in any recipe sits off-key. */
+    osc.frequency.setValueAtTime(snapToDorian(voice.freq), start);
     if (voice.freqEnd !== undefined && voice.glideMs !== undefined) {
-      osc.frequency.exponentialRampToValueAtTime(voice.freqEnd, start + voice.glideMs / 1000);
+      osc.frequency.exponentialRampToValueAtTime(snapToDorian(voice.freqEnd), start + voice.glideMs / 1000);
     }
     osc.connect(env);
     osc.start(start);

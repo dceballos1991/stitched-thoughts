@@ -1,4 +1,5 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { Plus } from "lucide-react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -114,6 +115,23 @@ describe("Button", () => {
 });
 
 describe("Field and Input", () => {
+  it("plays nib sounds for dialog typing, and none while read-only (sound#17)", () => {
+    const fake = makeFakeSound();
+    render(
+      <FakeSoundProvider api={fake.api}>
+        <Input aria-label="pen name" />
+        <Input aria-label="thread link" readOnly value="https://example.test/t/1" />
+      </FakeSoundProvider>,
+    );
+    const field = screen.getByLabelText("pen name");
+    fireEvent.keyDown(field, { key: "a" });
+    fireEvent.keyDown(field, { key: " " });
+    fireEvent.keyDown(field, { key: "Backspace" });
+    fireEvent.keyDown(field, { key: "Shift" });
+    fireEvent.keyDown(screen.getByLabelText("thread link"), { key: "x" });
+    expect(fake.names()).toEqual(["type.letter", "type.space", "type.erase"]);
+  });
+
   it("wires the label to the input", () => {
     render(
       <Field>
@@ -532,7 +550,7 @@ describe("media queries and ResponsiveDialog (code#15)", () => {
     );
     await user.click(screen.getByRole("button", { name: "open sheet" }));
     expect(await screen.findByText("wide body")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Resize sheet" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "resize sheet" })).toBeNull();
   });
 
   it("ResponsiveDialog renders the bottom Drawer when narrow", async () => {
@@ -549,6 +567,8 @@ describe("media queries and ResponsiveDialog (code#15)", () => {
     );
     await user.click(screen.getByRole("button", { name: "open sheet" }));
     expect(await screen.findByText("narrow body")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Resize sheet" })).toBeTruthy();
+    const handle = screen.getByRole("button", { name: "resize sheet" });
+    expect(handle).toBeTruthy();
+    expect(handle.tabIndex).toBe(-1);
   });
 });

@@ -12,10 +12,14 @@
   /* sumi ink */
   --st-ink: oklch(0.255 0.012 95);
   --st-ink-soft: oklch(0.255 0.012 95 / 0.72);
-  --st-ink-faint: oklch(0.255 0.012 95 / 0.64);
-  --st-ink-ghost: oklch(0.255 0.012 95 / 0.07);
+  /* faint ≥4.8:1 on paper/sunken (computed gamma-space composite, a11y#13) */
+  --st-ink-faint: oklch(0.255 0.012 95 / 0.69);
+  /* ghost is an indicator tone (future dots), ≥3:1 on paper (a11y#14); washes use ink-wash */
+  --st-ink-ghost: oklch(0.255 0.012 95 / 0.54);
+  --st-ink-wash: oklch(0.255 0.012 95 / 0.09);
   --st-rule: oklch(0.255 0.012 95 / 0.14);
-  --st-rule-strong: oklch(0.255 0.012 95 / 0.46);
+  /* rule-strong ≥3:1 on paper for seam/knot indicators (a11y#14) */
+  --st-rule-strong: oklch(0.255 0.012 95 / 0.55);
   /* shu: the seal. At most one per screen. */
   --st-seal: oklch(0.56 0.165 33);
   --st-seal-ink: oklch(0.975 0.01 88);
@@ -43,10 +47,11 @@
     --st-paper-sunken: oklch(0.175 0.008 85);
     --st-ink: oklch(0.92 0.014 88);
     --st-ink-soft: oklch(0.92 0.014 88 / 0.74);
-    --st-ink-faint: oklch(0.92 0.014 88 / 0.62);
-    --st-ink-ghost: oklch(0.92 0.014 88 / 0.07);
+    --st-ink-faint: oklch(0.92 0.014 88 / 0.64);
+    --st-ink-ghost: oklch(0.92 0.014 88 / 0.42);
+    --st-ink-wash: oklch(0.92 0.014 88 / 0.11);
     --st-rule: oklch(0.92 0.014 88 / 0.14);
-    --st-rule-strong: oklch(0.92 0.014 88 / 0.4);
+    --st-rule-strong: oklch(0.92 0.014 88 / 0.44);
     --st-seal: oklch(0.64 0.16 35);
     --st-seal-ink: oklch(0.18 0.01 85);
     --st-danger: oklch(0.68 0.15 28);
@@ -84,6 +89,7 @@
   --color-ink-soft: var(--st-ink-soft);
   --color-ink-faint: var(--st-ink-faint);
   --color-ink-ghost: var(--st-ink-ghost);
+  --color-ink-wash: var(--st-ink-wash);
   --color-rule: var(--st-rule);
   --color-rule-strong: var(--st-rule-strong);
   --color-seal: var(--st-seal);

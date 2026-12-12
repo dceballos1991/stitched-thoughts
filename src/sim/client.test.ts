@@ -2,11 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canAddStitch, localDate, seedFeed, validatePenName, wordsLeftToday } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import {
+  MAX_NOTIFICATIONS,
+  MAX_SENT_INVITES,
+  MAX_THREADS,
+  SIM_BACKUP_KEY,
+  SIM_QUARANTINE_KEY,
   SIM_STORAGE_KEY,
   TESTER_PEN_NAMES,
   createSimClient,
   randomPenName,
   type SimClient,
+  type SimPersistenceNotice,
 } from "./client";
 import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS } from "./seed/threads";
@@ -1381,5 +1387,183 @@ describe("hand marks", () => {
     const share = writersWithMarks.size / WRITERS.length;
     expect(share).toBeGreaterThanOrEqual(0.6);
     expect(share).toBeLessThanOrEqual(0.8);
+  });
+});
+
+describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => {
+  function storedPayload(): {
+    version: number;
+    state: {
+      handMarks: Record<string, unknown>;
+      me: { handMarkRef?: string | null } | null;
+      threads: Array<{ stitches: Array<Record<string, unknown>> }>;
+    };
+    invites: unknown[];
+  } {
+    return JSON.parse(globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}");
+  }
+
+  it("stores each hand mark once and pins it by reference (perf#7)", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    await client.setHandMark({ width: 200, height: 70, strokes: [[10, 10, 60, 10, 60, 30, 10, 30]] });
+    const markId = client.getSnapshot().me?.handMark?.id ?? "";
+    expect(markId).toBeTruthy();
+    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false });
+    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false });
+
+    const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
+    const payload = storedPayload();
+    expect(payload.version).toBe(5);
+    expect(Object.keys(payload.state.handMarks)).toContain(markId);
+    expect(payload.state.me?.handMarkRef).toBe(markId);
+    const mine = payload.state.threads.flatMap((thread) =>
+      thread.stitches.filter((stitch) => stitch.handMarkRef === markId),
+    );
+    expect(mine).toHaveLength(2);
+    for (const stitch of mine) {
+      expect(stitch).not.toHaveProperty("handMark");
+    }
+    // the outline points themselves are serialised exactly once
+    const strokesJson = JSON.stringify([[10, 10, 60, 10, 60, 30, 10, 30]]);
+    expect(raw.split(strokesJson).length - 1).toBe(1);
+  });
+
+  it("migrates a v4 payload with embedded marks into by-reference storage", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    await first.setHandMark({ width: 200, height: 70, strokes: [[10, 10, 60, 10, 60, 30, 10, 30]] });
+    const thread = await first.openThread({
+      form: "fragment", title: null, text: words(3), signature: "named", useSeed: false,
+    });
+    const expected = thread.stitches[0]?.handMark;
+    expect(expected).toBeTruthy();
+
+    const payload = storedPayload() as unknown as {
+      version: number;
+      state: { handMarks?: unknown; threads: Array<{ stitches: Array<Record<string, unknown>> }> };
+    };
+    delete payload.state.handMarks;
+    for (const t of payload.state.threads) {
+      for (const stitch of t.stitches) {
+        delete stitch.handMarkRef;
+        if (stitch.signature === "named" && stitch.ownerPenName === "tester_one") {
+          stitch.handMark = expected;
+        }
+      }
+    }
+    payload.version = 4;
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const second = makeClient();
+    second.hydrate();
+    expect(threadById(second, thread.id).stitches[0]?.handMark).toEqual(expected);
+    expect(storedPayload().version).toBe(5);
+  });
+
+  it("reports a refused save once instead of failing silently (perf#2)", async () => {
+    const notices: SimPersistenceNotice[] = [];
+    const client = makeClient();
+    const storage = globalThis.localStorage;
+    const originalSet = Storage.prototype.setItem.bind(storage);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation((key: string, value: string) => {
+      if (key === SIM_STORAGE_KEY) {
+        throw new Error("QuotaExceededError");
+      }
+      originalSet(key, value);
+    });
+    client.setPersistenceHandler((notice) => notices.push(notice));
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false });
+    expect(client.getSnapshot().me?.penName).toBe("tester_one");
+    expect(notices).toEqual(["save-failed"]);
+  });
+
+  it("quarantines an unreadable main payload and recovers the backup (perf#3)", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    first.dispose();
+    expect(globalThis.localStorage?.getItem(SIM_BACKUP_KEY)).toBeTruthy();
+
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, "{not json");
+    const notices: SimPersistenceNotice[] = [];
+    const second = makeClient();
+    second.setPersistenceHandler((notice) => notices.push(notice));
+    second.hydrate();
+    expect(notices).toEqual(["recovered-backup"]);
+    expect(second.getSnapshot().me?.penName).toBe("tester_one");
+    expect(globalThis.localStorage?.getItem(SIM_QUARANTINE_KEY)).toBe("{not json");
+  });
+
+  it("never reseeds silently when main and backup are both unreadable (perf#3)", () => {
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, "{not json");
+    globalThis.localStorage?.setItem(SIM_BACKUP_KEY, "{also not json");
+    const notices: SimPersistenceNotice[] = [];
+    const client = makeClient();
+    client.setPersistenceHandler((notice) => notices.push(notice));
+    client.hydrate();
+    expect(notices).toEqual(["reseeded"]);
+    expect(client.getSnapshot().ready).toBe(true);
+    expect(client.getSnapshot().threads).toHaveLength(SEED_THREADS.length);
+    expect(globalThis.localStorage?.getItem(SIM_QUARANTINE_KEY)).toBe("{not json");
+  });
+
+  it("caps notifications at MAX_NOTIFICATIONS (perf#14)", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    await client.openThread({ form: "fragment", title: null, text: words(3), signature: "named", useSeed: false });
+    for (let i = 0; i < MAX_NOTIFICATIONS + 30; i++) {
+      client.inviteMeNow();
+    }
+    expect(client.getSnapshot().notifications.length).toBeLessThanOrEqual(MAX_NOTIFICATIONS);
+  });
+
+  it("caps sent invites at MAX_SENT_INVITES (perf#14)", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const thread = await client.openThread({
+      form: "fragment", title: null, text: words(3), signature: "named", useSeed: false,
+    });
+    for (let i = 0; i < MAX_SENT_INVITES + 20; i++) {
+      await client.invite({ threadId: thread.id, penName: "sabel" });
+    }
+    expect(storedPayload().invites.length).toBeLessThanOrEqual(MAX_SENT_INVITES);
+  });
+
+  it("caps the ambient world at MAX_THREADS, pruning oldest knotted first (perf#15)", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    const payload = storedPayload() as unknown as {
+      state: { threads: Array<Record<string, unknown> & { knottedAt: string | null }> };
+    };
+    const knotted = payload.state.threads.find((thread) => thread.knottedAt !== null);
+    if (!knotted) throw new Error("seed has a knotted thread");
+    while (payload.state.threads.length < MAX_THREADS + 25) {
+      const copy = JSON.parse(JSON.stringify(knotted)) as Record<string, unknown> & {
+        id: string;
+        knottedAt: string | null;
+      };
+      copy.id = `${copy.id}-copy-${payload.state.threads.length}`;
+      payload.state.threads.push(copy);
+    }
+    globalThis.localStorage?.setItem(SIM_STORAGE_KEY, JSON.stringify(payload));
+
+    const second = makeClient();
+    second.hydrate();
+    expect(second.newThreadArrivesNow()).toBe(true);
+    expect(second.getSnapshot().threads.length).toBeLessThanOrEqual(MAX_THREADS);
   });
 });

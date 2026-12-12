@@ -59,7 +59,7 @@ export const ROOM = {
 export const GLOBAL_COALESCE_MS = 80;
 /* A foreground event (priority >= 70) owns the desk for this long. */
 export const FOREGROUND_OWN_MS = 350;
-/* Notifications coalesce for 5 s, resolved by priority (stitched > knotted > invited). */
+/* Notifications coalesce for 5 s: one tug per window, whatever arrived (sound#8). */
 export const NOTIFY_COALESCE_MS = 5000;
 
 /*
@@ -218,8 +218,8 @@ export const SOUND_TOKENS: Record<SoundName, SoundToken> = {
   "spool.empty": { gainDb: -12, sendDb: null, priority: 35, minIntervalMs: 3000, durationS: 0.85 },
   error: { gainDb: -12, sendDb: null, priority: 35, minIntervalMs: 800, durationS: 0.55 },
   signin: { gainDb: -11, sendDb: -24, priority: 55, minIntervalMs: 2000, durationS: 0.85 },
-  "sound.on": { gainDb: -10, sendDb: null, priority: 65, minIntervalMs: 150, durationS: 0.4 },
-  "sound.off": { gainDb: -16, sendDb: null, priority: 65, minIntervalMs: 150, durationS: 0.4 },
+  "sound.on": { gainDb: -10, sendDb: null, priority: 65, minIntervalMs: 150, group: "sound-toggle", durationS: 0.4 },
+  "sound.off": { gainDb: -16, sendDb: null, priority: 65, minIntervalMs: 150, group: "sound-toggle", durationS: 0.4 },
 };
 
 /** Every event name in the map, in SOUND.md order. */
