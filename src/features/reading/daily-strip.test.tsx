@@ -260,6 +260,14 @@ function doorRows(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>("[data-door-row]"));
 }
 
+/** QUOTED_LINE is today's line as the block quotes it (R1). */
+const QUOTED_LINE = `"${LINE_TEXT}"`;
+
+/** Opens the "more ways in." disclosure (R1: seed rows and doors rest behind it). */
+async function openMoreWays(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "more ways in." }));
+}
+
 /** A door's composer-landing href; the hash is joined, never spelled, per the token check. */
 function addHref(threadId: string): string {
   return `/t/${threadId}#` + "add";
@@ -335,12 +343,14 @@ beforeAll(() => {
 });
 
 describe("the today block (daily line WP1, ruling T1)", () => {
-  it("shows the line first, then the seed section, in one block (Opus taste round)", () => {
+  it("shows the line first, then the seed section, in one block (Opus taste round)", async () => {
+    const user = userEvent.setup();
     renderStrip(makeState());
 
     const block = todayBlock();
     expect(within(block).getByText("today's line")).toBeTruthy();
-    expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
+    /* R1: the line is quoted, so the fragment reads as a given. */
+    expect(within(block).getByText(QUOTED_LINE)).toBeTruthy();
     /* No separate invitation sentence stands over the button any more. */
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
     /* One secondary line action only: WP2's line button, never a second
@@ -349,39 +359,42 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     expect(cont.className).toContain("border-rule-strong");
     expect(cont.className).not.toContain("text-paper");
     expect(within(block).queryByRole("button", { name: "start a thread" })).toBeNull();
-    /* The seed section follows exactly as before: label, word,
-       explanation, its door. */
-    expect(within(block).getByText("today's seed")).toBeTruthy();
+    /* R1 compact: one label for the band (no second seed label), the
+       seed word a quiet line under the line, its door behind
+       "more ways in." until opened. */
+    expect(within(block).queryByText("today's seed")).toBeNull();
     expect(within(block).getByText("tide")).toBeTruthy();
-    expect(within(block).getByText("a word to start from, if you want one")).toBeTruthy();
+    expect(within(block).getByText("a word to start from, if you want one.")).toBeTruthy();
+    expect(within(block).queryByRole("button", { name: "start a thread on tide" })).toBeNull();
+    await openMoreWays(user);
     expect(within(block).getByRole("button", { name: "start a thread on tide" })).toBeTruthy();
 
     const text = block.textContent ?? "";
     const labelAt = text.indexOf("today's line");
     const lineAt = text.indexOf(LINE_TEXT);
     const buttonAt = text.indexOf("continue it.");
-    const seedLabelAt = text.indexOf("today's seed");
     const seedAt = text.indexOf("tide");
     expect(labelAt).toBeGreaterThanOrEqual(0);
     expect(lineAt).toBeGreaterThan(labelAt);
     expect(buttonAt).toBeGreaterThan(lineAt);
-    expect(seedLabelAt).toBeGreaterThan(buttonAt);
-    expect(seedAt).toBeGreaterThan(seedLabelAt);
+    expect(seedAt).toBeGreaterThan(buttonAt);
 
     /* Hide/show shares the first label's baseline, top right. */
-    const toggle = within(block).getByRole("button", { name: "hide today's seed" });
+    const toggle = within(block).getByRole("button", { name: "hide today" });
     expect(toggle.parentElement?.className).toContain("items-baseline");
     expect(toggle.parentElement?.textContent).toContain("today's line");
   });
 
-  it("keeps the seed working exactly as before when there is no line", () => {
+  it("keeps the seed working exactly as before when there is no line", async () => {
+    const user = userEvent.setup();
     renderStrip(makeState({ dailyLine: null }));
 
     const block = todayBlock();
     expect(document.querySelector("[data-daily-line]")).toBeNull();
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
     expect(within(block).queryByRole("button", { name: "continue it." })).toBeNull();
-    expect(within(block).getByText("a word to start from, if you want one")).toBeTruthy();
+    expect(within(block).getByText("a word to start from, if you want one.")).toBeTruthy();
+    await openMoreWays(user);
     expect(within(block).getByRole("button", { name: "start a thread on tide" })).toBeTruthy();
   });
 
@@ -390,7 +403,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
 
     const block = todayBlock();
     expect(within(block).getByText("today's line")).toBeTruthy();
-    expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
+    expect(within(block).getByText(QUOTED_LINE)).toBeTruthy();
     expect(within(block).getByRole("button", { name: "continue it." })).toBeTruthy();
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
     expect(within(block).queryByText("today's seed")).toBeNull();
@@ -406,7 +419,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     renderStrip(makeState({ me: makeMe({ wordsUsedToday: 100 }) }));
 
     const block = todayBlock();
-    expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
+    expect(within(block).getByText(QUOTED_LINE)).toBeTruthy();
     expect(within(block).getByText("no words left today.")).toBeTruthy();
     expect(within(block).queryByText("continue it, if you want.")).toBeNull();
     expect(within(block).queryByRole("button", { name: "continue it." })).toBeNull();
@@ -416,7 +429,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     renderStrip(makeState({ me: null }));
 
     const block = todayBlock();
-    expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
+    expect(within(block).getByText(QUOTED_LINE)).toBeTruthy();
     expect(within(block).getByRole("button", { name: "continue it." })).toBeTruthy();
   });
 
@@ -437,12 +450,13 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     renderStrip(makeState());
 
     const block = todayBlock();
-    expect(within(block).getByText("today's line")).toBeTruthy();
-    expect(within(block).queryByText(LINE_TEXT)).toBeNull();
+    /* Collapsed, the summary names both parts (F09). */
+    expect(within(block).getByText("today's line. today's seed.")).toBeTruthy();
+    expect(within(block).queryByText(QUOTED_LINE)).toBeNull();
     expect(within(block).queryByText("tide")).toBeNull();
 
-    await user.click(within(block).getByRole("button", { name: "show today's seed" }));
-    expect(within(block).getByText(LINE_TEXT)).toBeTruthy();
+    await user.click(within(block).getByRole("button", { name: "show today" }));
+    expect(within(block).getByText(QUOTED_LINE)).toBeTruthy();
     expect(within(block).getByText("tide")).toBeTruthy();
   });
 
@@ -505,8 +519,13 @@ describe("the today block (daily line WP1, ruling T1)", () => {
 });
 
 describe("the doors strip (daily line WP1, ruling T2)", () => {
-  it("shows three compact rows, one per stretch, longest-waiting first", () => {
+  it("shows three compact rows, one per stretch, longest-waiting first", async () => {
+    const user = userEvent.setup();
     renderStrip(makeState({ threads: DOOR_THREADS }));
+    /* R1: doors rest behind "more ways in." until opened. */
+    expect(doorRows()).toHaveLength(0);
+    await openMoreWays(user);
+    expect(screen.getByText("three threads to continue.")).toBeTruthy();
 
     const rows = doorRows();
     expect(rows).toHaveLength(3);
@@ -523,8 +542,10 @@ describe("the doors strip (daily line WP1, ruling T2)", () => {
     expect(rows.map((row) => row.getAttribute("href"))).not.toContain(addHref("fresh-next"));
   });
 
-  it("clips the first words to one line", () => {
+  it("clips the first words to one line", async () => {
+    const user = userEvent.setup();
     renderStrip(makeState({ threads: DOOR_THREADS }));
+    await openMoreWays(user);
     const lead = doorRows()[0]?.querySelector("span span");
     expect(lead?.className).toContain("truncate");
     expect(lead?.className).toContain("min-w-0");
@@ -543,8 +564,10 @@ describe("the doors strip (daily line WP1, ruling T2)", () => {
     expect(todayBlock()).toBeTruthy();
   });
 
-  it("states no words left today in every door footer at zero spool", () => {
+  it("states no words left today in every door footer at zero spool", async () => {
+    const user = userEvent.setup();
     renderStrip(makeState({ threads: DOOR_THREADS, me: makeMe({ wordsUsedToday: 100 }) }));
+    await openMoreWays(user);
 
     const rows = doorRows();
     expect(rows).toHaveLength(3);
@@ -556,7 +579,8 @@ describe("the doors strip (daily line WP1, ruling T2)", () => {
     expect(rows[0]?.getAttribute("href")).toBe("/t/fresh-door");
   });
 
-  it("states the thread's own reason when my two stitches are already in", () => {
+  it("states the thread's own reason when my two stitches are already in", async () => {
+    const user = userEvent.setup();
     const spent = makeThread({
       id: movingDoor.id,
       stitches: [
@@ -567,6 +591,7 @@ describe("the doors strip (daily line WP1, ruling T2)", () => {
       ],
     });
     renderStrip(makeState({ threads: [freshDoor, spent, nearDoor] }));
+    await openMoreWays(user);
 
     const rows = doorRows();
     expect(rows).toHaveLength(3);
@@ -575,8 +600,10 @@ describe("the doors strip (daily line WP1, ruling T2)", () => {
     expect(rows[0]?.textContent).not.toContain("no words left today.");
   });
 
-  it("offers the doors signed out, onto the composer landing, with no footer", () => {
+  it("offers the doors signed out, onto the composer landing, with no footer", async () => {
+    const user = userEvent.setup();
     renderStrip(makeState({ threads: DOOR_THREADS, me: null }));
+    await openMoreWays(user);
 
     const rows = doorRows();
     expect(rows).toHaveLength(3);
@@ -587,8 +614,10 @@ describe("the doors strip (daily line WP1, ruling T2)", () => {
     }
   });
 
-  it("refills a stitched door's slot with the next waiting thread", () => {
+  it("refills a stitched door's slot with the next waiting thread", async () => {
+    const user = userEvent.setup();
     const fake = renderStrip(makeState({ threads: DOOR_THREADS }));
+    await openMoreWays(user);
     expect(doorRows()[0]?.getAttribute("href")).toBe(addHref("fresh-door"));
 
     const stitchedFresh = makeThread({
@@ -618,19 +647,44 @@ describe("the doors strip (daily line WP1, ruling T2)", () => {
     ]);
   });
 
-  it("picks the same doors in the same order when remounted", () => {
+  it("picks the same doors in the same order when remounted", async () => {
+    const user = userEvent.setup();
     const first = renderStrip(makeState({ threads: DOOR_THREADS }));
+    await openMoreWays(user);
     const order = doorRows().map((row) => row.getAttribute("href"));
     cleanup();
     renderStrip(makeState({ threads: DOOR_THREADS }));
     expect(doorRows().map((row) => row.getAttribute("href"))).toEqual(order);
     expect(first.client.getSnapshot().ready).toBe(true);
   });
+
+  it("remembers more ways in open for the session (R1)", async () => {
+    const user = userEvent.setup();
+    renderStrip(makeState({ threads: DOOR_THREADS }));
+    await openMoreWays(user);
+    expect(doorRows()).toHaveLength(3);
+    cleanup();
+    renderStrip(makeState({ threads: DOOR_THREADS }));
+    expect(doorRows()).toHaveLength(3);
+  });
+
+  it("never repeats a door thread as a seed row (R1 dedupe)", async () => {
+    const user = userEvent.setup();
+    const shared = { ...freshDoor, seed: "tide" };
+    renderStrip(makeState({ threads: [shared, movingDoor, nearDoor] }));
+    await openMoreWays(user);
+    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a"));
+    const plainSeedLinks = links.filter((link) => link.getAttribute("href") === "/t/fresh-door");
+    expect(plainSeedLinks).toHaveLength(0);
+    expect(doorRows().length).toBeGreaterThanOrEqual(1);
+  });
 });
 
 describe("the daily round on the Open tab (Feed)", () => {
-  it("orders your-move, today block, doors strip, then the feed", () => {
+  it("orders your-move, today block, doors strip, then the feed", async () => {
+    const user = userEvent.setup();
     renderStrip(makeState({ threads: DOOR_THREADS }), <Feed />);
+    await openMoreWays(user);
 
     const block = todayBlock();
     const doors = document.querySelector<HTMLElement>("[data-doors]");
@@ -645,12 +699,12 @@ describe("the daily round on the Open tab (Feed)", () => {
 
     // The feed itself still lists the threads below the daily round.
     expect(screen.getAllByText(/fresh door opening words arrive/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(LINE_TEXT)).toBeTruthy();
+    expect(screen.getByText(QUOTED_LINE)).toBeTruthy();
   });
 
   it("hides the doors on the feed when fewer than three are eligible", () => {
     renderStrip(makeState({ threads: [freshDoor, movingDoor] }), <Feed />);
     expect(document.querySelector("[data-doors]")).toBeNull();
-    expect(screen.getByText(LINE_TEXT)).toBeTruthy();
+    expect(screen.getByText(QUOTED_LINE)).toBeTruthy();
   });
 });

@@ -3974,3 +3974,49 @@ for the owning packages:
   (timezone guard, sessions, passkeys) are absent in sim mode by
   design; the finding asks only that whoever audits http mode shots
   /me there before sign-off. No fake settings chrome shipped.
+
+
+## ux apply — cross-package requests
+
+### ua-home (home page and today block)
+
+- F04 / R1 "continue it." as a text link (`src/features/compose/new-thread-button.tsx`,
+  `NewThreadEntry` variant `"line"`): change the bordered secondary button to a
+  quiet text link, keeping copy, `aria-haspopup="dialog"` and the open handler:
+  `variant="quiet" size="sm"` with classes along the lines of
+  `text-ui text-ink-soft underline-offset-4 decoration-rule-strong hover:text-ink hover:underline`
+  (match `quietLink` in `thread-view.tsx`). Then drop the `border-rule-strong`
+  assertion for the block's continue button in
+  `src/features/reading/daily-strip.test.tsx` (ua-home updates it on rebase) and
+  any compose-test class expectations for the line variant.
+- F-19 seed variant spool stand-down (`new-thread-button.tsx`, variant `"seed"`):
+  mirror the `"prompt"` variant — when `spoolEmpty`, render a quiet
+  `no words left today.` line instead of the opening button. The only caller today
+  (`seed-strip.tsx`) already hides the door at zero spool, so this is hardening
+  for any future caller.
+- F03 card-head quoting (`src/features/reading/thread-view.tsx`, `DailyLineHead`):
+  wrap `dailyLineHead` in quiet straight quotes (`&quot;…&quot;`) exactly as the
+  today block (`daily-strip.tsx` `LineBody`) and the composer pin
+  (`controls.tsx` `DailyLineHead`) now do, so a line thread's head reads as the
+  day's given on cards too. Coordinate with the F13 demotion if that package
+  already touches the head/meta pair.
+- F36 tabs sentence case (`src/ui/tabs.tsx`, `TabsTab`): remove `uppercase` from
+  the tab class string (labels are already lowercase source). ua-home's
+  `feed.tsx` passes `normal-case` meanwhile; removing the base class makes the
+  override unnecessary. Keep `tracking-wider` as chosen there.
+- F38 feed retry (`src/data/provider.tsx`, `useFeedPage`): expose a `retry()`
+  that reloads the first page (bump the load sequence and call the same load
+  path with `cursor=undefined, append=false`). `feed.tsx` already renders a
+  quiet "try again." button wired to `loadMore()`, which is a no-op after a
+  first-load error because `nextCursor` is null; `retry()` makes it real.
+- R1 server dedupe (`src/data/client.ts` `fetchFeedPage` seam, sim + HTTP):
+  add an optional first-page exclusion (e.g. `fetchFeedPage(kind, cursor?, { excludeThreadIds })`
+  applied only when `cursor` is undefined) so seed/door picks can be kept out of
+  the first feed page server-side in paged HTTP mode. ua-home currently dedupes
+  from the snapshot picks (`seedFeed`/`dailyDoors`) and holds picks below the
+  first three fresh cards client-side; with an empty HTTP snapshot that is a no-op.
+- UXME-02 signed-out consequence (compose sign-in gate): when the line door is
+  used signed out, the sign-in step it opens should say
+  "sign in to continue today's line." before the tap resolves. Needs the gate to
+  know it was opened for the line; ua-home's hero/compact fixes do not cover the
+  dialog copy.

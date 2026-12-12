@@ -9,7 +9,7 @@
 // (simulator/fakes) keep the legacy snapshot derivation.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { isFull, unseenStitches, wordsLeftToday } from "@/domain/rules";
+import { dailyDoors, isFull, seedFeed, unseenStitches, wordsLeftToday } from "@/domain/rules";
 import type { ClientState, Thread, YourMoveHead } from "@/domain/types";
 import { useClient, useFeedPage, useStitched, type FeedPageHook } from "@/data/provider";
 import { Button, Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab, useToast } from "@/ui";
@@ -27,9 +27,19 @@ function EmptyLine({ children }: { children: ReactNode }): ReactNode {
  * One paged tab's cards: loaded pages append through the sentinel
  * (loadMore), never re-rendering the whole corpus. Duplicate ids
  * across pages (open-feed rotation under concurrent stitches, E36)
- * render once.
+ * render once. Open additionally holds seed/door picks below the
+ * first three fresh cards (R1 dedupe): the first screenful never
+ * repeats an invitation above it, and no pick is dropped.
  */
-function CardList({ page, emptyLine }: { page: FeedPageHook; emptyLine: ReactNode }): ReactNode {
+function CardList({
+  page,
+  emptyLine,
+  freshFirstIds,
+}: {
+  page: FeedPageHook;
+  emptyLine: ReactNode;
+  freshFirstIds?: ReadonlySet<string>;
+}): ReactNode {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const { status, cards, nextCursor, loadMore } = page;
 
@@ -52,7 +62,21 @@ function CardList({ page, emptyLine }: { page: FeedPageHook; emptyLine: ReactNod
 
   if (cards.length === 0) {
     if (status === "error") {
-      return <EmptyLine>something went wrong. try again in a moment.</EmptyLine>;
+      return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-6">
+          <p className="font-mono text-ui text-ink-soft">something went wrong. try again in a moment.</p>
+          <Button
+            type="button"
+            variant="quiet"
+            size="sm"
+            onClick={() => {
+              void loadMore();
+            }}
+          >
+            try again.
+          </Button>
+        </div>
+      );
     }
     if (status === "loading") {
       return <EmptyLine>loading the threads.</EmptyLine>;
@@ -61,20 +85,38 @@ function CardList({ page, emptyLine }: { page: FeedPageHook; emptyLine: ReactNod
   }
 
   const seen = new Set<string>();
+  const firstFresh: typeof cards = [];
+  const deferred: typeof cards = [];
+  const rest: typeof cards = [];
+  for (const card of cards) {
+    if (seen.has(card.id)) {
+      continue;
+    }
+    seen.add(card.id);
+    if (freshFirstIds?.has(card.id) && firstFresh.length < 3) {
+      deferred.push(card);
+    } else if (
+      freshFirstIds !== undefined &&
+      !freshFirstIds.has(card.id) &&
+      firstFresh.length < 3
+    ) {
+      firstFresh.push(card);
+    } else {
+      rest.push(card);
+    }
+  }
   return (
     <div className="flex flex-col divide-y divide-rule">
-      {cards.map((card) => {
-        if (seen.has(card.id)) {
-          return null;
-        }
-        seen.add(card.id);
-        return (
-          <div key={card.id} className="cv-auto py-10 first:pt-4 last:pb-2">
-            <FeedCardView card={card} />
-          </div>
-        );
-      })}
-      {nextCursor !== null ? <div ref={sentinelRef} aria-hidden="true" /> : null}
+      {[...firstFresh, ...deferred, ...rest].map((card) => (
+        <div key={card.id} className="py-10 first:pt-4 last:pb-2">
+          <FeedCardView card={card} />
+        </div>
+      ))}
+      {nextCursor !== null ? (
+        <div ref={sentinelRef} aria-hidden="true" />
+      ) : (
+        <p className="py-6 font-mono text-meta text-ink-faint">that&apos;s all for now.</p>
+      )}
     </div>
   );
 }
@@ -190,6 +232,20 @@ export function Feed(): React.ReactNode {
     return moved.slice(0, 3);
   }, [state, yourMoveHeads, openPage.cards]);
 
+  /* R1 dedupe: seed and door picks stay out of the first cards shown,
+     so no opening is listed twice above the first feed card. Snapshot
+     picks only; an empty snapshot (paged HTTP mode) dedupes nothing. */
+  const freshFirstIds = useMemo((): ReadonlySet<string> => {
+    const ids = new Set<string>();
+    for (const thread of seedFeed(state)) {
+      ids.add(thread.id);
+    }
+    for (const thread of dailyDoors(state)) {
+      ids.add(thread.id);
+    }
+    return ids;
+  }, [state]);
+
   // Until the client is ready the snapshot may be the server one; render
   // nothing rather than flashing signed-out or empty states (flows#1).
   if (!state.ready) {
@@ -201,9 +257,9 @@ export function Feed(): React.ReactNode {
       <h1 className="sr-only">stitched thoughts</h1>
       {signedOut ? (
         <div className="mb-10 flex flex-col gap-1">
-          <p className="font-serif text-title text-balance text-ink-soft">A few words a day.</p>
-          <p className="font-serif text-title text-balance text-ink-soft">Continue someone’s thread.</p>
-          <p className="font-serif text-title text-balance text-ink-soft">...or start a thread for others.</p>
+          <p className="font-serif text-title text-balance text-ink-soft">a few words a day.</p>
+          <p className="font-serif text-title text-balance text-ink-soft">continue a stranger’s thread.</p>
+          <p className="font-serif text-title text-balance text-ink-soft">threads can split into strands.</p>
         </div>
       ) : null}
 
@@ -243,9 +299,17 @@ export function Feed(): React.ReactNode {
 
       <Tabs defaultValue="open">
         <TabsList aria-label="threads">
-          <TabsTab value="open">open</TabsTab>
-          <TabsTab value="knotted">knotted</TabsTab>
-          {signedOut ? null : <TabsTab value="following">following</TabsTab>}
+          <TabsTab value="open" className="normal-case">
+            open
+          </TabsTab>
+          <TabsTab value="knotted" className="normal-case">
+            knotted
+          </TabsTab>
+          {signedOut ? null : (
+            <TabsTab value="following" className="normal-case">
+              following
+            </TabsTab>
+          )}
           <TabsIndicator />
         </TabsList>
 
@@ -286,6 +350,7 @@ export function Feed(): React.ReactNode {
               strip alone, and the doors hide under three. No second
               SeedStrip stands here. */}
           <CardList
+            freshFirstIds={freshFirstIds}
             page={openPage}
             emptyLine={
               spoolSpent ? (
@@ -306,7 +371,15 @@ export function Feed(): React.ReactNode {
             <CardList
               page={followingPage}
               emptyLine={
-                <EmptyLine>follow a pen name from any stitch to see their threads here.</EmptyLine>
+                <EmptyLine>
+                  follow a pen name from any stitch to see their threads here.{" "}
+                  <Link
+                    href="/search"
+                    className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                  >
+                    search writers.
+                  </Link>
+                </EmptyLine>
               }
             />
           </TabsPanel>
