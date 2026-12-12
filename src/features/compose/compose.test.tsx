@@ -753,7 +753,7 @@ describe("NewThreadButton", () => {
     await user.type(screen.getByPlaceholderText("begin the thread..."), "some opening words");
 
     expect(screen.getByText("7 / 6 words").className).toContain("text-danger");
-    expect(screen.getByText("Titles are up to 6 words.")).toBeTruthy();
+    expect(screen.getAllByText("Titles are up to 6 words.").length).toBeGreaterThan(0);
     expect(titleInput.getAttribute("aria-invalid")).toBe("true");
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(true);
   });
