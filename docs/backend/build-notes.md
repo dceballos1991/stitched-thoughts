@@ -3897,3 +3897,107 @@ TEST_DB_PORT=54540, harness-stopped):
 - `npm run check` exit 0, zero warnings (1745 passed, 296 skipped).
 - `TEST_DB_PORT=54540 npm run test:db` exit 0 (355 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
+
+## lifecycle WP-B
+
+Plan 21 WP-B shipped (mailer + templates + headers + queue→log
+handoff), on WP-A's frozen contracts. Owns-only edits:
+`src/lib/email/templates.ts`, `src/lib/email/mailer.ts`,
+`src/lib/email/log.ts`, plus three new colocated test files. No
+schema, env, or other-package file touched; no real email can send
+(no keys; every test uses a stubbed transport).
+
+Templates (`templates.ts`, transactional renderers unchanged):
+catalogue of 8 base keys × en/es/ja = 24 (`LIFECYCLE_TEMPLATE_KEYS`),
+frozen stream map (`LIFECYCLE_TEMPLATE_STREAMS`, onboarding rides
+`line`, return-touch rides `digest`), `lifecycleStreamOf` /
+`lifecycleLocaleOf` / `lifecycleBaseOf`. Renderers return
+`{subject, preview, text, html}` (hidden preview div in the HTML
+twin; no pixel, no UTM): `renderLineLetter` (daily/weekly; the line
+head in the body only, `dailyLineId` deep link, weekly doors capped
+at 3 thread ids), `renderThreadDigest` (input is `{kind, threadId}`
+only — no lead/title/actor field exists to leak; ≤3 lines, empty
+throws), `renderInvitePrompt` (F12 `inviterPenName | null`),
+`renderOnboardingDoor` / `renderOnboardingRead` (text-free),
+`renderReturnTouch` (day14/day30), `renderBoundMonth` (`/me` link
+only), `renderProductNote`. EN subjects are the plan table's frozen
+strings. Every letter ends with the footer (sender line, postal
+address, preference link, unsubscribe link); renderers throw on a
+missing footer part. ES/JA copy is draft machine translation in the
+catalogue (G5) — native sign-off required before enabling; the
+mailer locale gate refuses es/ja sends while `LIFECYCLE_LOCALES`
+excludes them. `renderLifecycleContent` dispatches on
+`LifecycleContent` (discriminated by template base) — WP-C builds
+content, the mailer renders it with its own footer.
+
+Mailer (`mailer.ts`): `createLifecycleMailer(deps)` →
+`sendLifecycle({to, userId, stream, templateKey, dedupeKey,
+queueRowId?, content})` → outcome value (`sent` / `suppressed` /
+`duplicate` / `failed {bounceClass}` / `refused {reason}`:
+`master-off` | `stream-off` | `locale-off` | `missing-reply-to` |
+`missing-postal-address` | `missing-token-secret`). From =
+`lifecycleFromOf(env)` (never `sign-in@`); `replyTo` and
+`LIST-UNSUBSCRIBE` / `LIST-UNSUBSCRIBE-POST: List-Unsubscribe=One-Click`
+headers ride every send (transport seam gained optional
+`replyTo`/`headers`, passed through to Resend's `replyTo`/`headers`
+fields — verified against resend 6.34.1 types). Switch-off refusals
+return silently; G3 missing-config refusals log via
+`captureServerError` code-only (`lifecycle-missing-*`,
+route `lifecycle-send`) and never substitute defaults. Template/
+content/stream mismatch throws (caller bug). Footer omission is
+impossible by construction: the mailer mints WP-A's token
+(`buildUnsubscribeUrl` → `/api/email/unsubscribe?stream=…&token=…`,
+WP-F shape) and builds the footer itself. `appBaseUrl` dep defaults
+to `BETTER_AUTH_URL` (mirroring auth core) — WP-C should pass it
+explicitly. Suppressed/disposable addresses take plan 12's silent
+path (suppressed log row, no provider call). Dedupe shape frozen:
+`lifecycleDedupeKey(templateKey, emailHmac, slot)` =
+`<template>:<hmac>:<slot>`; WP-C owns the slot (spool day +
+discriminator). Rendering happens before the dedupe claim, so a
+content error writes no rows.
+
+Bounce split (frozen for WP-H/WP-C): `classifyBounce({type,
+subType})` → `permanent | transient | undetermined` (message never
+read); `classifySendError(err)` → `permanent | transient` (429/5xx
+transient, other 4xx permanent, unknown transient). The Resend
+transport now throws `ResendSendError {providerName, statusCode}`
+(name/status only, as before) so classification survives; lifetimes
+of existing transactional callers are unchanged (they catch all).
+
+Queue handoff (`log.ts`): `findLifecycleQueueRow`,
+`markQueueSent` / `markQueueFailed` / `markQueueSuppressed` /
+`markQueueSkipped` — each transitions `queued` → terminal exactly
+once (attempts +1, minute-truncated `sent_at` on sent) and returns
+whether it landed. The `email_log` insert on the queue row's dedupe
+key is the send claim: a losing duplicate drainer returns
+`duplicate` and never touches the queue row. WP-C must still claim
+rows race-safely at selection (SKIP LOCKED / its own transaction);
+WP-B markers only guard the terminal transition.
+
+Deviations (smallest sound choices):
+- `product-note` subject is "a note on changes here." (the plan
+  table cell is descriptive, not a frozen literal; all other seven
+  EN subjects are frozen verbatim).
+- Onboarding/return-touch copy is newly drafted quiet copy (the
+  growth plan samples only the door mail); return-touch day-30 says
+  "weekly is quieter" without naming day counts.
+- Preview is a rendered field + hidden div; Resend has no preview
+  parameter, so mail clients that ignore the hidden div derive
+  preview from the (content-free) opening lines instead.
+
+For C/E/F/H: WP-C passes `queueRowId` + the row's `dedupeKey` and
+renders content at drain time (queue schema has no payload column);
+WP-E's translator output must fit `DigestLineInput[]` ({kind,
+threadId}); WP-F owns `/api/email/unsubscribe` GET-confirm/POST-
+one-click and should accept `?stream=&token=` (tokens verify via
+WP-A); WP-H uses `classifyBounce` on `event.data.bounce` and
+`classifySendError` for send-time classes. Master switch stays off
+by default: no lifecycle path sends until the founder sets
+`LIFECYCLE_EMAIL_ENABLED=1` plus reply-to/postal/token env.
+
+Verification (no dev server started; Postgres 54572 via
+TEST_DB_PORT=54572, harness-stopped):
+
+- `npm run check` exit 0, zero warnings (1777 passed, 301 skipped).
+- `TEST_DB_PORT=54572 npm run test:db` exit 0 (360 passed).
+- `npm run check:migrations` exit 0 (one baseline matches schema).
