@@ -1,37 +1,24 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
-import { countWords } from "@/domain/rules";
-import type { ClientState, Draft, Me, Stitch, Thread } from "@/domain/types";
+import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
+import { SignInDialog } from "@/features/me/sign-in-dialog";
 import { NewThreadButton, NewThreadPrompt, StitchComposer } from "./index";
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push }) }));
 
-vi.mock("@/features/me", async () => {
-  const React = await import("react");
-  return {
-    SignInDialog: ({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) =>
-      open
-        ? React.createElement(
-            "div",
-            { role: "dialog", "aria-label": "Sign in" },
-            "Sign in dialog",
-            React.createElement("button", {
-              type: "button",
-              "aria-label": "mock cancel sign in",
-              onClick: () => onOpenChange(false),
-            }),
-          )
-        : null,
-  };
-});
+// The real SignInDialog mounts beside the composer in renderWith
+// (sim mode): the write-first gate opens it through the registered
+// opener, exactly as the app header mounts it in production.
+
 
 const SEED = "harbour";
 const NOW = "2026-12-11T09:00:00.000Z";
@@ -130,7 +117,7 @@ afterEach(() => {
 });
 
 function makeMe(overrides: Partial<Me> = {}): Me {
-  return {
+  const merged: Me = {
     id: "me-1",
     penName: "moth light",
     keptDates: [],
@@ -144,6 +131,13 @@ function makeMe(overrides: Partial<Me> = {}): Me {
     blockedHands: [],
     ...overrides,
   };
+  // Keep the frozen invariant wordsUsedToday === spoolByUnit.word
+  // (ScriptMeter reads the per-unit pool): a wordsUsedToday override
+  // without an explicit spoolByUnit moves both.
+  if (overrides.wordsUsedToday !== undefined && overrides.spoolByUnit === undefined) {
+    merged.spoolByUnit = { ...merged.spoolByUnit, word: overrides.wordsUsedToday };
+  }
+  return merged;
 }
 
 function makeStitch(overrides: Partial<Stitch>): Stitch {
@@ -203,143 +197,40 @@ function makeState(overrides: Partial<ClientState> = {}): ClientState {
 
 /** A tiny in-test fake client. It lives only in this file, never in src/sim. */
 function makeFakeClient(initial: ClientState) {
-  let state = initial;
-  let seq = 0;
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-
-  const client: StitchedClient = {
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn<StitchedClient["openThread"]>(async (input) => {
-      seq += 1;
-      const opening: Stitch = {
-        id: `s-open-${seq}`,
-        threadId: "t-new",
-        hand: "hand-me",
-        signature: input.signature,
-        penName: input.signature === "named" ? (state.me?.penName ?? null) : null,
-        isMine: true,
-        text: input.text,
-        createdAt: state.now,
-      };
-      const thread: Thread = {
-        id: "t-new",
-        form: input.form,
-        title: input.title,
-        seed: input.useSeed ? state.seed : null,
-        tags: input.tags,
-        lang: input.lang ?? "en",
-        createdAt: state.now,
-        knottedAt: null,
-        keptByMe: false,
-        stitches: [opening],
-      };
-      /* Like the sim's recordPublish: opening records the signing choice. */
-      state = {
-        ...state,
-        threads: [...state.threads, thread],
-        me: state.me === null ? null : { ...state.me, lastSignature: input.signature },
-      };
-      notify();
-      return thread;
-    }),
-    addStitch: vi.fn<StitchedClient["addStitch"]>(async (input) => {
-      seq += 1;
-      const thread = state.threads.find((entry) => entry.id === input.threadId);
-      const existing = thread?.stitches.find((stitch) => stitch.isMine);
-      const stitch: Stitch = {
-        id: `s-new-${seq}`,
-        threadId: input.threadId,
-        hand: existing?.hand ?? "hand-me",
-        signature: input.signature,
-        penName: input.signature === "named" ? (state.me?.penName ?? null) : null,
-        isMine: true,
-        text: input.text,
-        createdAt: state.now,
-      };
-      if (thread !== undefined) {
-        const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
-        state = {
-          ...state,
-          threads: state.threads.map((entry) => (entry.id === thread.id ? updated : entry)),
-          me:
-            state.me === null
-              ? null
-              : { ...state.me, wordsUsedToday: state.me.wordsUsedToday + countWords(input.text) },
-        };
-        notify();
-      }
-      return stitch;
-    }),
-    knot: vi.fn<StitchedClient["knot"]>(async () => {}),
-    invite: vi.fn<StitchedClient["invite"]>(async () => {}),
-    toggleKeep: vi.fn<StitchedClient["toggleKeep"]>(async () => {}),
-    toggleFollow: vi.fn<StitchedClient["toggleFollow"]>(async () => {}),
-    block: vi.fn<StitchedClient["block"]>(async () => {}),
-    report: vi.fn<StitchedClient["report"]>(async () => {}),
-    markNotificationsRead: vi.fn<StitchedClient["markNotificationsRead"]>(async () => {}),
-    setHandMark: vi.fn<StitchedClient["setHandMark"]>(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-    saveDraft: vi.fn<NonNullable<StitchedClient["saveDraft"]>>(async (draft) => {
-      const keyOf = (entry: Draft) =>
-        entry.kind === "stitch" ? `stitch:${entry.threadId}` : "new-thread";
-      const empty =
-        draft.text.trim() === "" &&
-        draft.signature === null &&
-        (draft.kind === "stitch" ||
-          (draft.title.trim() === "" &&
-            draft.form === "fragment" &&
-            (draft.tags ?? []).length === 0 &&
-            (draft.lang ?? null) === null &&
-            (draft.tagInput ?? "") === ""));
-      const rest = (state.drafts ?? []).filter((entry) => keyOf(entry) !== keyOf(draft));
-      state = { ...state, drafts: empty ? rest : [...rest, draft] };
-      notify();
-    }),
-    discardDraft: vi.fn<NonNullable<StitchedClient["discardDraft"]>>(async (key) => {
-      const matches = (entry: NonNullable<ClientState["drafts"]>[number]) =>
-        key.kind === "new-thread"
-          ? entry.kind === "new-thread"
-          : entry.kind === "stitch" && entry.threadId === key.threadId;
-      state = { ...state, drafts: (state.drafts ?? []).filter((entry) => !matches(entry)) };
-      notify();
-    }),
-  };
-
-  return { client, getState: () => state };
+  // Plan 14b step 2: the shared fake harness over caller-held state
+  // (was a hand-rolled client literal). Methods these tests assert
+  // on wrap the harness behaviour in vi.fn spies.
+  const client = makeFakeStitchedClient(initial);
+  const spy = <Args extends unknown[], R>(
+    fn: ((...args: Args) => Promise<R>) | undefined,
+  ) =>
+    fn === undefined
+      ? fn
+      : vi.fn(async (...args: Args): Promise<R> => fn(...args));
+  client.signIn = spy(client.signIn)!;
+  client.openThread = spy(client.openThread)!;
+  client.addStitch = spy(client.addStitch)!;
+  client.knot = spy(client.knot)!;
+  client.invite = spy(client.invite)!;
+  client.toggleKeep = spy(client.toggleKeep)!;
+  client.toggleFollow = spy(client.toggleFollow)!;
+  client.block = spy(client.block)!;
+  client.report = spy(client.report)!;
+  client.setHandMark = spy(client.setHandMark)!;
+  client.suggestTags = spy(client.suggestTags)!;
+  client.getMyStats = spy(client.getMyStats)!;
+  client.saveDraft = spy(client.saveDraft);
+  client.discardDraft = spy(client.discardDraft);
+  return { client, getState: () => client.getSnapshot() };
 }
 
 function renderWith(client: StitchedClient, ui: ReactNode) {
   return render(
     <StitchedProvider client={client}>
-      <Toaster>{ui}</Toaster>
+      <Toaster>
+        <SignInDialog open={false} onOpenChange={() => {}} />
+        {ui}
+      </Toaster>
     </StitchedProvider>,
   );
 }
@@ -355,17 +246,27 @@ async function expandSheet(user: ReturnType<typeof userEvent.setup>): Promise<vo
 }
 
 describe("StitchComposer blocked reasons", () => {
-  it("signed-out shows the reason and a button that opens the sign-in dialog", async () => {
+  it("signed-out composes freely and asks for a pen name only at publish", async () => {
     const user = userEvent.setup();
     const thread = makeThread();
     const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("sign in to add a stitch.")).toBeTruthy();
-    expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+    const box = screen.getByPlaceholderText("continue the thread...");
+    expect(screen.queryByText("sign in to add a stitch.")).toBeNull();
+    await user.type(box, "hello from outside");
 
-    await user.click(screen.getByRole("button", { name: "sign in" }));
-    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    const nameInput = await screen.findByLabelText("pen name");
+    fireEvent.change(nameInput, { target: { value: "wren" } });
+    await user.click(screen.getByRole("button", { name: "sign in", hidden: true }));
+
+    await waitFor(() =>
+      expect(client.addStitch).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: thread.id, text: "hello from outside" }),
+      ),
+    );
+    expect(await screen.findByText(/stitched\. \d+ words? left today\./)).toBeTruthy();
   });
 
   it("knotted shows its reason and no form", () => {
@@ -512,8 +413,10 @@ describe("StitchComposer", () => {
 
     await user.type(screen.getByPlaceholderText("continue the thread..."), "one two three four five six seven eight nine ten eleven");
 
-    expect(screen.getByText("11 / 10 words").className).toContain("text-danger");
-    expect(screen.getByText("over by 1 word").className).toContain("text-danger");
+    // ScriptMeter counts to the stitch cap; the spool binds via the
+    // reason line and the disabled publish.
+    expect(screen.getByText("11 / 50 words")).toBeTruthy();
+    expect(screen.getByText("over by 1 word")).toBeTruthy();
     expect(screen.queryByText("-1 words left today")).toBeNull();
     expect(screen.getByText("your spool has 10 words left today.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
@@ -527,13 +430,13 @@ describe("StitchComposer", () => {
 
     await user.type(screen.getByPlaceholderText("continue the thread..."), "word ".repeat(23).trim());
 
-    expect(screen.getByText("23 / 41 words")).toBeTruthy();
+    expect(screen.getByText("23 / 50 words")).toBeTruthy();
     expect(screen.getByText("this thread has room for 41 more words.")).toBeTruthy();
     expect(screen.getByText("77 words left today")).toBeTruthy();
     expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("turns the count to danger and disables publish past the room left in the thread", async () => {
+  it("disables publish past the room left in the thread (meter counts to the stitch cap)", async () => {
     const user = userEvent.setup();
     const thread = makeThread({ stitches: [makeStitch({ text: "word ".repeat(459).trim() })] });
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
@@ -541,8 +444,9 @@ describe("StitchComposer", () => {
 
     await user.type(screen.getByPlaceholderText("continue the thread..."), "word ".repeat(42).trim());
 
-    expect(screen.getByText("42 / 41 words").className).toContain("text-danger");
-    expect(screen.getByText("58 words left today").className).not.toContain("text-danger");
+    expect(screen.getByText("42 / 50 words")).toBeTruthy();
+    expect(screen.getByText("58 words left today")).toBeTruthy();
+    expect(screen.getByText("this thread has room for 41 more words.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -601,7 +505,7 @@ describe("StitchComposer", () => {
       .split(" ")
       .map((id) => document.getElementById(id)?.textContent ?? "")
       .join(" ");
-    expect(countsText).toContain("0 / 10 words");
+    expect(countsText).toContain("0 / 50 words");
     expect(countsText).toContain("10 words left today");
 
     await user.type(box, "one two three four five six seven eight nine ten");
@@ -796,15 +700,27 @@ describe("NewThreadButton", () => {
     expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
   });
 
-  it("signed out opens the sign-in dialog instead of the sheet", async () => {
+  it("signed out opens the sheet and asks for a pen name only at publish", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState({ me: null }));
     renderWith(client, <NewThreadButton variant="header" />);
 
     await user.click(screen.getByRole("button", { name: "start a thread" }));
+    await user.type(
+      await screen.findByPlaceholderText("begin the thread..."),
+      "opened from outside",
+    );
+    await user.click(screen.getByRole("button", { name: "open thread" }));
 
-    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
-    expect(screen.queryByPlaceholderText("optional, up to 6 words")).toBeNull();
+    const nameInput = await screen.findByLabelText("pen name");
+    fireEvent.change(nameInput, { target: { value: "wren" } });
+    await user.click(screen.getByRole("button", { name: "sign in", hidden: true }));
+
+    await waitFor(() =>
+      expect(client.openThread).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "opened from outside" }),
+      ),
+    );
   });
 
   it("opens a thread with form, title, text, and signature, then navigates and toasts", async () => {
@@ -830,7 +746,7 @@ describe("NewThreadButton", () => {
       lang: "en",
     }));
     expect(await screen.findByText(/^thread opened\. others can stitch to it now\. \d+ words? left today\.$/)).toBeTruthy();
-    expect(nav.push).toHaveBeenCalledWith("/t/t-new");
+    expect(nav.push).toHaveBeenCalledWith(expect.stringMatching(/^\/t\/thread-fake-/));
   });
 
   it("use seed inserts the word at the cursor, never replaces, and never removes", async () => {
@@ -987,7 +903,7 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("button", { name: "start a thread" }));
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "one two three");
 
-    expect(screen.getByText("3 / 10 words")).toBeTruthy();
+    expect(screen.getByText("3 / 50 words")).toBeTruthy();
     expect(screen.getByText("your spool has 10 words left today.")).toBeTruthy();
     expect(screen.getByText("7 words left today")).toBeTruthy();
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(false);
@@ -1083,15 +999,14 @@ describe("NewThreadPrompt", () => {
     expect(await screen.findByPlaceholderText("begin the thread...")).toBeTruthy();
   });
 
-  it("opens the sign-in dialog signed out", async () => {
+  it("opens the sheet signed out (write first)", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState({ me: null }));
     renderWith(client, <NewThreadPrompt />);
 
     await user.click(screen.getByRole("button", { name: "start a thread..." }));
 
-    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
-    expect(screen.queryByPlaceholderText("begin the thread...")).toBeNull();
+    expect(await screen.findByPlaceholderText("begin the thread...")).toBeTruthy();
   });
 
   it("at 0 words left shows a still no-words line instead of the prompt", () => {
@@ -1835,26 +1750,31 @@ describe("outside invite landing (?next)", () => {
     window.history.pushState({}, "", "/");
   });
 
-  it("lands a signed-out reader on the composer, asking to sign in only when writing starts", async () => {
+  it("lands a signed-out reader on the composer, asking for a pen name only at publish", async () => {
     const user = userEvent.setup();
     const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(await screen.findByText("reading needs no account. writing asks for a pen name.")).toBeTruthy();
+    expect(
+      await screen.findByText("reading needs no account. writing asks for a pen name at publish."),
+    ).toBeTruthy();
     const box = screen.getByPlaceholderText("continue the thread...");
-    expect(screen.queryByText("Sign in dialog")).toBeNull();
+    expect(screen.queryByLabelText("pen name")).toBeNull();
 
-    await user.type(box, "h");
-    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
+    // Typing never asks (D-17): the ask rides the publish tap.
+    await user.type(box, "hello");
+    expect(screen.queryByLabelText("pen name")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    expect(await screen.findByLabelText("pen name")).toBeTruthy();
   });
 
-  it("without ?next, a signed-out reader still meets the sign-in gate", async () => {
+  it("without ?next, a signed-out reader composes freely toward the publish gate", async () => {
     window.history.pushState({}, "", "/t/thread-1");
     const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(await screen.findByText(/sign in to add a stitch/)).toBeTruthy();
-    expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+    expect(screen.queryByText(/sign in to add a stitch/)).toBeNull();
+    expect(screen.getByPlaceholderText("continue the thread...")).toBeTruthy();
   });
 });
 
@@ -1892,6 +1812,7 @@ describe("findings regression (code#1/#11 thread switch and mount autosave)", ()
     view.rerender(
       <StitchedProvider client={client}>
         <Toaster>
+          <SignInDialog open={false} onOpenChange={() => {}} />
           <StitchComposer thread={t2} />
         </Toaster>
       </StitchedProvider>,
@@ -2234,7 +2155,7 @@ describe("findings regression (code#6 static read-back, code#10 failures, code#1
     expect(await screen.findByText("your draft could not be discarded.", {}, { timeout: 3000 })).toBeTruthy();
   });
 
-  it("code#12: after cancelling the sign-in ask, typing does not re-ask until the words clear", async () => {
+  it("code#12: typing never asks; cancelling the publish-time ask rests the draft", async () => {
     const user = userEvent.setup();
     window.history.pushState({}, "", "/t/t1?next");
     const thread = makeThread();
@@ -2242,17 +2163,23 @@ describe("findings regression (code#6 static read-back, code#10 failures, code#1
     renderWith(client, <StitchComposer thread={thread} />);
     const box = await screen.findByPlaceholderText("continue the thread...");
 
-    await user.type(box, "h");
-    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "mock cancel sign in" }));
-    await waitFor(() => expect(screen.queryByText("Sign in dialog")).toBeNull());
+    await user.type(box, "hello");
+    expect(screen.queryByLabelText("pen name")).toBeNull();
 
-    await user.type(box, "ello");
-    expect(screen.queryByText("Sign in dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    expect(await screen.findByLabelText("pen name")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "cancel", hidden: true }));
+    await waitFor(() => expect(screen.queryByLabelText("pen name")).toBeNull());
 
-    await user.clear(box);
-    await user.type(box, "x");
-    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
+    // The words rest (autosaved signed-out) and typing still never asks.
+    await waitFor(() =>
+      expect(client.saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "stitch", text: "hello" }),
+      ),
+    );
+    await user.type(box, " again");
+    expect(screen.queryByLabelText("pen name")).toBeNull();
+    expect(client.addStitch).not.toHaveBeenCalled();
   });
 
   it("code#12: the invited composer shows the kept-aside row for a resting draft", async () => {

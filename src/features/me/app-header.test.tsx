@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
 import type { StitchedClient } from "@/data/client";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import type { ClientState, Me, Notification, Thread } from "@/domain/types";
 import { SoundProvider, Toaster } from "@/ui";
 import { AppHeader } from "./index";
@@ -82,63 +83,24 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 function makeClient(initial: ClientState) {
-  let state = initial;
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  const client: StitchedClient = {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {
-      state = { ...state, me: null };
-      notify();
-    }),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow: vi.fn(async () => {}),
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {
-      state = {
-        ...state,
-        notifications: state.notifications.map((notification) => ({ ...notification, read: true })),
-      };
-      notify();
-    }),
-    setHandMark: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages: vi.fn(async () => {}),
-    getMyStats: vi.fn(async () => ({ threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 })),
-  };
+  // Plan 14b step 2: the shared fake harness (was hand-rolled with
+  // mutating signOut/markNotificationsRead — the harness mutations
+  // do the same work, wrapped here as spies).
+  const client = makeFakeStitchedClient(initial);
+  const baseSignOut = client.signOut;
+  client.signOut = vi.fn(async () => {
+    await baseSignOut();
+  });
+  const baseMarkRead = client.markNotificationsRead;
+  client.markNotificationsRead = vi.fn(async () => {
+    await baseMarkRead();
+  });
+  client.getMyStats = vi.fn(async () => ({
+    threadsStitched: 0,
+    keptCount: 0,
+    anonymousStitches: 0,
+    namedStitches: 0,
+  }));
   return client;
 }
 

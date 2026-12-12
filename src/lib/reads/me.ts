@@ -41,6 +41,41 @@ async function fetchSentInvitesWith(
     .map((row) => ({ threadId: row.thread_id, penName: row.pen_name as string }));
 }
 
+/**
+ * Thread ids holding one of my anonymous stitches, newest anonymous
+ * stitch first (plan 14b /me surface). The stitch ids come only
+ * from the my_anonymous_stitches() definer, which returns empty
+ * without a recent-auth session — callers gate the section on
+ * getMyStats' anonymousStitches being non-null first, so this never
+ * fabricates a list the count disclaims.
+ */
+export async function getMyAnonymousThreadIds(
+  viewer: Viewer,
+  deps?: ReadDeps,
+): Promise<string[]> {
+  if (viewer.kind !== "signed-in") {
+    return [];
+  }
+  return withViewerTx(deps, viewer, async (tx) => {
+    const anonRows = (await tx`
+      select restricted.my_anonymous_stitches() as stitch_id`) as unknown as {
+      stitch_id: string;
+    }[];
+    if (anonRows.length === 0) {
+      return [];
+    }
+    const rows = (await tx`
+      select s.thread_id, max(s.created_at) as latest
+      from stitches s
+      where s.id = any(${anonRows.map((row) => row.stitch_id)})
+      group by s.thread_id
+      order by latest desc, s.thread_id asc`) as unknown as {
+      thread_id: string;
+    }[];
+    return rows.map((row) => row.thread_id);
+  });
+}
+
 /** The caller's own sent invites (invitee pen name via the public profile join). */
 export async function getSentInvites(
   viewer: Viewer,

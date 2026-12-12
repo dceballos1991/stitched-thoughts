@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Bell, User } from "lucide-react";
-import { useClient, useStitched } from "@/data/provider";
+import { useClient, useNotificationsPage, useStitched } from "@/data/provider";
 import { SPOOL_WORDS, keptToday, threadColors, visibleStitches, wordsLeftToday } from "@/domain/rules";
 import type { Me, Notification, Stitch, Thread } from "@/domain/types";
 import {
@@ -159,6 +160,23 @@ function NotificationRow({
     );
   }
 
+  if (notification.kind === "moderation") {
+    // A steward hid this writer's stitch: no actor name, no quote, no
+    // colour — the row only says something was hidden, and where.
+    return (
+      <Link
+        href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
+        onClick={onNavigate}
+        className={`${bellRowLink} border-l-2 border-rule-strong`}
+      >
+        <span className="block font-mono text-ui text-ink">
+          {`${label} was hidden by a steward.`}
+        </span>
+        <span className="mt-0.5 block font-mono text-meta text-ink-faint">{when}</span>
+      </Link>
+    );
+  }
+
   // Privacy F12: the actor is a pen name only when the inviter has a
   // named stitch in this thread; otherwise the notice carries null
   // and the row reads "someone invited you…".
@@ -223,13 +241,29 @@ const SOUND_STATE_WORDS: Record<SoundSetting, string> = {
 function NotificationsButton(): ReactNode {
   const client = useClient();
   const toast = useToast();
-  const notifications = useStitched((state) => state.notifications);
-  const threads = useStitched((state) => state.threads);
+  // Plan 14b: bell rows page through the notifications hook (poll
+  // cursor walks); the facade slice alone never caps history.
+  const { rows: notifications, nextCursor, loadMore } = useNotificationsPage();
+  const snapshotThreads = useStitched((state) => state.threads);
   const me = useStitched((state) => state.me);
   const now = useStitched((state) => state.now);
   const [open, setOpen] = useState(false);
+  // Threads are resolved lazily per notice (quote-only-own-stitch,
+  // plan 14b): the snapshot cache first, a fetchThread per missing
+  // thread after — never a corpus scan, never a latest-stitch guess.
+  const [fetchedThreads, setFetchedThreads] = useState<Record<string, Thread>>({});
+  const attemptedRef = useRef<Set<string>>(new Set());
 
-  const threadsById = useMemo(() => new Map(threads.map((thread) => [thread.id, thread])), [threads]);
+  const threadsById = useMemo(() => {
+    const map = new Map<string, Thread>();
+    for (const thread of snapshotThreads) {
+      map.set(thread.id, thread);
+    }
+    for (const [threadId, thread] of Object.entries(fetchedThreads)) {
+      map.set(threadId, thread);
+    }
+    return map;
+  }, [snapshotThreads, fetchedThreads]);
   const visible = useMemo(
     () =>
       [...notifications]
@@ -237,6 +271,25 @@ function NotificationsButton(): ReactNode {
         .slice(0, 20),
     [notifications],
   );
+  useEffect(() => {
+    for (const notification of visible) {
+      const threadId = notification.threadId;
+      if (threadsById.has(threadId) || attemptedRef.current.has(threadId)) {
+        continue;
+      }
+      attemptedRef.current.add(threadId);
+      void client
+        .fetchThread(threadId)
+        .then((thread) => {
+          if (thread !== null) {
+            setFetchedThreads((prev) =>
+              prev[thread.id] === thread ? prev : { ...prev, [thread.id]: thread },
+            );
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [client, visible, threadsById]);
   const unreadCount = notifications.filter((notification) => !notification.read).length;
   const hasUnread = unreadCount > 0;
   /* One vermilion mark in the header (code#14): while today's seal dot
@@ -275,19 +328,28 @@ function NotificationsButton(): ReactNode {
           {visible.length === 0 ? (
             <Text variant="meta">nothing yet.</Text>
           ) : (
-            <ul className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
-              {visible.map((notification) => (
-                <li key={notification.id}>
-                  <NotificationRow
-                    notification={notification}
-                    thread={threadsById.get(notification.threadId)}
-                    me={me}
-                    now={now}
-                    onNavigate={() => setOpen(false)}
-                  />
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
+                {visible.map((notification) => (
+                  <li key={notification.id}>
+                    <NotificationRow
+                      notification={notification}
+                      thread={threadsById.get(notification.threadId)}
+                      me={me}
+                      now={now}
+                      onNavigate={() => setOpen(false)}
+                    />
+                  </li>
+                ))}
+              </ul>
+              {nextCursor !== null ? (
+                <div className="flex justify-center">
+                  <Button type="button" variant="quiet" size="sm" onClick={() => void loadMore()}>
+                    more.
+                  </Button>
+                </div>
+              ) : null}
+            </>
           )}
         </div>
       </PopoverContent>
@@ -298,6 +360,7 @@ function NotificationsButton(): ReactNode {
 /** Sticky app header: wordmark, then the spool meter, notifications and the pen-name menu (sign in when signed out). */
 export function AppHeader(): ReactNode {
   const client = useClient();
+  const router = useRouter();
   const toast = useToast();
   const sound = useSoundOptional();
   const me = useStitched((state) => state.me);
@@ -365,9 +428,16 @@ export function AppHeader(): ReactNode {
               <Menu
                 onAction={(value) => {
                   if (value === "sign-out") {
-                    void client.signOut().catch(() => {
-                      toast("something went wrong. try again.");
-                    });
+                    void client
+                      .signOut()
+                      .then(() => {
+                        // Server components re-read the cleared session
+                        // cookie from the next look (plan 14b step 3).
+                        router.refresh();
+                      })
+                      .catch(() => {
+                        toast("something went wrong. try again.");
+                      });
                   }
                   if (value === "sound-cycle") {
                     cycleSound();

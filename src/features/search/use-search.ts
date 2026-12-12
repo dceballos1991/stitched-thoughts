@@ -1,10 +1,13 @@
 "use client";
 
-// The debounced search seam (round 3, WP2): the UI never searches the
-// snapshot itself — every keystroke settles for 150ms, then
-// client.search runs. The client caps each group at `limit`; we ask for
-// one more than we will show so a truncated group is known exactly and
-// the sheet can offer see-all only when more rows truly exist.
+// The debounced search seam (round 3, WP2; plan 14b transport): the
+// UI never searches the snapshot itself — every keystroke settles for
+// 150ms, then client.search runs as a POST Server Action with the
+// words in the body, never the URL. No client limit is sent (plan
+// 14b): the server default caps each group at 20 (clamped to 50
+// server-side, plan 07); display caps (sheet 5, page 20) slice what
+// came back, and see-all offers when more came back than the sheet
+// shows.
 //
 // Results are keyed by the request that produced them (code#7): while a
 // new search is pending, the previous answer is never presented as
@@ -14,32 +17,24 @@ import { useEffect, useRef, useState } from "react";
 import { useClient } from "@/data/provider";
 import { parseSearch } from "@/domain/rules";
 import type { SearchResults } from "@/domain/types";
-import type { TruncatedGroups } from "./results";
 
 export const SEARCH_DEBOUNCE_MS = 150;
 
 export type SearchOutcome = {
-  /** Display rows, already sliced to the caller's limit; null before the first answer for the current request. */
+  /** Server rows (each group server-capped); null before the first answer for the current request. */
   results: SearchResults | null;
-  /** True per group when the client had (at least) one more row than shown. */
-  truncated: TruncatedGroups;
   loading: boolean;
   failed: boolean;
 };
 
-const NO_TRUNCATION: TruncatedGroups = { writers: false, tags: false, threads: false };
-
-type Settled = { key: string; results: SearchResults; truncated: TruncatedGroups };
+type Settled = { key: string; results: SearchResults };
 
 export function useSearchResults({
   query,
-  limit,
   allLanguages,
   enabled,
 }: {
   query: string;
-  /** Rows shown per group; the fetch asks for one more to learn truncation. */
-  limit: number;
   allLanguages: boolean;
   enabled: boolean;
 }): SearchOutcome {
@@ -50,7 +45,7 @@ export function useSearchResults({
 
   const term = parseSearch(query).term;
   const active = enabled && term.trim() !== "";
-  const requestKey = JSON.stringify([query, allLanguages, limit]);
+  const requestKey = JSON.stringify([query, allLanguages]);
 
   useEffect(() => {
     if (!active) {
@@ -61,22 +56,10 @@ export function useSearchResults({
       sequenceRef.current += 1;
       const sequence = sequenceRef.current;
       void client
-        .search({ q: query, allLanguages, limit: limit + 1 })
+        .search({ q: query, allLanguages })
         .then((found) => {
           if (sequenceRef.current !== sequence) return;
-          setSettled({
-            key,
-            truncated: {
-              writers: found.writers.length > limit,
-              tags: found.tags.length > limit,
-              threads: found.threads.length > limit,
-            },
-            results: {
-              writers: found.writers.slice(0, limit),
-              tags: found.tags.slice(0, limit),
-              threads: found.threads.slice(0, limit),
-            },
-          });
+          setSettled({ key, results: found });
           setFailedKey(null);
         })
         .catch(() => {
@@ -89,7 +72,7 @@ export function useSearchResults({
       // A response for the previous words must never land after typing moved on.
       sequenceRef.current += 1;
     };
-  }, [client, query, term, limit, allLanguages, enabled, active, requestKey]);
+  }, [client, query, term, allLanguages, enabled, active, requestKey]);
 
   // While inactive the outcome is empty by derivation, never by an
   // effect resetting state; while the current request has no answer
@@ -98,7 +81,6 @@ export function useSearchResults({
   const failed = active && failedKey === requestKey;
   return {
     results: current !== null ? current.results : null,
-    truncated: current !== null ? current.truncated : NO_TRUNCATION,
     loading: active && current === null && !failed,
     failed,
   };

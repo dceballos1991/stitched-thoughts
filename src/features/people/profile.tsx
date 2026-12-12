@@ -4,45 +4,18 @@
 // Only named stitches count toward a profile (writerProfile guarantees
 // anonymous work never appears); there are no follower counts, ever. The
 // single public line under the pen name comes from the daily snapshot.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+// Plan 14b: the page runs on the paged profile hook (FeedCard cards),
+// never on the whole-corpus snapshot; an anonymous-only writer reads
+// exactly like a nonexistent pen name (the same not-found boundary).
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { useClient, useStitched } from "@/data/provider";
-import { writerProfile } from "@/domain/rules";
-import type { FeedCard } from "@/data/feed-card";
+import { useClient, useProfilePage } from "@/data/provider";
 import type { PublicStats } from "@/domain/types";
-import { Text } from "@/ui";
+import { Button, Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
+import { FeedCardView } from "@/features/reading/feed-card-view";
 import { FollowButton } from "./index";
-
-/**
- * One profile card (interim render until plan 14b rewires this surface
- * onto paged reads): the title heading when the thread has one, and
- * the card's visible stitches as plain serif lines.
- */
-function ProfileCard({ card }: { card: FeedCard }): ReactNode {
-  return (
-    <article>
-      {card.title !== null && card.title !== "" ? (
-        <h2 className="font-serif text-title text-ink">
-          <Link
-            href={`/t/${card.id}`}
-            className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
-          >
-            {card.title}
-          </Link>
-        </h2>
-      ) : null}
-      <div className="mt-3 flex flex-col gap-3">
-        {card.visibleStitches.map((stitch) => (
-          <p key={stitch.id} className="font-serif text-piece whitespace-pre-line text-ink">
-            {stitch.text}
-          </p>
-        ))}
-      </div>
-    </article>
-  );
-}
 
 /**
  * The one quiet public line (round 3, decision 6), from the frozen daily
@@ -68,17 +41,18 @@ function publicStatsLine(stats: PublicStats | null): string | null {
 }
 
 export function ProfilePage(props: { penName: string }): ReactNode {
-  const state = useStitched((clientState) => clientState);
   const client = useClient();
+  const { status, profile, nextCursor, loadMore } = useProfilePage(props.penName);
   // The quiet line's numbers are fetched for this one profile only
-  // (privacy F7) — never a bulk map of every writer in app state. The
-  // fetched entry is keyed by pen name, so another writer's numbers
-  // can never show under this profile while a fetch is in flight.
+  // (privacy F7) when the paged profile carried none — never a bulk
+  // map of every writer in app state. The fetched entry is keyed by
+  // pen name, so another writer's numbers can never show here while
+  // a fetch is in flight.
   const [fetched, setFetched] = useState<{ penName: string; stats: PublicStats | null } | null>(
     null,
   );
   useEffect(() => {
-    if (client.getPublicStats === undefined) {
+    if (client.getPublicStats === undefined || profile?.publicStats != null) {
       return;
     }
     let cancelled = false;
@@ -93,19 +67,16 @@ export function ProfilePage(props: { penName: string }): ReactNode {
     return () => {
       cancelled = true;
     };
-  }, [client, props.penName]);
+  }, [client, props.penName, profile?.publicStats]);
   const fetchedStats =
     fetched !== null && fetched.penName === props.penName ? fetched.stats : null;
-  const profile = useMemo(() => {
-    const base = writerProfile(state, props.penName);
-    return base === null ? null : { ...base, publicStats: fetchedStats };
-  }, [state, props.penName, fetchedStats]);
+  const publicStats = profile?.publicStats ?? fetchedStats;
 
-  // A missing writer: title the writer not-found page, then throw into
-  // its boundary. The boundary's own metadata does not apply to a
-  // client-side throw, so the title is set here first. This effect sits
-  // with the other hooks, above the ready early return below.
-  const missing = state.ready && profile === null;
+  // A missing writer (including anonymous-only, which must read
+  // identical): title the writer not-found page, then throw into its
+  // boundary. The boundary's own metadata does not apply to a
+  // client-side throw, so the title is set here first.
+  const missing = status === "ready" && profile === null;
   useEffect(() => {
     if (!missing) {
       return;
@@ -114,15 +85,16 @@ export function ProfilePage(props: { penName: string }): ReactNode {
     notFound();
   }, [missing]);
 
-  // Before the client is ready the snapshot may be only the server snapshot:
-  // render nothing rather than 404ing a writer created this session.
-  if (!state.ready) {
+  if (status === "loading") {
     return null;
+  }
+  if (status === "error") {
+    return <Text variant="meta">something went wrong. try again in a moment.</Text>;
   }
   if (profile === null) {
     return null;
   }
-  const statsLine = publicStatsLine(profile.publicStats);
+  const statsLine = publicStatsLine(publicStats);
 
   return (
     <div className="flex flex-col gap-12">
@@ -130,12 +102,8 @@ export function ProfilePage(props: { penName: string }): ReactNode {
         <Text as="h1" variant="display">
           {profile.penName}
         </Text>
-        {statsLine !== null && profile.publicStats !== null ? (
-          <Text
-            variant="meta"
-            className="text-ink-faint"
-            title={`as of ${profile.publicStats.asOf}`}
-          >
+        {statsLine !== null && publicStats !== null ? (
+          <Text variant="meta" className="text-ink-faint" title={`as of ${publicStats.asOf}`}>
             {statsLine}
           </Text>
         ) : null}
@@ -164,9 +132,16 @@ export function ProfilePage(props: { penName: string }): ReactNode {
         <div className="flex flex-col divide-y divide-rule">
           {profile.threads.map((card) => (
             <div key={card.id} className="py-10 first:pt-4 last:pb-2">
-              <ProfileCard card={card} />
+              <FeedCardView card={card} />
             </div>
           ))}
+          {nextCursor !== null ? (
+            <div className="flex justify-center py-6">
+              <Button type="button" variant="secondary" onClick={() => void loadMore()}>
+                more.
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </div>

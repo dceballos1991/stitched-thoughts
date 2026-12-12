@@ -1,14 +1,16 @@
 "use client";
-// Client selection + demo flag/banner only (plan 14a, D-43). The
-// simulator is wired in HERE and nowhere else outside src/sim:
-// selected when NEXT_PUBLIC_ENABLE_SIM === "1" (demo project), on a
-// demo host, or when the server reports no DATABASE_URL configured
-// (the pre-launch live site, which must keep serving the simulator
-// exactly as before). Otherwise the real HTTP client runs and the
-// simulator chunk is never loaded.
+// Client selection + demo flag/banner only (plans 14a/14b, D-43).
+// The SERVER decides the mode (root layout reads DATABASE_URL and
+// passes `mode` down): with backend env set this component runs the
+// real HTTP client and NEVER falls back to the simulator — a failed
+// health check or request shows the normal offline/error states
+// instead. Without backend env (or the demo flag/host) the
+// simulator runs exactly as before. The simulator is wired in HERE
+// and nowhere else outside src/sim.
 import dynamic from "next/dynamic";
 import { useEffect, useState, type ReactNode } from "react";
 import { StitchedProvider, useStitched } from "@/data/provider";
+import type { ClientMode } from "@/data/client-mode";
 import { makeHttpClient } from "@/data/http-client";
 import type { StitchedClient } from "@/data/client";
 import { SoundProvider, Toaster, createToaster, type ToasterApi } from "@/ui";
@@ -54,35 +56,29 @@ async function loadSimClient(): Promise<SimClient> {
   return mod.createSimClient();
 }
 
-async function serverHasDatabase(): Promise<boolean> {
-  try {
-    const response = await fetch("/api/health", {
-      credentials: "same-origin",
-      signal: AbortSignal.timeout(3000),
-    });
-    const body = (await response.json().catch(() => null)) as { db?: unknown } | null;
-    return body?.db === true;
-  } catch {
-    return false;
-  }
-}
-
-export function Providers({ children }: { children: ReactNode }) {
+export function Providers({ mode, children }: { mode: ClientMode; children: ReactNode }) {
   const [toaster] = useState<ToasterApi>(() => createToaster());
   // The HTTP client is the instant shell (not ready, nothing fired);
-  // it starts only once the probe confirms a configured database.
-  const [httpClient] = useState(() =>
-    makeHttpClient({ autoStart: false }),
-  );
+  // it starts only in http mode. In sim mode it is disposed as soon
+  // as the simulator chunk lands.
+  const [httpClient] = useState(() => makeHttpClient({ autoStart: false }));
   const [client, setClient] = useState<StitchedClient>(httpClient);
   const [simMode, setSimMode] = useState(false);
   const [demoMode, setDemoMode] = useState(DEMO_FLAG);
 
   useEffect(() => {
+    if (mode === "http") {
+      // Backend env is configured (server-decided): run the real
+      // client and never fall back, whatever any request does.
+      void httpClient.start();
+      return;
+    }
     let cancelled = false;
     let simClient: SimClient | null = null;
-
-    const activateSim = async (): Promise<void> => {
+    void (async () => {
+      if (DEMO_FLAG || isDemoHost()) {
+        setDemoMode(true);
+      }
       const loaded = await loadSimClient();
       if (cancelled) {
         loaded.dispose();
@@ -96,35 +92,18 @@ export function Providers({ children }: { children: ReactNode }) {
       httpClient.dispose();
       setSimMode(true);
       setClient(loaded);
-    };
-
-    void (async () => {
-      const demo = DEMO_FLAG || isDemoHost();
-      if (demo) {
-        setDemoMode(true);
-        await activateSim();
-        return;
-      }
-      if (await serverHasDatabase()) {
-        if (cancelled) return;
-        await httpClient.start();
-        return;
-      }
-      // No DATABASE_URL on the server: keep serving the simulator.
-      await activateSim();
     })();
-
     return () => {
       // Root providers never truly unmount in the app; this cleanup
-      // only severs a probe/stream superseded by a remount (dev
-      // StrictMode), so the started HTTP client is left running.
+      // only severs a load superseded by a remount (dev StrictMode),
+      // so the started HTTP client is left running.
       cancelled = true;
       simClient?.dispose();
     };
-  }, [httpClient, toaster]);
+  }, [httpClient, mode, toaster]);
 
   return (
-    <StitchedProvider client={client}>
+    <StitchedProvider client={client} mode={mode}>
       <SoundBridge>
         <Toaster toaster={toaster}>
           {demoMode ? <DemoBanner /> : null}

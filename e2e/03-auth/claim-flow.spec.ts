@@ -1,11 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import {
+  claimViaDialog,
+  openSignInDialog,
+  uniqueEmail,
+  setFreshClientIp,
+  waitForTurnstileToken,
+} from "../14b/helpers";
 
 // Plan 03 browser flow (local DB + fake mailer outbox file; never
 // Resend): email -> continue -> signed in, at phone width. The
-// pen-name claim dialog itself is plan 14b's UI; the claim
-// completion step is fixme until that lands (the server claim
-// action is covered by the integration suite).
+// pen-name claim completion (14b dialog) runs in the third test.
 //
 // Run with the dev-server env used by plan 03 verification:
 // DATABASE_URL (app_runtime), BETTER_AUTH_URL=http://127.0.0.1:3100,
@@ -45,9 +50,13 @@ test.use({ viewport: { width: 390, height: 844 } });
 test("email link lands on continue and signs in without consuming on load", async ({
   page,
 }) => {
-  const email = `e2e-${Date.now()}@e2e390.test`;
+  await setFreshClientIp(page);
+  // Unique registrable domain: the per-domain cohort bucket caps
+  // sends per domain per day, and this spec runs repeatedly.
+  const email = uniqueEmail("e2e");
   await page.goto("/sign-in");
   await page.getByLabel("email", { exact: true }).fill(email);
+  await waitForTurnstileToken(page);
   await page.getByRole("button", { name: /send the link/ }).click();
   await expect(page.getByText(/check your email/)).toBeVisible();
 
@@ -82,11 +91,32 @@ test("expired link copy shows after a failed verify redirect", async ({
   await expect(page.getByText(/this link has expired/)).toBeVisible();
 });
 
-test.fixme(
-  "claim completes in the browser dialog",
-  async () => {
-    // Unfixme when 14b lands the dialog: drive email -> continue ->
-    // claim form (pen name, timezone, languages, attestations) with
-    // a real Turnstile widget token in test mode.
-  },
-);
+test("claim completes in the browser dialog", async ({ page }) => {
+  await setFreshClientIp(page);
+  const email = uniqueEmail("claim");
+  const penName = `claim${Date.now().toString(36)}`.slice(0, 20);
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "sign in", exact: true }).click();
+  await page.getByLabel("email", { exact: true }).fill(email);
+  await waitForTurnstileToken(page);
+  await page.getByRole("button", { name: "send a sign-in link" }).click();
+  await expect(page.getByText(/check your email/)).toBeVisible();
+
+  const outbox = await readOutbox();
+  const mail = outbox.filter((entry) => entry.to === email).pop();
+  expect(mail?.url).toContain("/sign-in/continue?token=");
+  const continuePath = new URL(mail?.url ?? "").pathname + new URL(mail?.url ?? "").search;
+  await page.goto(continuePath);
+  await page.getByRole("button", { name: /continue/ }).click();
+  await page.waitForURL((url) => url.pathname === "/");
+
+  // The 14b dialog claim step (unclaimed session on this browser),
+  // entered via the explicit claim entry; the helper waits for the
+  // Turnstile token before claiming.
+  await openSignInDialog(page);
+  await claimViaDialog(page, penName);
+
+  await page.goto("/me");
+  await expect(page.getByRole("heading", { name: penName })).toBeVisible();
+});

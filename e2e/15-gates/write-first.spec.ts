@@ -1,17 +1,18 @@
+// 15 write-first acceptance (14b post-mount, http mode against a
+// manual dev server with FAKE_MAIL_OUTBOX_FILE set): a signed-out
+// stitch held at publish lands after claim at 390px; the sound
+// offer appears on /me after the first kept day; ScriptMeter counts
+// Japanese by characters and dangers over the stitch limit.
 import { expect, test } from "@playwright/test";
-
-// Plan 15 product gates, demo/sim wiring (pre-14b): the sound desk
-// starts silent on a fresh profile (D-18) and only builds audio once
-// the writer explicitly turns sound on. Run against a dev server on
-// the localhost origin (PLAYWRIGHT_BASE_URL=http://localhost:3100):
-// Next dev blocks cross-origin dev resources from 127.0.0.1, which
-// leaves the app shell unhydrated (same fact plan 03 recorded for
-// passkey). The full acceptance flows
-// need 14b to mount WriteFirstGate/SoundOffer/ScriptMeter in the
-// composers (14b owns those mounts), so they are fixme until that
-// landing — the same handoff plan 03 used for its 14b specs. The
-// gate logic itself is covered by src/features/gates/gates.test.tsx
-// over a fake SignInGateContextValue.
+import {
+  claimViaDialog,
+  readMagicLink,
+  requestMagicLink,
+  seedPublishThread,
+  signUp,
+  uniqueEmail,
+  uniquePenName,
+} from "../14b/helpers";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -82,41 +83,67 @@ test("turning sound on persists the signed-out key and only then builds audio", 
   expect(await countAudioContexts(page)).toBeGreaterThanOrEqual(1);
 });
 
-// Acceptance run (after 14b mounts the gates in both composers):
-// signed-out at 390px, write a stitch, publish, see only
-// "name it when you publish.", claim a pen name through the auth
-// dialog, and the stitch lands with the pen name chosen only at
-// publish. Selectors for the composer textarea land with 14b's
-// composer rewiring; verify them when unfixme-ing.
-test.fixme(
-  "acceptance: signed-out write-first lands the stitch after claim at publish",
-  async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByText("name it when you publish.")).toBeVisible();
-  },
-);
 
-// Acceptance run (after 14b mounts SoundOffer): fresh profile stays
-// silent; after the first published stitch the desk offers sound
-// once ("the desk has sounds. turn them on?"), and "not now"
-// persists off so it never re-offers to that account.
-test.fixme(
-  "acceptance: fresh profile silent until the first-stitch sound offer",
-  async ({ page }) => {
-    await page.goto("/");
-    await expect(
-      page.getByText("the desk has sounds. turn them on?"),
-    ).toBeVisible();
-  },
-);
+test("signed-out stitch lands after claim at 390px", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const penName = uniquePenName("wf");
+  const email = uniqueEmail("wf");
 
-// Acceptance run (after 14b mounts ScriptMeter): typing Japanese in
-// the composer at phone width meters characters (120 per stitch)
-// from shared LIMITS, never words.
-test.fixme(
-  "acceptance: Japanese stitch meters characters at phone width",
-  async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByText(/\/ 120 characters/)).toBeVisible();
-  },
-);
+  await page.goto(`/t/${await seedPublishThread()}`);
+  const box = page.getByPlaceholder("continue the thread...");
+  await box.click();
+  await page.keyboard.type("held words from outside the gate");
+  await page.getByRole("button", { name: "add a stitch" }).click();
+
+  // The ask interrupts at publish (dialog), never at typing.
+  await expect(page.getByLabel("email", { exact: true })).toBeVisible();
+  await requestMagicLink(page, email);
+  const url = await readMagicLink(email);
+
+  // Continue the link in a second tab on the same browser profile,
+  // then claim through the first tab's still-open dialog: the gate
+  // that held the words resumes, transfers the resting draft, and
+  // publishes it (the cross-partition transfer is same-tab by
+  // design, plan 14a).
+  const claimPage = await page.context().newPage();
+  const parsed = new URL(url);
+  await claimPage.goto(parsed.pathname + parsed.search);
+  await claimPage.getByRole("button", { name: /continue/ }).click();
+  await claimPage.waitForURL((current) => current.pathname === "/");
+  await claimPage.close();
+
+  await claimViaDialog(page, penName);
+  await expect(page.getByText("stitched.")).toBeVisible({ timeout: 20_000 });
+  await expect(
+    page.getByText("held words from outside the gate").last(),
+  ).toBeVisible();
+});
+
+test("sound offer appears on /me after the first kept day (http)", async ({ page }) => {
+  const penName = uniquePenName("snd");
+  await signUp(page, { penName });
+
+  // First stitch keeps today.
+  await page.goto(`/t/${await seedPublishThread()}`);
+  const box = page.getByPlaceholder("continue the thread...");
+  await box.click();
+  await page.keyboard.type("a first stitch for the sound offer");
+  await page.getByRole("button", { name: "add a stitch" }).click();
+  await expect(page.getByText("stitched.")).toBeVisible({ timeout: 20_000 });
+
+  await page.goto("/me");
+  await expect(page.getByText("the desk has sounds. turn them on?")).toBeVisible();
+});
+
+test("ScriptMeter counts Japanese by characters and dangers over the stitch limit", async ({ page }) => {
+  await page.goto(`/t/${await seedPublishThread()}`);
+  const box = page.getByPlaceholder("continue the thread...");
+  await box.click();
+  await page.keyboard.type("あ".repeat(121));
+
+  const meter = page.getByText("121 / 120 characters");
+  await expect(meter).toBeVisible();
+  expect((await meter.getAttribute("class")) ?? "").toContain("text-danger");
+  await expect(page.getByText(/left today/)).toBeVisible();
+});

@@ -163,6 +163,14 @@ export type StitchedClient = {
    * languages and blocks filter exactly as in search.
    */
   suggestTags(prefix: string): Promise<string[]>;
+  /**
+   * Whole threads holding one of my anonymous stitches, newest
+   * anonymous stitch first (the /me surface, plan 14b). Optional
+   * while clients grow into it; the real arms resolve the list
+   * server-side through the recent-auth definer, never from a
+   * snapshot scan. Empty without recent auth.
+   */
+  fetchMyAnonymousThreads?(): Promise<Thread[]>;
   /** Set the reader's languages (primary subtags; [] = all). Applies signed in or out. */
   setReadLanguages(langs: string[]): Promise<void>;
   /**

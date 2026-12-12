@@ -6,6 +6,7 @@ import { useStitched } from "@/data/provider";
 import { primaryLanguageSubtag, TITLE_MAX_WORDS } from "@/domain/rules";
 import type { Form, Signature, Stitch, Thread } from "@/domain/types";
 import { languageLabel } from "@/features/reading/format";
+import { ScriptMeter } from "@/features/gates/script-meter";
 import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import {
   Button,
@@ -35,7 +36,6 @@ import {
   SignatureControl,
   textUsesSeed,
   ThresholdAnnouncer,
-  WordCounts,
   ZeroWordsHint,
 } from "./controls";
 import { useTypingSound, useWordLimitSound } from "./sound-hooks";
@@ -384,7 +384,9 @@ export function NewThreadForm({
             read it back
           </Toggle>
           <div className="ml-auto">
-            <WordCounts id={countsId} count={count} limit={limit} wordsLeft={wordsLeft} />
+            <span id={countsId}>
+              <ScriptMeter text={text} />
+            </span>
           </div>
         </div>
         {limitReason !== null ? (

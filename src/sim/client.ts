@@ -2427,6 +2427,36 @@ export function createSimClient(): SimClient {
       return thread ?? null;
     },
 
+    async fetchMyAnonymousThreads() {
+      const snapshot = snap(state);
+      if (snapshot.me === null) {
+        return [];
+      }
+      // Latest anonymous stitch first (the /me surface order).
+      const latestAnonymous = (thread: Thread): number => {
+        let latest = 0;
+        for (const stitch of thread.stitches) {
+          if (stitch.isMine && stitch.signature === "anonymous") {
+            const at = Date.parse(stitch.createdAt);
+            if (!Number.isNaN(at) && at > latest) {
+              latest = at;
+            }
+          }
+        }
+        return latest;
+      };
+      return snapshot.threads
+        .filter((thread) =>
+          thread.stitches.some(
+            (stitch) => stitch.isMine && stitch.signature === "anonymous",
+          ),
+        )
+        .sort((a, b) => {
+          const byTime = latestAnonymous(b) - latestAnonymous(a);
+          return byTime !== 0 ? byTime : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        });
+    },
+
     async fetchProfilePage(penName, cursor) {
       ensureDailySnapshot(state);
       const stats = state.publicStatsSnapshot?.[penName];

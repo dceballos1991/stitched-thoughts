@@ -1925,3 +1925,129 @@ the health probe flips the app to the HTTP client on the next
 deploy automatically; set `NEXT_PUBLIC_ENABLE_SIM=1` only on
 the demo project. 17 — e2e budget: one fresh DB per 14a spec
 run (4 sign-ins per run against the 5/day/IP cohort cap).
+
+## 14b ui-surfaces
+
+Shipped: server-decides client mode (root layout reads backend
+env per request and passes `mode` to Providers; no more
+`/api/health` probe, and http mode never falls back to the
+simulator); feed/profile/thread/search/bell/`/me` rewired off
+the whole-corpus snapshot onto the plan 04/06/14a paged reads
+(cards synthesize threads in `feed-card-view.tsx`); auth dialog
+rewritten for magic-link + claim via `client.claimPenName`
+(16-or-older + terms checkboxes gate submit, generic error copy,
+no taken/free oracle); plan 15 write-first gates mounted in both
+composers (signed-out/unclaimed compose freely, publish held;
+one `clientMutationId` per attempt held in composer state;
+hand-offer counts via `getMyStats()`); `/me` off the snapshot
+(named via `useProfilePage`, keeps via per-keep `fetchThread`,
+anonymous via the new read, stats/sessions/passkey/timezone
+HTTP-only, `SoundOffer` mounted, safety links section);
+`next.config.ts` headers (`/search` private no-store +
+no-referrer, `/sign-in/continue` no-referrer, `/me` private
+no-store); fake-client test migration to `makeFakeStitchedClient`
+(16 files + thread-page); five e2e specs unfixmed (03
+claim-flow ×3, continue-headers, 15 write-first acceptance ×3)
+and eight new `e2e/14b` specs. Verification: `npm run check`
+exit 0, zero warnings (1262 tests); Playwright `e2e/14b` 17
+passed + 03 claim-flow 3 + continue-headers 1 + 15 write-first
+5, all against local Postgres 54015 + fake mailer; no-env
+production build + `next start` serves the simulator (browser
+verified sim seed content); env production build + start
+serves HTTP fixtures with no sim UI. Visual parity: 390/1280
+screenshots of home/thread/profile/search/`/me` in both modes —
+layouts identical; see deviations for the content-level
+differences. Grep guards clean (`ownerPenName`, `keepsBy`,
+rendered `keepCount`/`rank`: zero hits in features). No new
+tokens, no new env vars, no migrations.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Files beyond the Owns list, for binding A.** `src/app/
+  providers.tsx`, `src/data/provider.tsx`, `src/data/
+  http-client.ts` and `src/data/client.ts` were touched:
+  the server-decides-mode prop and mode context live there,
+  and `/me` needed one contract addition — optional
+  `StitchedClient.fetchMyAnonymousThreads()` (loader
+  `getMyAnonymousThreadIds` over `restricted.
+  my_anonymous_stitches()`), implemented in http-client, the
+  sim client, and the fake. Later plans: the method is
+  optional so older fakes keep compiling; `/me` hides the
+  anonymous section behind the re-auth prompt when it is
+  absent or returns null, never a fabricated 0.
+- **Mode decision inside Suspense.** The root layout awaits
+  `connection()` + `headers()`; under Cache Components that
+  blocks prerendering every route (`/_not-found`, `/kit`
+  failed the build). The decision now lives in an async
+  `ModeProviders` inside `<Suspense>`, so prerenders stream
+  the fallback and the choice stays per-request at runtime.
+  `force-dynamic` on `/me` was tried and removed for the
+  same reason; `/me` relies on dynamic rendering plus the
+  `next.config` headers.
+- **No auto-probe at dialog open.** An earlier draft probed
+  the unclaimed session on open; the probe renders the
+  Turnstile widget and burns the single-use token, so the
+  real claim submission then fails. Claim entry is explicit
+  ("i already have a link" / "i have continued"); a
+  signed-out claim failure routes back to the email step
+  with expired-link copy.
+- **Card colophon marks.** The frozen feed projection
+  carries hand-mark IDs only, so synthesized feed/profile
+  cards cannot draw marks — knotted card colophons lose
+  drawn marks in BOTH modes (the full thread page keeps
+  them). Search bylines resolve slice-locally from the
+  shipped card instead of a batch fetch. The only remaining
+  `q=` URL write is the dialog submit `router.push`; the
+  search page strips `?q=` on mount via history replace.
+- **`/sign-in` page Turnstile.** The page posted its server
+  action with no token, so with Turnstile configured every
+  send was silently suppressed (200, no mail) — the page
+  could never work. It is now a client island (`SignInForm`)
+  mounting the dialog's exported `TurnstileWidget` and
+  sending via `client.requestMagicLink`, markup/copy
+  unchanged. This unblocks claim-flow test 1 as written.
+- **publishHeld hardening.** The pre-transport computations
+  (kept-days, spool, hand-offer) sat outside the try block
+  while the gate discards the publish promise with `void`:
+  any throw there left publishing stuck true (button
+  disabled forever, no transport, no toast). Both composers
+  now make those computations inside the try, so a failure
+  toasts the compose error and re-enables the button. (The
+  long "intermittent publish no-op" hunt traced to spec-side
+  causes — knotted shared fixture thread, read-back preview
+  false positives, textarea-removal oracle — DB checks
+  showed every publish landing; the hardening is retained
+  as a real latent-bug fix.)
+- **Typed-search parity shots.** Functional search is
+  proven by `e2e/14b/search.spec.ts` (http) and sim unit
+  tests; the parity screenshots caught the empty state.
+  Remaining visual differences are seed-data content, not
+  layout: today's-seed strip and search suggestions need
+  `seeds`/tags rows the test DB lacks; HTTP profile shows
+  no counts line (frozen projection, plan 06 decision);
+  signed-out `/me` language defaults differ (http
+  all-languages vs sim english-only). Same components
+  render all of it once data exists.
+- **Local e2e recipe (plan 17 should reuse).** Dev server
+  env: `DATABASE_URL` (app_runtime), `BETTER_AUTH_URL`,
+  `BETTER_AUTH_SECRET`, `EMAIL_HMAC_KEY` (≥32 chars),
+  `FEED_ORDER_SECRET` (required only in production),
+  `MAIL_TRANSPORT=fake`, `FAKE_MAIL_OUTBOX_FILE`, and the
+  Cloudflare TEST keys — site `1x` + 20 zeros + `AA`, secret
+  `1x` + 31 zeros + `AA` (35 chars; the 37-char variant is
+  rejected `invalid-input-secret` and sends die silently).
+  Per-signup: fresh `x-forwarded-for` (198.18.x.y; the IP
+  cohort bucket allows 5/day) and a unique registrable
+  `.com` domain (per-domain bucket). Publish specs seed a
+  fresh thread (`seedPublishThread` in e2e/14b/helpers):
+  the shared fixture knots at 3 stitches and a knotted
+  thread has no composer. SQL-seeded rows need
+  minute-aligned timestamps (`threads_created_at_minute`
+  check). Reseed = drop `public` + `restricted` + `drizzle`
+  schemas, `db:migrate`, `seed-fixtures` with
+  `SEED_FIXTURES=1 SEED_FIXTURES_CONFIRM_HOST=127.0.0.1`;
+  restart the dev server afterward (it caches threads
+  in memory). Signed-out held drafts surface after claim
+  only through the resuming gate (14a partition design);
+  cross-tab claims leave them orphaned in the signed-out
+  partition by design.

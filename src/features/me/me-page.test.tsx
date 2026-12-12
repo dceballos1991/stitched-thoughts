@@ -2,7 +2,8 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
-import type { StitchedClient } from "@/data/client";
+import { makeFakeStitchedClient } from "@/test/make-fake-client";
+import { SignInDialog } from "@/features/me/sign-in-dialog";
 import type { ClientState, Me, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
 import { KeptDays } from "./kept-days";
@@ -50,86 +51,42 @@ function makeClient(
     getMyStats?: () => Promise<{ threadsStitched: number; keptCount: number; anonymousStitches: number; namedStitches: number }>;
   } = {},
 ) {
-  let state = initial;
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  const setReadLanguages = vi.fn(async (langs: string[]) => {
-    state = {
-      ...state,
-      readLanguages: [...langs],
-      me: state.me !== null ? { ...state.me, readLanguages: [...langs] } : null,
-    };
-    notify();
-  });
+  // Plan 14b step 2: the shared fake harness over caller-held state
+  // (was a hand-rolled client literal). getMyStats stays a test
+  // override (zero default) because these tests assert exact count
+  // lines; toggleFollow/setReadLanguages wrap as spies.
+  const client = makeFakeStitchedClient(initial);
+  const baseToggleFollow = client.toggleFollow;
   const toggleFollow = vi.fn(async (penName: string) => {
-    if (state.me !== null) {
-      state = {
-        ...state,
-        me: { ...state.me, following: state.me.following.filter((name) => name !== penName) },
-      };
-      notify();
-    }
+    await baseToggleFollow(penName);
   });
-  const client: StitchedClient = {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => state,
-    getServerSnapshot: () => state,
-    signIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    signOutEverywhere: vi.fn(async () => {}),
-    requestMagicLink: vi.fn(async () => {}),
-    claimPenName: vi.fn(async () => {}),
-    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
-    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
-    fetchThread: vi.fn(async () => null),
-    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
-    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
-    getInviteCandidates: vi.fn(async () => []),
-    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
-    fetchSentInvites: vi.fn(async () => []),
-    openThread: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    addStitch: vi.fn(async () => {
-      throw new Error("not used");
-    }),
-    knot: vi.fn(async () => {}),
-    invite: vi.fn(async () => {}),
-    toggleKeep: vi.fn(async () => {}),
-    toggleFollow,
-    block: vi.fn(async () => {}),
-    report: vi.fn(async () => {}),
-    markNotificationsRead: vi.fn(async () => {}),
-    setHandMark: vi.fn(async () => {}),
-    search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),
-    suggestTags: vi.fn(async () => []),
-    setReadLanguages,
-    getMyStats:
-      options.getMyStats ??
-      vi.fn(
-        async () =>
-          options.myStats ?? {
-            threadsStitched: 0,
-            keptCount: 0,
-            anonymousStitches: 0,
-            namedStitches: 0,
-          },
-      ),
-  };
-  const setThreads = (next: Thread[]): void => {
-    state = { ...state, threads: next };
-    notify();
-  };
-  return { client, toggleFollow, setReadLanguages, setThreads };
+  client.toggleFollow = toggleFollow;
+  const baseSetReadLanguages = client.setReadLanguages;
+  const setReadLanguages = vi.fn(async (langs: string[]) => {
+    await baseSetReadLanguages(langs);
+  });
+  client.setReadLanguages = setReadLanguages;
+  client.getMyStats =
+    options.getMyStats ??
+    vi.fn(
+      async () =>
+        options.myStats ?? {
+          threadsStitched: 0,
+          keptCount: 0,
+          anonymousStitches: 0,
+          namedStitches: 0,
+        },
+    );
+  const baseSetHandMark = client.setHandMark;
+  client.setHandMark = vi.fn(async (mark: Parameters<typeof baseSetHandMark>[0]) => {
+    await baseSetHandMark(mark);
+  });
+  const baseToggleKeep = client.toggleKeep;
+  const toggleKeep = vi.fn(async (threadId: string) => {
+    await baseToggleKeep(threadId);
+  });
+  client.toggleKeep = toggleKeep;
+  return { client, toggleFollow, setReadLanguages, toggleKeep };
 }
 
 function makeMe(overrides: Partial<Me> = {}): Me {
@@ -265,7 +222,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -283,7 +240,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -304,7 +261,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -320,7 +277,7 @@ describe("MePage", () => {
     const { container } = render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -329,12 +286,12 @@ describe("MePage", () => {
     expect(screen.getByText("3 days in a row · 3 kept days")).toBeTruthy();
   });
 
-  it("lists your threads and kept threads as cards", () => {
+  it("lists your threads and kept threads as cards", async () => {
     const { client } = makeClient(baseState());
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -343,9 +300,11 @@ describe("MePage", () => {
     if (yourThreads === null || kept === null) {
       throw new Error("missing section");
     }
-    expect(within(yourThreads).getByTestId("thread-card").textContent).toBe("t1");
+    expect(await within(yourThreads).findByTestId("thread-card")).toBeTruthy();
+    expect(within(yourThreads).getByTestId("thread-card").textContent).toContain("Thread t1");
+    await within(kept).findByTestId("thread-card");
     expect(within(kept).getByTestId("thread-card").textContent).toBe("t2");
-    expect(screen.queryByText("t3")).toBeNull();
+    expect(screen.queryByText("Thread t3")).toBeNull();
   });
 
   it("links a followed pen name to its profile and unfollows from the following list", async () => {
@@ -353,7 +312,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -369,7 +328,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -404,7 +363,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -419,7 +378,9 @@ describe("MePage", () => {
     expect(client.setHandMark).toHaveBeenCalledWith(null);
     expect(await screen.findByText("your hand mark is removed.")).toBeTruthy();
 
-    await user.click(within(section).getByRole("button", { name: "redraw" }));
+    // With the mark removed (the fake really removes it), the entry
+    // point is now "make your hand mark" — same dialog.
+    await user.click(within(section).getByRole("button", { name: "make your hand mark" }));
     expect(await screen.findByText("your hand mark")).toBeTruthy();
   });
 
@@ -428,7 +389,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -445,7 +406,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -465,7 +426,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -490,17 +451,17 @@ describe("MePage", () => {
         anonymousStitches: 1,
         namedStitches: 2,
       });
-    const { client, setThreads } = makeClient(baseState(), { getMyStats });
+    const { client, toggleKeep } = makeClient(baseState(), { getMyStats });
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
     expect(await screen.findByText("1 thread stitched.")).toBeTruthy();
     await act(async () => {
-      setThreads([makeThread("t9", true)]);
+      await toggleKeep("t1");
     });
     expect(await screen.findByText("2 threads stitched.")).toBeTruthy();
     expect(screen.getByText("kept 4 times.")).toBeTruthy();
@@ -515,7 +476,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -526,7 +487,7 @@ describe("MePage", () => {
     ).toBeTruthy();
   });
 
-  it("lists threads with my anonymous stitches, newest anonymous stitch first", () => {
+  it("lists threads with my anonymous stitches, newest anonymous stitch first", async () => {
     const olderAnon = makeThread("t-anon-old", true);
     olderAnon.stitches = [
       {
@@ -569,7 +530,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -577,18 +538,18 @@ describe("MePage", () => {
       .getByText("your anonymous stitches — only you see these.")
       .closest("section");
     if (section === null) throw new Error("missing anonymous section");
-    const cards = within(section)
-      .getAllByTestId("thread-card")
-      .map((card) => card.textContent);
+    const cards = (await within(section).findAllByTestId("thread-card")).map(
+      (card) => card.textContent,
+    );
     expect(cards).toEqual(["t-anon-new", "t-anon-old"]);
   });
 
-  it("shows a quiet empty line when there are no anonymous stitches", () => {
+  it("shows a quiet empty line when there are no anonymous stitches", async () => {
     const { client } = makeClient(baseState());
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -596,7 +557,9 @@ describe("MePage", () => {
       .getByText("your anonymous stitches — only you see these.")
       .closest("section");
     if (section === null) throw new Error("missing anonymous section");
-    expect(within(section).getByText("you have no anonymous stitches yet.")).toBeTruthy();
+    expect(
+      await within(section).findByText("you have no anonymous stitches yet."),
+    ).toBeTruthy();
     expect(within(section).queryByTestId("thread-card")).toBeNull();
   });
 
@@ -612,7 +575,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );
@@ -635,7 +598,7 @@ describe("MePage", () => {
     render(
       <StitchedProvider client={client}>
         <Toaster>
-          <MePage />
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
         </Toaster>
       </StitchedProvider>,
     );

@@ -8,6 +8,8 @@ import {
   countWords,
   isFull,
   keptDays,
+  LIMITS,
+  STITCH_MAX_WORDS,
   stitchWordLimit,
   THREAD_MAX_WORDS,
   threadWords,
@@ -18,7 +20,8 @@ import {
 import type { Signature, Stitch, StitchDraft, Thread } from "@/domain/types";
 import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import { HandMarkDialog } from "@/features/hand";
-import { SignInDialog } from "@/features/me";
+import { WriteFirstGate, type HeldPublish } from "@/features/gates/write-first";
+import { ScriptMeter } from "@/features/gates/script-meter";
 import { KnotMark } from "@/features/reading/knot-mark";
 import { Button, Textarea, Toggle, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
@@ -42,7 +45,6 @@ import {
   STITCH_BLOCK_COPY,
   stitchLimitReason,
   ThresholdAnnouncer,
-  WordCounts,
   wordsLabel,
   ZeroWordsHint,
 } from "./controls";
@@ -54,6 +56,10 @@ export const AUTOKNOT_DELAY_MS = 200;
 
 /** localStorage key remembering that the hand-mark offer was dismissed. */
 export { HAND_OFFER_KEY } from "./controls";
+
+function mintMutationId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`;
+}
 
 function subscribeLocation(onChange: () => void): () => void {
   window.addEventListener("popstate", onChange);
@@ -81,7 +87,6 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const me = useStitched((state) => state.me);
   const seed = useStitched((state) => state.seed);
   const now = useStitched((state) => state.now);
-  const allThreads = useStitched((state) => state.threads);
   const drafts = useStitched((state) => state.drafts ?? EMPTY_DRAFTS);
   const sound = useSoundOptional();
   const typing = useTypingSound();
@@ -114,7 +119,11 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   /* The outside-invite sign-in ask latches per writing attempt (code#12):
      dismissing it once is an answer, not a prompt per keystroke. */
   const signInRequestedRef = useRef(false);
-  const [signInOpen, setSignInOpen] = useState(false);
+  /* One clientMutationId per publish attempt sequence (plan 15
+     contract): minted once per sequence, reused on retry/resume,
+     re-minted on success or thread switch. Held in state so the
+     gate's held prop never reads a ref during render. */
+  const [mutationId, setMutationId] = useState<string>(mintMutationId);
   const [publishing, setPublishing] = useState(false);
   const [handOfferOpen, setHandOfferOpen] = useState(false);
   /* Landing from an outside invite (?next): the composer shows before any
@@ -176,6 +185,17 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
      and the stranded-draft rendering below read them before any return. */
   const gate = canAddStitch(thread, me);
   const threadClosed = thread.knottedAt !== null || isFull(thread);
+  /* Write-first (D-17, plan 14b): signed-out and unclaimed writers
+     compose freely here; publish interrupts to the sign-in gate. */
+  const needsClaim = me === null || !me.claimed;
+  /* Signed out there is no spool yet (spoolLeftToday reads 0), so the
+     trial is bounded by the stitch/thread caps only; the real spool
+     is checked after claim, server-side. */
+  const effectiveLeft = me === null ? LIMITS.word.spool : wordsLeftToday(me);
+  const effectiveLimit =
+    me === null
+      ? Math.max(0, Math.min(STITCH_MAX_WORDS, LIMITS.word.thread - threadWords(thread)))
+      : stitchWordLimit(thread, me);
 
   /* A reused composer instance following a thread-prop change starts over
      for the new thread (code#1): its own resting draft (if any) is adopted
@@ -193,8 +213,8 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     setSignatureChoice(nextDraft?.signature ?? null);
     setAdoptedAt(nextDraft?.updatedAt ?? null);
     setReadBack(false);
-    setSignInOpen(false);
     setHandOfferOpen(false);
+    setMutationId(mintMutationId());
   }
 
   const changeText = (next: string) => {
@@ -352,7 +372,7 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
 
   /* Sound hooks run before the gate return, on the same pure counts. */
   const draftCount = countWords(text);
-  const draftLimit = stitchWordLimit(thread, me);
+  const draftLimit = effectiveLimit;
   useWordLimitSound(draftCount, draftLimit);
 
   /* A resting draft on a thread that can take no more words (code#3):
@@ -365,13 +385,6 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         <DraftBanner onDiscard={discardRestored} />
       </div>
     ) : null;
-
-  const handleSignInOpenChange = (open: boolean) => {
-    setSignInOpen(open);
-    if (open) {
-      signInRequestedRef.current = true;
-    }
-  };
 
   if (invitedNext && threadClosed) {
     /* An outside invite to a knotted (or full) thread (flows#1): the
@@ -387,61 +400,10 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       </>
     );
   }
-  if (!gate.ok && gate.reason === "signed-out" && invitedNext) {
-    /* An outside invite lands on the composer itself: reading needed no
-       account, and signing in is asked for only when writing starts —
-       once per writing attempt, not once per keystroke (code#12). */
-    return (
-      <>
-        <div ref={composerRootRef} className="flex flex-col gap-2">
-          <p className="font-mono text-meta text-ink-faint">
-            reading needs no account. writing asks for a pen name.
-          </p>
-          {restored ? <DraftBanner onDiscard={discardRestored} /> : null}
-          <div className="relative border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
-            <span
-              aria-hidden="true"
-              data-composer-seam=""
-              className="absolute inset-y-0 -left-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6"
-            />
-            <span
-              aria-hidden="true"
-              data-composer-knot=""
-              className="absolute top-2 -left-3 -translate-x-1/2 sm:-left-6"
-            >
-              <KnotMark variant="next" />
-            </span>
-            <Textarea
-              aria-label="add a stitch"
-              placeholder="continue the thread..."
-              autosize
-              value={text}
-              onValueChange={(value) => {
-                typedRef.current = true;
-                setText(value);
-                if (value.trim() === "") {
-                  signInRequestedRef.current = false;
-                } else if (!signInOpen && !signInRequestedRef.current) {
-                  signInRequestedRef.current = true;
-                  setSignInOpen(true);
-                }
-              }}
-              onKeyDown={typing.onKeyDown}
-              onInput={typing.onInput}
-            />
-          </div>
-          <div className="flex items-center gap-4">
-            <Button type="button" variant="quiet" onClick={() => handleSignInOpenChange(true)}>
-              sign in
-            </Button>
-          </div>
-          <SignInDialog open={signInOpen} onOpenChange={handleSignInOpenChange} />
-        </div>
-        {handOffer}
-      </>
-    );
-  }
-  if (!gate.ok) {
+  if (!gate.ok && gate.reason !== "signed-out") {
+    /* Blocked for this thread (knotted, twice-in-row, max-per-hand,
+       no words): the reason in words, no composer. Signed-out never
+       lands here — write-first composes below and asks at publish. */
     return (
       <>
         <div ref={composerRootRef} className="flex flex-col gap-2">
@@ -449,14 +411,6 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
             <p ref={statusRef} tabIndex={-1} className="font-serif text-piece text-ink-soft outline-none">
               {BLOCKED_COPY[gate.reason]}
             </p>
-            {gate.reason === "signed-out" ? (
-              <>
-                <Button type="button" variant="quiet" onClick={() => handleSignInOpenChange(true)}>
-                  sign in
-                </Button>
-                <SignInDialog open={signInOpen} onOpenChange={handleSignInOpenChange} />
-              </>
-            ) : null}
           </div>
           {gate.reason === "knotted" ? strandedBlock : null}
         </div>
@@ -469,8 +423,8 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const lockedSignature = mine?.signature;
   const signature: Signature = lockedSignature ?? signatureChoice ?? me?.lastSignature ?? "anonymous";
   const count = countWords(text);
-  const left = wordsLeftToday(me);
-  const limit = stitchWordLimit(thread, me);
+  const left = effectiveLeft;
+  const limit = effectiveLimit;
   const reason = stitchLimitReason(limit, THREAD_MAX_WORDS - threadWords(thread), left);
   const punctuationOnly = text.trim() !== "" && count === 0;
   const canPublish = count > 0 && count <= limit && !publishing;
@@ -513,36 +467,54 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     });
   };
 
-  async function publish() {
-    if (!canPublish || me === null) {
+  /* The held draft carries the resolved signing choice; publishing
+     reads only from it (plan 15 contract), so a claim that lands
+     mid-attempt publishes exactly what was held. */
+  function heldDraft(): HeldPublish {
+    return {
+      draft: {
+        kind: "stitch",
+        threadId: thread.id,
+        text,
+        signature,
+        updatedAt: new Date().toISOString(),
+      },
+      clientMutationId: mutationId,
+    };
+  }
+
+  async function publishHeld(held: HeldPublish) {
+    if (held.draft.kind !== "stitch" || !canPublish) {
       return;
     }
-    setPublishing(true);
-    const keptTodayBefore = keptDays(me.keptDates, now).keptToday;
-    const wordsLeftBefore = wordsLeftToday(me);
-    const hadHandMark = Boolean(me.handMark);
-    const namedMineIds = new Set<string>();
-    for (const candidate of [thread, ...allThreads]) {
-      for (const entry of candidate.stitches) {
-        if (entry.isMine && entry.signature === "named") {
-          namedMineIds.add(entry.id);
-        }
-      }
+    const currentMe = client.getSnapshot().me;
+    if (currentMe === null || !currentMe.claimed) {
+      return;
     }
-    const namedMineBefore = namedMineIds.size;
-    const willOfferHand = handOfferDue({
-      signature,
-      namedMineBefore,
-      hasHandMark: hadHandMark,
-      dismissed: handOfferDismissed(),
-    });
+    const heldSignature: Signature =
+      held.draft.signature ?? currentMe.lastSignature ?? "anonymous";
+    setPublishing(true);
     try {
-      const stitch = await client.addStitch({
-        threadId: thread.id,
-        text: text.trim(),
-        signature,
-        clientMutationId: globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`,
+      const keptTodayBefore = keptDays(currentMe.keptDates, now).keptToday;
+      const wordsLeftBefore = wordsLeftToday(currentMe);
+      const hadHandMark = Boolean(currentMe.handMark);
+      const namedMineBefore = await client
+        .getMyStats()
+        .then((stats) => stats.namedStitches)
+        .catch(() => 0);
+      const willOfferHand = handOfferDue({
+        signature: heldSignature,
+        namedMineBefore,
+        hasHandMark: hadHandMark,
+        dismissed: handOfferDismissed(),
       });
+      const stitch = await client.addStitch({
+        threadId: held.draft.threadId,
+        text: held.draft.text.trim(),
+        signature: heldSignature,
+        clientMutationId: held.clientMutationId,
+      });
+      setMutationId(mintMutationId());
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
       const wordsAfter = wordsLeftBefore - countWords(stitch.text);
       /* Published words no longer rest: the draft is spent, quietly. */
@@ -623,6 +595,11 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
 
   return (
     <div ref={composerRootRef} className="flex flex-col gap-2">
+      {invitedNext && needsClaim ? (
+        <p className="font-mono text-meta text-ink-faint">
+          reading needs no account. writing asks for a pen name at publish.
+        </p>
+      ) : null}
       {restored ? <DraftBanner onDiscard={discardRestored} /> : null}
       {readBack ? (
         /* Read back (idea 4, code#6): a static typeset preview — the
@@ -706,10 +683,17 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
             <SignatureControl value={signature} onChange={changeSignature} penName={me?.penName ?? ""} />
           )}
           <div className="ml-auto flex items-center gap-4">
-            <WordCounts id={countsId} count={count} limit={limit} wordsLeft={left} />
-            <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
-              add a stitch
-            </Button>
+            <span id={countsId}>
+              <ScriptMeter text={text} />
+            </span>
+            <WriteFirstGate
+              held={heldDraft()}
+              onPublishReady={(held) => void publishHeld(held)}
+            >
+              <Button type="button" variant="primary" disabled={!canPublish}>
+                add a stitch
+              </Button>
+            </WriteFirstGate>
           </div>
         </div>
       </div>

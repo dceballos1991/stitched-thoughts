@@ -70,7 +70,12 @@ function freshMe(penName: string, readLanguages: string[]): Me {
   };
 }
 
-export function makeFakeStitchedClient(initial: ClientState): StitchedClient {
+export type FakeStitchedClient = StitchedClient & {
+  /** Test-only: replace the whole snapshot and notify (simulates a poll/push arrival). */
+  setStateForTest(next: ClientState): void;
+};
+
+export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient {
   let state: ClientState = clone(initial);
   const listeners = new Set<() => void>();
   const notify = (): void => {
@@ -455,6 +460,36 @@ export function makeFakeStitchedClient(initial: ClientState): StitchedClient {
       return thread === undefined ? null : clone(thread);
     },
 
+    async fetchMyAnonymousThreads() {
+      if (state.me === null) {
+        return [];
+      }
+      const latestAnonymous = (thread: Thread): number => {
+        let latest = 0;
+        for (const stitch of thread.stitches) {
+          if (stitch.isMine && stitch.signature === "anonymous") {
+            const at = Date.parse(stitch.createdAt);
+            if (!Number.isNaN(at) && at > latest) {
+              latest = at;
+            }
+          }
+        }
+        return latest;
+      };
+      return clone(
+        state.threads
+          .filter((thread) =>
+            thread.stitches.some(
+              (stitch) => stitch.isMine && stitch.signature === "anonymous",
+            ),
+          )
+          .sort((a, b) => {
+            const byTime = latestAnonymous(b) - latestAnonymous(a);
+            return byTime !== 0 ? byTime : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+          }),
+      );
+    },
+
     async fetchProfilePage(penName, cursor) {
       const profile = writerProfile(state, penName, null);
       if (profile === null) return { profile: null, nextCursor: null };
@@ -533,7 +568,12 @@ export function makeFakeStitchedClient(initial: ClientState): StitchedClient {
     },
   };
 
-  return client;
+  const fake = client as FakeStitchedClient;
+  fake.setStateForTest = (next: ClientState): void => {
+    state = clone(next);
+    notify();
+  };
+  return fake;
 }
 
 function draftKeyOf(draft: Draft): DraftKey {
