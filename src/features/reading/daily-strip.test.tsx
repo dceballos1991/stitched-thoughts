@@ -344,7 +344,7 @@ describe("the today block (daily line WP1, ruling T1)", () => {
     /* Hide/show shares the first label's baseline, top right. */
     const toggle = within(block).getByRole("button", { name: "hide today's seed" });
     expect(toggle.parentElement?.className).toContain("items-baseline");
-    expect(toggle.parentElement?.textContent).toContain("today's line.");
+    expect(toggle.parentElement?.textContent).toContain("today's line");
   });
 
   it("keeps the seed working exactly as before when there is no line", () => {
