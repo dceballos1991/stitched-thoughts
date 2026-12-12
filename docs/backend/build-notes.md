@@ -3897,3 +3897,104 @@ TEST_DB_PORT=54540, harness-stopped):
 - `npm run check` exit 0, zero warnings (1745 passed, 296 skipped).
 - `TEST_DB_PORT=54540 npm run test:db` exit 0 (355 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
+
+## lifecycle WP-C
+
+Plan 21 WP-C shipped (send jobs + cron), on top of WP-A. Owns-list
+only: `src/lib/email/send-jobs.ts` (new), the two cron routes,
+`vercel.json` daily schedules (`lifecycle-enqueue` 15 0 * * *,
+`lifecycle-send` 45 0 * * * — daily-frequency only per G4; the
+`functions` glob already covers the new routes). No schema change,
+no new definer (the 17-definer freeze holds), no real mail anywhere:
+the master switch is off by default and every test delivery is a stub.
+
+Mechanics in `send-jobs.ts`: claimed-timezone due-window selection
+(morning 08:00 / evening 20:00 bases, deterministic ±20-minute hash
+jitter per writer/stream/day, candidate local days yesterday/today/
+tomorrow so a missed cron day still enqueues dated streams), quiet
+hours 21:00–07:00 deferred to the next morning slot, DST-gap wall
+times skipped (never shifted), kept-today suppression for the line
+letter, pause deferral, 90-day daily→weekly and 180-day stop sunset
+(spool absence; claim date when never kept), one-per-day cap at drain
+with the line letter winning the slot and capped rows rolling to the
+next slot, +1h/+6h/+24h soft-failure retries then terminal failed,
+master + per-stream kill switches re-checked at enqueue and drain,
+G3 refusal (missing LIFECYCLE_REPLY_TO / LIFECYCLE_POSTAL_ADDRESS)
+logged code-only via captureServerError with rows left queued.
+Enqueued streams: line-letter (daily daily / Monday weekly),
+onboarding-door (claim+2) and onboarding-read (claim+7) unpublished
+only, return-touch d14/d30 on digest consent capacity-gated by an
+unseen stitched/knotted bell row, bound-month on local day 1 after a
+kept previous month, invite-prompt once per thread at ≥48h unread.
+Stats are counts-only keys safe for runJob's assertCountsOnly.
+
+Recipient/timezone resolution shape (plan 21 §Schema recording):
+app_runtime holds no SELECT on writer_profiles.timezone or
+users.email (S24) and daily_spool is RLS own-row. Both jobs therefore
+work one writer per transaction — set_config with the writer's latest
+live session token, then restricted.my_timezone() inside the tx
+(spool reads ride the same tx/RLS). The timezone never leaves the tx.
+Drain email uses the same tx + restricted.my_email() behind the
+`resolveRecipientEmail` deps seam.
+
+Dedupe keys (queue → email_log at send): `lifecycle:<template>:<hmac>:<spoolDay>`
+for line/onboarding; `lifecycle:return-touch:d14|d30:<hmac>:<spoolDay>`;
+`lifecycle:bound-month:<hmac>:<prevYYYY-MM>`;
+`lifecycle:invite-prompt:<hmac>:<threadId>`. WP-E digest rows carry
+WP-E's own keys.
+
+Deviations / integrator must-dos (WP-B and WP-E were parallel builds
+when WP-C landed; both seams are one-line wirings):
+- Delivery seam: deps.deliver (LifecycleDelivery in send-jobs.ts) is
+  the WP-B contract — rendering, lifecycle From/Reply-To/RFC 8058
+  headers, bounce-class split, and the email_log handoff for delivered
+  mail belong to WP-B's mailer. The cron route wires
+  `unwiredLifecycleDelivery`, which refuses loudly (rows stay queued,
+  counted as failed-retries — see below) so nothing can send until
+  WP-B is wired. Integrator: replace it in lifecycle-send/route.ts.
+  WP-C writes plan-12-shape suppressed email_log rows itself only for
+  the drain-side suppression short-circuit; a seam-returned
+  "suppressed" outcome updates the queue row only (WP-B owns its log
+  row) — reconcile at integration if WP-B's handoff differs.
+- Digest seam: deps.buildDigestRows (WP-E digest-build) is called
+  inside the per-writer tx when due (Sunday-evening weekly batch;
+  daily-morning batch for daily-line writers). The enqueue route does
+  not pass it yet (counts digestSeamMissing). Integrator: pass WP-E's
+  builder in lifecycle-enqueue/route.ts.
+- DORMANT-WRITER GAP (needs an ADR, founder/integrator): writers with
+  no live session are skipped at enqueue (`noSession`) because
+  my_timezone() is session-derived, and my_email()'s recent-auth rule
+  means dormant writers' rows stay queued at drain
+  (`resolveRecipientEmail` → null). Return-touch targets are exactly
+  dormant writers, so before first real send the program needs a
+  sanctioned resolution (e.g. a lifecycle-only definer or a narrow
+  column grant) — WP-C deliberately did not widen grants or add a
+  definer inside a WP-C-owned file set.
+- Sunset 90-day downgrade is an enqueue-time effective cadence only;
+  email_preferences is not mutated and the ledger is untouched.
+- product-notes is never auto-enqueued: no trigger or content source
+  exists in schema (founder-driven material change). Needs an
+  integrator/founder entry point (e.g. a steward action inserting
+  queue rows) before that stream can send.
+- Routes export POST (plan 21 frozen shape) and GET (Vercel cron
+  invokes GET); the wrapper is plan 09's handleCronJob either way.
+- kickLifecycleDrain (after() opportunistic drain, advisory-locked on
+  a dedicated connection, plan-20 kick precedent) is exported but has
+  no call site in WP-C files — normal-traffic routes belong to other
+  packages. Integrator: call from a traffic route (e.g. auth) once
+  WP-B delivery is wired.
+- Unwired-delivery rows burn soft-failure retries (+1h/+6h/+24h then
+  terminal failed) if the master switch is turned on before WP-B is
+  wired; keep the switch off until integration (default state).
+
+Verification (no dev server started; Postgres 54573 via
+TEST_DB_PORT=54573, harness-stopped):
+
+- `npm run check` exit 0, zero warnings outside the runs' own
+  banners (1761 passed, 312 skipped).
+- `TEST_DB_PORT=54573 npm run test:db` exit 0 (371 passed; 16 new
+  WP-C integration tests: weekly/kept-today/sunset/pause/no-session/
+  onboarding/bound-month/invite/digest-seam/kill-switch enqueue,
+  line-wins cap, suppression, G3 refusal, withdrawn-consent skip,
+  retry backoff, master-off drain).
+- `npm run check:migrations` exit 0 (one baseline, unchanged).
