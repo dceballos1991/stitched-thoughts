@@ -904,3 +904,98 @@ tests); `setReadLanguages(langs[])` is positional; publish-burst
 counts retries (recorded pre-tx per plan order). 17 — banned
 mid-session rejection is in-tx (integration-tested); replays emit
 no events and debit no spool.
+## 07 search
+
+Shipped: `src/lib/search/{search,suggest-tags,snippet,escape}.ts`
+plus unit suites (25 tests) and `search.integration.test.ts` (15
+cases), and the `search`/`suggestTags` "use server" wrappers in
+`src/data/read-actions.ts` (07-owned exports, signatures identical
+to plan 04's client methods). All groups run in one `sql.begin`
+with a single transaction-local 300 ms statement budget (57014 →
+empty groups); candidates from `<%` trigram word-similarity plus
+escaped LIKE paths, filtered per-reader before scoring, tier-ordered
+in memory via domain `tokenMatchScore`, cards via 06
+`assembleFeedCards`, snippets windowed (±4 words / ±30 graphemes,
+ranges recomputed on the window), `matchedStitchId` present only
+for named visible matches (key absent otherwise), `rank_band`
+ordering internally only. Verification on throwaway Postgres port
+54107: `TEST_DB_PORT=54107 npm run test:db` green twice consecutively
+(9 files, 106 tests, incl. 15 new); search unit suites green (25);
+typecheck + lint + tokens clean (zero warnings from plan-07 files).
+Perf on the 2k-thread fixture (15 samples after warmup, DB carrying
+~4k common-word threads by then): median 13.0 ms, p95 15.9 ms,
+max 16.1 ms — inside the 300 ms acceptance bound; the pathological
+`x%_\` query returned empty groups well inside the budget.
+Acceptance greps: exactly one `statement_timeout` set in
+`src/lib/search/` (the tx helper), no `tsvector`/`searchVector`,
+no GET search route (Server Actions only). Full `npm run check`
+reached the test stage with typecheck/lint/tokens green; its only
+failures are the pre-existing load flakes under parallel wave-2b
+load (load avg ~8.75): sim perf#14, compose userEvent tests,
+compose-sound stagger — none imports any plan-07 file (grep-verified),
+each passes isolated with timeout headroom (210/210 across the three
+files at `--testTimeout=60000`), matching the flakes plans 06/12/13
+recorded on clean trees. Simulator untouched and still the default
+provider; no dev server run; no Postgres left running; no new
+tokens or env vars.
+
+Deviations and interpretations (smallest sound choices):
+
+- **One-budget scope:** postgres.js `TransactionSql` has no `begin`
+  (types + runtime verified), so 06's `fetchMyHands` inside
+  `assembleFeedCards` runs its own short transaction on the outer
+  client (06's design; `setWriterGuc` inside it). Every search-owned
+  query — writers/tags/threads candidates, filters, newest-pin
+  marks, blocked hands, card fetches via `exec: tx` — shares the one
+  budgeted transaction with the single timeout set. Reimplementing
+  card assembly to force one transaction was rejected (plan mandates
+  06's assembler).
+- **Candidate recall beyond `<%`:** escaped exact-substring/prefix
+  LIKE paths run alongside trigram word-similarity. The trigram index
+  alone misses CJK substrings inside unspaced runs and accent-folded
+  prefixes; all patterns are parameterised + escaped, and in-memory
+  tier scoring drops false positives. The 200 cap applies to the
+  stitch-text path as planned.
+- **Tags group visible-corpus scoping:** the plan mandates reader
+  visibility for `suggestTags` only; the search tags group applies
+  the same rule (hidden/opening-hidden/opening-blocked/language
+  filtered threads contribute no tag row), matching sim behaviour.
+- **Writers visibility** is the D-46/F21 profile-existence predicate
+  (≥1 named non-hidden stitch in a non-hidden thread whose opening
+  is not hidden); blocks never filter the writers group. Skeleton
+  equality (`pen_name_skeleton = penNameSkeleton(term)`) scores as
+  the exact tier, proven by a split-pen case whose tokens score zero.
+- **Thread ranking tier** is `max(best visible stitch, title, tag)`
+  (sim parity) before `rank_band` desc → `last_stitch_at` desc →
+  `id` asc; the plan lists the stitch tier first, and title/tag-only
+  survivors need a tier to rank by. Entries also require ≥1 visible
+  stitch, since the returned card is the bucket-closed visible set
+  (a thread opened this minute stays invisible until it closes).
+- **Rate limiting** lives in the service behind `deps.ip` (wrappers
+  resolve it via plan 03's `getClientIp` from request headers;
+  absent headers skip the bucket) using `search-ip` 60/min with
+  `ipSubject` /64 collapsing, recorded before work; failure throws
+  `rate-limited`. The attempt is recorded before the limit-clamp /
+  q-cap early-outs, so empty-group short-circuits still count.
+- **Caps:** q cap measured on the raw query (`q.length > 100` →
+  empty groups); the <2-grapheme minimum counts the folded term and
+  empties only the threads group. Snippet windows follow the plan
+  text (±4 words — the sim's ±6 is not carried over).
+- **Shared-DB isolation:** integration seeds (including the 2k
+  fixture) set `threads.stitch_count = 8`, which excludes them from
+  plan 06's open-feed candidates (`stitch_count < 8`) and so from
+  the golden-parity test over the same database. Search and card
+  assembly count real stitch rows, never that column. Later plans
+  seeding visible threads into the shared test DB should use the
+  same trick or accept golden-order interference.
+
+Later plans must know: 14a imports `search`/`suggestTags` from
+`@/data/read-actions` (landed here; `rate-limited` propagates as
+`StitchedError`); 14b owns the search page `Cache-Control: private,
+no-store` + `Referrer-Policy: no-referrer` headers and deleting
+`?q=` writes (no GET route exists to cache); 09's `rank_band` is
+read for ordering only and never serialised (recursive-scan-tested),
+and `tags_daily_counts` is never read for ordering; 17 can reuse
+the payload key-scan shape in `search.integration.test.ts` —
+note search filters blocked-hand stitches before scoring (P4),
+unlike the thread body's display filtering (D-10).
