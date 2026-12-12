@@ -1,0 +1,138 @@
+"use client";
+
+// Today's seed strip at the top of the Open tab: the seed word, a one-line
+// explanation, compact rows for seed threads, and a quiet start link that
+// opens the new-thread sheet with "use today's seed" on. Collapsible; the
+// collapsed choice is remembered for the session (sessionStorage).
+import { useMemo, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { ChevronDown } from "lucide-react";
+import { seedFeed, visibleStitches } from "@/domain/rules";
+import type { Thread } from "@/domain/types";
+import { useStitched } from "@/data/provider";
+import { Button, cx } from "@/ui";
+import { NewThreadButton } from "@/features/compose";
+import { handsLabel, truncateWords } from "./format";
+
+const COLLAPSED_KEY = "st-seed-collapsed";
+const CHANGE_EVENT = "st-seed-collapsed-change";
+
+/** The collapsed choice lives in sessionStorage (the session), read as an external store so server and first client render agree on expanded. */
+function subscribeToCollapsed(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(CHANGE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(CHANGE_EVENT, onChange);
+  };
+}
+
+let collapsedWithoutStorage = false;
+
+function collapsedSnapshot(): boolean {
+  try {
+    return window.sessionStorage.getItem(COLLAPSED_KEY) === "1";
+  } catch {
+    return collapsedWithoutStorage;
+  }
+}
+
+function expandedServerSnapshot(): boolean {
+  return false;
+}
+
+function writeCollapsed(collapsed: boolean) {
+  try {
+    window.sessionStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0");
+  } catch {
+    collapsedWithoutStorage = collapsed;
+  }
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+function SeedRow({ thread, me }: { thread: Thread; me: ThreadViewMe }) {
+  const visible = visibleStitches(thread, me);
+  const opening = thread.stitches[0];
+  const preview =
+    opening === undefined
+      ? { text: "", hasMore: false }
+      : truncateWords(opening.text.trim(), 12);
+  const text = preview.hasMore ? `${preview.text}…` : preview.text;
+  return (
+    <Link
+      href={`/t/${thread.id}`}
+      className="flex min-h-11 items-baseline justify-between gap-4 py-2"
+    >
+      <span className="min-w-0 font-serif text-ui text-ink sm:text-piece">{text}</span>
+      <span className="shrink-0 font-mono text-meta text-ink-faint">
+        {handsLabel({ ...thread, stitches: visible })}
+      </span>
+    </Link>
+  );
+}
+
+type ThreadViewMe = Parameters<typeof visibleStitches>[1];
+
+export function SeedStrip(): React.ReactNode {
+  const state = useStitched((clientState) => clientState);
+  const collapsed = useSyncExternalStore(
+    subscribeToCollapsed,
+    collapsedSnapshot,
+    expandedServerSnapshot,
+  );
+
+  const threads = useMemo(() => seedFeed(state), [state]);
+
+  if (state.seed === "") {
+    return null;
+  }
+
+  const toggle = () => {
+    writeCollapsed(!collapsed);
+  };
+
+  return (
+    <section aria-label="today's seed" className="border-b border-rule pb-6">
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s seed</p>
+          <p className="font-serif text-title italic text-ink">{state.seed}</p>
+        </div>
+        <Button
+          type="button"
+          variant="quiet"
+          size="sm"
+          aria-expanded={!collapsed}
+          aria-controls="today-seed-body"
+          onClick={toggle}
+          className="shrink-0"
+        >
+          {collapsed ? "show" : "hide"}
+          <ChevronDown
+            className={cx("size-4 transition-transform duration-calm ease-ink", collapsed ? undefined : "rotate-180")}
+            strokeWidth={1.25}
+            aria-hidden="true"
+          />
+        </Button>
+      </div>
+
+      {collapsed ? null : (
+        <div id="today-seed-body" className="mt-3 flex flex-col gap-3">
+          <p className="font-mono text-ui text-ink-soft">
+            a word to start from, if you want one
+          </p>
+          {threads.length > 0 ? (
+            <div className="flex flex-col divide-y divide-rule border-t border-rule">
+              {threads.map((thread) => (
+                <SeedRow key={thread.id} thread={thread} me={state.me} />
+              ))}
+            </div>
+          ) : null}
+          <div>
+            <NewThreadButton variant="seed" startWithSeed />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

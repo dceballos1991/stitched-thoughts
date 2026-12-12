@@ -9,6 +9,7 @@ import type { ClientState, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@/ui";
 import { NewThreadButton } from "@/features/compose";
+import { SeedStrip } from "./seed-strip";
 import { ThreadView } from "./thread-view";
 
 function ThreadList({ threads }: { threads: Thread[] }): ReactNode {
@@ -64,6 +65,7 @@ export function Feed(): React.ReactNode {
         </TabsList>
 
         <TabsPanel value="open">
+          <SeedStrip />
           {open.length > 0 ? (
             <ThreadList threads={open} />
           ) : spoolSpent ? (

@@ -23,6 +23,8 @@ import {
   useToast,
 } from "@/ui";
 import { StitchComposer } from "@/features/compose";
+import { ShareButton } from "@/features/share";
+import { InviteControl } from "./invite-control";
 import { ThreadBody } from "./thread-body";
 import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel } from "./format";
 
@@ -42,6 +44,9 @@ function MetaLine({
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
   const parts: { text: string; link?: boolean }[] = [
     { text: FORM_LABELS[thread.form] },
+    ...(thread.seed !== null && thread.seed !== ""
+      ? [{ text: `seed · ${thread.seed}` }]
+      : []),
     { text: handsLabel({ ...thread, stitches: visible }) },
     { text: when, link: linkTime },
   ];
@@ -76,40 +81,53 @@ function hasTitle(thread: Thread): boolean {
   return thread.title !== null && thread.title !== "";
 }
 
-function CardThread({ thread }: { thread: Thread }) {
+/** Private bookmark toggle; hidden signed out. Shared by card meta and the full footer. */
+function KeepToggle({ thread }: { thread: Thread }) {
   const client = useClient();
   const toast = useToast();
+  const me = useStitched((state) => state.me);
+  if (me === null) {
+    return null;
+  }
+  const kept = me.keeps.includes(thread.id);
+  return (
+    <Toggle
+      aria-label="Keep"
+      pressed={kept}
+      className="shrink-0"
+      onPressedChange={async () => {
+        try {
+          await client.toggleKeep(thread.id);
+        } catch (error) {
+          toast(errorToastCopy(error));
+        }
+      }}
+    >
+      <Bookmark
+        className={`size-4 ${kept ? "fill-current" : ""}`}
+        strokeWidth={1.25}
+        aria-hidden="true"
+      />
+    </Toggle>
+  );
+}
+
+function CardThread({ thread }: { thread: Thread }) {
+  const client = useClient();
   const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
   const visible = visibleStitches(thread, me);
   const { stitches, hasMore, moreCount } = cardStitches(thread, visible);
   const isOpen = thread.knottedAt === null;
-  const kept = me !== null && me.keeps.includes(thread.id);
   const titled = hasTitle(thread);
 
   return (
     <article>
       <div className="flex items-start justify-between gap-4">
         <MetaLine thread={thread} now={now} me={me} linkTime={!titled} />
-        {me !== null ? (
-          <Toggle
-            aria-label="Keep"
-            pressed={kept}
-            className="shrink-0"
-            onPressedChange={async () => {
-              try {
-                await client.toggleKeep(thread.id);
-              } catch (error) {
-                toast(errorToastCopy(error));
-              }
-            }}
-          >
-            <Bookmark
-              className={`size-4 ${kept ? "fill-current" : ""}`}
-              strokeWidth={1.25}
-              aria-hidden="true"
-            />
-          </Toggle>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-1">
+          {thread.knottedAt !== null ? <ShareButton thread={thread} /> : null}
+          <KeepToggle thread={thread} />
+        </div>
       </div>
 
       {titled ? (
@@ -203,6 +221,12 @@ function FullThread({ thread }: { thread: Thread }) {
 
       <div className="mt-4">
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />
+      </div>
+
+      <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">
+        <ShareButton thread={thread} />
+        <KeepToggle thread={thread} />
+        <InviteControl thread={thread} />
       </div>
 
       {canKnot(thread, me) ? (
