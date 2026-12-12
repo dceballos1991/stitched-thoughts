@@ -1203,3 +1203,88 @@ Later plans must know:
 - 10: retention table above is the publishable text; `audit_log` and
   `email_suppressions` are never purged in v1, open reports keep
   their reporter indefinitely.
+## 11 handmarks-share
+
+Shipped: `src/lib/handmarks/validate.ts` (sim `validateHandMarkInput`
+ported verbatim — body, constants, messages; every failure throws
+`invalid-hand-mark`), `service.ts` (`HANDMARK_SETS_PER_DAY = 10`,
+`clearMarkPins`, `pruneHandMarkVersions`, `insertHandMarkVersion` and
+`clearHandMarkForWriter` transaction cores, `nullMarkPins`),
+`actions.ts` (`"use server"` `setHandMark`/`clearHandMark` only, with
+plan 03's optional trailing-headers harness seam), and
+`src/lib/share/slip-payload.ts` (pure `threadSlipPayload` /
+`stitchSlipPayload` / `slipByline` over domain `Thread`). Unit: 16
+validator-fuzz + slip consent-scan tests. Integration
+(`handmarks.integration.test.ts`, real magic-link sign-in + claim,
+owner-seeded pin rows): set v1 UUID/random repoint, redo v2 keeps the
+v1 pin, invalid-mark and signed-out actions, 10 sets then
+`rate-limited` on the 11th, service-core clear with exact sorted
+invalidation list, action clear and `setHandMark(null)` both
+retroactive, `clearMarkPins` bare + tx forms, prune (31-day plain
+deleted; pinned/current/exactly-30-day/recent kept), anonymous-with-
+mark CHECK `23514`. Verification on throwaway Postgres port 54111:
+`TEST_DB_PORT=54111 npm run test:db` green twice consecutively
+(9 files, 100 tests); `npm run check` exit 0 (1088 unit tests; the
+Vite-config and jsdom notices are the pre-existing plan-01 ones).
+No `src/app/api/share/**` route (R4); no bucket; simulator untouched
+and still the default provider; no server or cluster left running.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Writer clear nulls pins of every version the writer pinned.**
+  The plan's "this mark's version rows" is read as the writer's mark
+  identity: HAND-MARK.md's deletion "removes it everywhere … past
+  stitches keep nothing" and sim parity require nulling v1 pins too,
+  not only the current row's. The current version row alone is kept
+  as the tombstone (`deleted_at` + `strokes = NULL`); the writer's
+  other version rows are hard-deleted once unpinned (after nulling,
+  all of them are). `clearMarkPins(markId)` stays single-mark for
+  the steward seam.
+- **Publish pinning is seeded, not executed.** Plan 05 is parallel
+  in wave 2b and not in this tree, so integration seeds the exact
+  pin row publish writes and asserts pin rows only (the plan's own
+  wording). 05 must pin `writer_profiles.current_hand_mark_id` at
+  publish; nothing here rewrites pins on redo.
+- **Daily cap counts today's version rows (UTC).** Rows are the only
+  set record; the writer row is `FOR UPDATE`-locked in the set
+  transaction so the count + `max(version)+1` race is closed.
+  Accepted residual: a clear hard-deletes rows and lowers the
+  count, so set/clear cycling can exceed 10 sets/day (each cycle
+  destroys the writer's own marks). Flagged for 17; a watermark
+  needs a new store if that ever matters.
+- **`clearMarkPins(markId, exec?)` / `pruneHandMarkVersions(exec?,
+  {now?})`.** The plan states `clearMarkPins(markId)` and
+  `pruneHandMarkVersions(db)`; both accept an optional executor
+  (bare forms run their own transaction / the env client), so plan
+  10 can hide atomically inside its transaction and plan 09 can
+  call prune globally. Bare `clearMarkPins` sets no GUC: no definer
+  or RLS table is on its path and the stitch guard permits
+  `hand_mark_id` nulling (probe-verified by the suite); actions set
+  the GUC first per D-04. Prune cutoff is strict (`created_at <
+  cutoff`), so an exactly-30-day row survives.
+- **Set also invalidates the writer.** The plan lists invalidation
+  only for clear; set additionally calls `invalidateWriter(penName)`
+  post-commit (the `/me` current specimen changes; harmless no-op
+  in tests). `writer_profiles.updated_at` is never written (no
+  grant — the set-timezone precedent).
+- **Slip payload shapes.** Thread: `{kind, heading, threadRef,
+  entries: [{words, byline|null}]}`; stitch: `{kind, stitchRef,
+  words, byline|null}` — no position/total fields (the plan's
+  no-counts rule; the "stitch N of M" caption stays client-derived),
+  no colour anywhere. Heading mirrors `cardHeading` (trimmed title,
+  else first six opening words + ellipsis). `words` is the stitch
+  text verbatim as authored; anonymous `byline` is null by signature
+  gate, so crafted pen names on anonymous stitches cannot leak.
+
+Later plans must know: 10 — call `clearMarkPins(markId, tx?)`, then
+`invalidateThreads(returnedIds)` post-commit; the nulling works even
+when the mark already carries `deleted_at`, and loaders excluding
+`deleted_at` marks (06) remain belt-and-braces. 09 —
+`pruneHandMarkVersions(sqlOrTx?, {now?})` returns the deleted count
+and is safe as a global sweep inside `cleanup-auth`. 05 — pin
+`current_hand_mark_id` at publish; redo is a new row (version
+max+1 under the profile lock), never a pin rewrite. 14b — import
+`setHandMark`/`clearHandMark` from `@/lib/handmarks/actions` and the
+slip builders from `@/lib/share/slip-payload` (pure, client-safe);
+errors to map are `invalid-hand-mark` and `rate-limited` only. 17 —
+the set/clear cap-cycle residual above.
