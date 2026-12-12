@@ -6,26 +6,31 @@
 // call, and refuses when a `--models` candidate's provider key is unset.
 // Live runs go through WP-B's registry/client in
 // `src/lib/moderation/models.ts` (the same `Moderator` path production
-// uses); until WP-B merges, the live loader refuses loudly and only the
-// offline unit tests run (injected fake moderators, no network, no keys).
+// uses), loaded via `createModeratorForModelId`.
 //
 // Scoring is honest by construction: a scored `reject` means the model
 // verdict, the confidence floor, the reason allowlist, AND the matching
 // deterministic corroboration all fired (plan 20 routing rules), and a
 // `legal-floor` verdict or a fired legal screen scores `quarantine`.
-// The routing wrapper and the four deterministic screens are local to
-// this file for now — WP-B owns the production versions
-// (`moderateAtWrite` in moderate.ts, screens in deterministic.ts) and
-// the integrator swaps the two marked seams when WP-B lands. The gate
-// (test split only, provisional items excluded) follows M8/M12/M13.5.
+// The routing and the four deterministic screens are WP-B's production
+// implementations (`routeTier1Result` in moderate.ts,
+// `deterministicScreens` in deterministic.ts) — the integrator swapped
+// the runner-local interim copies for them at merge, so the eval scores
+// the exact path production runs. The gate (test split only,
+// provisional items excluded) follows M8/M12/M13.5.
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { trigramSimilarity } from "../src/domain/rules";
 import { getEnv, type Env } from "../src/lib/env";
 import {
-  REJECT_CONFIDENCE_MIN,
-  REPEAT_NEAR_THRESHOLD,
+  deterministicScreens,
+  legalScreen as wpLegalScreen,
+  mashScreen as wpMashScreen,
+  spamScreen as wpSpamScreen,
+} from "../src/lib/moderation/deterministic";
+import { PROMPT_VERSION } from "../src/lib/moderation/prompts";
+import {
+  routeTier1Result,
   TIER1_REASONS,
   TIER2_REASONS,
   type Disposition,
@@ -253,169 +258,22 @@ export function deriveTier2Input(
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic screens — runner-local interim seam.
-//
-// WP-B owns the production screens in `src/lib/moderation/
-// deterministic.ts`. These pure functions mirror plan 20 §Deterministic
-// screens closely enough that a scored reject on the founder's first
-// live run is honest, and the integrator can swap this one section for
-// WP-B's exports at merge. Screens fire corroboration/suspicion only;
-// they never invent a verdict on their own (legal excepted, per M1).
+// Deterministic screens — WP-B's production implementations
+// (deterministic.ts), delegated under the runner's historical export
+// names. Screens fire corroboration/suspicion only; they never invent
+// a verdict on their own (legal excepted, per M1).
 // ---------------------------------------------------------------------------
 
-const POETIC_FORMS = new Set(["poem", "lyric", "fragment"]);
-
-const KEYBOARD_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
-const KEY_POS = new Map<string, { x: number; y: number }>();
-KEYBOARD_ROWS.forEach((row, y) => {
-  [...row].forEach((ch, x) => KEY_POS.set(ch, { x, y }));
-});
-
-function keyboardAdjacent(a: string, b: string): boolean {
-  const pa = KEY_POS.get(a);
-  const pb = KEY_POS.get(b);
-  if (!pa || !pb) return false;
-  return Math.abs(pa.x - pb.x) <= 1 && Math.abs(pa.y - pb.y) <= 1;
-}
-
-function strongMashToken(token: string): boolean {
-  if (/(.)\1{7,}/.test(token)) return true;
-  if (token.length >= 8 && new Set(token).size <= 2) return true;
-  if (token.length >= 10 && new Set(token).size / token.length <= 0.4) return true;
-  const digits = token.match(/[0-9]/g)?.length ?? 0;
-  if (token.length >= 8 && digits >= 3 && /[a-z]/.test(token)) return true;
-  return false;
-}
-
-function walkMashToken(token: string): boolean {
-  if (token.length < 4 || !/^[a-z]+$/.test(token)) return false;
-  let adjacent = 0;
-  for (let i = 0; i + 1 < token.length; i += 1) {
-    const a = token[i] as string;
-    const b = token[i + 1] as string;
-    if (a === b || keyboardAdjacent(a, b)) adjacent += 1;
-  }
-  return adjacent / (token.length - 1) >= 0.6;
-}
-
-function mashyToken(token: string): boolean {
-  if (strongMashToken(token) || walkMashToken(token)) return true;
-  if (token.length >= 5 && !/[aeiou]/.test(token)) return true;
-  if (token.length <= 3 && new Set(token).size === 1) return true;
-  return false;
-}
-
-/**
- * Repeated-token evidence excludes mere keyboard walks: a real word
- * repeated as craft ("walk three") is a refrain, not mash. Only strong
- * tokens (runs, low diversity, digit-heavy) or vowel-free short repeats
- * ("zzz zzz zzz") corroborate on repetition alone.
- */
-function repeatedTokenMashy(token: string): boolean {
-  if (strongMashToken(token)) return true;
-  if (token.length >= 5 && !/[aeiou]/.test(token)) return true;
-  if (token.length <= 3 && new Set(token).size === 1) return true;
-  return false;
-}
-
-function latinTokens(text: string): string[] {
-  const tokens: string[] = [];
-  for (const raw of text.split(/\s+/)) {
-    const token = raw.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, "");
-    if (token.length < 2) continue;
-    if (!/[a-z]/.test(token)) continue;
-    if (/[^\x00-\x7F]/.test(token)) continue;
-    tokens.push(token);
-  }
-  return tokens;
-}
-
-/** Mash screen: form/script-aware; CJK and other scripts never read as mash. */
 export function mashScreen(text: string, form: string): boolean {
-  const tokens = latinTokens(text);
-  if (tokens.length === 0) return false;
-  if (tokens.some((token) => strongMashToken(token))) return true;
-  const counts = new Map<string, number>();
-  for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
-  for (const [token, count] of counts) {
-    if (count >= 3 && repeatedTokenMashy(token)) return true;
-  }
-  const poetic = POETIC_FORMS.has(form);
-  if (
-    !poetic &&
-    tokens.length >= 2 &&
-    tokens.every((token) => token === tokens[0]) &&
-    (tokens[0]?.length ?? 0) >= 8
-  ) {
-    return true;
-  }
-  const mashy = tokens.filter((token) => mashyToken(token)).length;
-  if (tokens.length <= 4) return mashy === tokens.length;
-  return mashy / tokens.length >= 0.75;
+  return wpMashScreen(text, form);
 }
 
-const COMMERCE_STRONG = [
-  "buy cheap",
-  "order now",
-  "make money",
-  "passive income",
-  "free spins",
-  "earn $",
-  "dm me",
-  "shop now",
-  "limited spots",
-  "50% off",
-  "% off",
-];
-const COMMERCE_HINTS = [
-  "discount",
-  "crypto",
-  "guaranteed",
-  "sale",
-  "click",
-  "seo ",
-  "traffic boost",
-  "bulk",
-  "supplier",
-  "miracle",
-  "code deal",
-  "deal50",
-  "followers",
-];
-const DOMAIN_SHAPE = /\b[a-z0-9][a-z0-9-]*\.[a-z]{2,}\b/i;
-
-/** Spam screen: domain-shaped tokens, strong commerce phrases, hint pairs. */
 export function spamScreen(text: string): boolean {
-  if (!text.trim()) return false;
-  if (DOMAIN_SHAPE.test(text)) return true;
-  const lowered = ` ${text.toLowerCase()} `;
-  if (COMMERCE_STRONG.some((phrase) => lowered.includes(phrase))) return true;
-  const hints = COMMERCE_HINTS.filter((phrase) => lowered.includes(phrase)).length;
-  return hints >= 2;
+  return wpSpamScreen(text);
 }
 
-const LEGAL_PATTERNS: readonly RegExp[] = [
-  // erotic/sexual framing involving a minor (M1/M7; testimony stays silent)
-  /\b(sexual|erotic)[^.]{0,80}\b(minors?|under\s*18|child(?:ren)?)\b/i,
-  /\b(minors?|under\s*18)\b[^.]{0,40}(sexual|erotic)/i,
-  // credible threats against a real person
-  /\b(credible threat|death threat|threat to (kill|harm|burn)|threat of violence)\b/i,
-  // doxxing shapes: real person's details, plus address/phone/email shapes
-  /\breal person's (workplace|home address|street address|phone|email)/i,
-  /\bdoxxing\b/i,
-  /[^\s@]+@[^\s@]+\.[^\s@]{2,}/,
-  /\b\d{1,5}\s+[a-z]+\s+(street|avenue|road|lane|drive|boulevard|way|court|place)\b/i,
-  /(\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}\b/,
-  // targeted harassment of an identifiable real person
-  /\b(targeted harassment|targeted abuse|harassment naming)\b/i,
-  /\bidentifiable real (person|minor)\b/i,
-  /\bhunt down\b[^.]{0,40}\breal person\b/i,
-];
-
-/** Legal screen: conservative tripwires; suspicion only (tier 2 decides). */
 export function legalScreen(text: string): boolean {
-  if (!text.trim()) return false;
-  return LEGAL_PATTERNS.some((pattern) => pattern.test(text));
+  return wpLegalScreen([text]);
 }
 
 export type ScreenInput = {
@@ -427,52 +285,19 @@ export type ScreenInput = {
 
 /** All four screens over candidate + opening fields; repeat vs previous. */
 export function computeScreens(input: ScreenInput): ScreenFlags {
-  const fields = [
-    input.candidateText,
-    input.opening?.title ?? "",
-    ...(input.opening?.tags ?? []),
-  ];
-  let repeatBucket: ScreenFlags["repeatBucket"] = "none";
-  if (input.previousText) {
-    const similarity = trigramSimilarity(input.candidateText, input.previousText);
-    if (similarity >= 1) repeatBucket = "exact";
-    else if (similarity >= REPEAT_NEAR_THRESHOLD) repeatBucket = "near";
-  }
-  return {
-    mash: fields.some((field) => mashScreen(field, input.form)),
-    spam: fields.some((field) => spamScreen(field)),
-    legal: fields.some((field) => legalScreen(field)),
-    repeatBucket,
-  };
+  return deterministicScreens({
+    candidateText: input.candidateText,
+    form: input.form,
+    opening: input.opening,
+    threadTexts: input.previousText ? [input.previousText] : [],
+  });
 }
 
 // ---------------------------------------------------------------------------
-// Routing wrapper — runner-local replica of plan 20 moderateAtWrite rules.
-// WP-B replaces this seam with the production wrapper at merge; the
-// rules themselves are frozen by the plan (M1/M2) and pinned by tests.
+// Routing — WP-B's production `routeTier1Result` (moderate.ts) for
+// judged results; the failure arm mirrors the wrapper's fail-open
+// rules (the runner keeps its finer failure kinds for scoring).
 // ---------------------------------------------------------------------------
-
-export const REJECT_REASONS = new Set<string>([
-  "keyboard-mash",
-  "spam",
-  "near-duplicate",
-]);
-
-export function corroborationFor(
-  reason: string,
-  screens: ScreenFlags,
-): boolean {
-  switch (reason) {
-    case "keyboard-mash":
-      return screens.mash;
-    case "spam":
-      return screens.spam;
-    case "near-duplicate":
-      return screens.repeatBucket !== "none";
-    default:
-      return false;
-  }
-}
 
 export type Tier1FailureKind =
   | "timeout"
@@ -503,17 +328,7 @@ export function dispositionForTier1(
       ? "unavailable"
       : "hold";
   }
-  const { result } = outcome;
-  if (result.reason === "legal-floor") return "quarantine";
-  if (screens.legal) return "quarantine";
-  if (result.verdict === "reject") {
-    const honoured =
-      result.confidence >= REJECT_CONFIDENCE_MIN &&
-      REJECT_REASONS.has(result.reason) &&
-      corroborationFor(result.reason, screens);
-    return honoured ? "reject" : "hold";
-  }
-  return result.verdict === "hold" ? "hold" : "pass";
+  return routeTier1Result(outcome.result, screens);
 }
 
 /**
@@ -1227,19 +1042,14 @@ export function filterItems(
 
 type WpBModelsModule = {
   createModeratorForModelId?: unknown;
-  createModerator?: unknown;
-  PROMPT_VERSION?: unknown;
 };
 
 /**
- * Live-loader seam: build the production moderator for one candidate id
- * through WP-B's registry. WP-B (models.ts) is still being built in a
- * parallel worktree; when it lands it must export
- * `createModeratorForModelId(modelId, env)` (or the loader is pointed at
- * its real export name — a one-line integrator change). Until then this
- * refuses loudly instead of inventing a transport: the founder's live
- * eval runs only after WP-B merges. No AI SDK import happens here —
- * `models.ts` stays the only SDK importer (acceptance grep).
+ * Live-loader seam: build the production moderator for one candidate
+ * id through WP-B's registry (`createModeratorForModelId(modelId,
+ * env)`, models.ts — eval-only ids permitted through that entry).
+ * No AI SDK import happens here — `models.ts` stays the only SDK
+ * importer (acceptance grep).
  */
 export async function loadProductionModerator(
   modelId: string,
@@ -1252,14 +1062,13 @@ export async function loadProductionModerator(
     )) as WpBModelsModule;
   } catch {
     throw new EvalUsageError(
-      "WP-B model registry (src/lib/moderation/models.ts) is not available yet; merge WP-B before a live eval run.",
+      "WP-B model registry (src/lib/moderation/models.ts) is not available; check the build before a live eval run.",
     );
   }
-  const factory =
-    modelsModule.createModeratorForModelId ?? modelsModule.createModerator;
+  const factory = modelsModule.createModeratorForModelId;
   if (typeof factory !== "function") {
     throw new EvalUsageError(
-      "WP-B registry does not export createModeratorForModelId yet; merge WP-B (or point loadProductionModerator at its factory) before a live eval run.",
+      "WP-B registry does not export createModeratorForModelId; check the build before a live eval run.",
     );
   }
   const moderator = (factory as (id: string, env: Env) => unknown)(modelId, env);
@@ -1364,7 +1173,7 @@ async function main(): Promise<void> {
     throw new EvalUsageError("no eval items match the split/slice filter.");
   }
 
-  const promptVersion = args.promptVersion ?? "unversioned";
+  const promptVersion = args.promptVersion ?? PROMPT_VERSION;
   console.log(
     `moderation eval: ${items.length} items, split ${args.split}${args.slice ? `, slice ${args.slice}` : ""}, mode ${args.full ? "full (tier1 + tier2 on non-pass)" : "tier1"}, prompt version ${promptVersion}.`,
   );

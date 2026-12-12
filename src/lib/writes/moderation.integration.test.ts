@@ -12,10 +12,14 @@ import { penNameSkeleton } from "@/domain/rules";
 import { hashSubject, rateLimitRecord } from "@/lib/rate-limit";
 import { deleteAccountCore } from "./account";
 import { openThreadCore } from "./open-thread";
+import type { Form } from "@/domain/types";
+import { textHash } from "@/lib/moderation/deterministic";
+import { moderateAtWriteDetailed } from "@/lib/moderation/moderate";
+import { PROMPT_VERSION } from "@/lib/moderation/prompts";
+// eslint-disable-next-line no-restricted-imports -- contract harness: the sim fake is the shared test double by design
+import { MODERATION_CONTRACT_ROWS, fakeModerator, fakeTier1, fakeTier2 } from "@/sim/moderator";
 import {
   addStitchCore,
-  moderationTextHash,
-  WRITE_MODERATION_PROMPT_VERSION,
   type WriteDeps,
   type WriteModerationResult,
 } from "./stitch";
@@ -63,7 +67,7 @@ function fakeOf(partial: Partial<WriteModerationResult>): Fake {
         reason: "sincere",
         confidence: 0.99,
         model: "fake/test-1",
-        promptVersion: WRITE_MODERATION_PROMPT_VERSION,
+        promptVersion: PROMPT_VERSION,
         usage: { input: 10, output: 3, cacheRead: 0, cacheCreation: 0 },
         ...partial,
       };
@@ -221,7 +225,7 @@ describeDb("WP-C moderation wiring (injected fakes, enforce/observe)", () => {
     }[];
     expect(threadStitches[0]?.n).toBe(1);
     // Global cache entry written for the spam reject.
-    const hash = moderationTextHash(text, "fragment");
+    const hash = await textHash(text, "fragment");
     const cache = (await owner().sql`
       select outcome, reason, scope from moderation_text_cache
       where text_hash = ${hash}`) as unknown as { outcome: string; reason: string; scope: string }[];
@@ -521,9 +525,9 @@ describeDb("WP-C moderation wiring (injected fakes, enforce/observe)", () => {
     await owner().sql`
       insert into moderation_text_cache
         (text_hash, form, scope, writer_id, outcome, reason, prompt_version, created_at)
-      values (${moderationTextHash(text, "fragment")}, 'fragment',
+      values (${await textHash(text, "fragment")}, 'fragment',
               'writer', ${b.userId}, 'pass', 'sincere',
-              ${WRITE_MODERATION_PROMPT_VERSION}, date_trunc('minute', now()))`;
+              ${PROMPT_VERSION}, date_trunc('minute', now()))`;
     const published = await addStitchCore(
       { threadId: thread.id, text, signature: "named", clientMutationId: mid() },
       b.deps,
@@ -539,9 +543,9 @@ describeDb("WP-C moderation wiring (injected fakes, enforce/observe)", () => {
     await owner().sql`
       insert into moderation_text_cache
         (text_hash, form, scope, writer_id, outcome, reason, prompt_version, created_at)
-      values (${moderationTextHash(legalText, "fragment")}, 'fragment',
+      values (${await textHash(legalText, "fragment")}, 'fragment',
               'writer', ${c.userId}, 'pass', 'sincere',
-              ${WRITE_MODERATION_PROMPT_VERSION}, date_trunc('minute', now()))`;
+              ${PROMPT_VERSION}, date_trunc('minute', now()))`;
     await expect(
       addStitchCore(
         { threadId: thread2.id, text: legalText, signature: "named", clientMutationId: mid() },
@@ -573,7 +577,7 @@ describeDb("WP-C moderation wiring (injected fakes, enforce/observe)", () => {
       insert into moderation_text_cache
         (text_hash, form, scope, writer_id, outcome, reason, prompt_version, created_at)
       values (${"h".repeat(64)}, 'fragment', 'writer', ${b.userId}, 'pass', 'sincere',
-              ${WRITE_MODERATION_PROMPT_VERSION}, date_trunc('minute', now()))`;
+              ${PROMPT_VERSION}, date_trunc('minute', now()))`;
     const attemptRows = (await owner().sql`
       select id from moderation_attempts where stitch_id = ${stitchId} limit 1`) as unknown as {
       id: string;
@@ -615,4 +619,102 @@ describeDb("WP-C moderation wiring (injected fakes, enforce/observe)", () => {
     expect(await attemptsFor(reply.id)).toEqual([]);
     expect(await verdictsFor(reply.id)).toEqual([]);
   });
+});
+
+// --- Must-match contract rows, server arm (plan 20 integrator) ----------
+// The sim arm runs MODERATION_CONTRACT_ROWS against fakeModerator +
+// moderateSimAtWrite (src/sim/moderator.test.ts). This arm runs the
+// same rows through the real publish cores: prepareModeration computes
+// WP-B's deterministic screens from the DB context, the injected
+// adapter routes the sim fake's tier-1 read through WP-B's
+// moderateAtWriteDetailed (the production default's exact path), and
+// publishTx records/throws per disposition. Sim and http must agree
+// row for row; tier-2 expectations read the candidate against its
+// thread with the same fake the sim settle uses.
+const contractModerate: NonNullable<WriteDeps["moderate"]> = async (
+  input,
+  screens,
+) => {
+  const outcome = await moderateAtWriteDetailed(fakeModerator, input, {
+    screens,
+    mode: "enforce",
+    reportError: () => undefined,
+  });
+  return {
+    disposition: outcome.disposition,
+    computedDisposition: outcome.computedDisposition,
+    verdict: outcome.result?.verdict ?? null,
+    reason: outcome.result?.reason ?? outcome.attemptReason,
+    confidence: outcome.result?.confidence ?? null,
+    model: "sim-fake",
+    promptVersion: PROMPT_VERSION,
+    usage: null,
+  };
+};
+
+describeDb("must-match contract rows (server arm)", () => {
+  for (const row of MODERATION_CONTRACT_ROWS) {
+    it(row.name, async () => {
+      const b = await seedWriter({ moderate: contractModerate, mode: "enforce" });
+      const publish = async (): Promise<void> => {
+        if (row.input.opening !== undefined) {
+          await openThreadCore(
+            {
+              form: row.input.form as Form,
+              title: row.input.opening.title,
+              text: row.input.candidateText,
+              signature: "named",
+              useSeed: false,
+              tags: row.input.opening.tags,
+              clientMutationId: mid(),
+            },
+            b.deps,
+          );
+          return;
+        }
+        const a = await seedWriter();
+        const thread = await openThreadCore(
+          {
+            form: row.input.form as Form,
+            title: null,
+            text: row.input.previousText ?? "an opening stitch stands here now",
+            signature: "named",
+            useSeed: false,
+            tags: [],
+            clientMutationId: mid(),
+          },
+          a.plainDeps,
+        );
+        await addStitchCore(
+          {
+            threadId: thread.id,
+            text: row.input.candidateText,
+            signature: "named",
+            clientMutationId: mid(),
+          },
+          b.deps,
+        );
+      };
+      if (row.expectDisposition === "reject") {
+        await expect(publish()).rejects.toMatchObject({ code: "not-a-stitch" });
+      } else if (row.expectDisposition === "quarantine") {
+        await expect(publish()).rejects.toMatchObject({ code: "second-read" });
+      } else {
+        await expect(publish()).resolves.toBeUndefined();
+      }
+      if (row.expectTier2Verdict !== undefined) {
+        const tier2 = fakeTier2({
+          candidateText: row.input.candidateText,
+          thread: [
+            ...row.threadTexts.map((text, index) => ({ hand: index + 1, text })),
+            { hand: row.threadTexts.length + 1, text: row.input.candidateText },
+          ],
+          form: row.input.form,
+          priorTier1: fakeTier1(row.input),
+          reportSummary: null,
+        });
+        expect(tier2.verdict).toBe(row.expectTier2Verdict);
+      }
+    });
+  }
 });

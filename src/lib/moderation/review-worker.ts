@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import postgres, { type Sql } from "postgres";
 import type { Mailer, SendModerationBudgetAlertInput } from "@/lib/auth/mailer-contract";
 import { createResendMailer } from "@/lib/email/mailer";
@@ -23,6 +22,7 @@ import {
   REVIEW_BATCH_MAX,
   TIER2_REASONS,
   TIER2_VERDICTS,
+  type DetailedModerator,
   type ModelId,
   type ModerationCategory,
   type ModerationMode,
@@ -33,6 +33,8 @@ import {
   type Tier2Result,
   type Usage,
 } from "./moderate";
+import { textHash as wpTextHash } from "./deterministic";
+import { PROMPT_VERSION } from "./prompts";
 import {
   ageBucketForDays,
   reporterWeightForBucket,
@@ -50,11 +52,12 @@ import { createModeratorFromEnv } from "./models";
 // (quarantined > fail-open > second-read > hold/report > sample)
 // until REVIEW_BATCH_MAX or the soft deadline. Tier-2 calls run
 // through the frozen Moderator interface with injected fakes in
-// tests — no live API anywhere in this module's tests. WP-B's
-// registry may attach usage/model/promptVersion to its results;
-// the default adapter reads those defensively and falls back to
-// the env-configured ids, so the swap needs no worker change
-// beyond WP-B attaching the fields (see build notes).
+// tests — no live API anywhere in this module's tests. The default
+// adapter prefers the registry moderator's `tier2Detailed` (serving
+// model + usage for WP-B's price constants in the budget rollup) and
+// falls back to plain `tier2()` for injected fakes. The exact-text
+// cache key is WP-B's `textHash` (deterministic.ts) — the one hash
+// publish, second-read, and this worker share.
 
 export type Tier2CallResult = {
   result: Tier2Result;
@@ -123,18 +126,12 @@ export function categoryForReason(
 }
 
 /**
- * Exact-text cache key (plan 20 §Deterministic screens): SHA-256
- * over the NFC-normalised candidate text plus form. WP-B owns the
- * canonical helper in deterministic.ts when it lands; the
- * integrator must point publish, second-read and this worker at
- * the one implementation so hashes agree (build-notes WP-D).
+ * Exact-text cache key (plan 20 §Deterministic screens): WP-B's
+ * `textHash` in deterministic.ts is the single implementation —
+ * publish lookup, second-read keeps, and verdict cache writes all
+ * key on it, so hashes agree by construction (integrator removed
+ * the worker-local copy, which hashed with a different separator).
  */
-export function textCacheHash(text: string, form: string): string {
-  const normalised = text.normalize("NFC").trim().replace(/\s+/gu, " ");
-  return createHash("sha256")
-    .update(`${form}\n${normalised}`, "utf8")
-    .digest("hex");
-}
 
 export type ReportWeightSummary = {
   highestTier: string;
@@ -463,11 +460,26 @@ async function defaultTier2Call(
   input: Tier2Input,
 ): Promise<Tier2CallResult> {
   if (deps.moderator === null) throw new Error("tier-2 moderator unavailable");
+  const promptVersion = deps.promptVersion ?? PROMPT_VERSION;
+  // Registry moderator path: serving model + usage ride along for
+  // the verdict row and WP-B's budget prices; refusal/invalid
+  // already map to a refusal result inside `tier2Detailed`, and
+  // transport failures throw into the retry ladder.
+  const detailed = (deps.moderator as DetailedModerator).tier2Detailed;
+  if (detailed) {
+    const judged = await detailed.call(deps.moderator, input);
+    return {
+      result: judged.result,
+      model: judged.model,
+      promptVersion,
+      usage: judged.usage ?? undefined,
+    };
+  }
   const raw = (await deps.moderator.tier2(input)) as RichTier2Result;
   return {
     result: raw,
     model: raw.model ?? deps.modelT2 ?? "unknown",
-    promptVersion: raw.promptVersion ?? deps.promptVersion ?? "unknown",
+    promptVersion: raw.promptVersion ?? promptVersion,
     usage: raw.usage,
   };
 }
@@ -932,7 +944,7 @@ async function processSecondReadJob(
     await sql`
       insert into moderation_text_cache
         (text_hash, form, scope, writer_id, outcome, reason, prompt_version)
-      values (${textCacheHash(reviewText.text, reviewText.form)}, ${reviewText.form},
+      values (${await wpTextHash(reviewText.text, reviewText.form)}, ${reviewText.form},
         'writer', ${reviewText.writer_id}, 'pass', ${result.reason},
         ${call.promptVersion})
       on conflict (text_hash, form, writer_id) where scope = 'writer'
@@ -1073,6 +1085,7 @@ export function reviewWorkerDepsFromEnv(sql: Sql): ReviewWorkerDeps {
   return {
     moderatorSql: sql,
     moderator: createModeratorFromEnv(env),
+    promptVersion: PROMPT_VERSION,
     mode: moderationModeOf(env),
     modelT2: env.MODERATION_MODEL_T2,
     budgetUsd: moderationBudgetUsdOf(env),
@@ -1105,7 +1118,7 @@ async function runKickedDrain(partial?: Partial<ReviewWorkerDeps>): Promise<void
     tier2Call: partial?.tier2Call,
     mode: partial?.mode ?? moderationModeOf(getEnv()),
     modelT2: partial?.modelT2 ?? getEnv().MODERATION_MODEL_T2,
-    promptVersion: partial?.promptVersion,
+    promptVersion: partial?.promptVersion ?? PROMPT_VERSION,
     priceForModel: partial?.priceForModel,
     budgetUsd: partial?.budgetUsd ?? moderationBudgetUsdOf(getEnv()),
     founderAlertEmail:

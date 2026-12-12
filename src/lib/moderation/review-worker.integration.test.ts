@@ -16,9 +16,9 @@ import {
   loadAttemptsView,
   loadQueue,
 } from "./queue";
+import { textHash } from "./deterministic";
 import {
   drainAiReviews,
-  textCacheHash,
   type ReviewWorkerDeps,
   type Tier2CallResult,
 } from "./review-worker";
@@ -1024,7 +1024,7 @@ describeDb("tier-2 worker budget, second read, reversal (plan 20 WP-D)", () => {
     expect(stats.kept).toBe(1);
     const cache = (await owner().sql`
       select outcome, writer_id from moderation_text_cache
-      where text_hash = ${textCacheHash(textKeep, "fragment")}`) as unknown as {
+      where text_hash = ${await textHash(textKeep, "fragment")}`) as unknown as {
       outcome: string;
       writer_id: string | null;
     }[];

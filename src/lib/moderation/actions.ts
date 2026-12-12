@@ -3,7 +3,11 @@ import { StitchedError } from "@/data/errors";
 import { audit } from "@/lib/audit";
 import { setWriterGuc } from "@/lib/auth/require-writer";
 import { clearMarkPins } from "@/lib/handmarks/service";
-import { threadLabel } from "@/lib/notifications/bell-payload";
+import {
+  colorSeqForHand,
+  quoteLead,
+  threadLabel,
+} from "@/lib/notifications/bell-payload";
 import {
   invalidateHandMarks as defaultInvalidateHandMarks,
   invalidateThreads as defaultInvalidateThreads,
@@ -21,6 +25,7 @@ import type {
 } from "./moderate";
 import { rateLimitAllow, rateLimitRecord } from "@/lib/rate-limit";
 import { validatePublishText } from "@/lib/writes/stitch";
+import { PROMPT_VERSION } from "./prompts";
 
 // Moderation action cores (plan 10, D-31). The admin page binds these
 // as Server Actions (the plan 05 cores/wrappers split); each core
@@ -121,6 +126,8 @@ function invalidateWriterOf(deps: ModerationDeps, penName: string | null): void 
 type StitchContextRow = {
   thread_id: string;
   seq: number;
+  text: string;
+  hand_id: string;
   hidden_at: Date | string | null;
   quarantined_at?: Date | string | null;
   display_pen_name: string | null;
@@ -133,7 +140,8 @@ async function stitchContext(
   stitchId: string,
 ): Promise<StitchContextRow> {
   const rows = (await tx`
-    select s.thread_id as thread_id, s.seq as seq, s.hidden_at as hidden_at,
+    select s.thread_id as thread_id, s.seq as seq, s.text as text,
+           s.hand_id as hand_id, s.hidden_at as hidden_at,
            s.quarantined_at as quarantined_at,
            s.display_pen_name as display_pen_name, t.title as thread_title,
            (select o.text from stitches o
@@ -837,11 +845,13 @@ export async function aiDismissReports(
 /**
  * Tier-2 keep of a quarantined stitch (system actor): hidden_at and
  * quarantined_at cleared (threads pair for openings) so the stitch
- * publishes. Fan-out is NOT stamped here: the fanout definer is
- * session-bound (D-04) and the worker holds no writer session —
- * recipients get no bell row for this stitch until a moderator
- * fanout arm exists (recorded deviation in build notes).
- * Already-cleared stitches are a no-op.
+ * publishes, then fan-out through the moderator arm
+ * (`ai_fanout_stitch_notifications`, 0006) — the session fanout
+ * definer cannot run here (D-04, no writer session), so the arm
+ * derives thread/hand/author from the stitch row in SQL. Bell rows
+ * stamp their quote + label in this same transaction, exactly like
+ * plan 05's publish step 10. Already-cleared stitches are a no-op
+ * (no second fan-out: the stitched dedupe would swallow it anyway).
  */
 export async function aiPublishQuarantined(
   deps: SystemModerationDeps,
@@ -865,6 +875,27 @@ export async function aiPublishQuarantined(
           update threads set hidden_at = null
           where id = ${stitch.thread_id}`;
       }
+      const handRows = (await tx`
+        select hand_id from stitches
+        where thread_id = ${stitch.thread_id} order by seq asc`) as unknown as {
+        hand_id: string;
+      }[];
+      const colorSeq =
+        colorSeqForHand(
+          handRows.map((row) => row.hand_id),
+          stitch.hand_id,
+        ) ?? 1;
+      await tx`
+        select restricted.ai_fanout_stitch_notifications(
+          ${input.stitchId}::uuid, ${colorSeq}) as inserted`;
+      const label = threadLabel(
+        stitch.thread_title,
+        stitch.opening_text ?? stitch.text,
+      );
+      await tx`
+        update notifications
+        set stitch_lead = ${quoteLead(stitch.text).text}, thread_label = ${label}
+        where stitch_id = ${input.stitchId} and kind = 'stitched'`;
       return {
         threadId: stitch.thread_id,
         penName: stitch.display_pen_name,
@@ -950,7 +981,7 @@ export async function submitSecondRead(
         values (${contextStitchId}, 'hold', null, null, null,
           ${JSON.stringify(screens)}::jsonb, ${form}, ${counted.unit},
           ${counted.units}, ${deps.model ?? "none"},
-          ${deps.promptVersion ?? "unknown"}, ${deps.mode ?? "observe"}, false)
+          ${deps.promptVersion ?? PROMPT_VERSION}, ${deps.mode ?? "observe"}, false)
         returning id`) as unknown as { id: string }[];
       const attemptId = attemptRows[0]?.id;
       if (attemptId === undefined) throw new StitchedError("unknown");

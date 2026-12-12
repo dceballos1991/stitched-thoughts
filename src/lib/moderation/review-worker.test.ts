@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { renderModerationBudgetAlert } from "@/lib/email/templates";
+import { textHash } from "./deterministic";
 import {
   categoryForReason,
   emptyReviewStats,
   summariseReports,
-  textCacheHash,
 } from "./review-worker";
 
 // Plan 20 WP-D unit pins: category derivation, cache hashing,
@@ -36,22 +36,22 @@ describe("categoryForReason", () => {
   });
 });
 
-describe("textCacheHash", () => {
-  it("is stable under NFC and whitespace normalisation", () => {
-    const a = textCacheHash("hello   world\nagain", "fragment");
-    const b = textCacheHash("hello world again", "fragment");
+describe("textHash (WP-B cache key, shared with publish)", () => {
+  it("is stable under NFC and whitespace normalisation", async () => {
+    const a = await textHash("hello   world\nagain", "fragment");
+    const b = await textHash("hello world again", "fragment");
     expect(a).toBe(b);
-    expect(textCacheHash("café words", "story")).toBe(
-      textCacheHash("café words", "story"),
+    expect(await textHash("café words", "story")).toBe(
+      await textHash("café words", "story"),
     );
   });
 
-  it("separates forms and texts", () => {
-    expect(textCacheHash("same words", "fragment")).not.toBe(
-      textCacheHash("same words", "story"),
+  it("separates forms and texts", async () => {
+    expect(await textHash("same words", "fragment")).not.toBe(
+      await textHash("same words", "story"),
     );
-    expect(textCacheHash("one", "fragment")).not.toBe(
-      textCacheHash("two", "fragment"),
+    expect(await textHash("one", "fragment")).not.toBe(
+      await textHash("two", "fragment"),
     );
   });
 });

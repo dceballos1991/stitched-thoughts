@@ -235,28 +235,19 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     setText(next);
   };
 
-  /* Ask for the consented second read (plan 20): WP-D owns the intake
-     action in src/lib/moderation/actions; imported by computed
-     specifier until it lands, failures stated quietly, never a door
-     that pretends. Integrator aligns the call shape with WP-D. */
+  /* Ask for the consented second read (plan 20): the data-layer
+     `requestSecondRead` binds WP-D's `submitSecondRead` core in the
+     http arm and the fake's settle path in the sim arm. Failures are
+     stated quietly, never a door that pretends. */
   const askSecondRead = async () => {
     setSecondReadBusy(true);
     try {
-      const specifier = "@/lib/moderation/actions";
-      const actions = (await import(specifier)) as {
-        requestSecondRead?: (input: {
-          text: string;
-          threadId: string;
-          signature: Signature;
-        }) => Promise<unknown>;
-      };
-      if (typeof actions.requestSecondRead !== "function") {
+      if (typeof client.requestSecondRead !== "function") {
         throw new Error("second read unavailable");
       }
-      await actions.requestSecondRead({
+      await client.requestSecondRead({
         text: text.trim(),
         threadId: thread.id,
-        signature,
       });
       setSecondReadAsked(true);
     } catch {

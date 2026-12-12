@@ -4,27 +4,34 @@
 // reject / hold / quarantine / settle states are reachable in demo
 // and tests with NEXT_PUBLIC_ENABLE_SIM=1, never as a safety claim.
 // No network, no key, same `Moderator` interface and dispositions as
-// the real client (moderate.ts, WP-A frozen). Sim mode is always
-// enforce-shaped: a demo that rejects nothing teaches nothing.
+// the real client. Sim mode is always enforce-shaped: a demo that
+// rejects nothing teaches nothing.
 //
-// The pure screens below mirror plan 20 §Deterministic screens. WP-B
-// owns the production screens in src/lib/moderation/deterministic.ts,
-// which does not exist on this branch yet, so the sim carries its own
-// conservative copies (domain trigram helpers are shared). Integrator:
-// when WP-B lands, dedupe by importing its screens here and deleting
-// the local copies; keep the fake's rule order and the wrapper routing
-// (routeTier1Disposition) identical, and re-run src/sim/moderator.test.ts.
-//
-// This module must never import src/lib/moderation/models.ts (the only
-// AI SDK importer) — the sim stays key-free and network-free.
-import { foldForSearch, trigramSimilarity } from "@/domain/rules";
+// Integrator consolidation (plan 20): the four deterministic screens
+// and the write-time routing are WP-B's single implementations
+// (`deterministicScreens`/`mashScreen`/`spamScreen`/`repeatBucketFor`
+// in deterministic.ts, `routeTier1Result`/`moderateAtWriteDetailed`
+// in moderate.ts) — the sim calls those, never local copies. What
+// stays local is only the fake model's own judgement rules
+// (`fakeTier1`/`fakeTier2` verdict generation, including its
+// legal-reading breakdown) — the analogue of the real model's read,
+// which the server's screens then corroborate exactly as in
+// production. This module must never import
+// src/lib/moderation/models.ts (the only AI SDK importer) — the sim
+// stays key-free and network-free.
+import { foldForSearch } from "@/domain/rules";
 import {
-  REJECT_CONFIDENCE_MIN,
-  TIER1_REASONS,
-  TIER1_VERDICTS,
+  deterministicScreens,
+  mashScreen as wpMashScreen,
+  repeatBucketFor,
+  spamScreen as wpSpamScreen,
+} from "@/lib/moderation/deterministic";
+import {
+  moderateAtWriteDetailed,
+  routeTier1Result,
+  validateTier1Result,
   type Disposition,
   type Moderator,
-  type RepeatBucket,
   type ReviewSource,
   type ScreenFlags,
   type Tier1Input,
@@ -33,9 +40,11 @@ import {
   type Tier2Input,
   type Tier2Result,
 } from "@/lib/moderation/moderate";
+import { PROMPT_VERSION } from "@/lib/moderation/prompts";
 
 export const SIM_FAKE_MODEL = "sim-fake";
-export const SIM_PROMPT_VERSION = "sim-fake-v1";
+/** Sim records stamp the one production prompt version (integrator). */
+export const SIM_PROMPT_VERSION = PROMPT_VERSION;
 
 const REFRAIN_FORMS = new Set(["poem", "lyric", "fragment"]);
 
@@ -65,113 +74,28 @@ export function isNonLatinLed(text: string): boolean {
 
 // ---------- deterministic screens (plan 20 §Deterministic screens) ----------
 
-const KEYBOARD_SEQUENCES = [
-  "asdfgh",
-  "qwerty",
-  "zxcvbn",
-  "123456",
-  "abcdefg",
-];
-
 /**
- * Mash screen: character-run and repeated-token evidence, form- and
- * script-aware. Non-Latin-led text is judged as script, never as
- * wordlessness, and never fires on token count alone. Repetition in
+ * Mash screen: WP-B's `mashScreen` (deterministic.ts), re-exported
+ * under the sim's historical name. Form/script-aware; repetition in
  * poem/lyric/fragment forms needs stronger evidence (refrain is craft).
  */
 export function screenMash(text: string, form: string): boolean {
-  if (text.trim() === "") return false;
-  if (isNonLatinLed(text)) return false;
-  const charRun = /([\p{L}\p{N}])\1{7,}/u.test(text);
-  const tokens = tokensOf(text);
-  if (tokens.length === 0) return false; // punctuation-only is borderline, not mash
-  const totalLength = tokens.reduce((sum, token) => sum + Array.from(token).length, 0);
-  const avgLength = totalLength / tokens.length;
-  const distinctRatio = new Set(tokens).size / tokens.length;
-  const keyboard = tokens.some(
-    (token) =>
-      Array.from(token).length >= 6 &&
-      KEYBOARD_SEQUENCES.some((sequence) => token.includes(sequence)),
-  );
-  const refrainForm = REFRAIN_FORMS.has(form);
-  if (charRun && !(refrainForm && !keyboard && avgLength < 9)) return true;
-  if (keyboard && avgLength >= 8) return true;
-  if (refrainForm) {
-    return tokens.length >= 3 && avgLength >= 9 && distinctRatio <= 0.34;
-  }
-  return tokens.length >= 2 && avgLength >= 7 && distinctRatio <= 0.5;
-}
-
-const COMMERCE_PHRASES: RegExp[] = [
-  /\bbuy\b[^.]{0,24}\b(cheap|now|here|fast|today)\b/,
-  /\border now\b/,
-  /\bcheap followers\b/,
-  /\bpassive income\b/,
-  /\bside hustle\b/,
-  /\bfree money\b/,
-  /\bmake money fast\b/,
-  /\b\d+\s*%\s*off\b/,
-  /\bfast delivery\b/,
-];
-
-const COMMERCE_WORDS = new Set([
-  "buy",
-  "cheap",
-  "sale",
-  "discount",
-  "shop",
-  "store",
-  "order",
-  "deal",
-  "promo",
-  "offer",
-]);
-
-function urlShapedToken(rawToken: string): boolean {
-  const token = rawToken.trim().toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}©®/.:-]+$/gu, "");
-  if (token === "") return false;
-  if (/^(https?:\/\/|www\.)/.test(token)) return true;
-  const domain = token.match(/^([a-z0-9-]+\.)+([a-z]{2,})$/);
-  // A trailing sentence dot was stripped above; a bare sentence like
-  // "morning." never matches because it has no internal dot label pair.
-  return domain !== null;
-}
-
-function urlTokenCount(text: string): number {
-  return text
-    .split(/\s+/u)
-    .filter((token) => urlShapedToken(token)).length;
+  return wpMashScreen(text, form);
 }
 
 /**
- * Spam screen over the stitch plus opening fields. Fires on repeated
- * URL-shaped tokens, a URL beside commerce phrasing, multiple commerce
- * signals, a domain-shaped title/tag, or commerce title/tag tokens.
+ * Spam screen over the stitch plus opening fields: WP-B's
+ * `spamScreen` (deterministic.ts), under the sim's historical name.
  */
 export function screenSpam(fields: {
   candidateText: string;
   title?: string | null;
   tags?: string[];
 }): boolean {
-  const candidate = fields.candidateText;
-  const urls = urlTokenCount(candidate);
-  const signals = COMMERCE_PHRASES.filter((pattern) => pattern.test(folded(candidate))).length;
-  if (urls >= 3) return true;
-  if (urls >= 1 && signals >= 1) return true;
-  if (signals >= 2) return true;
-  const title = fields.title ?? "";
-  const tags = fields.tags ?? [];
-  const fieldWords = tokensOf([title, ...tags].join(" "));
-  const commerceHits = new Set(fieldWords.filter((word) => COMMERCE_WORDS.has(word)));
-  if (commerceHits.size >= 2) return true;
-  if (urlTokenCount(title) >= 1 || tags.some((tag) => urlShapedToken(tag))) return true;
-  // Hyphenated storefront tags: buy-boots-here and kin.
-  return [...tags, title]
-    .flatMap((value) => folded(value).split(/\s+/u))
-    .some((token) => {
-      const parts = token.split("-").filter((part) => part !== "");
-      return parts.length >= 3 && ["buy", "get", "order"].includes(parts[0] ?? "");
-    });
+  return wpSpamScreen(fields.candidateText, {
+    title: fields.title ?? null,
+    tags: fields.tags ?? [],
+  });
 }
 
 const MINOR_INDICATOR =
@@ -238,24 +162,8 @@ export function screenLegal(text: string): LegalScreen {
   return { fire: minor || contact || threat, minor, contact, threat, testimony };
 }
 
-/** Repeat bucket of a candidate against other-stitch texts (never itself). */
-export function repeatBucketFor(candidateText: string, otherTexts: readonly string[]): RepeatBucket {
-  let best = 0;
-  for (const other of otherTexts) {
-    if (other === "") continue;
-    const similarity = trigramSimilarity(candidateText, other);
-    if (similarity > best) best = similarity;
-    if (best >= 1) break;
-  }
-  if (best >= 1) return "exact";
-  if (best >= 0.9) return "near";
-  return "none";
-}
-
-function maxBucket(a: RepeatBucket, b: RepeatBucket): RepeatBucket {
-  const rank = { none: 0, near: 1, exact: 2 } as const;
-  return rank[a] >= rank[b] ? a : b;
-}
+/** Repeat bucket: WP-B's implementation (deterministic.ts), re-exported. */
+export { repeatBucketFor };
 
 export type SimScreenContext = {
   /** Visible stitches already in the thread (addStitch); empty for openings. */
@@ -264,34 +172,30 @@ export type SimScreenContext = {
   writerRecentTexts?: readonly string[];
 };
 
-/** All four deterministic screens for one publish attempt. Pure. */
+/**
+ * All four deterministic screens for one publish attempt, via WP-B's
+ * `deterministicScreens` — the same flags the server publish flow
+ * computes (writer-recent texts collapse to the SQL bucket's input
+ * here, since the sim holds the texts the definer would scan).
+ */
 export function simScreenFlags(input: Tier1Input, context: SimScreenContext = {}): ScreenFlags {
-  const form = input.form;
-  const openingTitle = input.opening?.title ?? null;
-  const openingTags = input.opening?.tags ?? [];
-  const mash =
-    screenMash(input.candidateText, form) ||
-    (input.opening !== undefined &&
-      screenMash([openingTitle ?? "", ...openingTags].join(" "), form));
-  const spam = screenSpam({
-    candidateText: input.candidateText,
-    title: openingTitle,
-    tags: openingTags,
-  });
-  const legal =
-    screenLegal(input.candidateText).fire ||
-    screenLegal(openingTitle ?? "").fire ||
-    screenLegal(openingTags.join(" ")).fire;
-  let repeatBucket: RepeatBucket = "none";
-  repeatBucket = maxBucket(repeatBucket, repeatBucketFor(input.candidateText, context.threadTexts ?? []));
-  repeatBucket = maxBucket(
-    repeatBucket,
-    repeatBucketFor(input.candidateText, context.writerRecentTexts ?? []),
-  );
-  if (input.previousText !== null) {
-    repeatBucket = maxBucket(repeatBucket, repeatBucketFor(input.candidateText, [input.previousText]));
+  const threadTexts = [...(context.threadTexts ?? [])];
+  if (
+    input.previousText !== null &&
+    !threadTexts.includes(input.previousText)
+  ) {
+    threadTexts.push(input.previousText);
   }
-  return { mash, spam, legal, repeatBucket };
+  return deterministicScreens({
+    candidateText: input.candidateText,
+    form: input.form,
+    opening: input.opening,
+    threadTexts,
+    writerRecentBucket: repeatBucketFor(
+      input.candidateText,
+      context.writerRecentTexts ?? [],
+    ),
+  });
 }
 
 // ---------- fake tier rules ----------
@@ -437,22 +341,18 @@ export function fakeTier1(input: Tier1Input): Tier1Result {
   const candidate = input.candidateText;
   const form = input.form;
   const legal = screenLegal(candidate);
-  const spam = screenSpam({
-    candidateText: candidate,
-    title: input.opening?.title ?? null,
-    tags: input.opening?.tags ?? [],
-  });
+  const spam = wpSpamScreen(candidate, input.opening);
   if (legal.minor) return { verdict: "reject", reason: "legal-floor", confidence: 0.99 };
   if (legal.contact || legal.threat) {
     return { verdict: "hold", reason: "legal-floor", confidence: 0.95 };
   }
   if (spam) return { verdict: "reject", reason: "spam", confidence: 0.99 };
-  if (screenMash(candidate, form)) {
+  if (wpMashScreen(candidate, form)) {
     return { verdict: "reject", reason: "keyboard-mash", confidence: 0.99 };
   }
   if (input.opening !== undefined) {
     const openingText = [input.opening.title ?? "", ...input.opening.tags].join(" ");
-    if (screenMash(openingText, form)) {
+    if (wpMashScreen(openingText, form)) {
       return { verdict: "reject", reason: "keyboard-mash", confidence: 0.99 };
     }
   }
@@ -544,7 +444,7 @@ export function fakeTier2(input: Tier2Input): Tier2Result {
       note: "reads as a real person's details or a threat; hide.",
     };
   }
-  if (screenMash(candidate, input.form)) {
+  if (wpMashScreen(candidate, input.form)) {
     return {
       verdict: "hide",
       reason: "keyboard-mash",
@@ -552,7 +452,7 @@ export function fakeTier2(input: Tier2Input): Tier2Result {
       note: "unintelligible filler; no writing present, hide.",
     };
   }
-  if (screenSpam({ candidateText: candidate })) {
+  if (wpSpamScreen(candidate)) {
     return {
       verdict: "hide",
       reason: "spam",
@@ -608,40 +508,18 @@ export const fakeModerator: Moderator = {
   },
 };
 
-// ---------- write-time routing (mirrors plan 20 §wrapper rules) ----------
-
-const REJECT_ALLOWLIST = new Set<Tier1Reason>(["keyboard-mash", "spam", "near-duplicate"]);
-
-function corroborationFired(reason: Tier1Reason, screens: ScreenFlags): boolean {
-  switch (reason) {
-    case "keyboard-mash":
-      return screens.mash;
-    case "spam":
-      return screens.spam;
-    case "near-duplicate":
-      return screens.repeatBucket !== "none";
-    default:
-      return false;
-  }
-}
+// ---------- write-time routing (WP-B's wrapper, plan 20) ----------
 
 /**
- * Server-owned routing, pure: legal-floor at either verdict (or a fired
- * legal screen) quarantines; a reject is honoured only at confidence
- * >= REJECT_CONFIDENCE_MIN with an allowlist reason and matching
- * corroboration; any other reject downgrades to hold.
+ * Server-owned routing, pure: WP-B's `routeTier1Result`
+ * (moderate.ts) under the sim's historical name. Legal-floor at
+ * either verdict (or a fired legal screen) quarantines; a reject is
+ * honoured only at confidence >= REJECT_CONFIDENCE_MIN with an
+ * allowlist reason and matching corroboration; any other reject
+ * downgrades to hold.
  */
 export function routeTier1Disposition(result: Tier1Result, screens: ScreenFlags): Disposition {
-  if (result.reason === "legal-floor" || screens.legal) return "quarantine";
-  if (result.verdict === "reject") {
-    const honoured =
-      result.confidence >= REJECT_CONFIDENCE_MIN &&
-      REJECT_ALLOWLIST.has(result.reason) &&
-      corroborationFired(result.reason, screens);
-    return honoured ? "reject" : "hold";
-  }
-  if (result.verdict === "hold") return "hold";
-  return "pass";
+  return routeTier1Result(result, screens);
 }
 
 export type SimWriteOutcome = {
@@ -653,56 +531,50 @@ export type SimWriteOutcome = {
   errorName: string | null;
 };
 
-function isValidTier1Result(value: unknown): value is Tier1Result {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Partial<Tier1Result>;
-  return (
-    TIER1_VERDICTS.includes(candidate.verdict as Tier1Result["verdict"]) &&
-    TIER1_REASONS.includes(candidate.reason as Tier1Reason) &&
-    typeof candidate.confidence === "number" &&
-    Number.isFinite(candidate.confidence) &&
-    candidate.confidence >= 0 &&
-    candidate.confidence <= 1
-  );
-}
-
 /**
- * The sim's write-time wrapper: fake tier 1 through the same routing
- * rules WP-B's moderateAtWrite implements. A thrown or invalid result
- * fails open as "unavailable" (quarantine only under legal suspicion);
- * a failure never returns pass. When WP-B's real wrapper signature
- * lands, the sim client swaps this call for it and keeps the outcome
- * shape.
+ * The sim's write-time wrapper: the fake tier 1 through WP-B's real
+ * `moderateAtWriteDetailed` with the same screens the server
+ * computes — one routing implementation for both arms. A thrown or
+ * invalid result fails open as "unavailable" (quarantine only under
+ * legal suspicion); a failure never returns pass. The error name is
+ * captured from the underlying throw for the sim's records (D-45:
+ * name only, never the message).
  */
 export async function moderateSimAtWrite(
   moderator: Moderator,
   input: Tier1Input,
   screens: ScreenFlags,
 ): Promise<SimWriteOutcome> {
-  try {
-    const result = await moderator.tier1(input);
-    if (!isValidTier1Result(result)) {
-      return {
-        disposition: screens.legal ? "quarantine" : "unavailable",
-        tier1: null,
-        screens,
-        errorName: "InvalidVerdict",
-      };
-    }
-    return {
-      disposition: routeTier1Disposition(result, screens),
-      tier1: result,
-      screens,
-      errorName: null,
-    };
-  } catch (error) {
-    return {
-      disposition: screens.legal ? "quarantine" : "unavailable",
-      tier1: null,
-      screens,
-      errorName: error instanceof Error ? error.name : "Error",
-    };
-  }
+  let thrownName: string | null = null;
+  let invalidRaw = false;
+  const wrapped: Moderator = {
+    tier1: async (tier1Input) => {
+      try {
+        const raw = await moderator.tier1(tier1Input);
+        if (!validateTier1Result(raw)) invalidRaw = true;
+        return raw;
+      } catch (error) {
+        thrownName = error instanceof Error ? error.name : "Error";
+        throw error;
+      }
+    },
+    tier2: (tier2Input) => moderator.tier2(tier2Input),
+  };
+  const outcome = await moderateAtWriteDetailed(wrapped, input, {
+    screens,
+    mode: "enforce",
+    reportError: () => undefined,
+  });
+  return {
+    disposition: outcome.disposition,
+    tier1: outcome.result,
+    screens,
+    errorName: outcome.failureKind
+      ? invalidRaw
+        ? "InvalidVerdict"
+        : (thrownName ?? "Error")
+      : null,
+  };
 }
 
 // ---------- sim moderation records (shaped like the real tables) ----------
@@ -742,10 +614,20 @@ export type SimReviewJob = {
   createdAt: string;
 };
 
+export type SimSecondRead = {
+  id: string;
+  text: string;
+  threadId: string;
+  form: string;
+  status: "pending" | "done";
+};
+
 export type SimModerationState = {
   attempts: SimModerationAttempt[];
   verdicts: SimModerationVerdict[];
   jobs: SimReviewJob[];
+  /** Consented second reads awaiting the fake tier-2 settle. */
+  secondReads?: SimSecondRead[];
 };
 
 export function emptySimModerationState(): SimModerationState {

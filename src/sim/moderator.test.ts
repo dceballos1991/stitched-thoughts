@@ -174,8 +174,11 @@ describe("wrapper routing", () => {
         throw new Error("unused");
       },
     };
+    // WP-B wrapper semantics (integrator): invalid output holds at
+    // borderline (publishes + queues), never passes or unavailable.
     await expect(moderateSimAtWrite(invalid, input, clean)).resolves.toMatchObject({
-      disposition: "unavailable",
+      disposition: "hold",
+      tier1: null,
       errorName: "InvalidVerdict",
     });
   });
@@ -313,9 +316,16 @@ describe("sim client publish and settle (WP-E wiring)", () => {
     ).rejects.toMatchObject({ code: "second-read" });
     const spent = client.getSnapshot().me?.wordsUsedToday ?? 0;
     expect(spent).toBeGreaterThan(0); // spool debited once, at quarantine
-    const threadId =
-      client.getSnapshot().threads.find((thread) => thread.stitches.length === 0)?.id ?? "";
-    expect(threadId).not.toBe("");
+    // Quarantined opening: no empty thread is served (thread hidden
+    // with its stitch, mirroring the server insert).
+    expect(
+      client.getSnapshot().threads.some((thread) => thread.stitches.length === 0),
+    ).toBe(false);
+    expect(
+      client.getSnapshot().threads.some((thread) =>
+        thread.stitches.some((stitch) => stitch.text === legalText),
+      ),
+    ).toBe(false);
     // Retry with the same mutation id: still waiting, no second debit.
     await expect(
       client.openThread({
@@ -329,9 +339,11 @@ describe("sim client publish and settle (WP-E wiring)", () => {
       }),
     ).rejects.toMatchObject({ code: "second-read" });
     expect(client.getSnapshot().me?.wordsUsedToday).toBe(spent);
-    // Next client read settles: tier 2 hides, a moderation notice lands.
-    const settled = await client.fetchThread(threadId);
-    expect(settled?.stitches).toHaveLength(0);
+    // Next client read settles: tier 2 hides, a moderation notice lands,
+    // and the thread stays hidden (never served empty).
+    expect(
+      client.getSnapshot().threads.some((thread) => thread.stitches.length === 0),
+    ).toBe(false);
     const { notifications } = await client.fetchNotificationsPage(undefined);
     const all = [
       ...notifications,
@@ -355,8 +367,14 @@ describe("sim client publish and settle (WP-E wiring)", () => {
         tags: [],
       }),
     ).rejects.toMatchObject({ code: "second-read" });
-    const threadId =
-      client.getSnapshot().threads.find((thread) => thread.stitches.length === 0)?.id ?? "";
+    // A paged read settles the quarantine (silent settling does not
+    // refresh the cached snapshot): keep clears the thread + stitch
+    // stamps, so the thread appears in the feed with its stitch.
+    const page = await client.fetchFeedPage("open");
+    const card = page.cards.find((entry) =>
+      entry.visibleStitches.some((stitch) => stitch.text === storyText),
+    );
+    const threadId = card?.id ?? "";
     expect(threadId).not.toBe("");
     const settled = await client.fetchThread(threadId);
     expect(settled?.stitches).toHaveLength(1);

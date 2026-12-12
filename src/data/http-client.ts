@@ -187,6 +187,8 @@ export type HttpTransport = {
   suggestTags(prefix: string): Promise<string[]>;
   openThread(input: Parameters<typeof mutationActions.openThread>[0]): Promise<Thread>;
   addStitch(input: { threadId: string; text: string; signature: Stitch["signature"]; clientMutationId: string }): Promise<Stitch>;
+  /** Optional: transports predating the plan-20 second read may omit it. */
+  requestSecondRead?(input: { text: string; threadId: string }): Promise<void>;
   knot(threadId: string): Promise<void>;
   invite(input: { threadId: string; penName: string }): Promise<void>;
   toggleKeep(threadId: string): Promise<void>;
@@ -228,6 +230,7 @@ export function defaultHttpTransport(): HttpTransport {
     suggestTags: (prefix) => readActions.suggestTags(prefix),
     openThread: (input) => mutationActions.openThread(input),
     addStitch: (input) => mutationActions.addStitch(input),
+    requestSecondRead: (input) => mutationActions.requestSecondRead(input),
     knot: (threadId) => mutationActions.knot(threadId),
     invite: (input) => mutationActions.invite(input),
     toggleKeep: (threadId) => mutationActions.toggleKeep(threadId),
@@ -795,6 +798,15 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       }
       await refreshMe();
       return stitch;
+    },
+
+    async requestSecondRead(input) {
+      if (!(await transportReady())) throw new StitchedError("offline");
+      const requestSecondRead = transport.requestSecondRead;
+      if (typeof requestSecondRead !== "function") {
+        throw new StitchedError("unknown");
+      }
+      await guard(() => requestSecondRead(input));
     },
 
     async knot(threadId) {

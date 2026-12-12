@@ -624,3 +624,20 @@ export function createModeratorForModel(
 ): DetailedModerator {
   return buildModerator(env, modelId, modelId, deps);
 }
+
+/**
+ * Eval-runner loader name (plan 20 WP-F seam, integrator): the eval
+ * script loads `createModeratorForModelId(modelId, env)` and permits
+ * eval-only registry ids (openrouter/*) through this entry point only.
+ * Production code must use `createModeratorFromEnv`.
+ */
+export function createModeratorForModelId(
+  modelId: ModelId | string,
+  env: Env,
+  deps: ModeratorFactoryDeps = {},
+): DetailedModerator {
+  return buildModerator(env, modelId, modelId, {
+    ...deps,
+    allowEvalOnly: true,
+  });
+}

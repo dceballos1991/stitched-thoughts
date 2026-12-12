@@ -861,7 +861,21 @@ describeDb("02b schema invariants", () => {
       "22023",
     );
 
-    await sql`update restricted.reveal_limits set daily_cap = 1 where id = 1`;
+    // Cap relative to today's existing reveals (integrator): other
+    // integration files share this database-global daily counter, so
+    // an absolute cap of 1 flakes when a prior file revealed first.
+    const capRows = (await sql`
+      select daily_cap from restricted.reveal_limits where id = 1`) as unknown as {
+      daily_cap: number;
+    }[];
+    const originalCap = capRows[0]?.daily_cap ?? 5;
+    const countRows = (await sql`
+      select count(*)::int as n from restricted.reveal_audit
+      where created_at >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`) as unknown as {
+      n: number;
+    }[];
+    const revealedToday = countRows[0]?.n ?? 0;
+    await sql`update restricted.reveal_limits set daily_cap = ${revealedToday + 1} where id = 1`;
     try {
       const revealed = await withModeratorGuc(
         ownerWriter.sessionHash,
@@ -879,7 +893,7 @@ describeDb("02b schema invariants", () => {
         "42501",
       );
     } finally {
-      await sql`update restricted.reveal_limits set daily_cap = 5 where id = 1`;
+      await sql`update restricted.reveal_limits set daily_cap = ${originalCap} where id = 1`;
     }
 
     const audit = await sql<

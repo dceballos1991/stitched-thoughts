@@ -178,7 +178,11 @@ type InternalMe = Omit<Me, "handMark"> & { handMarkRef?: string | null };
    carry `keptByMe` for shape compatibility with the domain helpers;
    snapshots always recompute it from the reader's keeps, so the stored
    value is never read. */
-type InternalThread = Omit<Thread, "stitches" | "dailyLineHead"> & { stitches: InternalStitch[] };
+type InternalThread = Omit<Thread, "stitches" | "dailyLineHead"> & {
+  stitches: InternalStitch[];
+  /** Quarantined opening: thread hidden with its stitch (plan 20). */
+  hiddenAt?: string | null;
+};
 type InternalState = Omit<ClientState, "threads" | "me"> & {
   threads: InternalThread[];
   me: InternalMe | null;
@@ -414,6 +418,7 @@ function threadsBeforeBoundary(
   const cutoff = Date.parse(boundaryIso);
   return threads.map((thread) => ({
     ...thread,
+    ...(thread.hiddenAt ? { hiddenAt: thread.hiddenAt } : {}),
     stitches: thread.stitches.filter((stitch) => {
       if (!isServedStitch(stitch)) return false;
       const at = Date.parse(stitch.createdAt);
@@ -516,7 +521,7 @@ function toSnapshot(
     // ever enters a snapshot. Drafts are the current owner's bucket
     // only (F11).
     feedRotationKey: internal.feedRotationKey ?? "",
-    threads: internal.threads.map((thread) => ({
+    threads: internal.threads.filter((thread) => !thread.hiddenAt).map((thread) => ({
       id: thread.id,
       form: thread.form,
       title: thread.title,
@@ -1371,7 +1376,12 @@ export function createSimClient(): SimClient {
     if (settling || settleSuppressed) return;
     target.moderation ??= emptySimModerationState();
     const moderation = target.moderation;
-    if (!moderation.jobs.some((job) => job.status === "pending")) return;
+    if (
+      !moderation.jobs.some((job) => job.status === "pending") &&
+      !(moderation.secondReads ?? []).some((entry) => entry.status === "pending")
+    ) {
+      return;
+    }
     settling = true;
     try {
       for (const job of moderation.jobs) {
@@ -1436,12 +1446,86 @@ export function createSimClient(): SimClient {
         if (result.verdict === "keep") {
           stitch.hiddenAt = null;
           stitch.quarantinedAt = null;
+          if (ownerThread.stitches[0]?.id === stitch.id) {
+            ownerThread.hiddenAt = null;
+          }
         } else if (result.verdict === "hide") {
           stitch.hiddenAt = stampIso(target.now);
           stitch.quarantinedAt = null;
+          if (ownerThread.stitches[0]?.id === stitch.id) {
+            ownerThread.hiddenAt = stampIso(target.now);
+          }
           if (target.me !== null && stitch.ownerPenName === target.me.penName) {
             pushNotification(target, "moderation", ownerThread.id, null, stitch.id);
           }
+        }
+      }
+      // Consented second reads settle here too (plan 20): the fake
+      // tier 2 reads the submitted words against the thread; the
+      // writer gets the category bell row, never the words back.
+      for (const secondRead of moderation.secondReads ?? []) {
+        if (secondRead.status !== "pending") continue;
+        const thread = target.threads.find((entry) => entry.id === secondRead.threadId);
+        const served = thread
+          ? thread.stitches.filter(isServedStitch)
+          : [];
+        const handNumber = new Map<string, number>();
+        for (const entry of served) {
+          if (!handNumber.has(entry.hand)) handNumber.set(entry.hand, handNumber.size + 1);
+        }
+        const result = fakeTier2({
+          candidateText: secondRead.text,
+          thread: served.map((entry) => ({
+            hand: handNumber.get(entry.hand) ?? 1,
+            text: entry.text,
+          })),
+          form: secondRead.form,
+          priorTier1: null,
+          reportSummary: null,
+        });
+        const verdictId = randomId("modverdict");
+        moderation.verdicts = [
+          ...moderation.verdicts,
+          {
+            id: verdictId,
+            stitchId: secondRead.id,
+            tier: 2 as const,
+            verdict: result.verdict,
+            reason: result.reason,
+            confidence: result.confidence,
+            model: SIM_FAKE_MODEL,
+            promptVersion: SIM_PROMPT_VERSION,
+            mode: "enforce" as const,
+            createdAt: stampIso(target.now),
+          },
+        ].slice(-500);
+        secondRead.status = "done";
+        if (target.me !== null) {
+          const category =
+            result.verdict === "keep"
+              ? "second-read-kept"
+              : result.reason === "spam" || result.reason === "near-duplicate"
+                ? "spam-repeat"
+                : result.reason === "graphic-sexual"
+                  ? "graphic"
+                  : result.reason === "legal-floor"
+                    ? "legal-dox"
+                    : "not-writing";
+          target.notifications = pruneNotificationList(
+            [
+              ...target.notifications,
+              {
+                id: randomId("notif"),
+                kind: "moderation" as const,
+                threadId: secondRead.threadId,
+                penName: null,
+                moderationCategory: category,
+                createdAt: stampIso(target.now),
+                read: false,
+              },
+            ],
+            MAX_NOTIFICATIONS,
+          );
         }
       }
     } finally {
@@ -2635,6 +2719,9 @@ export function createSimClient(): SimClient {
         knottedAt: null,
         keptByMe: false,
         stitches: [stitch],
+        // Quarantined opening: the thread hides with its stitch, so
+        // no empty thread is ever served (mirrors the server insert).
+        ...(quarantined ? { hiddenAt: stampIso(draft.now) } : {}),
       };
       draft.threads.push(thread);
       draft.keepsBy[threadId] = [];
@@ -3111,6 +3198,37 @@ export function createSimClient(): SimClient {
       );
       if (!exists) me.blockedHands = [...me.blockedHands, { threadId, hand }];
       commit(draft);
+    },
+
+    async requestSecondRead({ text, threadId }: { text: string; threadId: string }) {
+      const draft = freshDraft();
+      const me = requireMe(draft);
+      const thread = findThread(draft, threadId);
+      validateStitchWords(text, me, snapshotThread(draft, thread));
+      draft.moderation ??= emptySimModerationState();
+      draft.moderation.secondReads = [
+        ...(draft.moderation.secondReads ?? []),
+        {
+          id: randomId("secondread"),
+          text: text.trim(),
+          threadId,
+          form: thread.form,
+          status: "pending" as const,
+        },
+      ].slice(-100);
+      recordModerationAttempt(
+        draft,
+        null,
+        {
+          disposition: "hold",
+          tier1: null,
+          screens: { mash: false, spam: false, legal: false, repeatBucket: "none" },
+          errorName: null,
+        },
+        thread.form,
+        "hold",
+      );
+      commitPublish(draft);
     },
 
     async report(stitchId) {

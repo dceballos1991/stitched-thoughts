@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import { getEnv } from "@/lib/env";
 import {
   PRIVACY_INTRO,
   PRIVACY_SECTIONS,
   RETENTION_ROWS,
   SUBPROCESSORS,
+  subprocessorListForEnv,
 } from "@/lib/moderation/legal-content";
 
 // Public privacy page (plan 10, D-48). Founder/counsel supply final
@@ -15,6 +17,15 @@ export const metadata: Metadata = {
 };
 
 export default function PrivacyPage() {
+  // M14: AI-moderation vendor rows derive from the configured model
+  // ids (registry-derived, never hard-coded). Unreadable env falls
+  // back to the base list so the page never fails closed.
+  let subprocessors = SUBPROCESSORS;
+  try {
+    subprocessors = subprocessorListForEnv(getEnv());
+  } catch {
+    subprocessors = SUBPROCESSORS;
+  }
   return (
     <section className="mx-auto max-w-column">
       <h1 className="font-serif text-title">privacy.</h1>
@@ -36,7 +47,7 @@ export default function PrivacyPage() {
           the handful of services that touch this house, and where:
         </p>
         <ul className="mt-3 flex flex-col gap-2">
-          {SUBPROCESSORS.map((subprocessor) => (
+          {subprocessors.map((subprocessor) => (
             <li key={subprocessor.name} className="text-ui">
               <span className="font-mono text-meta text-ink-soft">
                 {subprocessor.name}

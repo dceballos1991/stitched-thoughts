@@ -24,6 +24,9 @@ import {
   markThreadReadCore,
   setReadLanguagesCore,
 } from "@/lib/writes/read-markers";
+import { submitSecondRead } from "@/lib/moderation/actions";
+import { PROMPT_VERSION } from "@/lib/moderation/prompts";
+import { getEnv, moderationModeOf } from "@/lib/env";
 
 async function resolveHeaders(headers?: Headers): Promise<Headers> {
   if (headers) return headers;
@@ -83,6 +86,48 @@ export async function addStitch(
   headers?: Headers,
 ): Promise<Stitch> {
   return addStitchCore(input, await writeDeps(headers));
+}
+
+/**
+ * Consented second read (plan 20, D-53): binds WP-D's
+ * `submitSecondRead` core as the composer-facing Server Action.
+ * The thread form rides the review text so the worker's writer
+ * cache key matches the publish lookup hash (`textHash` over
+ * text + thread form). Signature is not part of the submission —
+ * no stitch is written until tier 2 keeps the words.
+ */
+export async function requestSecondRead(
+  input: { text: string; threadId: string },
+  headers?: Headers,
+): Promise<void> {
+  const deps = await writeDeps(headers);
+  let form: string | undefined;
+  if (input.threadId.trim() !== "") {
+    const rows = (await deps.sql`
+      select form from threads where id = ${input.threadId} limit 1`) as unknown as {
+      form: string;
+    }[];
+    form = rows[0]?.form;
+  }
+  let envModel: string | undefined;
+  let envMode: "observe" | "enforce" | undefined;
+  try {
+    const env = getEnv();
+    envModel = env.MODERATION_MODEL_T1;
+    envMode = moderationModeOf(env);
+  } catch {
+    // Env unreadable: the core stamps prompt version and observe.
+  }
+  await submitSecondRead(
+    {
+      runtimeSql: deps.sql,
+      writer: deps.writer,
+      model: envModel ?? "none",
+      promptVersion: PROMPT_VERSION,
+      mode: envMode,
+    },
+    { text: input.text, form, threadId: input.threadId },
+  );
 }
 
 export async function knot(threadId: string, headers?: Headers): Promise<void> {

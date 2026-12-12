@@ -193,6 +193,14 @@ export type StitchedClient = {
    */
   getPublicStats?(penName: string): Promise<PublicStats | null>;
   /**
+   * Consented second read of rejected words (plan 20, D-53): submits
+   * the kept draft text for a tier-2 read in the thread's context.
+   * Optional while test doubles grow into it; the real arms bind
+   * WP-D's `submitSecondRead` core. Resolves once queued; the
+   * outcome arrives as a bell notice, never inline.
+   */
+  requestSecondRead?(input: { text: string; threadId: string }): Promise<void>;
+  /**
    * Existing tags for converging spellings (privacy F17): the prefix
    * is trimmed and one leading `#` is optional. Whole-tag prefix
    * matches come first, then token-score matches; ties are
