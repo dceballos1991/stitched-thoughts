@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import GlobalError from "./global-error";
 
@@ -8,7 +8,7 @@ import GlobalError from "./global-error";
 describe("global-error boundary", () => {
   it("renders the quiet copy with a link home and leaks nothing", () => {
     const secret = "postgres://user:hunter2@db exploded";
-    render(<GlobalError error={new Error(secret)} />);
+    const { unmount } = render(<GlobalError error={new Error(secret)} />);
     expect(
       screen.getByRole("heading", { level: 1, name: "something went wrong." }),
     ).toBeTruthy();
@@ -17,5 +17,8 @@ describe("global-error boundary", () => {
     expect(home.getAttribute("href")).toBe("/");
     expect(document.body.textContent).not.toContain("hunter2");
     expect(document.body.textContent).not.toContain("digest");
+    // Unmount inside act so React flushes its scheduled work before
+    // jsdom tears down (a load-dependent "window is not defined").
+    act(() => unmount());
   });
 });

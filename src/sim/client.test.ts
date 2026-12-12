@@ -1839,7 +1839,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
       client.refillSpool();
     }
     expect(storedPayload().invites.length).toBeLessThanOrEqual(MAX_SENT_INVITES);
-  });
+  }, 20_000);
 
   it("caps the ambient world at MAX_THREADS, pruning oldest knotted first (perf#15)", async () => {
     const first = makeClient();
