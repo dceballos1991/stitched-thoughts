@@ -21,6 +21,7 @@ const thread: Thread = {
     {
       id: "stitch-1",
       threadId: "thread-1",
+      parentStitchId: null,
       hand: "h1",
       signature: "named",
       penName: "late_ferry",
@@ -29,6 +30,7 @@ const thread: Thread = {
       createdAt: "2026-12-11T09:00:00.000Z",
     },
   ],
+  strands: [{ endStitchId: "stitch-1", length: 1, knotted: false }],
 };
 
 function stubMatchMedia(matches: boolean) {
@@ -240,6 +242,10 @@ describe("ShareButton", () => {
 
   it("offers native share only when the browser does, and stays quiet on cancel", async () => {
     stubMatchMedia(false);
+    // No canvas here: the card render fails soft (null context)
+    // and the share goes out without the file, as jsdom's real
+    // getContext would (minus its "not implemented" notice).
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const cancelled = new Error("dismissed quietly");
     cancelled.name = "AbortError";
     const share = vi.fn(async () => {
@@ -454,6 +460,7 @@ describe("ShareButton", () => {
         {
           id: "stitch-2",
           threadId: "thread-1",
+          parentStitchId: "stitch-1",
           hand: "h2",
           signature: "named",
           penName: "blocked_hand",
@@ -462,6 +469,7 @@ describe("ShareButton", () => {
           createdAt: "2026-12-11T09:30:00.000Z",
         },
       ],
+      strands: [{ endStitchId: "stitch-2", length: 2, knotted: false }],
     };
     const session = userEvent.setup();
     render(
@@ -520,6 +528,7 @@ describe("ShareStitchButton", () => {
       {
         id: "stitch-2",
         threadId: "thread-1",
+        parentStitchId: "stitch-1",
         hand: "h2",
         signature: "anonymous",
         penName: null,
@@ -528,6 +537,7 @@ describe("ShareStitchButton", () => {
         createdAt: "2026-12-11T09:30:00.000Z",
       },
     ],
+    strands: [{ endStitchId: "stitch-2", length: 2, knotted: false }],
   };
 
   it("opens a narrow slip with the stitch's place and byline as authored", async () => {

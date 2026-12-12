@@ -3,7 +3,8 @@
 // from a keeps primary-key lookup. The cached body is never mutated
 // and carries neither field; this overlay runs uncached per request.
 // Signed-out viewers make zero definer calls and get both false.
-import type { Thread } from "@/domain/types";
+import type { Stitch, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import type { PublicThreadBody } from "./thread-body";
 import {
   fetchHandMarksById,
@@ -44,6 +45,23 @@ export async function getThreadOverlay(
       .map((stitch) => stitch.handMarkId)
       .filter((id): id is string => id !== null),
   );
+  /* Strands (plan 19): real parent links and per-strand knot ends
+     ride the cached body; lengths recompute over this visible set. */
+  const stitches: Stitch[] = body.stitches.map((stitch) => ({
+    id: stitch.id,
+    threadId: body.id,
+    parentStitchId: stitch.parentStitchId,
+    hand: stitch.hand,
+    signature: stitch.signature,
+    penName: stitch.penName,
+    isMine: myHand !== null && stitch.hand === myHand,
+    handMark:
+      stitch.handMarkId !== null
+        ? (marks.get(stitch.handMarkId) ?? null)
+        : null,
+    text: stitch.text,
+    createdAt: stitch.createdAt,
+  }));
   return {
     id: body.id,
     form: body.form,
@@ -58,19 +76,7 @@ export async function getThreadOverlay(
     createdAt: body.createdAt,
     knottedAt: body.knottedAt,
     keptByMe,
-    stitches: body.stitches.map((stitch) => ({
-      id: stitch.id,
-      threadId: body.id,
-      hand: stitch.hand,
-      signature: stitch.signature,
-      penName: stitch.penName,
-      isMine: myHand !== null && stitch.hand === myHand,
-      handMark:
-        stitch.handMarkId !== null
-          ? (marks.get(stitch.handMarkId) ?? null)
-          : null,
-      text: stitch.text,
-      createdAt: stitch.createdAt,
-    })),
+    stitches,
+    strands: deriveStrands({ stitches, knottedAt: body.knottedAt }, body.knottedEndIds),
   };
 }

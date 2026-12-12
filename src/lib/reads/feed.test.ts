@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countForText } from "@/domain/rules";
+import { countForText, isFull } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import goldenJson from "@/test/golden-feeds.json";
 import {
@@ -41,6 +41,9 @@ function goldenCandidates(): OpenCandidate[] {
       return {
         threadId: thread.id,
         visibleStitchCount: thread.stitches.length,
+        // Plan 19: per-strand fullness; the golden fixture is linear,
+        // so domain isFull over the thread is the same test.
+        allStrandsAtCap: isFull(thread),
         wordUnits,
         charUnits,
         lastStitchAt: last?.createdAt ?? thread.createdAt,
@@ -68,6 +71,24 @@ describe("open-feed ordering core", () => {
     });
     expect(ordered.map((candidate) => candidate.threadId)).not.toContain("g-full");
     expect(ordered.map((candidate) => candidate.threadId)).not.toContain("g-knotted");
+  });
+
+  it("keeps a split thread with an open strand, drops one where every strand is at cap (plan 19)", () => {
+    const base = {
+      wordUnits: 900,
+      charUnits: 0,
+      lastStitchAt: "2026-12-11T09:00:00.000Z",
+      lastStitchDateKey: "2026-12-11",
+      createdAt: "2026-12-11T08:00:00.000Z",
+    };
+    const ordered = orderOpenCandidates(
+      [
+        { ...base, threadId: "split-open", visibleStitchCount: 14, allStrandsAtCap: false },
+        { ...base, threadId: "split-full", visibleStitchCount: 14, allStrandsAtCap: true },
+      ],
+      { dateKey: "2026-12-11", viewerKey: "golden-viewer" },
+    );
+    expect(ordered.map((candidate) => candidate.threadId)).toEqual(["split-open"]);
   });
 });
 

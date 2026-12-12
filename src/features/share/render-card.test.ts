@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { threadColors } from "@/domain/rules";
+import { deriveStrands, threadColors } from "@/domain/rules";
 import type { HandMark, Stitch, Thread } from "@/domain/types";
 import {
   CARD_HEIGHT,
@@ -33,12 +33,18 @@ let stitchSeq = 0;
 function makeStitch(
   hand: string,
   text: string,
-  options?: { signature?: Stitch["signature"]; penName?: string | null; handMark?: HandMark | null },
+  options?: {
+    signature?: Stitch["signature"];
+    penName?: string | null;
+    handMark?: HandMark | null;
+    parentStitchId?: string | null;
+  },
 ): Stitch {
   stitchSeq += 1;
   return {
     id: `stitch-${stitchSeq}`,
     threadId: "thread-1",
+    parentStitchId: options?.parentStitchId ?? null,
     hand,
     signature: options?.signature ?? "named",
     penName: options?.penName === undefined ? "moth light" : options.penName,
@@ -57,7 +63,13 @@ const testMark: HandMark = {
   createdAt: "2026-12-11T10:00:00.000Z",
 };
 
-function makeThread(stitches: Stitch[], options?: Partial<Thread>): Thread {
+function makeThread(input: Stitch[], options?: Partial<Thread>): Thread {
+  const stitches = input.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: input[index - 1]?.id ?? null },
+  );
+  const knottedAt = options?.knottedAt ?? null;
   return {
     id: "thread-1",
     form: "story",
@@ -72,6 +84,7 @@ function makeThread(stitches: Stitch[], options?: Partial<Thread>): Thread {
     keptByMe: false,
     stitches,
     ...options,
+    strands: options?.strands ?? deriveStrands({ stitches, knottedAt }),
   };
 }
 

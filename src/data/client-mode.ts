@@ -20,7 +20,13 @@ export function resolveClientMode(
   if (env.NEXT_PUBLIC_ENABLE_SIM === "1") {
     return "sim";
   }
-  if (host !== undefined && host !== null && host.startsWith("demo.")) {
+  // Hostnames are case-insensitive: `DEMO.example` is the demo host
+  // too (review P5). The port suffix never affects the prefix.
+  if (
+    host !== undefined &&
+    host !== null &&
+    host.trim().toLowerCase().startsWith("demo.")
+  ) {
     return "sim";
   }
   const databaseUrl = env.DATABASE_URL?.trim() ?? "";

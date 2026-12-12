@@ -5,7 +5,9 @@ import { TERMS_INTRO, TERMS_SECTIONS } from "@/lib/moderation/legal-content";
 // text before launch; rendered signed-out from legal-content.ts data.
 
 export const metadata: Metadata = {
-  title: "terms · stitched thoughts",
+  title: "terms",
+  description: "the terms for writing on stitched thoughts.",
+  alternates: { canonical: "/terms" },
 };
 
 export default function TermsPage() {

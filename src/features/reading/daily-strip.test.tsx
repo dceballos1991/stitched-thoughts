@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
 import { StitchedProvider } from "@/data/provider";
-import { localDate } from "@/domain/rules";
+import { deriveStrands, localDate } from "@/domain/rules";
 import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
 import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { DailyStrip } from "./daily-strip";
@@ -89,6 +89,7 @@ const WALL_CARD_TEXT = "a wall continuation in words";
 function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
   return {
     threadId: "t",
+    parentStitchId: null,
     hand: "hand-1",
     signature: "anonymous",
     penName: null,
@@ -100,7 +101,7 @@ function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
 }
 
 function makeThread(partial: Partial<Thread> & { id: string }): Thread {
-  return {
+  const base: Thread = {
     form: "fragment",
     title: null,
     seed: null,
@@ -112,7 +113,18 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches: [],
+    strands: [],
     ...partial,
+  };
+  const stitches = base.stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: partial.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 

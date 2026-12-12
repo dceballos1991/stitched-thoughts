@@ -84,29 +84,55 @@ describe("seed words", () => {
 });
 
 describe("seed threads", () => {
-  it("has 35 threads: 12 knotted and 23 open, with balanced forms", () => {
-    expect(SEED_THREADS).toHaveLength(35);
+  it("has 37 threads: 12 knotted and 25 open, with balanced forms", () => {
+    expect(SEED_THREADS).toHaveLength(37);
     expect(SEED_THREADS.filter((thread) => thread.knotted)).toHaveLength(12);
-    expect(SEED_THREADS.filter((thread) => !thread.knotted)).toHaveLength(23);
+    expect(SEED_THREADS.filter((thread) => !thread.knotted)).toHaveLength(25);
     const counts = countByForm(SEED_THREADS.map((thread) => thread.form));
     for (const form of FORMS) {
       const count = counts.get(form) ?? 0;
       expect(count, `${form} thread count`).toBeGreaterThanOrEqual(5);
-      expect(count, `${form} thread count`).toBeLessThanOrEqual(10);
+      // Story carries the two strand seeds on top of its pre-strand ten.
+      expect(count, `${form} thread count`).toBeLessThanOrEqual(12);
     }
   });
 
-  it("gives knotted threads 5-8 stitches and open threads 1-7 (the 8-stitch cap)", () => {
+  // Strands (ST0): seed stitch paths via parentIndex (absent = the
+  // previous stitch, the linear chain every older seed means).
+  function seedPaths(thread: (typeof SEED_THREADS)[number]): number[][] {
+    const parentOf = (stitchIndex: number): number =>
+      stitchIndex === 0 ? -1 : (thread.stitches[stitchIndex]?.parentIndex ?? stitchIndex - 1);
+    const parents = new Set(thread.stitches.map((_, stitchIndex) => parentOf(stitchIndex)));
+    const paths: number[][] = [];
+    thread.stitches.forEach((_, endIndex) => {
+      if (parents.has(endIndex)) return;
+      const path: number[] = [];
+      let cursor = endIndex;
+      while (cursor >= 0) {
+        path.unshift(cursor);
+        cursor = parentOf(cursor);
+      }
+      paths.push(path);
+    });
+    return paths;
+  }
+
+  it("gives knotted threads 5-8 stitches and open strands 1-7 (the per-strand 8 cap)", () => {
     SEED_THREADS.forEach((thread, index) => {
       const name = label(index, thread.form, thread.title);
+      const knottedEnds = new Set(thread.knottedStrandIndexes ?? []);
       if (thread.knotted) {
         expect(thread.stitches.length, `${name} knotted length`).toBeGreaterThanOrEqual(5);
         expect(thread.stitches.length, `${name} knotted length`).toBeLessThanOrEqual(8);
-      } else {
-        expect(thread.stitches.length, `${name} open length`).toBeGreaterThanOrEqual(1);
-        expect(thread.stitches.length, `${name} open length`).toBeLessThanOrEqual(7);
       }
-      expect(thread.stitches.length, `${name} never exceeds 8 stitches`).toBeLessThanOrEqual(8);
+      for (const path of seedPaths(thread)) {
+        const endIndex = path[path.length - 1] ?? -1;
+        expect(path.length, `${name} strand path never exceeds 8 stitches`).toBeLessThanOrEqual(8);
+        if (!thread.knotted && !knottedEnds.has(endIndex)) {
+          expect(path.length, `${name} open strand length`).toBeGreaterThanOrEqual(1);
+          expect(path.length, `${name} open strand length`).toBeLessThanOrEqual(7);
+        }
+      }
     });
   });
 
@@ -153,20 +179,27 @@ describe("seed threads", () => {
     expect(inRange / allStitches.length, "share of stitches in 15-45 words").toBeGreaterThan(0.5);
   });
 
-  it("keeps every thread within 500 words", () => {
+  it("keeps every strand path within 500 words", () => {
     SEED_THREADS.forEach((thread, index) => {
-      const total = thread.stitches.reduce((sum, stitch) => sum + countWords(stitch.text), 0);
-      expect(total, `${label(index, thread.form, thread.title)} total words`).toBeLessThanOrEqual(500);
+      for (const path of seedPaths(thread)) {
+        const total = path.reduce(
+          (sum, stitchIndex) => sum + countWords(thread.stitches[stitchIndex]?.text ?? ""),
+          0,
+        );
+        expect(total, `${label(index, thread.form, thread.title)} strand words`).toBeLessThanOrEqual(500);
+      }
     });
   });
 
-  it("never gives a hand two stitches in a row, nor more than 2 per thread", () => {
+  it("never gives a hand two stitches in a row along a path, nor more than 2 per thread", () => {
     SEED_THREADS.forEach((thread, index) => {
       const name = label(index, thread.form, thread.title);
       thread.stitches.forEach((stitch, stitchIndex) => {
-        const previous = thread.stitches[stitchIndex - 1];
-        if (previous) {
-          expect(stitch.by, `${name} stitch ${stitchIndex} repeats previous hand`).not.toBe(previous.by);
+        if (stitchIndex === 0) return;
+        const parentIndex = stitch.parentIndex ?? stitchIndex - 1;
+        const parent = thread.stitches[parentIndex];
+        if (parent) {
+          expect(stitch.by, `${name} stitch ${stitchIndex} repeats its parent hand`).not.toBe(parent.by);
         }
       });
       const perHand = new Map<string, number>();
@@ -209,7 +242,8 @@ describe("seed threads", () => {
   it("titles about half the threads, each title at most 6 words", () => {
     const titled = SEED_THREADS.filter((thread) => thread.title !== null);
     expect(titled.length, "threads with titles").toBeGreaterThanOrEqual(16);
-    expect(titled.length, "threads with titles").toBeLessThanOrEqual(19);
+    // 19 pre-strand titles plus the two strand seeds (ST0).
+    expect(titled.length, "threads with titles").toBeLessThanOrEqual(21);
     for (const thread of titled) {
       const words = countWords(thread.title ?? "");
       expect(words, `"${thread.title}" title words`).toBeGreaterThanOrEqual(1);
@@ -217,10 +251,12 @@ describe("seed threads", () => {
     }
   });
 
-  it("spreads openedHoursAgo from about 0.2 to 120 hours", () => {
+  it("spreads openedHoursAgo from about 0.2 to 175 hours", () => {
     for (const thread of SEED_THREADS) {
       expect(thread.openedHoursAgo, "openedHoursAgo range").toBeGreaterThanOrEqual(0.2);
-      expect(thread.openedHoursAgo, "openedHoursAgo range").toBeLessThanOrEqual(120);
+      // 175 is the maximal strand seed's runway (ST0): its stitches
+      // span about a week before the present.
+      expect(thread.openedHoursAgo, "openedHoursAgo range").toBeLessThanOrEqual(175);
     }
     expect(Math.min(...SEED_THREADS.map((thread) => thread.openedHoursAgo))).toBeLessThanOrEqual(1);
     expect(Math.max(...SEED_THREADS.map((thread) => thread.openedHoursAgo))).toBeGreaterThanOrEqual(100);

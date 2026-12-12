@@ -77,7 +77,11 @@ export function mapWriteError(error: unknown): StitchedErrorCode {
   if (pgCode === "22023" || pgCode === "23514") {
     if (message.includes("twice in a row")) return "twice-in-row";
     if (message.includes("third stitch by the same hand")) return "max-per-hand";
-    if (message.includes("thread is knotted") || message.includes("already has 8 stitches")) {
+    if (
+      message.includes("thread is knotted") ||
+      message.includes("already has 8 stitches") ||
+      message.includes("strand path is full")
+    ) {
       return "knotted";
     }
     return "not-allowed";

@@ -68,6 +68,7 @@ import {
   TabsTab,
   Text,
   Textarea,
+  ThreadDiagram,
   Toaster,
   Toggle,
   ToggleGroup,
@@ -80,6 +81,7 @@ import {
   renderSoundOffline,
   useSound,
   useToast,
+  type DiagramStrand,
   type SoundName,
   type SoundPlayOptions,
   type ThreadIndex,
@@ -91,6 +93,142 @@ const titleSample = "Notes from the last train north";
 const displaySample = "The tide was already turning";
 const stitchSample =
   "She kept the letter in her apron pocket all winter, folded down to the size of a postage stamp, and read it only when the house was quiet.";
+
+/* Thread diagram demos (strands round, ST1): the maximal three-strand thread
+   (splits at different depths, the long strand knotted) and a two-strand
+   thread, as plain strand models — the reading page builds the same shape
+   from a thread via diagramStrandsFromThread. */
+const loomDemoHands = new Map([
+  ["milo", 1],
+  ["sabel", 2],
+  ["ina", 3],
+  ["wren", 4],
+  ["joost", 5],
+  ["marrow", 6],
+  ["ana", 1],
+  ["otto", 3],
+  ["henry", 4],
+]);
+const loomDemoStrands: DiagramStrand[] = [
+  {
+    endStitchId: "loom-h",
+    knotted: true,
+    stitches: [
+      { id: "loom-a", hand: "milo", parentStitchId: null, text: "When my grandmother died, the loom stayed standing in the shed." },
+      { id: "loom-b", hand: "sabel", parentStitchId: "loom-a", text: "We were going to strip it for firewood by Friday. She would have approved." },
+      { id: "loom-c", hand: "ina", parentStitchId: "loom-b", text: "So we left it strung and sat with tea in that thread-smelling dark." },
+      { id: "loom-d", hand: "wren", parentStitchId: "loom-c", text: "I chose the waiting. I came back each evening and wove one row." },
+      { id: "loom-e", hand: "joost", parentStitchId: "loom-d", text: "I unmade it instead. Row by row, the cloth gone back to thread." },
+      { id: "loom-f", hand: "marrow", parentStitchId: "loom-e", text: "By the third evening the shed floor was soft with cut ends." },
+      { id: "loom-g", hand: "ana", parentStitchId: "loom-f", text: "Autumn came with the warp still up, shining in the door light." },
+      {
+        id: "loom-h",
+        hand: "sabel",
+        parentStitchId: "loom-g",
+        text: "In spring i wove the last row and tied it off with her knot, the one that looks unfinished on purpose.",
+      },
+    ],
+  },
+  {
+    endStitchId: "loom-l",
+    knotted: false,
+    stitches: [
+      { id: "loom-a", hand: "milo", parentStitchId: null, text: "When my grandmother died, the loom stayed standing in the shed." },
+      { id: "loom-b", hand: "sabel", parentStitchId: "loom-a", text: "We were going to strip it for firewood by Friday. She would have approved." },
+      { id: "loom-c", hand: "ina", parentStitchId: "loom-b", text: "So we left it strung and sat with tea in that thread-smelling dark." },
+      { id: "loom-i", hand: "otto", parentStitchId: "loom-c", text: "I took the third way, which is only the second way slower." },
+      { id: "loom-j", hand: "henry", parentStitchId: "loom-i", text: "The entries are plain. Morning, shed, threads white. Evening, shed, threads grey." },
+      {
+        id: "loom-l",
+        hand: "otto",
+        parentStitchId: "loom-j",
+        text: "Winter closed the shed door on its own, gently, twice. The notebook says the threads held.",
+      },
+    ],
+  },
+  {
+    endStitchId: "loom-m",
+    knotted: false,
+    stitches: [
+      { id: "loom-a", hand: "milo", parentStitchId: null, text: "When my grandmother died, the loom stayed standing in the shed." },
+      { id: "loom-b", hand: "sabel", parentStitchId: "loom-a", text: "We were going to strip it for firewood by Friday. She would have approved." },
+      { id: "loom-c", hand: "ina", parentStitchId: "loom-b", text: "So we left it strung and sat with tea in that thread-smelling dark." },
+      { id: "loom-i", hand: "otto", parentStitchId: "loom-c", text: "I took the third way, which is only the second way slower." },
+      { id: "loom-j", hand: "henry", parentStitchId: "loom-i", text: "The entries are plain. Morning, shed, threads white. Evening, shed, threads grey." },
+      {
+        id: "loom-m",
+        hand: "ana",
+        parentStitchId: "loom-j",
+        text: "By thaw the splices had taken the strain and the warp sang when the wind came through.",
+      },
+    ],
+  },
+];
+const letterDemoHands = new Map([
+  ["milo", 1],
+  ["sabel", 2],
+  ["ina", 3],
+  ["wren", 4],
+  ["joost", 5],
+]);
+const letterDemoStrands: DiagramStrand[] = [
+  {
+    endStitchId: "letter-4",
+    knotted: false,
+    stitches: [
+      { id: "letter-1", hand: "milo", parentStitchId: null, text: "The letter box on Mill Lane has stood since before the mill closed." },
+      { id: "letter-2", hand: "sabel", parentStitchId: "letter-1", text: "This morning there was a letter inside it anyway, no stamp, no name." },
+      { id: "letter-3", hand: "ina", parentStitchId: "letter-2", text: "It said the lane could keep what it was given. Not the fields." },
+      { id: "letter-4", hand: "wren", parentStitchId: "letter-3", text: "So we began leaving ours, one a week, folded small, for neighbours." },
+    ],
+  },
+  {
+    endStitchId: "letter-5",
+    knotted: false,
+    stitches: [
+      { id: "letter-1", hand: "milo", parentStitchId: null, text: "The letter box on Mill Lane has stood since before the mill closed." },
+      { id: "letter-2", hand: "sabel", parentStitchId: "letter-1", text: "This morning there was a letter inside it anyway, no stamp, no name." },
+      { id: "letter-3", hand: "ina", parentStitchId: "letter-2", text: "It said the lane could keep what it was given. Not the fields." },
+      { id: "letter-5", hand: "joost", parentStitchId: "letter-3", text: "No. Mine stays unsent. Some letters do their work in the drawer." },
+    ],
+  },
+];
+
+/* The fold, as the thread page will drive it: pick an ending, the path
+   lights, then the diagram folds to the strip; tap the strip to unfold. */
+function DiagramDemo({
+  strands,
+  handsMap,
+  startsFolded,
+  autoFold,
+}: {
+  strands: readonly DiagramStrand[];
+  handsMap: ReadonlyMap<string, number>;
+  startsFolded: boolean;
+  autoFold: boolean;
+}) {
+  const firstEnd = strands[0]?.endStitchId ?? null;
+  const [endId, setEndId] = useState<string | null>(startsFolded ? firstEnd : null);
+  const [folded, setFolded] = useState(startsFolded);
+  const timer = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    };
+  }, []);
+  const pick = (id: string) => {
+    setEndId(id);
+    if (autoFold) {
+      timer.current = window.setTimeout(() => setFolded(true), 1100);
+    }
+  };
+  if (folded) {
+    return (
+      <ThreadDiagram strands={strands} hands={handsMap} activeEndId={endId} onPick={pick} variant="strip" onUnfold={() => setFolded(false)} />
+    );
+  }
+  return <ThreadDiagram strands={strands} hands={handsMap} activeEndId={endId} onPick={pick} />;
+}
 
 const colourTokens = [
   "bg-paper",
@@ -872,6 +1010,28 @@ function Kit() {
             <Text variant="meta">left</Text>
             <Separator orientation="vertical" decorative />
             <Text variant="meta">right</Text>
+          </div>
+        </div>
+      </Section>
+
+      <Separator />
+
+      <Section
+        title="Thread diagram"
+        note="The shape of a split thread: a tied opening knot, coloured threads parting at their real splits, a tassel per ending — tied when knotted, loose when open. Pick an ending and its path lights from the tassel to the knot while the others slacken; the strip is the same diagram folded slim."
+      >
+        <div className="flex flex-col gap-10">
+          <div className="mx-auto flex w-full max-w-column flex-col gap-2">
+            <DiagramDemo strands={loomDemoStrands} handsMap={loomDemoHands} startsFolded={false} autoFold={false} />
+            <Text variant="meta">the maximal thread — three strands, splits at different depths, the long one knotted. pick an ending.</Text>
+          </div>
+          <div className="mx-auto flex w-full max-w-column flex-col gap-2">
+            <DiagramDemo strands={loomDemoStrands} handsMap={loomDemoHands} startsFolded autoFold />
+            <Text variant="meta">folded to the strip once a strand is picked. tap the strip to unfold it.</Text>
+          </div>
+          <div className="mx-auto flex w-full max-w-column flex-col gap-2">
+            <DiagramDemo strands={letterDemoStrands} handsMap={letterDemoHands} startsFolded={false} autoFold={false} />
+            <Text variant="meta">two strands, splitting after the third stitch.</Text>
           </div>
         </div>
       </Section>

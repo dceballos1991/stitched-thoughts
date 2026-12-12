@@ -38,7 +38,7 @@ import {
 } from "@/ui";
 import { SearchEntry } from "@/features/search";
 import { moderationCategorySentence } from "@/lib/notifications/bell-payload";
-import { ago, quoteLead, stitchActorName, truncateWords } from "../reading/format";
+import { ago, bellStitchStartsStrand, quoteLead, stitchActorName, strandEndForStitch, truncateWords } from "../reading/format";
 import { useNotificationSounds } from "./notification-sounds";
 import { SignInDialog } from "./sign-in-dialog";
 
@@ -129,14 +129,29 @@ function NotificationRow({
           (notification.stitchId !== undefined && stitch !== undefined
             ? stitchActorName(stitch)
             : "someone"));
+    /* Path-only copy (strands round, ST3): the verb speaks for the
+       stitch's own path — a sibling that split away "started a strand",
+       the line's next step simply "continued". The landing names the
+       stitch's strand (?s=<endStitchId>, the ST2 contract) beside #new,
+       so the reader arrives on the path the notice is about. */
+    const verb =
+      stitch !== undefined && thread !== undefined && bellStitchStartsStrand(thread, stitch.id)
+        ? "started a strand"
+        : "continued";
+    const strandEnd =
+      stitch !== undefined && thread !== undefined ? strandEndForStitch(thread, stitch.id) : null;
     return (
       <Link
-        href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
+        href={
+          strandEnd !== null
+            ? { pathname: `/t/${notification.threadId}`, query: { s: strandEnd }, hash: "new" }
+            : { pathname: `/t/${notification.threadId}`, hash: "new" }
+        }
         onClick={onNavigate}
         {...ruleProps}
       >
         <span className="block font-mono text-ui text-ink">
-          {`${actor} continued: `}
+          {`${actor} ${verb}: `}
           {lead !== null && lead.text !== "" ? (
             <span className="font-serif italic">{`"${lead.text}${lead.hasMore ? "..." : ""}"`}</span>
           ) : null}

@@ -2,7 +2,10 @@
 // reads go through plan 06/07's Server Actions in
 // `@/data/read-actions`, mutations through plan 05's
 // `@/data/actions`, hand marks through plan 11's actions, and the
-// bell through plan 08's `GET /api/poll` cursor. The facade
+// bell through plan 08's `GET /api/poll` cursor. The strand
+// collision (plan 19) crosses the action wire as a discriminated
+// result; this transport converts its failure arm back into the
+// thrown StitchedError with payload. The facade
 // (`ClientState`) is retained only for the surfaces D-09 keeps
 // (me, notifications, drafts, thread cache); feeds, profiles and
 // search stay paged projections and never enter `snapshot.threads`.
@@ -39,6 +42,7 @@ import * as handmarkActions from "@/lib/handmarks/actions";
 import * as claimActions from "@/lib/auth/claim-action";
 import * as sessionActions from "@/lib/auth/sessions";
 import type { PollResponse } from "@/lib/notifications/poll-service";
+import { deriveStrands } from "@/domain/rules";
 
 export type { SignInGateContextValue };
 
@@ -46,11 +50,13 @@ type BellRowShape = PollResponse["notifications"][number];
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   "signed-out", "knotted", "twice-in-row", "max-per-hand", "no-words",
+  "strand-limit", "continuation-limit",
   "empty", "too-long", "thread-full", "title-too-long",
   "invalid-pen-name", "invalid-tags", "not-found", "not-allowed",
   "rate-limited", "offline", "invalid-hand-mark",
   // AI moderation (plan 20, D-53): codes pass through by code, never message.
   "not-a-stitch", "second-read", "unknown",
+  "rate-limited", "offline", "invalid-hand-mark", "thread-moved", "unknown",
 ]);
 
 /**
@@ -65,6 +71,18 @@ export function mapTransportError(error: unknown): StitchedError {
   if (status === 429) return new StitchedError("rate-limited");
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "string" && KNOWN_CODES.has(code)) {
+    // Strands (plan 19): a `thread-moved` verdict carries its unseen
+    // stitches when the error object does. Over the real Server
+    // Action wire the payload arrives as data and the default
+    // transport re-attaches it (see defaultHttpTransport); the
+    // sim-backed arm throws it directly. Either way the client sees
+    // one StitchedError with the payload.
+    const newStitches = (error as { newStitches?: unknown } | null)?.newStitches;
+    if (code === "thread-moved" && Array.isArray(newStitches)) {
+      return new StitchedError("thread-moved", code, {
+        newStitches: newStitches as Stitch[],
+      });
+    }
     return new StitchedError(code as StitchedErrorCode);
   }
   const message = error instanceof Error ? error.message : "";
@@ -186,10 +204,10 @@ export type HttpTransport = {
   search(query: SearchQuery): Promise<SearchResults>;
   suggestTags(prefix: string): Promise<string[]>;
   openThread(input: Parameters<typeof mutationActions.openThread>[0]): Promise<Thread>;
-  addStitch(input: { threadId: string; text: string; signature: Stitch["signature"]; clientMutationId: string }): Promise<Stitch>;
+  addStitch(input: { threadId: string; text: string; signature: Stitch["signature"]; clientMutationId: string; afterStitchId?: string | null; startStrand?: boolean }): Promise<Stitch>;
   /** Optional: transports predating the plan-20 second read may omit it. */
   requestSecondRead?(input: { text: string; threadId: string }): Promise<void>;
-  knot(threadId: string): Promise<void>;
+  knot(threadId: string, endStitchId?: string): Promise<void>;
   invite(input: { threadId: string; penName: string }): Promise<void>;
   toggleKeep(threadId: string): Promise<void>;
   toggleFollow(penName: string): Promise<void>;
@@ -229,9 +247,21 @@ export function defaultHttpTransport(): HttpTransport {
     search: (query) => readActions.search(query),
     suggestTags: (prefix) => readActions.suggestTags(prefix),
     openThread: (input) => mutationActions.openThread(input),
-    addStitch: (input) => mutationActions.addStitch(input),
+    // Strands wire (plan 19): the action returns thread-moved as data
+    // (thrown payloads do not cross Server Actions); convert the
+    // failure arm back into the thrown StitchedError the client
+    // contract carries, payload attached.
+    addStitch: async (input) => {
+      const result = await mutationActions.addStitch(input);
+      if (!result.ok) {
+        throw new StitchedError("thread-moved", "thread-moved", {
+          newStitches: result.newStitches,
+        });
+      }
+      return result.stitch;
+    },
     requestSecondRead: (input) => mutationActions.requestSecondRead(input),
-    knot: (threadId) => mutationActions.knot(threadId),
+    knot: (threadId, endStitchId) => mutationActions.knot(threadId, endStitchId),
     invite: (input) => mutationActions.invite(input),
     toggleKeep: (threadId) => mutationActions.toggleKeep(threadId),
     toggleFollow: (penName) => mutationActions.toggleFollow(penName),
@@ -786,12 +816,21 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       const stitch = await guard(() => transport.addStitch(input));
       const cached = threadCache.get(input.threadId);
       if (cached && !cached.stitches.some((s) => s.id === stitch.id)) {
-        threadCache.set(cached.id, {
+        const merged = {
           ...cached,
           stitches: [...cached.stitches, stitch].sort((a, b) =>
             a.createdAt === b.createdAt
               ? 0
               : a.createdAt.localeCompare(b.createdAt),
+          ),
+        };
+        // Strands (ST0): recompute the strand shape over the merged
+        // stitches, keeping the knotted ends the cache already knew.
+        threadCache.set(cached.id, {
+          ...merged,
+          strands: deriveStrands(
+            merged,
+            cached.strands.filter((strand) => strand.knotted).map((strand) => strand.endStitchId),
           ),
         });
         notify(["threads"]);
@@ -809,9 +848,9 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       await guard(() => requestSecondRead(input));
     },
 
-    async knot(threadId) {
+    async knot(threadId, endStitchId) {
       if (!(await transportReady())) throw new StitchedError("offline");
-      await guard(() => transport.knot(threadId));
+      await guard(() => transport.knot(threadId, endStitchId));
       await refetchThreadIntoCache(threadId);
     },
 

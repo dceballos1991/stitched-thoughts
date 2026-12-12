@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Stitch, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import { dailyShareDateLabel, dailyShareText } from "./daily-share";
 
 const HEAD = "the ferry was late again, and";
@@ -8,6 +9,7 @@ function opening(overrides: Partial<Stitch> = {}): Stitch {
   return {
     id: "s-open",
     threadId: "t-line",
+    parentStitchId: null,
     hand: "hand-me",
     signature: "anonymous",
     penName: null,
@@ -19,7 +21,7 @@ function opening(overrides: Partial<Stitch> = {}): Stitch {
 }
 
 function lineThread(overrides: Partial<Thread> = {}): Thread {
-  return {
+  const base: Thread = {
     id: "t-line",
     form: "fragment",
     title: null,
@@ -32,7 +34,18 @@ function lineThread(overrides: Partial<Thread> = {}): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches: [opening()],
+    strands: [],
     ...overrides,
+  };
+  const stitches = base.stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: overrides.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 

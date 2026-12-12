@@ -104,7 +104,7 @@ describe("SimPanel", () => {
     renderPanel();
     expect(screen.getByText("sim")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /simulator/i }));
-    for (const heading of ["identity", "world", "time", "settings"]) {
+    for (const heading of ["identity", "world", "strands", "time", "settings"]) {
       expect(screen.getByText(heading)).toBeTruthy();
     }
     expect(screen.getAllByText("sign in first")).toHaveLength(7);
@@ -115,6 +115,21 @@ describe("SimPanel", () => {
     expect(screen.queryByText("sign in first")).toBeNull();
     const enabledRow = screen.getByText("someone stitches my thread").closest("button");
     expect((enabledRow as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("strands: someone stitches while i write grows the loom thread by one stitch", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /simulator/i }));
+    const before = client
+      .getSnapshot()
+      .threads.find((thread) => thread.title === "What the Loom Kept");
+    expect(before?.stitches).toHaveLength(13);
+    fireEvent.click(screen.getByText("someone stitches while i write"));
+    const after = client
+      .getSnapshot()
+      .threads.find((thread) => thread.title === "What the Loom Kept");
+    expect(after?.stitches).toHaveLength(14);
+    expect(after?.stitches[13]?.parentStitchId).toBe(before?.strands[2]?.endStitchId);
   });
 
   it("shows why a world button could not act, and clears it on success (flows#9)", async () => {

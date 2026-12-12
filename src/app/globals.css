@@ -42,6 +42,15 @@
       transition-duration: 0.01ms !important;
     }
   }
+
+  /* Thread diagram lit path (src/ui/thread-diagram): the picked path
+     draws on from its tassel to the knot by settling dashoffset; the
+     per-segment stagger is the delay-* utility on each segment. */
+  [data-thread-diagram] [data-lit-segment] {
+    transition-property: stroke-dashoffset;
+    transition-duration: var(--duration-calm);
+    transition-timing-function: var(--ease-ink);
+  }
 }
 
 /* feed card windowing (perf#4): the browser skips rendering off-screen

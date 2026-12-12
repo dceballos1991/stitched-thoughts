@@ -6,6 +6,7 @@ import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
 import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import { Toaster } from "@/ui";
 import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import { SignInDialog } from "@/features/me/sign-in-dialog";
@@ -144,6 +145,7 @@ function makeStitch(overrides: Partial<Stitch>): Stitch {
   return {
     id: "s-other",
     threadId: "t1",
+    parentStitchId: null,
     hand: "hand-other",
     signature: "named",
     penName: "heron",
@@ -167,7 +169,7 @@ function myStitch(overrides: Partial<Stitch> = {}): Stitch {
 }
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
+  const base: Thread = {
     id: "t1",
     form: "fragment",
     title: null,
@@ -180,7 +182,18 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches: [makeStitch({})],
+    strands: [],
     ...overrides,
+  };
+  const stitches = base.stitches.map((stitch, index) =>
+    index === 0 || stitch.parentStitchId !== null
+      ? stitch
+      : { ...stitch, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: overrides.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 
@@ -450,7 +463,9 @@ describe("StitchComposer", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    await user.type(screen.getByPlaceholderText("continue the thread..."), "word ".repeat(42).trim());
+    // paste, not type: 209 keystrokes outrun the 5 s timeout on a loaded machine.
+    await user.click(screen.getByPlaceholderText("continue the thread..."));
+    await user.paste("word ".repeat(42).trim());
 
     expect(screen.getByText("42 / 50 words")).toBeTruthy();
     expect(screen.getByText("58 words left today")).toBeTruthy();
@@ -656,6 +671,209 @@ describe("StitchComposer", () => {
 
     expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
     expect(screen.queryByText("raw client words")).toBeNull();
+  });
+});
+
+describe("collision (strands, ST3)", () => {
+  const opening = () =>
+    makeThread({
+      stitches: [
+        makeStitch({ id: "s1", parentStitchId: null, text: "the ferry was late again" }),
+      ],
+    });
+  const theirs = (overrides: Partial<Stitch> = {}) =>
+    makeStitch({
+      id: "s-theirs",
+      parentStitchId: "s1",
+      hand: "hand-joost",
+      penName: "joost v.",
+      text: "the warp sang softly today",
+      ...overrides,
+    });
+  const moved = (newStitches: Stitch[]) =>
+    new StitchedError("thread-moved", "raw client words", { newStitches });
+
+  it("opens the collision panel on thread-moved: their stitch, the kept words, two equal choices", async () => {
+    const user = userEvent.setup();
+    const thread = opening();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(moved([theirs()]));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
+    await user.type(box, "and the shed kept its quiet");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+
+    /* The seam carried the aim: the stitch the writer was continuing. */
+    const firstCall = vi.mocked(client.addStitch).mock.calls[0]?.[0];
+    expect(firstCall).toEqual(expect.objectContaining({ afterStitchId: "s1" }));
+    expect(firstCall?.startStrand).toBeFalsy();
+
+    const panel = await screen.findByText("someone stitched while you wrote.");
+    expect(panel.closest("[data-collision-panel]")).toBeTruthy();
+    expect(screen.getByText("the warp sang softly today")).toBeTruthy();
+    expect(screen.getByText("joost v. · 5 words")).toBeTruthy();
+    expect(screen.getByText("your words are kept below.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "add mine after theirs." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "start a strand from where i was." })).toBeTruthy();
+    /* The draft is untouched and still editable under the panel. */
+    expect(box.value).toBe("and the shed kept its quiet");
+    await user.type(box, " still");
+    expect(box.value).toBe("and the shed kept its quiet still");
+    /* Nothing published until a choice is pressed; the raw client words never show. */
+    expect(vi.mocked(client.addStitch).mock.calls).toHaveLength(1);
+    expect(screen.queryByText("raw client words")).toBeNull();
+  });
+
+  it("add mine after theirs retries after the last unseen stitch with the same mutation id, then settles", async () => {
+    const user = userEvent.setup();
+    const thread = opening();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(moved([theirs()]));
+    const { container } = renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "my words follow");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    await screen.findByText("someone stitched while you wrote.");
+    await user.click(screen.getByRole("button", { name: "add mine after theirs." }));
+
+    await waitFor(() => expect(container.querySelector("[data-collision-panel]")).toBeNull());
+    const calls = vi.mocked(client.addStitch).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.[0]).toEqual(
+      expect.objectContaining({ afterStitchId: "s-theirs", text: "my words follow" }),
+    );
+    expect(calls[1]?.[0]?.clientMutationId).toBe(calls[0]?.[0]?.clientMutationId);
+    expect(screen.queryByText("someone stitched while you wrote.")).toBeNull();
+  });
+
+  it("start a strand from where i was retries as a sibling of the stitch the writer was on", async () => {
+    const user = userEvent.setup();
+    const thread = opening();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(moved([theirs()]));
+    const { container } = renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "my own way");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    await screen.findByText("someone stitched while you wrote.");
+    await user.click(screen.getByRole("button", { name: "start a strand from where i was." }));
+
+    await waitFor(() => expect(container.querySelector("[data-collision-panel]")).toBeNull());
+    const calls = vi.mocked(client.addStitch).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.[0]).toEqual(
+      expect.objectContaining({ afterStitchId: "s1", startStrand: true }),
+    );
+    expect(calls[1]?.[0]?.clientMutationId).toBe(calls[0]?.[0]?.clientMutationId);
+  });
+
+  it("bylines an anonymous unseen stitch as anonymous, with its word count", async () => {
+    const user = userEvent.setup();
+    const thread = opening();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(
+      moved([theirs({ signature: "anonymous", penName: null })]),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "my words");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    expect(await screen.findByText("anonymous · 5 words")).toBeTruthy();
+  });
+
+  it("a second move refreshes the panel and keeps the original stitch for the strand choice", async () => {
+    const user = userEvent.setup();
+    const thread = opening();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    const second = theirs({ id: "s-second", parentStitchId: "s-theirs", text: "i left the shuttle waiting" });
+    vi.mocked(client.addStitch).mockRejectedValueOnce(moved([theirs()]));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(moved([second]));
+    const { container } = renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "my words");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    await screen.findByText("someone stitched while you wrote.");
+    await user.click(screen.getByRole("button", { name: "add mine after theirs." }));
+
+    expect(await screen.findByText("i left the shuttle waiting")).toBeTruthy();
+    expect(screen.queryByText("the warp sang softly today")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "start a strand from where i was." }));
+    await waitFor(() => expect(container.querySelector("[data-collision-panel]")).toBeNull());
+    const calls = vi.mocked(client.addStitch).mock.calls;
+    expect(calls[2]?.[0]).toEqual(
+      expect.objectContaining({ afterStitchId: "s1", startStrand: true }),
+    );
+  });
+
+  it("falls back to the quiet toast when thread-moved carries no new stitches", async () => {
+    const user = userEvent.setup();
+    const thread = opening();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(
+      new StitchedError("thread-moved", "raw client words"),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
+    await user.type(box, "my words stay");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+
+    expect(await screen.findByText("someone stitched while you wrote. your words are kept.")).toBeTruthy();
+    expect(screen.queryByText("someone stitched while you wrote.")).toBeNull();
+    expect(box.value).toBe("my words stay");
+  });
+
+  it("keeps the captured aim when the thread grows under the writer (never silently retargets)", async () => {
+    const user = userEvent.setup();
+    const first = opening();
+    const grown = makeThread({
+      stitches: [
+        makeStitch({ id: "s1", parentStitchId: null, text: "the ferry was late again" }),
+        theirs(),
+      ],
+    });
+    const { client } = makeFakeClient(makeState({ threads: [first] }));
+    vi.mocked(client.addStitch).mockRejectedValueOnce(moved([theirs()]));
+    const view = renderWith(client, <StitchComposer thread={first} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "while someone wrote");
+    view.rerender(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <SignInDialog open={false} onOpenChange={() => {}} />
+          <StitchComposer thread={grown} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+
+    expect(await screen.findByText("someone stitched while you wrote.")).toBeTruthy();
+    expect(client.addStitch).toHaveBeenCalledWith(expect.objectContaining({ afterStitchId: "s1" }));
+  });
+
+  it("reads the word room and its reason along the aim strand, not the whole thread", async () => {
+    const user = userEvent.setup();
+    const words = (n: number) => Array.from({ length: n }, () => "word").join(" ");
+    const split = makeThread({
+      stitches: [
+        makeStitch({ id: "s1", parentStitchId: null, text: words(300) }),
+        makeStitch({ id: "s2", parentStitchId: "s1", hand: "hand-b", text: words(300) }),
+        makeStitch({ id: "s3", parentStitchId: "s1", hand: "hand-c", text: words(190) }),
+      ],
+    });
+    const { client } = makeFakeClient(makeState({ threads: [split] }));
+    renderWith(client, <StitchComposer thread={split} />);
+
+    /* Aim path s1+s3 holds 490 of 500 words: the strand binds at 10,
+       though the whole thread (790 words) is past the old whole-thread
+       room entirely. */
+    expect(screen.getByText("this strand has room for 10 more words.")).toBeTruthy();
+    const box = screen.getByPlaceholderText("continue the thread...");
+    await user.type(box, words(10));
+    expect(screen.getByRole("button", { name: "add a stitch" }).hasAttribute("disabled")).toBe(false);
+    await user.type(box, " word");
+    expect(screen.getByRole("button", { name: "add a stitch" }).hasAttribute("disabled")).toBe(true);
   });
 });
 

@@ -20,6 +20,17 @@ export type HandMark = {
 export type Stitch = {
   id: string;
   threadId: string;
+  /**
+   * The stitch this one continues (strands round, ST0; binding rules
+   * §1). The opening has none (`null`). A writer always continues the
+   * stitch they were reading: when that stitch already has a
+   * continuation the writer had not seen, publishing returns the
+   * `thread-moved` error instead of silently landing after a stitch
+   * that was never read (rules §2; see `StitchedClient.addStitch`).
+   * Helpers in `strands.ts` tolerate a pre-strand payload whose parent
+   * is absent by falling back to array order (the linear chain).
+   */
+  parentStitchId: string | null;
   hand: HandId;
   signature: Signature;
   /** null when anonymous */
@@ -29,6 +40,21 @@ export type Stitch = {
   handMark?: HandMark | null;
   text: string;
   createdAt: string;
+};
+
+/**
+ * One strand of a thread (strands round, ST0): the path from the
+ * opening to an end stitch. `length` counts every stitch on the path,
+ * shared prefix included, so an end's `length` is its depth — and a
+ * stitch's number in the reading column is its depth on its strand
+ * (rules §6). Strands are ordered by creation, never by popularity
+ * (rules §9): see `strandPaths` in `strands.ts` for how creation
+ * order is derived from parent links alone.
+ */
+export type StrandRef = {
+  endStitchId: string;
+  length: number;
+  knotted: boolean;
 };
 
 export type Thread = {
@@ -70,6 +96,17 @@ export type Thread = {
   keptByMe: boolean;
   /** in order; stitches[0] is the opening */
   stitches: Stitch[];
+  /**
+   * Every strand of this thread (strands round, ST0), in creation
+   * order: one entry per end stitch. An unsplit thread has exactly
+   * one strand, ending at its last stitch. Knots are per strand
+   * (rules §5): `knottedAt` above is set only when every strand is
+   * knotted, while an individual closed strand shows here with
+   * `knotted: true` on a still-open thread. Derived from parent
+   * links at serve time (`deriveStrands`), never stored separately
+   * from them.
+   */
+  strands: StrandRef[];
 };
 
 export type Me = {
@@ -283,6 +320,8 @@ export type MyStats = {
 /** One stitch of a feed card's bounded visible slice, in thread order. */
 export type FeedCardStitch = {
   id: string;
+  /** The stitch this one continues (strands round, ST0); null for the opening. */
+  parentStitchId: string | null;
   text: string;
   signature: Signature;
   penName: string | null;
@@ -316,6 +355,26 @@ export type FeedCard = {
   dailyLineId: string | null;
   /** Head words for `dailyLineId` at serve time; null when headless. */
   dailyLineHead: string | null;
+  /**
+   * Strands round (ST0, D-52): every strand of the thread in creation
+   * order, as served on the whole thread. The card itself shows the
+   * default strand (rules §11): `visibleStitches` is that strand's
+   * bounded slice and `stitchCount`/`wordCount`/`charCount` count
+   * that strand's path only, so "+ N more" reads within the strand
+   * shown. `handCount` stays a whole-thread count over the visible
+   * set, as the meta line's hands are per thread (rules §6). An
+   * unsplit thread has one strand and counts exactly as before.
+   */
+  strands: StrandRef[];
+  /** How many strands the thread has split into (1 when unsplit). */
+  strandCount: number;
+  /**
+   * The default strand's end stitch (rules §9: the strand with the
+   * most recent visible stitch), or null when no stitch is visible.
+   * The reading page's `?s=<endStitchId>` names the same end.
+   */
+  defaultStrandEndId: string | null;
+  /** Stitches on the default strand's path (strands round, ST0). */
   stitchCount: number;
   wordCount: number;
   charCount: number;

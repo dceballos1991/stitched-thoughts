@@ -75,10 +75,12 @@ function makeThread(): Thread {
     createdAt: NOW,
     knottedAt: null,
     keptByMe: false,
+    strands: [{ endStitchId: "s-other", length: 1, knotted: false }],
     stitches: [
       {
         id: "s-other",
         threadId: "t1",
+        parentStitchId: null,
         hand: "hand-other",
         signature: "named",
         penName: "heron",

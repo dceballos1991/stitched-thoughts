@@ -1,5 +1,5 @@
 {
-  "id": "639674dd-7e2a-4d49-8bf2-571626b9c202",
+  "id": "0e47841b-4d5b-44db-bc04-93cddaf64677",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1178,15 +1178,15 @@
         },
         "threads_stitch_count_range": {
           "name": "threads_stitch_count_range",
-          "value": "\"threads\".\"stitch_count\" BETWEEN 0 AND 8"
+          "value": "\"threads\".\"stitch_count\" BETWEEN 0 AND 24"
         },
         "threads_word_count_range": {
           "name": "threads_word_count_range",
-          "value": "\"threads\".\"word_count\" BETWEEN 0 AND 500"
+          "value": "\"threads\".\"word_count\" BETWEEN 0 AND 1500"
         },
         "threads_char_count_range": {
           "name": "threads_char_count_range",
-          "value": "\"threads\".\"char_count\" BETWEEN 0 AND 1500"
+          "value": "\"threads\".\"char_count\" BETWEEN 0 AND 4500"
         },
         "threads_keep_count_nonnegative": {
           "name": "threads_keep_count_nonnegative",
@@ -1241,6 +1241,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "parent_stitch_id": {
+          "name": "parent_stitch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "seq": {
           "name": "seq",
@@ -1332,6 +1338,27 @@
           "method": "btree",
           "with": {}
         },
+        "stitches_thread_parent_idx": {
+          "name": "stitches_thread_parent_idx",
+          "columns": [
+            {
+              "expression": "thread_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "parent_stitch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "stitches_text_trgm_idx": {
           "name": "stitches_text_trgm_idx",
           "columns": [
@@ -1402,15 +1429,43 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "stitches_parent_thread_fk": {
+          "name": "stitches_parent_thread_fk",
+          "tableFrom": "stitches",
+          "tableTo": "stitches",
+          "columnsFrom": [
+            "thread_id",
+            "parent_stitch_id"
+          ],
+          "columnsTo": [
+            "thread_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "stitches_thread_id_id_unique": {
+          "name": "stitches_thread_id_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "thread_id",
+            "id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
+        "stitches_parent_not_self": {
+          "name": "stitches_parent_not_self",
+          "value": "\"stitches\".\"parent_stitch_id\" IS NULL OR \"stitches\".\"parent_stitch_id\" <> \"stitches\".\"id\""
+        },
         "stitches_seq_range": {
           "name": "stitches_seq_range",
-          "value": "\"stitches\".\"seq\" BETWEEN 1 AND 8"
+          "value": "\"stitches\".\"seq\" BETWEEN 1 AND 24"
         },
         "stitches_signature_shape": {
           "name": "stitches_signature_shape",
@@ -1443,6 +1498,80 @@
         "stitches_quarantined_at_minute": {
           "name": "stitches_quarantined_at_minute",
           "value": "\"stitches\".\"quarantined_at\" IS NULL OR \"stitches\".\"quarantined_at\" = date_trunc('minute', \"stitches\".\"quarantined_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.strand_knots": {
+      "name": "strand_knots",
+      "schema": "",
+      "columns": {
+        "thread_id": {
+          "name": "thread_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_stitch_id": {
+          "name": "end_stitch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "knotted_at": {
+          "name": "knotted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('minute', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "strand_knots_thread_id_threads_id_fk": {
+          "name": "strand_knots_thread_id_threads_id_fk",
+          "tableFrom": "strand_knots",
+          "tableTo": "threads",
+          "columnsFrom": [
+            "thread_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "strand_knots_end_thread_fk": {
+          "name": "strand_knots_end_thread_fk",
+          "tableFrom": "strand_knots",
+          "tableTo": "stitches",
+          "columnsFrom": [
+            "thread_id",
+            "end_stitch_id"
+          ],
+          "columnsTo": [
+            "thread_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "strand_knots_thread_id_end_stitch_id_pk": {
+          "name": "strand_knots_thread_id_end_stitch_id_pk",
+          "columns": [
+            "thread_id",
+            "end_stitch_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "strand_knots_knotted_at_minute": {
+          "name": "strand_knots_knotted_at_minute",
+          "value": "\"strand_knots\".\"knotted_at\" = date_trunc('minute', \"strand_knots\".\"knotted_at\")"
         }
       },
       "isRLSEnabled": false
@@ -2030,7 +2159,7 @@
       "checkConstraints": {
         "read_markers_seq_range": {
           "name": "read_markers_seq_range",
-          "value": "\"read_markers\".\"seq\" BETWEEN 1 AND 8"
+          "value": "\"read_markers\".\"seq\" BETWEEN 1 AND 24"
         }
       },
       "isRLSEnabled": false

@@ -83,6 +83,17 @@ export const envSchema = z.object({
       "SENTRY_DSN must be an http(s) URL.",
     )
     .optional(),
+  // Public-by-design mirror of SENTRY_DSN for browser bundles
+  // (seo-c, Q7): only NEXT_PUBLIC_* values inline into client code,
+  // and the lazy client init keys off it. Same value as SENTRY_DSN.
+  NEXT_PUBLIC_SENTRY_DSN: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value.startsWith("http://") || value.startsWith("https://"),
+      "NEXT_PUBLIC_SENTRY_DSN must be an http(s) URL.",
+    )
+    .optional(),
   MAIL_TRANSPORT: z.enum(["fake", "resend"]).optional(),
   NEXT_PUBLIC_ENABLE_SIM: z.literal("1").optional(),
   // AI moderation (plan 20, M11): every name optional; unset

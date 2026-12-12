@@ -33,8 +33,10 @@ import { revealWriter } from "./reveal-client";
 // app_moderator via SET LOCAL ROLE inside the transaction (the
 // production moderator login shape) and queue reads as app_runtime.
 // Shared-DB rules (waves 2a/2b notes): unique ids everywhere, no
-// "user" row deletes, seeded threads carry stitch_count = 8 so the
-// golden feed never sees them.
+// "user" row deletes, seeded threads sit past the golden bucket
+// start in last_stitch_at so the golden feed never sees them
+// (plan 19: per-strand fullness replaced the stitch_count = 8
+// fake-full exclusion).
 const describeDb = process.env.DATABASE_URL?.trim() ? describe : describe.skip;
 
 function runtimeUrl(): string {
@@ -282,10 +284,11 @@ async function seedThread(opts: {
     stitchIds.push(stitchId);
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit, created_at)
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at)
       values (${stitchId}, ${threadId}, ${hands.get(stitch.handKey) ?? openerHand},
-        ${index + 1}, ${stitch.signature},
+        ${index === 0 ? null : stitchIds[index - 1]}, ${index + 1}, ${stitch.signature},
         ${stitch.signature === "named" ? (stitch.penName ?? null) : null},
         ${stitch.signature === "named" ? (stitch.handMarkId ?? null) : null},
         ${stitch.text},
@@ -299,7 +302,7 @@ async function seedThread(opts: {
   }
   await sql`
     update threads set stitch_count = 8, word_count = ${wordTotal},
-      last_stitch_at = ${"2026-01-05T10:05:00.000Z"},
+      last_stitch_at = ${"2026-06-21T09:00:00.000Z"},
       created_at = ${"2026-01-05T10:00:00.000Z"}
     where id = ${threadId}`;
   return { threadId, stitchIds };

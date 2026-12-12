@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { threadColors } from "@/domain/rules";
+import { deriveStrands, threadColors } from "@/domain/rules";
 import type { Stitch, Thread } from "@/domain/types";
 // Test-only parity imports (plan 08): server code never imports features.
 import {
@@ -22,6 +22,7 @@ function makeStitch(overrides: Partial<Stitch> = {}): Stitch {
   return {
     id: "stitch-1",
     threadId: "thread-1",
+    parentStitchId: null,
     hand: "hand-1",
     signature: "anonymous",
     penName: null,
@@ -33,9 +34,15 @@ function makeStitch(overrides: Partial<Stitch> = {}): Stitch {
 }
 
 function makeThread(
-  stitches: Stitch[],
+  input: Stitch[],
   overrides: Partial<Thread> = {},
 ): Thread {
+  const stitches = input.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: input[index - 1]?.id ?? null },
+  );
+  const knottedAt = overrides.knottedAt ?? null;
   return {
     id: "thread-1",
     form: "fragment",
@@ -50,6 +57,7 @@ function makeThread(
     keptByMe: false,
     stitches,
     ...overrides,
+    strands: overrides.strands ?? deriveStrands({ stitches, knottedAt }),
   };
 }
 

@@ -72,6 +72,8 @@ GRANT UPDATE (signature, hand_mark_id, display_pen_name)
   ON public.stitches TO app_runtime;
 GRANT SELECT ON public.stitches TO app_moderator;
 GRANT UPDATE (hidden_at) ON public.stitches TO app_moderator;
+GRANT SELECT, INSERT ON public.strand_knots TO app_runtime;
+GRANT SELECT ON public.strand_knots TO app_moderator;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.hand_marks TO app_runtime;
 GRANT SELECT ON public.hand_marks TO app_moderator;

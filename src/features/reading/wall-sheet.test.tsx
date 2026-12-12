@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
-import { localDate } from "@/domain/rules";
+import { deriveStrands, localDate } from "@/domain/rules";
 import type { ClientState, DailyLine, DailyWallCard, Me, Stitch, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
 import { ThreadView } from "./thread-view";
@@ -87,6 +87,7 @@ function hoursAgo(hours: number): string {
 function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
   return {
     threadId: "line-1",
+    parentStitchId: null,
     hand: "hand-1",
     signature: "anonymous",
     penName: null,
@@ -98,7 +99,7 @@ function makeStitch(partial: Partial<Stitch> & { id: string }): Stitch {
 }
 
 function makeThread(partial: Partial<Thread> & { id: string }): Thread {
-  return {
+  const base: Thread = {
     form: "fragment",
     title: null,
     seed: null,
@@ -110,7 +111,18 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches: [],
+    strands: [],
     ...partial,
+  };
+  const stitches = base.stitches.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: base.stitches[index - 1]?.id ?? null },
+  );
+  return {
+    ...base,
+    stitches,
+    strands: partial.strands ?? deriveStrands({ stitches, knottedAt: base.knottedAt }),
   };
 }
 

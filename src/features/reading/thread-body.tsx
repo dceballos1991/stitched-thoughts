@@ -9,8 +9,8 @@
 // opens its note — wide screens in the left margin beside the knot, narrower
 // screens directly below the active stitch at full column width, so the note
 // never covers the stitch it reveals. Blocked hands' stitches never render.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { collapseBlankLines, countWords, threadColors, visibleStitches } from "@/domain/rules";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { canSplitFrom, collapseBlankLines, countWords, threadColors, visibleStitches } from "@/domain/rules";
 import { errorCode } from "@/data/errors";
 import type { Me, Thread } from "@/domain/types";
 import type { StitchedClient } from "@/data/client";
@@ -19,7 +19,7 @@ import { HandMarkView } from "@/features/hand";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { ShareStitchButton } from "@/features/share";
 import { InviteAuthorButton } from "./invite-control";
-import { ago, errorToastCopy, wordsLabel, type DisplayStitch } from "./format";
+import { ago, errorToastCopy, threadLangAttrs, wordsLabel, type DisplayStitch } from "./format";
 import { KnotMark } from "./knot-mark";
 
 const POEM_FORMS = new Set(["poem", "lyric"]);
@@ -50,6 +50,11 @@ export function ThreadBody({
   now,
   newSinceIndex = null,
   landingWash = false,
+  totalStitches,
+  seamKnotted,
+  forkSlot = null,
+  forkAfterIndex = null,
+  onStartStrand,
 }: {
   thread: Thread;
   stitches: DisplayStitch[];
@@ -60,6 +65,22 @@ export function ThreadBody({
   newSinceIndex?: number | null;
   /** Wash the new stitches once (a landing from the feed or the bell), then settle. */
   landingWash?: boolean;
+  /**
+   * Stitches on the strand being read (ST2): the note's "stitch n of N"
+   * and the seam ending count the shown path, not the whole thread.
+   * Defaults to the whole visible thread (cards, unsplit reading).
+   */
+  totalStitches?: number;
+  /** Whether the shown strand ends knotted; defaults to the thread's knot. */
+  seamKnotted?: boolean;
+  /** Rendered in the column after the stitch at `forkAfterIndex` (the fork chooser). */
+  forkSlot?: ReactNode;
+  forkAfterIndex?: number | null;
+  /**
+   * The stitch note's quiet "start a strand from here." door (ST2);
+   * shown only when `canSplitFrom` allows. Absent on cards.
+   */
+  onStartStrand?: (stitch: Stitch) => void;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
@@ -91,10 +112,13 @@ export function ThreadBody({
   const colors = useMemo(() => threadColors(thread), [thread]);
   const visibleTotal = visibleStitches(thread, me).length;
   const hiddenCount = thread.stitches.length - visibleTotal;
-  const total = visibleTotal;
+  /* A strand reading counts its own path (ST2); legacy readers count
+     the whole visible thread exactly as before. */
+  const total = totalStitches ?? visibleTotal;
+  const seamIsKnotted = seamKnotted ?? thread.knottedAt !== null;
   const preLine = POEM_FORMS.has(thread.form);
   const lastShown = stitches[stitches.length - 1];
-  const showsSeamEnding = lastShown !== undefined && lastShown.index === visibleTotal - 1;
+  const showsSeamEnding = lastShown !== undefined && lastShown.index === total - 1;
 
   const settle = useCallback(() => {
     setActive(null);
@@ -296,6 +320,22 @@ export function ThreadBody({
                     </span>
                   ))}
                 </p>
+                {onStartStrand !== undefined && canSplitFrom(thread, original.id, me) ? (
+                  <div className="flex flex-wrap items-center gap-x-4">
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      className="px-0 pointer-coarse:min-h-11"
+                      data-start-strand={original.id}
+                      onClick={() => {
+                        onStartStrand(original);
+                        settleFromAction();
+                      }}
+                    >
+                      start a strand from here.
+                    </Button>
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-x-4">
                   <ShareStitchButton
                     thread={thread}
@@ -368,6 +408,7 @@ export function ThreadBody({
           ) : null}
           <article
             key={original.id}
+            {...threadLangAttrs(thread)}
             data-thread={color}
             data-stitch-index={index}
             {...(isActive ? { "data-active": "true" } : {})}
@@ -504,13 +545,18 @@ export function ThreadBody({
               {sideNote ? null : note}
             </div>
           </article>
+          {forkSlot !== null && forkAfterIndex !== null && index === forkAfterIndex ? (
+            <div data-fork-slot="" className="mt-5 mb-2">
+              {forkSlot}
+            </div>
+          ) : null}
           </Fragment>
         );
       })}
 
       {showsSeamEnding ? (
-        <div aria-hidden="true" data-seam-ending={thread.knottedAt !== null ? "knotted" : "open"} className="relative h-8">
-          {thread.knottedAt !== null ? (
+        <div aria-hidden="true" data-seam-ending={seamIsKnotted ? "knotted" : "open"} className="relative h-8">
+          {seamIsKnotted ? (
             <>
               <span className="absolute top-0 -left-3 h-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6" />
               <span className="absolute top-2 -left-3 -translate-x-1/2 sm:-left-6">
@@ -527,7 +573,9 @@ export function ThreadBody({
         </div>
       ) : null}
 
-      {hiddenCount > 0 ? (
+      {/* The hidden count belongs to whole-thread reading; a strand
+          reading's absences are other strands, not hidden hands. */}
+      {totalStitches === undefined && hiddenCount > 0 ? (
         <p className="mt-4 font-mono text-meta text-ink-faint">
           {hiddenCount === 1 ? "1 stitch hidden" : `${hiddenCount} stitches hidden`}
         </p>

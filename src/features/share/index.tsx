@@ -29,6 +29,8 @@ import {
   type SoundApi,
 } from "@/ui";
 import {
+  CARD_HEIGHT,
+  CARD_WIDTH,
   cardByline,
   cardFileName,
   cardHeading,
@@ -452,6 +454,8 @@ export function ShareButton({
             <img
               src={previewUrl}
               alt={`share image of this thread${heading !== "" ? `: ${heading}` : ""}`}
+              width={CARD_WIDTH}
+              height={CARD_HEIGHT}
               className="w-full rounded-xs border border-rule bg-paper"
             />
           </div>
@@ -611,6 +615,8 @@ export function ShareStitchButton({
             <img
               src={previewUrl}
               alt={`share image of stitch ${position} of ${total}`}
+              width={CARD_WIDTH}
+              height={CARD_HEIGHT}
               className="w-full rounded-xs border border-rule bg-paper"
             />
           </div>

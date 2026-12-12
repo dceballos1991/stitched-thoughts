@@ -36,5 +36,12 @@ describe("resolveClientMode (server-decided provider, D-43)", () => {
         "stitchedthoughts.com",
       ),
     ).toBe("http");
+    // Hostnames are case-insensitive (review P5): DEMO is the demo host.
+    expect(
+      resolveClientMode(
+        { DATABASE_URL: "postgres://app_runtime:x@127.0.0.1:5432/db" },
+        "DEMO.stitchedthoughts.com:443",
+      ),
+    ).toBe("sim");
   });
 });

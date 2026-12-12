@@ -299,6 +299,131 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   sheet; the held draft carries the pinned line id, and a landed line opening still
   offers the share slip before navigation. No new tokens or `src/ui` primitives.
 
+## Strands contract (strands round, ST0)
+
+ST0 ships no surface: no new tokens, no new `src/ui` primitives, no new sounds. The
+diagram, fork chooser and collision sheet are ST1–ST3, built on the existing kit over
+this contract. Plan 19 (ST4) lands the backend half below; no surface copy or tokens
+changed there either. What is pinned here for them:
+
+- **Vocabulary.** "strand" and "split" only, in code and copy — never branch, fork or
+  tree (binding rules; the git-graph look is explicitly refused). UI copy stays
+  lowercase with terminal periods. Shipped copy, in
+  `src/features/compose/controls.tsx`: "this thread already has three strands." and
+  "that stitch already continues two ways." for the two split-limit gates, the
+  `thread-moved` fallback "someone stitched while you wrote. your words are kept.",
+  and the collision panel's own lines (ST3): "someone stitched while you wrote." /
+  "your words are kept below." / "add mine after theirs." /
+  "start a strand from where i was."
+- **Feed card contract.** A card shows the default strand (most recent stitch's
+  strand): slice, stitch/word/char counts and snippets are that path's; `handCount`
+  stays whole-thread. The card carries `strands`, `strandCount` and
+  `defaultStrandEndId` (D-52); rendering the count is the card footer's
+  ("read 3 strands."). Unsplit cards read exactly as before.
+- **Reading contract for ST1–ST3.** `Thread.strands` is creation-ordered and stable
+  while strands grow; a stitch's number is its depth on its strand; the URL names
+  the chosen strand by its end stitch (`?s=<endStitchId>`, ST2). Colours stay
+  per-thread first-appearance — no strand gets a hue of its own.
+- **Backend seam (plan 19).** Served stitches carry their real `parentStitchId`
+  and threads their per-strand knots; the open feed's fullness is per strand, so
+  a split thread with one open strand stays in the rotation under its whole-thread
+  counts. Nothing a surface renders changes shape: cards, bodies and overlays
+  carry the same fields ST0 pinned, now over real rows.
+- **Simulator panel.** The strands group ("someone stitches while i write") is sim
+  chrome only, styled by the existing panel kit like every other group.
+
+## Thread diagram (strands round, ST1)
+
+- **Primitive** (`src/ui/thread-diagram/`, exported from `@/ui`, demoed on
+  `/kit`): `<ThreadDiagram strands hands activeEndId onPick variant="full" |
+  "strip" onUnfold? />` — pure SVG over `DiagramStrand[]` (each strand's
+  opening→end path with hand ids), colours from the caller's per-thread
+  hand→colour map (`threadColors`). `diagramStrandsFromThread(thread)` in
+  the same folder is the adapter (paths from `strandPaths`, knots from
+  `deriveStrands`); ST2 drives fold state and `?s=` from `onPick`/`onUnfold`.
+- **Knot, not beam**: the opening is a small tied knot (two pinched loops,
+  `stroke-ink-soft`) with a short tie to the opening dot. Stitch dots sit on
+  mostly-vertical S-curves (`data-thread` + `stroke-thread`/`fill-thread`,
+  paper halo); at rest segments sit at `opacity-70`, and slack strands
+  never below `opacity-55`, so the whole shape stays readable in dark
+  mode (Opus taste round). The drawing is height-capped (`h-80` on a
+  phone, `h-96` at `sm` and up, centred) so the ending cards share its
+  viewport. Splits land at real
+  depths: the shared prefix runs down the centre trunk, each strand then
+  eases to its lane, shared stitches averaging their strands' positions so
+  a nested split still forks. All endings share the bottom fringe line.
+- **Tassels**: three short strands under each ending in its last hand's
+  colour; knotted strands tie a `fill-ink` bead below them, open strands
+  hang loose. No new tokens.
+- **Endings**: one quiet button per strand in the fringe row — a short
+  thread-colour sample, the end stitch's first words (five, sixteen
+  characters without spaces) in serif italic `text-meta`, then mono micro
+  "8 stitches." / "knotted."; the picked ending lifts onto `bg-paper-raised
+  shadow-sheet` with `aria-pressed`. No header row stands over the
+  drawing: "this thread splits here." is a tiny mono label in the
+  drawing beside the first split node, and "pick an ending." stands
+  directly over the ending cards, mono meta in `text-ink-faint`.
+- **Lit path**: picking draws the path on from its tassel to the knot —
+  a `pathLength=100` dash settling over `duration-calm ease-ink`,
+  stagger from the end upward (`delay-*` utilities), keyed by the picked
+  end so re-picking redraws. The one globals.css addition is the
+  dashoffset transition for `[data-lit-segment]` (token durations, no new
+  raw values). Off-path strands slacken to `opacity-55` (dots
+  `opacity-60`, tassels `opacity-70`) with a deeper seeded bow; the lit
+  path bows less (taut) at full ink. Reduced motion drops the stagger and
+  the global rule zeroes the duration, so the path is simply lit.
+- **Folded strip** (`variant="strip"`, Opus taste round): the same
+  upright drawing at miniature scale, 64px tall and left-aligned,
+  chosen path lit, others slack; beside it the read strand's first
+  words in serif italic with "· 6 stitches." in mono meta, and a quiet
+  "see all strands." text. The whole strip is one button when
+  `onUnfold` is given — a tap anywhere unfolds — resting quietly
+  without (no "see all strands." then).
+- **Stability**: jitter and per-segment bow come from a mulberry32 seed over
+  the stitch ids — the same thread lays out identically on every render,
+  different threads differ slightly. Endings keep the fringe line (y fixed).
+- **Sound**: picking sounds the existing `knot.hover` at the ending hand's
+  thread colour; nothing else. Unsplit/empty models render nothing.
+  Captures: `docs/shots/strands-diagram-*.png` (full, lit, strip, dark,
+  reduced motion; 2- and 3-strand; 390 and 1280).
+
+## Strands — composer, card and bell (ST3)
+
+- **Collision panel** (`CollisionPanel` in `src/features/compose/controls.tsx`): a
+  quiet sheet in the composer (`bg-paper-raised`, hairline `border-rule`,
+  `rounded-xs`, `shadow-sheet`, `p-4`) above the still-editable draft — never a
+  modal. Heading mono `text-ui` with `role="status"` ("someone stitched while
+  you wrote."); each unseen stitch stands with its hand-colour knot
+  (`KnotMark` revealed inside `data-thread`, from `threadColors`), its words in
+  serif `text-piece text-ink-soft`, and a mono `text-meta` byline ("joost v. ·
+  5 words" / "anonymous · 13 words"). "your words are kept below." in mono
+  `text-meta`, then the two choices stacked full-width at equal weight (both
+  secondary, `gap-2`). Disabled while publishing or the draft is empty. No
+  sound/token: the panel explains in words, so no `error` token plays.
+- **Aim and strand-aware limit** (`StitchComposer`): the captured aim
+  (`afterStitchId`, default strand end at open, re-aimed only by the writer's
+  own publish or a collision choice) feeds `canAddStitch(thread, me, "word",
+  aim)` and the limit — aim-path room under `LIMITS.word.thread` via
+  `threadWords({ stitches: strandOf(...) })`. `stitchLimitReason` gained a
+  `roomLabel` ("thread" default, "strand" on a split thread):
+  "this strand has room for 10 more words." An open collision keeps the
+  composer standing even if the aim strand closed meanwhile.
+- **Card footer meta** (`CardFooter` in thread-view, label from
+  `strandsLabel` in format.ts): a split thread names its count once, in
+  the read action — "read 3 strands." — never again in the meta line
+  (Opus taste round); unsplit cards unchanged ("read all N stitches." /
+  "read the whole thread"). The body slice stays the default strand's
+  (ST0), and the hands part takes the card's whole-thread `handCount`
+  (`handCountOverride` from `FeedCardView`) rather than the slice's hands.
+- **Bell rows** (`NotificationRow` in app-header; helpers in format.ts):
+  path-only verb — "continued:" for a parent's first continuation,
+  "started a strand:" for a sibling — with actor/quote/colour rules unchanged,
+  and the landing gains `?s=<strand end>#new` (`strandEndForStitch`: the
+  strand ending at the stitch, else the first-created strand through it) so
+  ST2's reader arrives on the notice's own path. No new tokens, no new
+  `src/ui` primitives; every part is existing kit over tokens. Captures:
+  `docs/shots/st3-*.png`.
+
 ## Founder feedback round — chips, cards, the bell (ui1)
 
 - **Option chips**: one quiet row under the new-thread textarea (`flex flex-wrap gap-2`), five
@@ -321,3 +446,56 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Sheet triggers**: a controlled `ResponsiveDialog`'s trigger is a plain themed button that
   calls the root's `onOpenChange(true)` (ui1 bug 4a); uncontrolled sheets keep the SDK trigger.
   Captures: `docs/shots/ui1-*.png`.
+
+## Strands reading page (ST2)
+
+Binding plan `docs/plans/strands-plan.md` §1–§4. ST2 owns the page around ST1's
+diagram; the model handed to `<ThreadDiagram>` (`strands` with ending leads,
+`hands` with parent links and whole-thread colour ranks, `activeEndId`,
+`onPick`, `variant`) is built in `src/features/reading/strands/model.ts` and is
+the contract ST1 builds to. No new tokens, no new `src/ui` primitives, no new
+sounds (the fork chooser reuses `nav.tab`).
+
+- **Diagram block** (`FullThread` in `thread-view.tsx`, split threads only):
+  under the title, the full diagram (height-capped, split label beside its
+  node, "pick an ending." over its cards — see the ST1 section). The
+  default strand already reads below it. Picking an ending writes
+  `?s=<endStitchId>` (scroll preserved, hash kept) and folds after a held beat
+  (650 ms, instant under reduced motion) so ST1's lit-path draw-on is seen.
+- **Strip**: the folded miniature pinned under the header (`sticky top-14 z-30`,
+  `bg-texture-paper`): ST1's strip variant draws the upright miniature
+  beside the read strand's words and is itself the one quiet button
+  ("see all strands."; a tap anywhere unfolds). Open/fold is local state:
+  auto follows the URL (open with no valid
+  `?s=`, folded with one), picks freeze it, revisits return it to auto.
+- **Fork chooser** (`strands/fork-chooser.tsx`, rendered by `ThreadBody`'s
+  `forkSlot` after the shared trunk): one kit `Toggle` (icon variant) per
+  ending in a `flex gap-2` row under "this thread splits here. choose a
+  strand." Each tab: the thread sample (`h-2 rounded-full` flex bands,
+  `data-thread` + `bg-thread`, faded to `opacity-45` off-strand), the ending's
+  first words in serif italic `text-meta` clamped to two lines, mono
+  `text-micro` count lines ("8 stitches." / "knotted."), and a 1px underline
+  (`bg-ink` current, `bg-rule` resting). The current tab sits on
+  `bg-paper-raised shadow-sheet`. Buttons (aria-pressed), not document tabs —
+  there is no panel behind them; the column below is the reading. Choosing
+  cross-fades the column (`StrandFade`, `duration-calm ease-ink`, instant under
+  reduced motion) and follows the URL; the diagram keeps its folded state.
+- **Column scoping**: `ThreadBody` gained `totalStitches`, `seamKnotted`,
+  `forkSlot`/`forkAfterIndex` and `onStartStrand` (all optional; cards and
+  unsplit reading pass none and behave exactly as before). Note totals, the
+  seam ending and the new-since rule count the shown strand. The "N stitches
+  hidden" line belongs to whole-thread reading only.
+- **Start a strand**: in the stitch note, one quiet row with "start a strand
+  from here." (`canSplitFrom`-gated, full page only). It settles the reveal,
+  scrolls to the composer and arms the line "starting a strand from this
+  stitch." + "cancel" held in `FullThread` — publish targeting is ST3's seam
+  (the composer already receives the active strand's path as its thread).
+- **Knot and meta**: per-strand knot copy ("knot this strand?" / "this strand
+  will be complete. the others stay open.", no colophon preview, no slip
+  offer), "this strand is knotted." under a knotted strand's column, and
+  "3 strands." in the full page's meta line only (`MetaLine`'s
+  `showStrandCount`; the feed card's is ST3's).
+- **ST1 wiring (temporary, delete on ST1 merge)**: `strands/thread-diagram.d.ts`
+  declares the not-yet-landed module's types; a `vitest.config.ts` alias resolves
+  `@/ui/thread-diagram` to `strands/__fixtures__/thread-diagram-stub.tsx` in
+  tests. Production imports the real path throughout.

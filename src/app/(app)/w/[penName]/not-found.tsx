@@ -2,13 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "this pen name isn't here · stitched thoughts",
+  title: "this pen name isn't here",
 };
 
 export default function WriterNotFound() {
   return (
     <div>
-      <p className="font-serif text-display text-ink">this pen name isn&apos;t here.</p>
+      <h1 className="font-serif text-display text-ink">this pen name isn&apos;t here.</h1>
       <p className="mt-6">
         <Link
           href="/"

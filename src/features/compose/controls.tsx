@@ -3,8 +3,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
 import { useStitched } from "@/data/provider";
-import { collapseBlankLines, STITCH_MAX_WORDS, type StitchBlock } from "@/domain/rules";
+import { collapseBlankLines, countWords, STITCH_MAX_WORDS, threadColors, type StitchBlock } from "@/domain/rules";
 import type { Form, Signature, Stitch, Thread } from "@/domain/types";
+import { KnotMark } from "@/features/reading/knot-mark";
 import { dailyShareText } from "@/features/share/daily-share";
 import {
   Button,
@@ -180,6 +181,10 @@ export const STITCH_BLOCK_COPY: Record<StitchBlock, string> = {
   "twice-in-row": "you wrote last — wait for another hand.",
   "max-per-hand": "your two stitches are in.",
   "no-words": "no words left today — back tomorrow.",
+  // Strands (ST0): publish-time split gates; the composer surfaces
+  // them in words if a race lands there despite canSplitFrom.
+  "strand-limit": "this thread already has three strands.",
+  "continuation-limit": "that stitch already continues two ways.",
 };
 
 export const NO_WORDS_COPY = STITCH_BLOCK_COPY["no-words"];
@@ -207,6 +212,11 @@ export const COMPOSE_ERROR_COPY: Record<StitchedErrorCode, string> = {
   "invalid-hand-mark": "that hand mark does not work. try drawing it again.",
   "not-a-stitch": "this one doesn't read as a stitch yet. your words are kept.",
   "second-read": "this one is waiting for a second read. your words are kept.",
+  // Strands (ST0): shown only if the collision sheet (ST3) cannot
+  // take the error; the draft itself is never lost either way.
+  "thread-moved": "someone stitched while you wrote. your words are kept.",
+  "strand-limit": STITCH_BLOCK_COPY["strand-limit"],
+  "continuation-limit": STITCH_BLOCK_COPY["continuation-limit"],
   unknown: "something went wrong. try again.",
 };
 
@@ -257,17 +267,120 @@ export function wordsLabel(n: number): string {
  * Why the stitch limit sits below 50: the thread's remaining room or the
  * spool, whichever binds. `threadRoom` is null for a thread not yet opened.
  */
-export function stitchLimitReason(limit: number, threadRoom: number | null, spoolLeft: number): string | null {
+export function stitchLimitReason(
+  limit: number,
+  threadRoom: number | null,
+  spoolLeft: number,
+  roomLabel: "thread" | "strand" = "thread",
+): string | null {
   if (limit >= STITCH_MAX_WORDS) {
     return null;
   }
   if (threadRoom !== null && threadRoom === limit && threadRoom <= spoolLeft) {
-    return limit === 1 ? "this thread has room for 1 more word." : `this thread has room for ${limit} more words.`;
+    return limit === 1
+      ? `this ${roomLabel} has room for 1 more word.`
+      : `this ${roomLabel} has room for ${limit} more words.`;
   }
   if (spoolLeft === limit) {
     return `your spool has ${wordsLabel(limit)} left today.`;
   }
   return null;
+}
+
+/** The collision moment (strands round, plan item 5): someone stitched
+ *  onto the very stitch the writer was continuing while they wrote. */
+export const COLLISION_HEADING_COPY = "someone stitched while you wrote.";
+/** The writer's own words under the panel are untouched and still editable. */
+export const COLLISION_KEPT_COPY = "your words are kept below.";
+/** Choice one: publish after the last unseen stitch (the writer may edit
+ *  their words first; nothing publishes until a choice is made). */
+export const COLLISION_ADD_AFTER_COPY = "add mine after theirs.";
+/** Choice two: publish as a sibling continuation of the stitch they were on. */
+export const COLLISION_START_STRAND_COPY = "start a strand from where i was.";
+
+/**
+ * The collision panel (binding rules §2, plan item 5): quiet, inside the
+ * composer, never a modal. Their stitch stands in serif with its hand
+ * colour knot and its byline — pen name when signed, "anonymous" when
+ * not — then the two choices of equal weight, stacked. The draft below
+ * stays editable; the caller publishes only when a choice is pressed.
+ * No sound of its own: the panel itself explains, so no error token
+ * plays (docs/SOUND.md).
+ */
+export function CollisionPanel({
+  thread,
+  newStitches,
+  disabled = false,
+  onAddAfterTheirs,
+  onStartStrand,
+}: {
+  thread: Thread;
+  newStitches: Stitch[];
+  disabled?: boolean;
+  onAddAfterTheirs: () => void;
+  onStartStrand: () => void;
+}) {
+  const combined: Thread = {
+    ...thread,
+    stitches: [
+      ...thread.stitches,
+      ...newStitches.filter((stitch) => !thread.stitches.some((entry) => entry.id === stitch.id)),
+    ],
+  };
+  const colors = threadColors(combined);
+  return (
+    <div
+      data-collision-panel=""
+      className="flex flex-col gap-3 rounded-xs border border-rule bg-paper-raised p-4 shadow-sheet"
+    >
+      <p role="status" className="font-mono text-ui text-ink">
+        {COLLISION_HEADING_COPY}
+      </p>
+      <div className="flex flex-col gap-3">
+        {newStitches.map((stitch) => {
+          const color = colors.get(stitch.hand) ?? 1;
+          const who =
+            stitch.signature === "named" && stitch.penName !== null ? stitch.penName : "anonymous";
+          return (
+            <div key={stitch.id} data-thread={color} className="flex gap-3">
+              <span className="mt-1 shrink-0">
+                <KnotMark variant="stitch" revealed />
+              </span>
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="font-serif text-piece wrap-anywhere text-ink-soft">
+                  {collapseBlankLines(stitch.text)}
+                </p>
+                <p className="font-mono text-meta text-ink-faint">
+                  {`${who} · ${wordsLabel(countWords(stitch.text))}`}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="font-mono text-meta text-ink-soft">{COLLISION_KEPT_COPY}</p>
+      <div className="flex flex-col gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          className="w-full"
+          disabled={disabled}
+          onClick={onAddAfterTheirs}
+        >
+          {COLLISION_ADD_AFTER_COPY}
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          className="w-full"
+          disabled={disabled}
+          onClick={onStartStrand}
+        >
+          {COLLISION_START_STRAND_COPY}
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 /**

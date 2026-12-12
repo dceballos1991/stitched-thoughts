@@ -123,6 +123,7 @@ function makeThread(id: string, mine: boolean): Thread {
       {
         id: `${id}-s1`,
         threadId: id,
+        parentStitchId: null,
         hand: mine ? "mine" : "other",
         signature: "named",
         penName: mine ? "late_ferry" : "moth",
@@ -131,6 +132,7 @@ function makeThread(id: string, mine: boolean): Thread {
         createdAt: "2026-12-10T09:00:00",
       },
     ],
+    strands: [{ endStitchId: `${id}-s1`, length: 1, knotted: false }],
   };
 }
 
@@ -495,6 +497,7 @@ describe("MePage", () => {
       {
         id: "t-anon-old-s1",
         threadId: "t-anon-old",
+        parentStitchId: null,
         hand: "mine",
         signature: "anonymous",
         penName: null,
@@ -508,6 +511,7 @@ describe("MePage", () => {
       {
         id: "t-anon-new-s1",
         threadId: "t-anon-new",
+        parentStitchId: null,
         hand: "other",
         signature: "named",
         penName: "moth",
@@ -518,6 +522,7 @@ describe("MePage", () => {
       {
         id: "t-anon-new-s2",
         threadId: "t-anon-new",
+        parentStitchId: "t-anon-new-s1",
         hand: "mine",
         signature: "anonymous",
         penName: null,
@@ -526,6 +531,7 @@ describe("MePage", () => {
         createdAt: "2026-12-10T09:00:00",
       },
     ];
+    newerAnon.strands = [{ endStitchId: "t-anon-new-s2", length: 2, knotted: false }];
     const namedOnly = makeThread("t-named", true);
     const state = baseState({ threads: [olderAnon, namedOnly, newerAnon] });
     const { client } = makeClient(state);

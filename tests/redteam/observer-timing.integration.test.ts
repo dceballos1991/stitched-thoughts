@@ -87,13 +87,14 @@ describeDb("plan 17 case 3 observer timing (integration)", () => {
       values (${threadId}, 'fragment', null, 'en', null, ${hand1}, false)`;
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name, hand_mark_id,
-         text, word_count, grapheme_count, count_unit, created_at, hidden_at)
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
       values
-        (${stitch1}, ${threadId}, ${hand1}, 1, 'anonymous', null, null,
+        (${stitch1}, ${threadId}, ${hand1}, null, 1, 'anonymous', null, null,
          'an older opening line for the observer poll', 9, 45, 'word',
          '2027-01-15T11:59:00.000Z', null),
-        (${stitch2}, ${threadId}, ${hand2}, 2, 'anonymous', null, null,
+        (${stitch2}, ${threadId}, ${hand2}, ${stitch1}, 2, 'anonymous', null, null,
          ${`the ${word} lands inside this very minute`}, 8, 40, 'word',
          '2027-01-15T12:00:00.000Z', null)`;
     await sql`
@@ -156,13 +157,14 @@ describeDb("plan 17 case 3 observer timing (integration)", () => {
       values (${threadId}, 'fragment', null, 'en', null, ${handA}, false)`;
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name, hand_mark_id,
-         text, word_count, grapheme_count, count_unit, created_at, hidden_at)
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
       values
-        (${stitch1}, ${threadId}, ${handA}, 1, 'anonymous', null, null,
+        (${stitch1}, ${threadId}, ${handA}, null, 1, 'anonymous', null, null,
          'recipient opening line from before the bucket', 8, 44, 'word',
          '2027-01-15T11:50:00.000Z', null),
-        (${stitch2}, ${threadId}, ${handB}, 2, 'anonymous', null, null,
+        (${stitch2}, ${threadId}, ${handB}, ${stitch1}, 2, 'anonymous', null, null,
          'a fresh reply waiting for the bucket to close', 9, 43, 'word',
          '2027-01-15T12:00:00.000Z', null)`;
     await sql`

@@ -854,6 +854,68 @@ dialect, testimony, short-form), forged steward authority breaks the
 restricted-schema guarantees, and an un-gated enforce launch cannot prove
 its false-reject bound — so the codes keep the draft, the actor stays
 honest, and observe earns enforce.
+**D-52 Strands contract additions (ST0; binding rules/plan in
+`docs/plans/strands-rules.md` / `strands-plan.md`).** A thread may
+split: every stitch records the stitch it continues. The frozen
+contract grows, each field required on served values:
+`Stitch.parentStitchId: string | null` (the opening's is null);
+`Thread.strands: StrandRef[]` (`{ endStitchId, length, knotted }`,
+one per end, in creation order — the original strand first, then
+each later sibling's strand after its split stitch published;
+derived from parent links, never stored separately);
+`FeedCard.strands` / `strandCount` / `defaultStrandEndId`, and
+`FeedCardStitch.parentStitchId`. A card shows the default strand
+(the strand of the most recent visible stitch): its slice and its
+stitch/word/char counts are that path's, while `handCount` and
+colour ranks stay whole-thread over the visible set. On an unsplit
+thread every value is exactly the pre-strand one. The publish seam
+gains two optional inputs, kept optional so pre-strand composers
+keep working unchanged: `addStitch({ afterStitchId, startStrand })`
+— omitted `afterStitchId` continues the default strand's end, and
+strand-aware composers always pass it. Two verdicts guard a moved
+target, in this publish order (sim is the reference; plan 19 mirrors
+it server-side): mutation retry first (a `thread-moved` verdict
+records no mutation, so the composer's resolved retry with the same
+key can publish); signature lock; then, when an explicit
+`afterStitchId` already has a continuation and `startStrand` is not
+set, `thread-moved` carrying `newStitches` (the unseen descendants
+in publish order; nothing publishes, nothing debits); then the
+targeted gates (`canAddStitch` along the target's path — twice-in-
+row follows the path, caps are per strand at 8 stitches / 500 words
+/ 1500 graphemes, max-per-hand stays per thread); then the split
+limits as new gate reasons `continuation-limit` (a stitch takes at
+most 2 continuations) and `strand-limit` (a thread takes at most 3
+strands); then word validation against the target path's room.
+`knot(threadId, endStitchId?)` knots one strand (the default strand
+when omitted, i.e. the whole thread when unsplit); a strand knots
+at its cap or by this flow, `Thread.knottedAt` sets only when every
+strand is knotted, and only that final knot notifies. Pure helpers
+land in `src/domain/strands.ts` (re-exported from `rules.ts`):
+`strandOf`, `strandPaths`, `strandDepth`, `defaultStrand`,
+`deriveStrands`, `childrenMap`, `descendantStitches`,
+`sharedPrefixLength`, `parentIdOf`, plus `canSplitFrom` in
+`rules.ts` (the deliberate-split door: signed in, open thread,
+stitch with 1 continuation, under 3 strands, not mine, under my
+2-per-thread; spool and word room stay publish-time). Notifications
+follow the path (rules §7): a stitch notifies writers on its own
+path only. `unseenStitches` keeps its whole-thread publish-order
+meaning for now; strand-scoped reading is ST2's. Safe degradation
+until plan 19 lands the column: server reads/writes derive parents
+linearly (previous stitch by seq) and serve one strand per thread,
+the Server Action wire carries `thread-moved`'s payload only in
+process (plan 19 shapes the real wire), and the http client's cache
+recomputes strands over merged stitches preserving known knots.
+Sim: storage v8 (`st-sim-v8`), v4–v7 payloads migrate with linear
+parent backfill (a recorded parent naming an earlier stitch
+survives), per-strand knot store, two strand seeds and the
+"someone stitches while i write" panel action. The conformance
+suite gains must-match strand rows on both arms plus a `strandCard`
+golden case (the shared `golden.threads` fixture stays linear, so
+plan 06 parity over it is untouched apart from the new fields).
+Reason: recorded here per the freeze rule, as D-50 was — strands
+change what a stitch, a cap, a knot and a card mean, so the growth
+is deliberate, reviewed, and pinned by vectors before any surface
+draws it.
 
 ## Decision index
 
@@ -873,6 +935,7 @@ honest, and observe earns enforce.
 | D-50 | Daily line contract additions | 05, 06, 18 |
 | D-51 | Hand-mark lookup read (additive) | 06, 10, 11, 14a, 14b, 14c |
 | D-53 | AI moderation codes, system actor, observe/enforce | 05, 08, 09, 10, 20 |
+| D-52 | Strands contract additions | 04, 05, 06, 08, 19 |
 
 
 

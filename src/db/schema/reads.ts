@@ -12,7 +12,8 @@ import { stitches } from "./stitches";
 import { threads } from "./threads";
 
 // Per-thread last-read marker (your-move). Advance-only is enforced in
-// plan 05; the seq bound mirrors stitches.seq.
+// plan 05; the seq bound mirrors stitches.seq (whole-thread publish
+// order, plan 19: at most 3 strands x 8 stitches).
 
 export const readMarkers = pgTable(
   "read_markers",
@@ -30,6 +31,6 @@ export const readMarkers = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.threadId] }),
-    check("read_markers_seq_range", sql`${table.seq} BETWEEN 1 AND 8`),
+    check("read_markers_seq_range", sql`${table.seq} BETWEEN 1 AND 24`),
   ],
 );

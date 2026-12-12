@@ -241,57 +241,7 @@ $$;
 
 GRANT EXECUTE ON FUNCTION restricted.ai_fanout_stitch_notifications(uuid, integer) TO app_moderator;
 
--- Quarantined-opening guard exemption (integrator, plan 20): the
--- publish flow inserts a quarantined opening thread hidden_at-set
--- together with its hidden+quarantined stitch, so no empty thread
--- is ever visible. Exempt exactly that stitch shape from the
--- hidden-thread refusal; every other stitch into a hidden thread
--- still refuses. Same body as 0003 otherwise.
-CREATE OR REPLACE FUNCTION public.guard_stitch_insert()
-RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = public, restricted, pg_temp
-AS $$
-DECLARE
-  v_knotted timestamp with time zone;
-  v_hidden timestamp with time zone;
-  v_count integer;
-  v_last_hand uuid;
-  v_hand_count integer;
-  v_other_signature boolean;
-BEGIN
-  SELECT t.knotted_at, t.hidden_at INTO v_knotted, v_hidden
-  FROM public.threads t WHERE t.id = NEW.thread_id;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'stitch thread not found' USING ERRCODE = 'P0002';
-  END IF;
-  IF v_knotted IS NOT NULL THEN
-    RAISE EXCEPTION 'thread is knotted' USING ERRCODE = '22023';
-  END IF;
-  IF v_hidden IS NOT NULL
-     AND NOT (NEW.hidden_at IS NOT NULL AND NEW.quarantined_at IS NOT NULL) THEN
-    RAISE EXCEPTION 'thread is hidden' USING ERRCODE = '22023';
-  END IF;
-  SELECT count(*) INTO v_count FROM public.stitches s WHERE s.thread_id = NEW.thread_id;
-  IF v_count >= 8 THEN
-    RAISE EXCEPTION 'thread already has 8 stitches' USING ERRCODE = '22023';
-  END IF;
-  SELECT s.hand_id INTO v_last_hand FROM public.stitches s
-  WHERE s.thread_id = NEW.thread_id ORDER BY s.seq DESC LIMIT 1;
-  IF FOUND AND v_last_hand = NEW.hand_id THEN
-    RAISE EXCEPTION 'twice in a row' USING ERRCODE = '22023';
-  END IF;
-  SELECT count(*) INTO v_hand_count FROM public.stitches s
-  WHERE s.thread_id = NEW.thread_id AND s.hand_id = NEW.hand_id;
-  IF v_hand_count >= 2 THEN
-    RAISE EXCEPTION 'third stitch by the same hand' USING ERRCODE = '22023';
-  END IF;
-  SELECT EXISTS (SELECT 1 FROM public.stitches s
-                 WHERE s.thread_id = NEW.thread_id AND s.hand_id = NEW.hand_id
-                   AND s.signature <> NEW.signature) INTO v_other_signature;
-  IF v_other_signature THEN
-    RAISE EXCEPTION 'hand signature is locked in this thread' USING ERRCODE = '22023';
-  END IF;
-  RETURN NEW;
-END;
-$$;
+-- Quarantined-opening guard exemption lives in 0003's
+-- guard_stitch_insert (integrator, plan 20): the hidden-thread refusal
+-- exempts exactly the hidden+quarantined stitch shape. Kept there so
+-- the strands path caps (plan 19) and the exemption share one body.

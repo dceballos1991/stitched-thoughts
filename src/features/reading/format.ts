@@ -1,6 +1,6 @@
 // Small pure helpers for reading: labels, relative time, word truncation.
 import { errorCode } from "@/data/errors";
-import { countWords, languageName, primaryLanguageSubtag } from "@/domain/rules";
+import { countWords, languageName, primaryLanguageSubtag, strandPaths } from "@/domain/rules";
 import type { Form, Stitch, Thread } from "@/domain/types";
 
 /** A language code as readers see it in lowercase UI copy ("es" -> "spanish"); undetected reads "undetermined". */
@@ -51,6 +51,52 @@ export function handCount(thread: Thread): number {
 export function handsLabel(thread: Thread): string {
   const count = handCount(thread);
   return count === 1 ? "1 hand" : `${count} hands`;
+}
+
+/**
+ * A split thread's strand count — "3 strands." — named once on its
+ * card, in the read action ("read 3 strands."). An unsplit thread
+ * (one strand) says nothing, so its card reads exactly as before.
+ */
+export function strandsLabel(thread: Pick<Thread, "strands">): string | null {
+  const count = thread.strands.length;
+  return count > 1 ? `${count} strands.` : null;
+}
+
+/**
+ * Whether a stitch began a new strand (strands round, ST3): it continues
+ * a parent whose first continuation is an earlier stitch — it is a
+ * sibling, not the line's next step. Bell copy is path-only: a stitch on
+ * its own path is "continued", a sibling that split the thread away is
+ * "started a strand". Unknown stitches read as continuations.
+ */
+export function bellStitchStartsStrand(thread: Thread, stitchId: string): boolean {
+  const stitch = thread.stitches.find((entry) => entry.id === stitchId);
+  if (stitch === undefined || stitch.parentStitchId === null) {
+    return false;
+  }
+  const parentId = stitch.parentStitchId;
+  const siblings = thread.stitches.filter((entry) => entry.parentStitchId === parentId);
+  return siblings.length > 1 && siblings[0]?.id !== stitch.id;
+}
+
+/**
+ * The end stitch of the strand a stitch lies on (strands round, ST3):
+ * the `?s=<endStitchId>` a bell landing names so the reader arrives on
+ * the stitch's own strand. A stitch on a shared prefix lies on several
+ * strands; the one ending at the stitch wins, else the first-created
+ * strand through it. Null when the stitch is not in the thread.
+ */
+export function strandEndForStitch(thread: Thread, stitchId: string): string | null {
+  const containing = strandPaths(thread).filter((path) =>
+    path.some((stitch) => stitch.id === stitchId),
+  );
+  if (containing.length === 0) {
+    return null;
+  }
+  const endingHere = containing.find((path) => path[path.length - 1]?.id === stitchId);
+  const path = endingHere ?? containing[0];
+  return path?.[path.length - 1]?.id ?? null;
 }
 
 export function wordsLabel(count: number): string {
@@ -116,6 +162,28 @@ export function truncateWords(text: string, maxWords: number): { text: string; h
  */
 export function threadLabel(thread: Thread): string {
   return thread.title !== null && thread.title !== "" ? thread.title : openingWords(thread);
+}
+
+/**
+ * Language attributes for a thread's article (seo-c, quality Q5):
+ * screen readers pronounce stitches with the thread's own rules,
+ * and right-to-left threads (the set detectLanguage can return)
+ * lay out right-to-left. "und" (undetermined) omits lang entirely —
+ * there is no evidence to pronounce by. The seam and knot offsets
+ * stay physical-left for now; mirroring them for RTL needs a visual
+ * pass with an RTL seed (recorded in docs/backend/build-notes.md).
+ */
+const RTL_LANGUAGES = new Set(["ar", "fa", "ur", "he"]);
+
+export function threadLangAttrs(thread: Pick<Thread, "lang">): { lang?: string; dir?: "rtl" } {
+  const primary = primaryLanguageSubtag(thread.lang);
+  if (primary === "" || primary === "und") {
+    return {};
+  }
+  return {
+    lang: primary,
+    ...(RTL_LANGUAGES.has(primary) ? { dir: "rtl" as const } : {}),
+  };
 }
 
 /** The opening words that stand in when a thread has no title. */

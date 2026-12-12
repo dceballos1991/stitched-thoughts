@@ -2881,3 +2881,736 @@ bump `v1` -> `v2` stays founder/counsel-owned (`claim-action.ts`
 untouched here). No DB/schema/env/token changes in WP-F, so
 `test:db` and `check:migrations` behaviour is unchanged from WP-A;
 simulator untouched.
+## 19 strands backend (ST4, branch st/4)
+
+Built exactly plan 19 (`docs/backend/19-strands.md`, D-52): parent
+links, `strand_knots`, collision, per-strand caps/knots, path-only
+fan-out, per-strand feed fullness, and the thread-moved wire shape.
+Baseline regenerated (pre-launch, no compat shim); the simulator is
+untouched and still the default provider.
+
+Deviations and compact choices, recorded per the brief:
+
+- **Custom SQL amended in place** (outside the Owns list, required
+  for the plan to function at all): the plan 08 "fanout.ts" does not
+  exist as a file — fan-out lives in the `fanout_stitch_notifications`
+  definer (0002) and the publish-tx handoff. The stitched branch now
+  walks the new stitch's parent chain in SQL and notifies only those
+  writers (knotted stays whole-thread). The insert guard (0003) now
+  measures the parent path (length + stored unit sums) and checks
+  twice-in-row against the parent hand; `parent_stitch_id` joined the
+  immutability list. Grants for `strand_knots` added in 0004.
+  `errors-map.ts` maps the guard's new message (`strand path is
+  full`) to `knotted`.
+- **Counter CHECKs relaxed** (plan 19 is silent): `threads`
+  stitch_count 0..24, word_count 0..1500, char_count 0..4500;
+  `stitches.seq` and `read_markers.seq` 1..24 (3 strands × 8). The
+  counters stay whole-thread totals; caps are per strand in the tx.
+  The composite FK target `(thread_id, id)` is an inline UNIQUE
+  constraint (a separate index is created after the FKs and the
+  migration fails). Smoke catalog + red-team S34 bounds updated.
+- **`thread-body.ts` touched** (not in Owns, required): the cached
+  body gains `parentStitchId` per stitch and `knottedEndIds` per
+  thread; overlay derives strands from them. `OpenCandidate` gains
+  required `allStrandsAtCap`; the candidate SQL's whole-thread
+  counter prefilter is gone (fullness is per strand over visible
+  rows, stored counts along parent walks). Fixture isolation that
+  relied on fake counters (`stitch_count = 8`, jobs' `word_count =
+  500`) moved to `last_stitch_at` past the golden LATER everywhere
+  (search, moderation, poll, jobs, red-team linkage/cache) —
+  knotting instead would pollute the knotted walk; the seed
+  script's chain now sets A2's parent explicitly.
+- **Publish order**: D-52/sim order (signature lock before parent
+  resolution, collision, targeted gates, split limits, word room).
+  One deliberate precedence change from the old server: a
+  signature-mismatched twice-in-row attempt now answers
+  `not-allowed`, not `twice-in-row` (05 test updated; the twice
+  proof uses the locked signature). Spool is spend-checked inside
+  the tx with the gates (domain order) and debited as before; a
+  refused verdict debits nothing (asserted). Word-room overflow
+  keeps the server's existing `too-long` (the sim's `thread-full`
+  divergence pre-dates this plan). Note the unit caps are
+  unreachable through cores today (8 stitches × 50 words < 500;
+  8 × 120 < 1500) — the stitch-count cap binds first; the code
+  paths are symmetric and trigger-guarded.
+- **Wire shape (option A)**: `actions.addStitch` returns
+  `{ok:true,stitch} | {ok:false,code:"thread-moved",newStitches}`;
+  `defaultHttpTransport` converts the failure arm back to the
+  thrown `StitchedError` (noted in both file headers). Proven by
+  `src/data/default-transport.test.ts` (mocked action) plus core
+  integration; a direct action call in the DB suite was dropped
+  because the harness cannot mint a signed better-auth cookie
+  (`signed-out`). No standalone port-54050 harness exists in the
+  repo — the conformance suite's arms are the sim and
+  http-client-over-sim (full green), the server verdicts are the
+  05/19 integration suites on real Postgres.
+- **Your-move untouched**: poll-service/your-move keep
+  whole-thread published-order semantics per the plan's
+  coordination note; ST2 aligns them.
+- **Poll fan-out cases** live in the 05 suite's strand block and
+  the schema-invariants fan-out test (updated to path semantics:
+  the seq-3 fan-out reaches its two path writers; the anonymous
+  reply reaches one). The invariants twice-in-row/full-thread
+  guard legs pass unchanged over parent-linked fixtures.
+- **Fixture parent backfill**: every direct `insert into stitches`
+  fixture now sets `parent_stitch_id` (previous stitch by seq, or
+  the seq−1 subquery in shared helpers) — reads, hand-marks,
+  handmarks, search, moderation, poll, invariants, red-team
+  (anonymity/cache/observer), e2e moderation, seed script.
+  Opening-only inserts unchanged.
+
+Verification (port 54051): `check:migrations` green; fresh-cluster
+`test:db` green including new suites (`src/db/schema/strands*`,
+05 strand block, 06 strand block, `tests/redteam/strands*` wired
+into `run-redteam.sh`); conformance suite green both arms.
+Pre-existing shared-DB parallel flakes (reveal cap, rank band/job,
+hand-mark prune) reproduce on the untouched ST0 base (verified in
+a separate worktree: hand-mark + rank failures); the golden-order
+and knotted-walk variants were ST4 isolation regressions, fixed
+above by moving every suite to date-based isolation. Two
+consecutive `test:db` greens on 54051 were achieved after the fix
+(the reveal-cap leg flakes intermittently on both bases). Later
+plans must know:
+ST2 — `thread-body` cache shape changed (parent + knot ends);
+ST3 — the collision payload arrives exactly as the sim's
+`thread-moved` (descendants, publish order, mine relative to the
+caller); nothing in `src/sim` changed.
+
+## strands integration
+
+Merged on `st/all` in the briefed order — `st/1` (diagram primitive,
+fast-forward), `st/4` (plan 19 backend), `st/3` (composer/card/bell;
+its branch already carried main's ui1 round), `st/2` (thread page) —
+then `git merge main` reported already-up-to-date (main `9b916f3`
+arrived via ST3's merge). Docs conflicts (CONCEPT/DESIGN) union-merged
+keeping every package's section; the one code conflict
+(`thread-view.tsx` imports: ST3's card footer vs ST2's strand page)
+resolved as the union, both behaviours intact. `http-client.ts`
+auto-merged clean and carries both ST4's transport-ready
+`thread-moved` conversion and ST3's card/bell changes (verified by
+grep + the http-client and conformance suites).
+
+Integrator wiring (the packages were built against stand-ins):
+
+- **ST2 stub deleted**: `strands/thread-diagram.d.ts`, the fixture
+  stub, and the vitest alias are gone; tests run against the real
+  diagram. `diagramModel` now returns ST1's shapes — `DiagramStrand[]`
+  and the `hands` colour `Map` (`threadColors`). When nothing is
+  filtered for the reader it goes through ST1's
+  `diagramStrandsFromThread(thread)`; with blocked hands it builds
+  the same shape from the visible strand views instead, so a blocked
+  stitch (words and hand) never draws — the whole-thread adapter
+  cannot express that. The page's duplicate header row is deleted
+  (ST1's full variant renders its own), and the strip uses ST1's
+  `onUnfold` button instead of ST2's wrapper button.
+- **ST3 targeting connected to ST2 state**: `StitchComposer` takes
+  `strandTargetId` + `onStrandPublished`. While armed (and the
+  target stands in the strand being read) the aim is that stitch and
+  publishing carries `afterStitchId` + `startStrand: true`; the page
+  releases the target after the split publishes. The collision
+  choices, bell `?s=` landings (verified against ST2's `?s=`
+  resolver) and the card's "N strands." footer needed no changes —
+  they were already on the merged contract. One new end-to-end test
+  publishes through the armed door and asserts the seam call.
+- **Pick beat**: picking an ending froze nothing, so the `?s=`
+  arrival folded the diagram instantly and the lit-path draw-on was
+  never seen. `pickFromDiagram` now freezes the diagram open before
+  replacing the URL (mirroring `pickFromChooser`); the existing
+  650ms timer folds it. Reduced motion still folds at once.
+- **Strip size**: ST1 kept the plan's ~40px but the 360-wide frame
+  letterboxed to a ~110px scribble. `STRIP_METRICS` is now 480 wide
+  with lanes at margin 0.18 and slightly larger dots — still 40px
+  tall, now knot/parting/fringe legible at 390 and 1280. ST1's own
+  trim note stands: it remains a slim miniature by design.
+
+Sim/server parity (ST4 semantics vs `src/sim`, both arms green):
+publish order, per-strand caps (8/500), whole-thread bounds
+(24/1500/4500), split limits, collision payload, per-strand knots
+and path-only fan-out all match — the conformance suite (61 tests,
+both arms) and the 05/19 DB suites pin them. One divergence fixed:
+the server answered word-room overflow `too-long`; the ST0 contract
+and the sim answer `thread-full`. The server now throws
+`thread-full` at that site. The path is unreachable today (8
+stitches x 50 words < 500; 8 x 120 chars < 1500; the
+`stitches_unit_bounds` CHECK caps stored rows the same way, so no
+DB fixture can seed it either — a first test attempt failed on
+exactly that CHECK and was removed).
+
+Verification (port 4490, Postgres 54490): `npm run check` exit 0
+(1484 passed; one mid-run load flake in two 5s-waitFor language
+tests, green alone and on the final full rerun), zero lint
+warnings; `TEST_DB_PORT=54490 npm run test:db` 273 passed;
+`next build` exit 0 (no dev server up). Playwright (simulator, one
+dev server): the 3-strand loom thread at 390/1280 light/dark —
+full diagram, pick -> lit beat -> folded strip -> unfold, one
+strand in the column; card meta on the feed; continue a strand;
+collision via the panel ("someone stitches while i write") resolved
+with "add mine after theirs."; split at a stitch on the 2-strand
+seed ("start a strand from here." -> armed -> published, diagram
+grows its third ending). 27/27 checks passed; shots in
+`docs/shots/strands-int-*.png`, every one inspected (diagram, lit,
+strip, unfolded, card, collision, split note/armed/published,
+continued, dark variants) — the only ugliness is sim chrome (the
+panel toggle), which is deleted with `src/sim`. No new tokens.
+Dev server and test Postgres stopped (ports 4490/54490 free).
+
+Open: the composer still receives the active strand's path as its
+thread (ST2's shipped seam), so its pre-publish gate counts
+max-per-hand along the path rather than the whole thread; the
+server/sim enforce the whole-thread rule at publish and refuse in
+words. ST3's note stands that your-move keeps whole-thread
+published-order semantics (ST2 aligned reading to it).
+## seo-a
+
+Shipped (SEO-A routes & indexing, port 4482): root layout
+`generateMetadata` (metadataBase www S1, title template,
+mode-aware robots S2), per-route metadata on every app page
+(legal canonicals/descriptions; `/me`, `/search`, sign-in,
+continue, admin, kit always noindex), `robots.ts` (allow all,
+disallow only `/api/` + `/kit`, www sitemap), dynamic
+`sitemap.ts` (http only: home/legal, knotted visible threads
+with knot-day `lastmod` only, named writers, tags with ≥3
+knotted; sim/preview `[]`), `manifest.ts`, `icon.svg` +
+generated 180px `apple-icon.png` (favicon kept), thread and
+writer `generateMetadata` gated on the cached body / D-46
+predicate with SSR seeding in http mode (`initialThread` /
+`initialProfile`, signed-out overlay), `/tag/[tag]` hubs
+(http server-rendered, sim client island, ≥3 knotted to
+index, 0 knotted = 404, non-canonical slug 308), MetaLine
+tag links repointed to `/tag/<slug>`, h1s on all not-found
+pages + root `error.tsx`, and the `src/proxy.ts` widening
+below. New homes: `src/lib/seo/indexing.ts` (mode, locales,
+labels, robots) and `src/lib/reads/seo.ts` (sitemap/writer/
+tag loaders, app_runtime SELECTs only). No new tokens (the
+two manifest hexes carry `tokens-ok` mirrors of the layout
+viewport pair; proxy 404 body likewise), no `src/ui` change.
+Verification: `npm run check` exit 0 (1323 tests; sole
+warning is plan 01's pre-existing Vite CJS-config notice in
+untouched config files); `TEST_DB_PORT=54482 npm run
+test:db` green (24 files, 254 tests, incl. new
+`seo.integration.test.ts`); no-env production build curl
+suite 38/38 (noindex everywhere, empty sitemap, headers);
+http build + seeded local Postgres curl suite 68/68 +
+Playwright 15/15 on port 4482 (SSR text/lang/locale/canonical,
+real 404s, sitemap contents, tag gates, preview fence).
+Every server and Postgres started was stopped.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Real 404 status comes from the proxy, not the page.**
+  Measured: under Cache Components the prerendered shell
+  streams first, so page/metadata `notFound()` renders the
+  branded boundary and title but the HTTP status stays 200
+  (Next's loading docs call this the soft-404 case and point
+  at a pre-stream proxy check). `proxy.ts` therefore: slug-
+  checks `/tag` in both modes (pure URL logic, no DB);
+  in http mode only, one indexed SELECT each for `/t`
+  visibility, `/w` existence and tag knotted-count, skipped
+  for RSC navigations and fail-open on any DB error.
+  Simulator `/t` + `/w` keep the client boundary with a 200
+  first response (browser-local catalog cannot be known
+  server-side) but carry generic noindex heads and never echo
+  the URL segment. Proxy 404 bodies are minimal standalone
+  HTML (the layout shell never rendered); the in-app
+  not-found pages still serve RSC navigations.
+- **robots.txt disallows only `/api/` + `/kit`** (technical
+  P0-3 over privacy R4's longer disallow list) so the
+  noindex on `/me` etc. is actually seen; sim mode allows
+  crawling for the same reason (S2). Private-surface
+  `X-Robots-Tag` lives in the proxy (host-aware); SEO-C
+  should not duplicate the private-prefix stamps in
+  `next.config.ts` headers — the security-header set there
+  is still entirely C's.
+- **Thread description is the opening-words excerpt**
+  (technical P0-2/social R2) over privacy R2's generic-only
+  line: the opening is the product's own public label when
+  untitled, and no byline, hand, count or minute time ever
+  joins it (asserted in tests for named openings too).
+  `og:type` stays `website` (no article times/authors).
+- **Sitemap is dynamic per request** (no `'use cache'`):
+  hides/deletes must vanish immediately, and the mode
+  decision reads the host. Loaders are bounded at 5000;
+  adopt `generateSitemaps()` near that count. Sim returns
+  literally `[]` (S2 over technical P0-4's legal-only sim
+  sitemap). `localhost` http runs count as indexable (S2
+  read as mode + preview-host rule; canonicals always www).
+- **Tag hubs**: first page of 20 server-rendered, no
+  pagination and no counts anywhere (F9); ≥3 indexable per
+  S6 supersedes content R8's ≥1. Search-page tag rows keep
+  linking to search; only the reading meta line moved.
+- **Thread `lang` sits on the ThreadPage wrapper div**
+  (not the article) and `dir` is untouched — article-level
+  `lang`/`dir` is SEO-C Q5 and `thread-view.tsx` was kept
+  to the one-line MetaLine href change. Home feed is not
+  SSR-seeded (P0-1 names t/w only; Q4 is C's). Root layout
+  metadata reads headers per request, so legal pages are
+  ◐ PPR rather than static ○ (C Q9 may revisit).
+  `global-error.tsx` is likewise left to C's Q3.
+- **Search nonce**: verified absent from `<head>` in both
+  modes; Next's flight payload echoes the request URL
+  itself (framework behaviour, F10's disclosed log exposure
+  unchanged). No tag interpolates `q` anywhere.
+
+Later packages must know:
+- SEO-B: A emits no `og:image`/`twitter:image` anywhere —
+  your file conventions own them post-merge (per-thread
+  typographic image + root/profile fallbacks, `?v=` content
+  hash, hidden → 404 from the route itself; the proxy's
+  exact-path regexes ignore `/t/<id>/opengraph-image`
+  subpaths). On seo/a alone those URLs 404 generically
+  (verified) — please re-verify visible 200 PNG / hidden
+  404 after merge. Thread locale/title/description are
+  already in metadata; reuse the `thread:<id>` cache tag
+  for the share projection.
+- SEO-C: proxy owns X-Robots-Tag (private prefixes +
+  sim/preview hosts) and the pre-stream 404s above; add no
+  duplicate stamps in `next.config.ts`. Still yours:
+  security headers/CSP, `global-error.tsx`, theme-color/
+  fonts, `dir="rtl"` + article `lang` (wrapper `lang`
+  already SSR'd), DEPLOY.md removal workflow.
+- Integrator: after merge, re-run the http curl checks for
+  `/t/<id>/opengraph-image` (visible vs hidden) — the one
+  brief item this branch cannot exercise alone. Watch for
+  two timing flakes under parallel load (`sim caps
+  notifications`, sound music scheduling): both reproduced
+  on the clean tree / pass alone; final `npm run check`
+  above was green with them in tree.
+
+## seo-b social & structured data
+
+Shipped: the public share projection (`src/lib/reads/share.ts`:
+viewer-independent, `thread:<id>` tag, 60 s/300 s life, current-minute
+withholding, null in sim/no-DB), pure OG helpers + locale +
+palette/fonts + JSON-LD builders/components (`src/features/seo/*`),
+and eight image routes (root, thread, writer, tag × OG/Twitter).
+Cards are typographic 1200×630 (paper tokens as sRGB mirrors in
+`og-palette.ts`, Shippori fetched as TTF at runtime): title or opening
+words + seam/knot + wordmark only — no pen names, marks, counts, or
+dates, verified visually (named + anonymous fixtures). Missing/hidden
+thread or hidden opening answers a real 404; root/writer/tag answer
+the static generic card. JSON-LD: WebSite+Organization on home (no
+SearchAction), thread CreativeWork/DiscussionForumPosting with
+headline/excerpt/day-date only, `author` Person+profile URL solely
+when the opening stitch is named. Verification: `npm run check`
+green (1303 tests; one pre-existing sim timeout flake passes
+standalone and once passed in-suite — plan 06 documented it);
+`TEST_DB_PORT=54483 npm run test:db` green (255 tests incl. 6 new
+projection cases); no-env production build + http-mode run against
+local Postgres on port 4483 via curl: images 200 PNG
+`Cache-Control: public, max-age=3600`, thread 404s in sim/hidden/
+missing, hide→404 and unhide→200 at the same URL, home/thread
+JSON-LD in initial HTML with no author for anonymous openings. All
+servers and Postgres stopped. No new tokens; no env changes.
+
+Deviations and plan-conflict rulings (plan wins over the papers):
+
+- **Loader placement.** The DB-reading projection lives in
+  `src/lib/reads/share.ts` (plan 06 layer), not `src/features/seo/`
+  as the package list literally says; features cannot read the
+  database. Pure shaping (headline/excerpt/version/locale/JSON-LD
+  builders) is in `src/features/seo/`. `lib/reads/share.ts` imports
+  `shareVersion` from features/seo (one pure helper; cf. the
+  bell-payload test precedent).
+- **404 over generic card (S3 over social R3/R6, privacy R6, F11).**
+  Missing/hidden thread image = 404 text, including sim mode.
+  Root/writer/tag fallbacks are the static generic card exactly as
+  S3 says: no writer pen-name card and no profile loader (social
+  R4 dropped); the URL pen name/tag is never read or rendered.
+- **Versioning via `?v=`, not `generateImageMetadata`.** Probed on
+  Next 16.5.1 + Cache Components: metadata-id routes prerender (SSG)
+  and keep serving the stale PNG after a hide — `updateTag` does not
+  purge them, and `connection()` in the handler 500s prerendering.
+  Thread routes are therefore dynamic (ƒ) handlers that re-read the
+  projection per request (real hides purge `thread:<id>` instantly;
+  my raw-SQL probe needed the 60 s cache life to lapse). The page
+  metadata must carry `?v=<projection.version>` — helpers
+  `threadOgImagePath`/`threadTwitterImagePath` in `og-text.ts` mint
+  `/t/<id>/opengraph-image-1vhq0h?v=…` (Next's per-route hash;
+  stable across 3 builds, re-verify in the build table if the
+  segment moves). With no explicit metadata images the file
+  convention still emits the working unversioned URL.
+- **Fonts are a runtime fetch, wordless fallback intact.** Satori
+  takes ttf/otf/woff only, so `og-fonts.ts` fetches the full
+  Shippori Mincho TTF (~8.3 MB) from Google Fonts once per instance
+  behind `'use cache'` (uncached IO 500s the SSG attempt). Scripts
+  the serif lacks (Hangul, non-ja Han, Arabic, Hebrew, Cyrillic,
+  Greek, Devanagari, Thai, Vietnamese stacked diacritics, emoji)
+  render the wordless card — never tofu; words still travel in
+  text tags/JSON-LD. No font files committed.
+- **Palette and styles.** Hexes live only in `og-palette.ts` with
+  per-line token-mirror comments (tokens-ok); card styles are named
+  consts, so no `style={{…}}` appears. `check:tokens` untouched.
+- **`runtime` export removed.** Cache Components rejects
+  `export const runtime` at build; the default runtime serves the
+  postgres-backed routes fine.
+- **Mounts in routes-package files (minimal, recorded).** Home
+  `page.tsx` gained `<HomeJsonLd/>`; thread `page.tsx` gained a
+  `ThreadJsonLdLoader` rendering `<ThreadJsonLd/>` from the
+  projection (nothing in sim/hidden). SEO-A: preserve or re-mount
+  these when rewriting both pages for SSR/metadata.
+- **Invalidation: zero edits to plan 06/10 files.** The projection
+  shares the `thread:<id>` tag and its 60 s life, so existing
+  post-commit `invalidateThreads` calls (publish/knot/hide/unhide/
+  delete) already purge it; `invalidateShareProjection()` in
+  `share.ts` names the dependency. The plan's one-import-line
+  allowance was not needed.
+
+For the other packages (must know):
+
+- **SEO-A:** set `metadataBase` from `SITE_ORIGIN`
+  (`src/features/seo/site.ts`, www per S1) — until then og:image
+  resolves to localhost:3000 (build warning). Thread
+  `generateMetadata`: load `getPublicShareProjection(id)`; null →
+  generic + 404 handling per your package; title via
+  `threadHeadline`, description via `threadExcerpt`, locale via
+  `ogLocale(lang)`, images via `threadOgImagePath(id, version)` /
+  `threadTwitterImagePath(id, version)` (1200×630, `image/png`,
+  alt = headline). Writer/tag pages: set no images (static generic
+  file cards apply; writer existence must not leak through OG).
+  Tag hub (S6): B's `tag/[tag]/opengraph-image` already sits in the
+  segment and applies once your page lands; it renders no tag text.
+- **SEO-C:** server-side font fetch (`fonts.googleapis.com` /
+  `fonts.gstatic.com`) is unaffected by browser CSP; no header
+  changes needed from B. Image `Cache-Control: public,
+  max-age=3600` is set on the responses themselves.
+- **Integrator:** grep the build table for
+  `opengraph-image-1vhq0h` when confirming `THREAD_OG_ROUTE_HASH`.
+  Pre-existing warnings in `npm run check` output (Vite CJS-config
+  notice, jsdom canvas/navigation notices, metadataBase warning
+  until A lands) are base-tree noise; no new warnings from seo-B
+  files. Simulator untouched.
+
+## seo-c quality
+
+Shipped: sitewide security headers + staged report-only CSP (SRI on,
+never nonces) in `next.config.ts` via `src/lib/security-headers.ts`
+(buildHeaders/contentSecurityPolicy/simModeNoindex, unit-tested):
+HSTS, nosniff, strict-origin-when-cross-origin referrer (search and
+/sign-in/continue keep no-referrer), Permissions-Policy,
+X-Frame-Options DENY, `poweredByHeader: false`, no enforcing CSP.
+Private routes (`/me`, `/search` incl. subpaths, `/sign-in*`,
+`/admin/:path*`, `/kit*`) carry X-Robots-Tag noindex; legal pages
+carry `Cache-Control: public, max-age=3600`; simulator serving
+(no DATABASE_URL or demo flag at build) stamps X-Robots-Tag
+sitewide. Fonts: latin-ext added, display swap explicit, fallback
+stacks documented. Theme-colour viewport now mirrors --st-paper
+exactly (#f5f2ea/#181612, computed). Lazy client Sentry behind
+NEXT_PUBLIC_SENTRY_DSN. A11y: `threadLangAttrs` (lang, rtl dir for
+ar/fa/ur/he, omitted for und) on card/full/feed-card articles and
+stitch containers; sr-only h2 on untitled cards in both card
+surfaces; MetaLine coarse targets now min-h-11; contrast guard
+extended (dyes/seal/danger/ink-soft AA) in the pre-existing
+tokens.test.ts; share preview imgs carry width/height (1080x1350).
+DEPLOY.md gained the search/archive/unfurler removal workflow +
+PITR close-out re-check, and `scripts/check-seo-privacy.sh`
+asserts headers/noindex/robots/sitemap/date-only lastmod.
+`e2e/seo-c/headers-perf.spec.ts` covers headers in both modes and
+the LCP/CLS/INP probe. Verification: `npm ci` 0; `npm run check`
+exit 0 (typecheck+lint zero warnings+tokens+tests; one
+intermediate run hit the known sim perf#14 load flake — passes
+isolated and in the final run, sim test imports no seo-c file);
+`TEST_DB_PORT=54484 npm run test:db` 0 (23 files, 249 tests);
+no-env production build 0 and env production build 0; sim server
+on 4484: all headers, sitewide noindex, theme-color, SRI
+integrity attrs, continue-script hash matches served HTML,
+Playwright 17 passed; http server on 4484 (same tree, local
+Postgres 54484): no sitewide stamp, private routes still fenced,
+`/api/health` db:true, Playwright headers 14 passed/1 skipped;
+checker script 0 failures in both modes (2 warnings: robots/
+sitemap routes are seo-a's, absent on this branch). All servers
+and the throwaway Postgres stopped and removed. No new tokens.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Q8 japanese subset does not exist for this font.** next/font
+  google's font data lists Shippori Mincho subsets as
+  latin/latin-ext only (type error verified at build), so
+  "japanese" cannot be added; latin-ext was added instead and
+  Japanese still falls back to the system serif. display is
+  swap, not optional (optional would skip the slice and defeat
+  the coverage goal). Closing Japanese coverage needs
+  self-hosted files via next/font/local — a founder asset task.
+- **Q7 grep acceptance not met as written.** Turbopack emits
+  the lazy Sentry chunks (~470 KB) even with the env guard
+  statically absent (both formulations probed); they are in no
+  page entry/rootMainFiles and are never fetched without a DSN,
+  so shipped bytes per page are zero as intended — the literal
+  `grep -ri sentry .next/static/chunks` is not empty. Also new:
+  `NEXT_PUBLIC_SENTRY_DSN` (env.ts + .env.example) because
+  browser bundles only inline NEXT_PUBLIC_*; the old client read
+  of SENTRY_DSN could never fire in a browser. Server/edge
+  configs unchanged. Founder sets the same value in both names.
+- **Sim sitewide stamp is build-env based.** next.config
+  headers bake at build: env-at-start flips the app mode but not
+  the stamp (fail-closed: still noindexed). Host-based fencing
+  for *.vercel.app/demo.* with env set cannot be expressed in
+  config — that half is proxy/metadata work (seo-a, privacy R5).
+- **Search nonce echo is flight bookkeeping only.** Title/meta
+  never echo ?q= (asserted in script + spec); Next serialises
+  the request URL in the flight payload. The strict whole-body
+  grep in privacy R1 would need the search feature off
+  useSearchParams — not a seo-c file.
+- **Soft-404 remains on this branch.** /t/<missing> is still 200
+  in both modes until seo-a's SSR leg lands; the seo-c spec
+  asserts headers on that path, not the status (tighten at
+  merge). Same for robots.txt/sitemap.xml (404 here) and the
+  not-found <p>-to-<h1> fix (Q3) — seo-a owns those files.
+- **RTL seam offsets stay physical-left.** lang/dir are set and
+  tested; mirroring seam/knot/number offsets needs an RTL seed
+  and a visual pass (no Arabic seed exists). Stitch <article>
+  demotion (Q10, optional) skipped: reading tests scope by
+  closest("article") and the reveal semantics use it. Q12
+  service worker not built (P2, unlisted).
+- **CSP observations:** `upgrade-insecure-requests` is ignored
+  in report-only (kept for enforcement); inline flight scripts
+  report as expected — enforcement needs the Q1 one-week soak
+  plus a decision on those. `connect-src` gains the Sentry
+  origin only when a DSN parses at build.
+- Self-review catch: my first contrast test overwrote the
+  pre-existing a11y#13/#14 guard; restored from HEAD and
+  appended the new cases using its helpers instead. One
+  pre-existing reading.test assertion (untitled card has no h2)
+  updated to the Q10 contract.
+
+Later packages must know:
+- seo-a: proxy host fencing (demo.*/*.vercel.app with env set)
+  is still owed for full S2; real-404 status + not-found h1s +
+  error boundaries are yours (Q3); DEPLOY checker's
+  REQUIRE_SEO_ROUTES=1 mode turns the two current warnings into
+  failures post-merge — run it in the staging drill.
+- seo-b: security headers apply to OG image routes too (fine);
+  CSP is report-only sitewide — no action needed unless you add
+  inline scripts (each needs a hash in security-headers.ts).
+- Integrator/founder: NEXT_PUBLIC_SENTRY_DSN is a new env name
+  (same value as SENTRY_DSN); CSP enforcement = rename the
+  report-only key in buildHeaders after the soak; the
+  japanese-font and RTL-seam items above are founder/visual
+  follow-ups, not blockers.
+
+## seo integration
+
+Merges on seo/all (port 4485, Postgres 54485): seo/b (f927cf4),
+then seo/c (4032ffd), then main — already up to date (main tip
+9b916f3 is an ancestor via the seo/a merge; the founder ui1 round
+was in seo/all before A merged, and B/C branched at 736c95f
+pre-ui1, so the ui1 conflicts landed at the B/C steps below).
+
+Conflict resolutions:
+
+- `(app)/page.tsx`: A's metadata (absolute title, canonical) +
+  B's `<HomeJsonLd/>` mount.
+- `(app)/t/[id]/page.tsx`: A's SSR seeding + real-404
+  `generateMetadata` gate kept; B's `ThreadJsonLdLoader` kept.
+  Thread metadata now threads B's helpers as the brief requires:
+  after A's body 404 gate, `getPublicShareProjection` shapes
+  title (`threadHeadline`), description (`threadExcerpt`),
+  `ogLocale` and the versioned `?v=` image paths
+  (`threadOgImagePath`/`threadTwitterImagePath`, 1200x630 png,
+  alt=headline). A null projection on a body-visible thread
+  (the first-minute withholding window, or a read hiccup) falls
+  back to A's body label/description/`localeForLang` with no
+  image override (file convention applies). `page-metadata.test`
+  mocks the share module and covers both paths incl. never-called
+  in sim/preview.
+- metadataBase, ONE source: `src/features/seo/site.ts` now holds
+  `SITE_ORIGIN` + `SITE_NAME` + `SITE_DESCRIPTION`;
+  `src/lib/seo/indexing.ts` re-exports the latter two and aliases
+  `SITE_URL = SITE_ORIGIN` (robots/sitemap unchanged); the root
+  layout's `metadataBase` reads `SITE_ORIGIN` directly; B's
+  duplicate literals in `json-ld.tsx` deleted.
+- X-Robots-Tag duplicates removed (A note + brief): the proxy
+  owns the header per request (private prefixes, simulator mode,
+  preview hosts; identical `noindex, nofollow, noarchive` value).
+  `NOINDEX`/`simModeNoindex` deleted from
+  `src/lib/security-headers.ts`, the `/sign-in`|`/admin`|`/kit`
+  config rules dropped, `next.config.ts` env args trimmed, unit
+  test now asserts no config rule stamps the header. Beyond
+  duplication: C's sim stamp was build-env baked, so a sim-built
+  image started with DATABASE_URL would noindex indexable http
+  pages; verified fixed — the no-env build below serves
+  indexable pages with no sitewide stamp in http mode.
+- `NEXT_PUBLIC_SENTRY_DSN`: already present in `.env.example`
+  and `src/lib/env.ts` from seo-c; verified, no change needed.
+- `THREAD_OG_ROUTE_HASH` = `1vhq0h` confirmed against the build
+  table (`/t/[id]/opengraph-image-1vhq0h`, ƒ).
+- `global-error.tsx` fell between the packages (A left it to C,
+  C did not ship it): added by the integrator mirroring A's
+  `error.tsx` (own html/body, imports globals.css, token
+  classes, quiet copy, no error/digest in DOM) +
+  `global-error.test.tsx`; `error.tsx` comment updated. C's
+  e2e missing-thread test tightened to the real-404 contract
+  (404 http / 200 sim, per A's recorded deviation).
+- ui1 vs seo-c cards (`feed-card-view.tsx`, `thread-view.tsx`
+  CardThread): the ui1 CardTitle/CardFooter hierarchy kept;
+  C's `threadLangAttrs` (lang + rtl dir, omitted for und) on
+  card/full/stitch articles and the sr-only h2 on untitled
+  cards kept; MetaLine `pointer-coarse:min-h-11` kept, and the
+  same target fix applied to ui1's CardFooter tag row (C's
+  a11y test caught it there). `reading.test.tsx`: merged
+  untitled-card test (sr-only h2 + ui1 footer link); restored
+  ui1's card-tag expectations (`search #tag` -> `/search?q=`)
+  — A's two card tests asserted the pre-ui1 MetaLine-on-card
+  and were red since the seo/a merge, while A's full-page
+  MetaLine hub links (`open #tag` -> `/tag/<slug>`) stand.
+  Card tags therefore still link search (ui1) where the full
+  meta line links hubs (A) — both recorded contracts kept;
+  unifying is a founder call. C's `a11y-seo.test` fixture gained
+  the required `dailyLineId`/`dailyLineHead` defaults.
+- Zero warnings, end to end: the Vite CJS-config notice is
+  suppressed via `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` in
+  the `test`/`test:db` scripts; the three jsdom "Not
+  implemented" notices (wall-sheet anchor click, search Enter,
+  share native-share canvas) fixed at source — anchor/submit
+  default-navigation guard in `src/test/setup.ts` (handlers
+  still run) and a null-context mock in the native-share test
+  (same soft-fallback path, no notice).
+
+Verification (one no-env production build, port 4485; throwaway
+Postgres 54485 seeded with a named knotted thread, an anonymous
+es knotted thread, a third noche knotted thread, an open
+thread, a hidden thread, a solo-tag thread, writer
+"moth light"; seed script deleted uncommitted):
+
+- `npm run check` exit 0 (1478 tests, zero warning lines);
+  `TEST_DB_PORT=54485 npm run test:db` exit 0 (260 tests).
+- Sim run (no env): curl suite 32/32 — meta + single
+  X-Robots-Tag noindex everywhere, empty sitemap, robots ok,
+  security headers + report-only CSP (no enforcing CSP, no
+  X-Powered-By), theme-color `#f5f2ea`, home JSON-LD parses
+  (WebSite+Organization, no SearchAction), root OG 200,
+  thread OG 404 (no DB per S3), manifest ok, search nonce
+  absent from title/meta. `check-seo-privacy.sh`
+  REQUIRE_SEO_ROUTES=1: 0 failures 0 warnings. Playwright
+  seo-c: 17/17.
+- Http run (same build, DATABASE_URL/MIGRATION + BETTER_AUTH/
+  CRON/FEED_ORDER/EMAIL_HMAC secrets at start): curl suite
+  49/49 — no sitewide stamp on `/`, canonical www URLs, SSR
+  title/opening/lang/locale pre-JS, thread JSON-LD parses
+  (named opening: Person author + profile URL + day date;
+  anonymous: no author key), real 404s (hidden/missing
+  thread, missing writer not echoed), writer 200, tag gates
+  (noche indexable listing knotted, solo noindex, slug 308),
+  sitemap contents (knotted+named+indexable tags only,
+  date-only lastmod), OG 200 png `max-age=3600` (versioned
+  route, anon + writer generic) and hidden-thread OG 404,
+  private routes still fenced, preview-host fence. Playwright
+  seo-c: 16 passed + 1 skipped (sim-only sitewide test).
+- Hide flow live: SQL-hide the named opening -> page 404 and
+  sitemap drop immediately; OG still 200 inside the 60 s
+  projection cache (raw SQL bypasses the post-commit
+  `updateTag` a real steward hide performs), OG 404 after the
+  lapse at the same URL; unhide -> OG and page 200 after the
+  lapse.
+- Every server and the Postgres started were stopped and
+  removed.
+
+Deviations / follow-ups for the founder:
+
+- `/tag/[tag]` logs sync-IO `new Date()` prerender errors per
+  request (seo.ts minute-bucket read during the PPR shell
+  attempt). Pre-existing in A's files (untouched by B/C here),
+  functionally recovered through the dynamic hole (hubs serve
+  correctly); worth an A follow-up (`await connection()` ahead
+  of the tag loaders or a cached loader).
+- Compose tests (debounce/timeout) flake under heavy machine
+  load: passed isolated 109/109 and in the final check at low
+  load; unrelated to SEO files.
+- C's recorded follow-ups stand: CSP enforcement after the
+  report-only soak, Japanese font subset via `next/font/local`
+  (founder asset), RTL seam mirroring (visual pass).
+- Http runs need `FEED_ORDER_SECRET` set (plan 01 env set);
+  without it the open feed throws and home renders empty —
+  first http start here omitted it, caught by the Playwright
+  perf leg, fixed by env, not code.
+
+## seo review fixes
+
+Tag prerender fix (the deviation above, closed): the /tag hub
+loader buckets by the current minute from the JS clock, and the
+headers() read ahead of it does not exempt a later sync read
+under Cache Components — every runtime prerender logged the
+sync-IO `new Date()` error (reproduced 1:1 per request in http
+mode). `ResolvedTag` now awaits `io()` and passes
+`{ now: new Date() }` into `getTagPage`, so the loader reads no
+clock of its own and feed parity is unchanged (regression test
+`src/app/(app)/tag/[tag]/page.test.ts` pins io() before the read
+plus the sim short-circuit; build and runtime logs are clean).
+
+Dispositions for `seo/review-privacy.md` (P1–P11), each verified
+against source before acting:
+
+- Fixed P2+P5 (host gates): `resolveIndexing` now allowlists
+  hosts — canonical www/apex and loopback index in http mode;
+  every other host (staging custom domains, aliases, previews)
+  is noindex, so a staging deploy sharing the production
+  database can no longer serve indexable pages or a sitemap.
+  Absent host still indexes (prerender/tests; real requests
+  always carry one). `normalizeHost` (lowercase, port strip,
+  one trailing dot) backs both the allowlist and
+  `isPreviewHost`, and `resolveClientMode`'s demo. check is
+  case-insensitive. The proxy's X-Robots-Tag stamp now follows
+  `resolveIndexing` instead of sim-or-preview, so header and
+  meta cannot drift. Tests: indexing.test + client-mode.test
+  gained staging/apex/spelling cases.
+- Fixed P3 (OG cache after hide): thread cards now answer
+  `private, no-store` (`THREAD_OG_CACHE_CONTROL`, within
+  D-42's ≤3600 cap) instead of `public, max-age=3600`, so no
+  shared cache serves a hidden thread's PNG at its old URL.
+  The static generic card keeps the bounded public cache.
+  Unfurler-side copies remain TTL-bound as DEPLOY.md already
+  states honestly.
+- Fixed P4 (ungated callers): `ThreadJsonLdLoader` and
+  `resolveThreadOgImage` now take the same
+  `resolveRequestIndexing` gate as metadata — a sim-forced
+  deployment sharing a database env no longer renders real
+  JSON-LD or serves real OG PNGs. Verified live: with
+  DATABASE_URL set, a demo Host gets zero ld+json blocks and
+  a 404 OG while localhost/www serve both. Tests:
+  `page-jsonld.test.ts`, og-card gate cases.
+- Fixed P6+P8 (checker coverage): `scripts/check-seo-privacy.sh`
+  gained always-on host-fence assertions (preview, trailing-dot
+  preview, staging, uppercase DEMO) and fixture-driven checks
+  (`SEO_CHECK_THREAD_ID` asserts the advertised og:image path
+  resolves to a PNG on this origin — the route-hash tripwire;
+  `SEO_CHECK_HIDDEN_THREAD_ID` asserts generic 404 plus sitemap
+  omission; `SEO_CHECK_ANON_PENNAME` asserts 404). Run live
+  against the seeded 4486 server: 0 failures, 0 warnings. The
+  hardcoded hash still matches the build table (`1vhq0h`).
+- Rejected P1 (sim-mode 200 for missing pages): verified real
+  as plan-S9 non-compliance, but no server-side fix exists —
+  the sim catalog is browser-local, so the server cannot know
+  whether a thread/writer exists; checking the seed catalog
+  would 404 user-created sim threads and breach the sim
+  layering rule. The deviation stands as already recorded
+  above; sim is noindex everywhere, so no index harm. S9
+  needs the sim carve-out recorded in the plan.
+- Rejected P7 (first-minute OG 404): verified, but the window
+  self-heals within the minute and fails safe (404 image, no
+  disclosure past the public thread page itself, whose body
+  the feed rules never withhold). Noindexing the fallback
+  would also withhold threads whose projection merely hit a
+  transient read failure — worse than the cosmetic unfurl gap.
+- Deferred P9 (minute timestamps in SSR flight): the shape is
+  the frozen client contract (plan 04 parity, D-37 minute
+  truncation); the review itself asks for no launch change.
+  PRIVACY.md F13 already carries the day-bucket requirement
+  for the backend contract to build.
+- No action P10/P11 (Info): CSP stays report-only per S7 until
+  the planned soak (watch items noted in the review stand);
+  the 5000-entry sitemap ceiling is the documented
+  `generateSitemaps()` revisit point in sitemap.ts, a
+  discoverability limit with no leak.
+
+Verification: `npm run check` exit 0, zero warnings;
+`TEST_DB_PORT=54486 npm run test:db` green on the final run
+(25 files, 260/260). Earlier attempts flaked in rotating
+time/state-sensitive tests none of which touch SEO files
+(golden parity, jobs rank — the latter also failed on the
+untouched base — hand-marks FK, reveal cap, anonymity
+snapshot day), worst while sibling agents held the machine at
+load ~7; a serial single-worker run flaked once the same way.
+Runtime proof on port 4486/Postgres 54486
+http mode: zero sync-IO errors in build or server logs across
+tag/sitemap/thread/writer/OG requests; host gates, JSON-LD
+gate, OG cache headers, and the extended checker all asserted
+live as above. Every server and cluster started was stopped.

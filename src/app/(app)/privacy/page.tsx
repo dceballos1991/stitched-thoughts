@@ -13,7 +13,9 @@ import {
 // as data. Rendered signed-out; no DB, no session, no client JS.
 
 export const metadata: Metadata = {
-  title: "privacy · stitched thoughts",
+  title: "privacy",
+  description: "how stitched thoughts keeps anonymous writing anonymous.",
+  alternates: { canonical: "/privacy" },
 };
 
 export default function PrivacyPage() {

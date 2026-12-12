@@ -11,7 +11,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { useClient, useProfilePage } from "@/data/provider";
-import type { PublicStats } from "@/domain/types";
+import type { PublicStats, WriterProfile } from "@/domain/types";
 import { Button, Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { FeedCardView } from "@/features/reading/feed-card-view";
@@ -40,9 +40,22 @@ function publicStatsLine(stats: PublicStats | null): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-export function ProfilePage(props: { penName: string }): ReactNode {
+export function ProfilePage(props: {
+  penName: string;
+  /**
+   * Http-mode server seed (SEO-A, P0-1): the signed-out first
+   * profile page, so crawlers see the named work in the initial
+   * HTML. While the paged hook loads, the seed renders; once the
+   * hook is ready its per-viewer page replaces it. Absent in
+   * simulator/preview modes.
+   */
+  initialProfile?: WriterProfile;
+}): ReactNode {
   const client = useClient();
-  const { status, profile, nextCursor, loadMore } = useProfilePage(props.penName);
+  const { status, profile: hookProfile, nextCursor, loadMore } = useProfilePage(props.penName);
+  const profile =
+    hookProfile ??
+    (status !== "ready" ? (props.initialProfile ?? null) : null);
   // The quiet line's numbers are fetched for this one profile only
   // (privacy F7) when the paged profile carried none — never a bulk
   // map of every writer in app state. The fetched entry is keyed by
@@ -72,6 +85,15 @@ export function ProfilePage(props: { penName: string }): ReactNode {
     fetched !== null && fetched.penName === props.penName ? fetched.stats : null;
   const publicStats = profile?.publicStats ?? fetchedStats;
 
+  // Title for the unseeded client path (simulator/preview): seeded
+  // profiles already carry their server title (SEO-A).
+  useEffect(() => {
+    if (props.initialProfile !== undefined || status !== "ready" || profile === null) {
+      return;
+    }
+    document.title = `${profile.penName} · stitched thoughts`;
+  }, [props.initialProfile, status, profile]);
+
   // A missing writer (including anonymous-only, which must read
   // identical): title the writer not-found page, then throw into its
   // boundary. The boundary's own metadata does not apply to a
@@ -85,10 +107,10 @@ export function ProfilePage(props: { penName: string }): ReactNode {
     notFound();
   }, [missing]);
 
-  if (status === "loading") {
+  if (status === "loading" && profile === null) {
     return null;
   }
-  if (status === "error") {
+  if (status === "error" && profile === null) {
     return <Text variant="meta">something went wrong. try again in a moment.</Text>;
   }
   if (profile === null) {

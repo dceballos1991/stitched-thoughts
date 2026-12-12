@@ -13,6 +13,7 @@ import {
   writerProfile,
 } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
+import { StitchedError } from "@/data/errors";
 import {
   MAX_NOTIFICATIONS,
   MAX_SENT_INVITES,
@@ -1676,7 +1677,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
 
     const raw = globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "";
     const payload = storedPayload();
-    expect(payload.version).toBe(7);
+    expect(payload.version).toBe(8);
     expect(Object.keys(payload.state.handMarks)).toContain(markId);
     expect(payload.state.me?.handMarkRef).toBe(markId);
     const mine = payload.state.threads.flatMap((thread) =>
@@ -1722,7 +1723,7 @@ describe("persistence safety (perf#2, perf#3, perf#7, perf#14, perf#15)", () => 
     const second = makeClient();
     second.hydrate();
     expect(threadById(second, thread.id).stitches[0]?.handMark).toEqual(expected);
-    expect(storedPayload().version).toBe(7);
+    expect(storedPayload().version).toBe(8);
   });
 
   it("reports a refused save once instead of failing silently (perf#2)", async () => {
@@ -2613,7 +2614,7 @@ describe("v6 migration", () => {
     expect(migrated?.lang).toBe("es");
     expect(snapshot.readLanguages).toEqual([]);
     expect(snapshot.me?.readLanguages).toEqual([]);
-    expect(readPayload().version).toBe(7);
+    expect(readPayload().version).toBe(8);
   });
 
   type Payload = {
@@ -2674,7 +2675,7 @@ describe("v6 migration", () => {
       ),
     ).toBe(true);
     expect(notices).toEqual([]);
-    expect(readPayload().version).toBe(7);
+    expect(readPayload().version).toBe(8);
     expect(globalThis.localStorage?.getItem("st-sim-v5")).toBeNull();
     expect(globalThis.localStorage?.getItem("st-sim-v5-backup")).toBeNull();
   });
@@ -2706,7 +2707,7 @@ describe("v6 migration", () => {
     const upgraded = makeClient();
     upgraded.hydrate();
     expect(upgraded.getSnapshot().me?.penName).toBe("tester_one");
-    expect(readPayload().version).toBe(7);
+    expect(readPayload().version).toBe(8);
     expect(globalThis.localStorage?.getItem("st-sim-v4")).toBeNull();
   });
 
@@ -3013,8 +3014,8 @@ describe("daily line contract (daily line round, WP0)", () => {
 });
 
 describe("v7 migration (daily line round, WP0)", () => {
-  it("keeps a stored line id only when it still resolves, under the v7 keys", async () => {
-    expect(SIM_STORAGE_KEY).toBe("st-sim-v7");
+  it("keeps a stored line id only when it still resolves, under the v8 keys", async () => {
+    expect(SIM_STORAGE_KEY).toBe("st-sim-v8");
     const first = makeClient();
     first.hydrate();
     first.setAutoActivity(false);
@@ -3048,7 +3049,7 @@ describe("v7 migration (daily line round, WP0)", () => {
     const stored = JSON.parse(
       globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
     ) as { version: number };
-    expect(stored.version).toBe(7);
+    expect(stored.version).toBe(8);
     expect(globalThis.localStorage?.getItem("st-sim-v6")).toBeNull();
   });
 
@@ -3081,5 +3082,344 @@ describe("v7 migration (daily line round, WP0)", () => {
     );
     expect(threadById(migrated, t1.id).dailyLineHead).toBeNull();
     expect(threadById(migrated, t1.id).dailyLineId).toBeNull();
+  });
+});
+
+/*
+ * Strands (ST0, D-52; binding rules docs/plans/strands-rules.md):
+ * parent links, collision, split limits, per-strand caps and knots,
+ * path-only notifications, the panel action, and the v8 migration.
+ */
+describe("strands (ST0)", () => {
+  async function signedIn(penName: string): Promise<SimClient> {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName });
+    return client;
+  }
+
+  async function asWriter(client: SimClient, penName: string): Promise<void> {
+    await client.signOut();
+    await client.signIn({ penName });
+  }
+
+  function loomThread(client: SimClient): Thread {
+    const thread = client.getSnapshot().threads.find((entry) => entry.title === "What the Loom Kept");
+    if (!thread) throw new Error("loom seed missing");
+    return thread;
+  }
+
+  it("seeds a maximal 3-strand thread and a 2-strand thread with parent links", () => {
+    const client = makeClient();
+    client.hydrate();
+    const loom = loomThread(client);
+    expect(loom.knottedAt).toBeNull();
+    expect(loom.stitches).toHaveLength(13);
+    expect(loom.strands.map((strand) => strand.length)).toEqual([8, 6, 6]);
+    expect(loom.strands.map((strand) => strand.knotted)).toEqual([true, false, false]);
+    expect(loom.stitches.some((stitch) => stitch.signature === "anonymous")).toBe(true);
+    expect(loom.stitches[0]?.parentStitchId).toBeNull();
+    const seen = new Set<string>();
+    loom.stitches.forEach((stitch, index) => {
+      if (index === 0) {
+        seen.add(stitch.id);
+        return;
+      }
+      expect(stitch.parentStitchId).not.toBeNull();
+      expect(seen.has(stitch.parentStitchId ?? "")).toBe(true);
+      const parent = loom.stitches.find((entry) => entry.id === stitch.parentStitchId);
+      expect(parent?.hand).not.toBe(stitch.hand);
+      seen.add(stitch.id);
+    });
+    const letterBox = client
+      .getSnapshot()
+      .threads.find((entry) => entry.title === "The Letter Box on Mill Lane");
+    expect(letterBox?.strands.map((strand) => strand.length)).toEqual([4, 4]);
+    expect(letterBox?.knottedAt).toBeNull();
+  });
+
+  it("records the continued stitch as parent on open, add, and the omitted-after fallback", async () => {
+    const client = await signedIn("strand opener");
+    const thread = await client.openThread({
+      clientMutationId: nextMutationId(),
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "named",
+      useSeed: false,
+      tags: [],
+    });
+    expect(thread.stitches[0]?.parentStitchId).toBeNull();
+    expect(thread.strands).toEqual([
+      { endStitchId: thread.stitches[0]?.id, length: 1, knotted: false },
+    ]);
+    const openingId = thread.stitches[0]?.id ?? "";
+    await asWriter(client, "strand alpha");
+    const second = await client.addStitch({
+      threadId: thread.id,
+      text: words(5),
+      signature: "named",
+      clientMutationId: nextMutationId(),
+      afterStitchId: openingId,
+    });
+    expect(second.parentStitchId).toBe(openingId);
+    await asWriter(client, "strand bravo");
+    const third = await client.addStitch({
+      threadId: thread.id,
+      text: words(6),
+      signature: "named",
+      clientMutationId: nextMutationId(),
+    });
+    expect(third.parentStitchId).toBe(second.id);
+    expect(threadById(client, thread.id).strands).toEqual([
+      { endStitchId: third.id, length: 3, knotted: false },
+    ]);
+  });
+
+  it("answers a superseded continuation with thread-moved and no debit, then accepts the resolved retry", async () => {
+    const client = await signedIn("strand opener");
+    const thread = await client.openThread({
+      clientMutationId: nextMutationId(),
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "named",
+      useSeed: false,
+      tags: [],
+    });
+    const openingId = thread.stitches[0]?.id ?? "";
+    await asWriter(client, "strand alpha");
+    const theirs = await client.addStitch({
+      threadId: thread.id,
+      text: words(5),
+      signature: "named",
+      clientMutationId: nextMutationId(),
+      afterStitchId: openingId,
+    });
+    await asWriter(client, "strand opener");
+    const wordsBefore = client.getSnapshot().me?.wordsUsedToday;
+    const mutationId = nextMutationId();
+    const error: unknown = await client
+      .addStitch({
+        threadId: thread.id,
+        text: words(7),
+        signature: "named",
+        clientMutationId: mutationId,
+        afterStitchId: openingId,
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StitchedError);
+    expect(error).toMatchObject({ code: "thread-moved" });
+    expect((error as StitchedError).newStitches?.map((stitch) => stitch.id)).toEqual([theirs.id]);
+    expect((error as StitchedError).newStitches?.[0]?.text).toBe(theirs.text);
+    // Nothing published, nothing spent.
+    expect(threadById(client, thread.id).stitches).toHaveLength(2);
+    expect(client.getSnapshot().me?.wordsUsedToday).toBe(wordsBefore);
+    // "add mine after theirs." — same mutation key, retargeted.
+    const mine = await client.addStitch({
+      threadId: thread.id,
+      text: words(7),
+      signature: "named",
+      clientMutationId: mutationId,
+      afterStitchId: theirs.id,
+    });
+    expect(mine.parentStitchId).toBe(theirs.id);
+    expect(threadById(client, thread.id).stitches).toHaveLength(3);
+  });
+
+  it("starts strands deliberately and refuses the strand and continuation limits", async () => {
+    const client = await signedIn("strand opener");
+    const thread = await client.openThread({
+      clientMutationId: nextMutationId(),
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "named",
+      useSeed: false,
+      tags: [],
+    });
+    const opening = thread.stitches[0]?.id ?? "";
+    const stitchAs = async (penName: string, afterStitchId: string, startStrand = false) => {
+      await asWriter(client, penName);
+      return client.addStitch({
+        threadId: thread.id,
+        text: words(5),
+        signature: "named",
+        clientMutationId: nextMutationId(),
+        afterStitchId,
+        startStrand,
+      });
+    };
+    const a = await stitchAs("strand alpha", opening);
+    const b = await stitchAs("strand bravo", a.id);
+    const x = await stitchAs("strand charlie", a.id, true);
+    expect(x.parentStitchId).toBe(a.id);
+    expect(threadById(client, thread.id).strands).toHaveLength(2);
+    await expect(stitchAs("strand delta", a.id, true)).rejects.toMatchObject({
+      code: "continuation-limit",
+    });
+    const b2 = await stitchAs("strand delta", b.id);
+    const z = await stitchAs("strand echo", b.id, true);
+    expect(z.parentStitchId).toBe(b.id);
+    expect(threadById(client, thread.id).strands).toHaveLength(3);
+    await expect(stitchAs("strand foxtrot", opening, true)).rejects.toMatchObject({
+      code: "strand-limit",
+    });
+    expect(threadById(client, thread.id).strands).toHaveLength(3);
+    expect(threadById(client, thread.id).stitches).toHaveLength(6);
+    void b2;
+  });
+
+  it("knots a strand at its cap alone, and the thread when the opener knots the last open strand", async () => {
+    const client = await signedIn("strand opener");
+    const thread = await client.openThread({
+      clientMutationId: nextMutationId(),
+      form: "fragment",
+      title: null,
+      text: words(4),
+      signature: "named",
+      useSeed: false,
+      tags: [],
+    });
+    const opening = thread.stitches[0]?.id ?? "";
+    const stitchAs = async (penName: string, afterStitchId: string, startStrand = false) => {
+      await asWriter(client, penName);
+      return client.addStitch({
+        threadId: thread.id,
+        text: words(5),
+        signature: "named",
+        clientMutationId: nextMutationId(),
+        afterStitchId,
+        startStrand,
+      });
+    };
+    const a = await stitchAs("strand alpha", opening);
+    const b = await stitchAs("strand opener", a.id);
+    const c = await stitchAs("strand bravo", b.id);
+    const d = await stitchAs("strand alpha", c.id);
+    const x = await stitchAs("strand charlie", c.id, true);
+    const e = await stitchAs("strand bravo", d.id);
+    const f = await stitchAs("strand charlie", e.id);
+    const g = await stitchAs("strand delta", f.id);
+    const capped = threadById(client, thread.id);
+    expect(capped.knottedAt).toBeNull();
+    expect(capped.strands).toEqual([
+      { endStitchId: g.id, length: 8, knotted: true },
+      { endStitchId: x.id, length: 5, knotted: false },
+    ]);
+    await expect(stitchAs("strand delta", g.id)).rejects.toMatchObject({ code: "knotted" });
+    await asWriter(client, "strand opener");
+    await client.knot(thread.id, x.id);
+    const whole = threadById(client, thread.id);
+    expect(whole.knottedAt).not.toBeNull();
+    expect(whole.strands.every((strand) => strand.knotted)).toBe(true);
+  });
+
+  it("stitches someone in while i write, and notifies only writers on that path", async () => {
+    const client = await signedIn("strand watcher");
+    const loom = loomThread(client);
+    const sideEnd = loom.strands[1]?.endStitchId ?? "";
+    const newestEnd = loom.strands[2]?.endStitchId ?? "";
+    expect(client.stitchWhileIWriteNow()).toBe(true);
+    const afterPanel = loomThread(client);
+    const panelStitch = afterPanel.stitches[afterPanel.stitches.length - 1];
+    expect(panelStitch?.parentStitchId).toBe(newestEnd);
+    // Joost's loom hand signs anonymously there (seeded so), and the
+    // signature lock keeps the panel stitch anonymous too.
+    const joostSeed = loom.stitches.find((stitch) => stitch.text.startsWith("I unmade it instead"));
+    expect(panelStitch?.hand).toBe(joostSeed?.hand);
+    expect(panelStitch?.signature).toBe("anonymous");
+    expect(panelStitch?.penName).toBeNull();
+    // I have written nowhere on the loom yet: no bell row.
+    expect(
+      client.getSnapshot().notifications.some((entry) => entry.stitchId === panelStitch?.id),
+    ).toBe(false);
+    // My stitch lands on the sister strand and becomes the newest end,
+    // so the next panel stitch continues my path — and notifies me.
+    const mine = await client.addStitch({
+      threadId: loom.id,
+      text: words(6),
+      signature: "named",
+      clientMutationId: nextMutationId(),
+      afterStitchId: sideEnd,
+    });
+    expect(mine.parentStitchId).toBe(sideEnd);
+    expect(client.stitchWhileIWriteNow()).toBe(true);
+    const afterSecond = loomThread(client);
+    const panelStitch2 = afterSecond.stitches[afterSecond.stitches.length - 1];
+    expect(panelStitch2?.parentStitchId).toBe(mine.id);
+    expect(panelStitch2?.penName).toBe("marrow");
+    expect(
+      client.getSnapshot().notifications.some((entry) => entry.stitchId === panelStitch2?.id),
+    ).toBe(true);
+    // A stitch on the other strand never notifies me (rules §7): in the
+    // sim the bell belongs to whoever is signed in when it lands, and
+    // my strand is never theirs — after signing back in there is no row.
+    await asWriter(client, "strand alpha");
+    const otherStrand = await client.addStitch({
+      threadId: loom.id,
+      text: words(6),
+      signature: "named",
+      clientMutationId: nextMutationId(),
+      afterStitchId: panelStitch?.id ?? "",
+    });
+    await asWriter(client, "strand watcher");
+    expect(
+      client.getSnapshot().notifications.some((entry) => entry.stitchId === otherStrand.id),
+    ).toBe(false);
+  });
+
+  it("migrates a v7 payload under the v7 keys: parents backfilled, strands derived, keys cleared", async () => {
+    const first = makeClient();
+    first.hydrate();
+    first.setAutoActivity(false);
+    await first.signIn({ penName: "tester_one" });
+    const payload = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as {
+      version: number;
+      state: {
+        threads: Array<{
+          id: string;
+          stitches: Array<Record<string, unknown> & { id: string; parentStitchId?: unknown }>;
+          strands?: unknown;
+          knottedStrandEndIds?: unknown;
+        }>;
+      };
+    };
+    const target = payload.state.threads[0];
+    if (target === undefined || target.stitches.length < 3) throw new Error("seed threads missing");
+    for (const stitch of target.stitches) delete stitch.parentStitchId;
+    // A recorded parent naming an earlier stitch survives migration.
+    const third = target.stitches[2];
+    if (third) third.parentStitchId = target.stitches[0]?.id;
+    target.strands = [{ endStitchId: "forged", length: 99, knotted: true }];
+    target.knottedStrandEndIds = [target.stitches[0]?.id, "bogus-id"];
+    payload.version = 7;
+    globalThis.localStorage?.setItem("st-sim-v7", JSON.stringify(payload));
+    globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);
+
+    const migrated = makeClient();
+    migrated.hydrate();
+    const thread = threadById(migrated, target.id);
+    expect(thread.stitches[0]?.parentStitchId).toBeNull();
+    expect(thread.stitches[1]?.parentStitchId).toBe(thread.stitches[0]?.id);
+    expect(thread.stitches[2]?.parentStitchId).toBe(thread.stitches[0]?.id);
+    expect(thread.stitches[3]?.parentStitchId).toBe(thread.stitches[2]?.id);
+    // The surviving recorded parent forks the opening: two strands,
+    // the short one ending at the second stitch.
+    expect(thread.strands).toHaveLength(2);
+    expect(thread.strands[0]?.length).toBe(2);
+    expect(thread.strands[1]?.length).toBe(thread.stitches.length - 1);
+    expect(thread.strands.every((strand) => strand.knotted === (thread.knottedAt !== null))).toBe(
+      true,
+    );
+    expect(globalThis.localStorage?.getItem("st-sim-v7")).toBeNull();
+    const stored = JSON.parse(
+      globalThis.localStorage?.getItem(SIM_STORAGE_KEY) ?? "{}",
+    ) as { version: number };
+    expect(stored.version).toBe(8);
   });
 });

@@ -11,17 +11,23 @@ import {
   canAddStitch,
   canInvite,
   canKnot,
+  canSplitFrom,
   cardSliceCount,
   cardSnippet,
+  childrenMap,
   collapseBlankLines,
   colophon,
   countForText,
   countGraphemes,
   countWords,
   dailyDoors,
+  defaultStrand,
+  deriveStrands,
+  descendantStitches,
   dailyLineIndex,
   dailyLineShard,
   detectLanguage,
+  feedCardForThread,
   followingFeed,
   firstUnseenStitchIndex,
   hasForbiddenControls,
@@ -44,6 +50,7 @@ import {
   normalizeTag,
   openBucket,
   openFeed,
+  parentIdOf,
   parseSearch,
   penNameSkeleton,
   primaryLanguageSubtag,
@@ -51,7 +58,11 @@ import {
   recentLineByWriter,
   seedFeed,
   seedPlacement,
+  sharedPrefixLength,
   spoolLeftToday,
+  strandDepth,
+  strandOf,
+  strandPaths,
   stitchWordLimit,
   threadColors,
   threadUnits,
@@ -75,6 +86,7 @@ function makeStitch(overrides: Partial<Stitch> = {}): Stitch {
   return {
     id: `stitch-${stitchSeq}`,
     threadId: "thread-1",
+    parentStitchId: null,
     hand: "hand-1",
     signature: "anonymous",
     penName: null,
@@ -86,6 +98,15 @@ function makeStitch(overrides: Partial<Stitch> = {}): Stitch {
 }
 
 function makeThread(id: string, stitches: Stitch[], overrides: Partial<Thread> = {}): Thread {
+  // Strands (ST0): stitches made without an explicit parent continue
+  // the previous one (the linear chain existing tests mean); the
+  // strand projection derives from the result unless overridden.
+  const chained = stitches.map((stitch, index) =>
+    index === 0 || stitch.parentStitchId !== null
+      ? stitch
+      : { ...stitch, parentStitchId: stitches[index - 1]?.id ?? null },
+  );
+  const knottedAt = overrides.knottedAt ?? null;
   return {
     id,
     form: "fragment",
@@ -98,8 +119,9 @@ function makeThread(id: string, stitches: Stitch[], overrides: Partial<Thread> =
     createdAt: "2026-06-01T12:00:00Z",
     knottedAt: null,
     keptByMe: false,
-    stitches,
+    stitches: chained,
     ...overrides,
+    strands: overrides.strands ?? deriveStrands({ stitches: chained, knottedAt }),
   };
 }
 
@@ -2696,5 +2718,314 @@ describe("per-script counting", () => {
     expect(cardSnippet("one two three")).toBe("one two three");
     expect(cardSnippet(ja(20))).toBe(`${ja(18)}...`);
     expect(cardSnippet(ja(18))).toBe(ja(18));
+  });
+});
+
+/*
+ * Strands (ST0, D-52; binding rules docs/plans/strands-rules.md).
+ * Fixture: a-b-c trunk, d first child of c, e second child of c,
+ * f under d, g first child of f, h second child of f. Paths:
+ * main a-b-c-d-f-g (6), strand 2 a-b-c-e (4), strand 3 a-b-c-d-f-h (6).
+ */
+function branchedStitches(mineId?: string): Stitch[] {
+  const s = (id: string, parentStitchId: string | null, hand: string, text = "one two three four"): Stitch =>
+    makeStitch({ id, parentStitchId, hand, text, isMine: id === mineId });
+  return [
+    s("a", null, "hand-a"),
+    s("b", "a", "hand-b"),
+    s("c", "b", "hand-c"),
+    s("d", "c", "hand-d"),
+    s("e", "c", "hand-e"),
+    s("f", "d", "hand-f"),
+    s("g", "f", "hand-g"),
+    s("h", "f", "hand-h"),
+  ];
+}
+
+function branchedThread(overrides: Partial<Thread> = {}, mineId?: string): Thread {
+  return makeThread("t-strand", branchedStitches(mineId), overrides);
+}
+
+const spoolMe = (): Me => makeMe();
+
+describe("strands: graph helpers", () => {
+  it("derives strand paths in creation order with shared-prefix depths", () => {
+    const thread = branchedThread();
+    const paths = strandPaths(thread).map((path) => path.map((stitch) => stitch.id));
+    expect(paths).toEqual([
+      ["a", "b", "c", "d", "f", "g"],
+      ["a", "b", "c", "e"],
+      ["a", "b", "c", "d", "f", "h"],
+    ]);
+    expect(sharedPrefixLength(strandPaths(thread))).toBe(3);
+    expect(strandOf(thread, "e").map((stitch) => stitch.id)).toEqual(["a", "b", "c", "e"]);
+    expect(strandOf(thread, "missing")).toEqual([]);
+    expect(strandDepth(thread, "g")).toBe(6);
+    expect(strandDepth(thread, "missing")).toBe(0);
+    expect(childrenMap(thread).get("c")).toEqual(["d", "e"]);
+    expect(descendantStitches(thread, "c").map((stitch) => stitch.id)).toEqual([
+      "d",
+      "e",
+      "f",
+      "g",
+      "h",
+    ]);
+  });
+
+  it("takes the default strand from the most recent stitch and deriving keeps creation order stable as a strand grows", () => {
+    const thread = branchedThread();
+    expect(defaultStrand(thread).map((stitch) => stitch.id)).toEqual(["a", "b", "c", "d", "f", "h"]);
+    const grown = makeThread("t-strand", [
+      ...branchedStitches(),
+      makeStitch({ id: "g2", parentStitchId: "g", hand: "hand-g2" }),
+    ]);
+    // Extending the main strand moves its end but not its birth: the
+    // order is unchanged, and the new stitch's strand is now default.
+    expect(strandPaths(grown).map((path) => path[path.length - 1]?.id)).toEqual(["g2", "e", "h"]);
+    expect(defaultStrand(grown).at(-1)?.id).toBe("g2");
+  });
+
+  it("derives StrandRefs with per-strand knot flags", () => {
+    expect(deriveStrands(branchedThread())).toEqual([
+      { endStitchId: "g", length: 6, knotted: false },
+      { endStitchId: "e", length: 4, knotted: false },
+      { endStitchId: "h", length: 6, knotted: false },
+    ]);
+    expect(deriveStrands(branchedThread(), ["e"])[1]).toEqual({
+      endStitchId: "e",
+      length: 4,
+      knotted: true,
+    });
+    expect(deriveStrands(branchedThread({ knottedAt: "2026-06-01T12:00:00Z" }))).toEqual([
+      { endStitchId: "g", length: 6, knotted: true },
+      { endStitchId: "e", length: 4, knotted: true },
+      { endStitchId: "h", length: 6, knotted: true },
+    ]);
+  });
+
+  it("falls back to array order for a pre-strand stitch with no parent recorded", () => {
+    const opening = makeStitch({ id: "l1", parentStitchId: null });
+    const second = makeStitch({ id: "l2" });
+    delete (second as { parentStitchId?: string | null }).parentStitchId;
+    const legacy = { stitches: [opening, second] };
+    expect(parentIdOf(legacy.stitches, 1)).toBe("l1");
+    expect(parentIdOf(legacy.stitches, 0)).toBeNull();
+    expect(strandPaths(legacy).map((path) => path.map((stitch) => stitch.id))).toEqual([
+      ["l1", "l2"],
+    ]);
+  });
+
+  it("offers a deliberate split only where every publish gate already passes", () => {
+    const s = (id: string, parentStitchId: string | null, isMine = false): Stitch =>
+      makeStitch({ id, parentStitchId, hand: `hand-${id}`, isMine });
+    const twoStrands = makeThread("t-split", [
+      s("a", null),
+      s("b", "a"),
+      s("c", "b"),
+      s("d", "c"),
+      s("e", "c"),
+    ]);
+    expect(canSplitFrom(twoStrands, "b", spoolMe())).toBe(true);
+    expect(canSplitFrom(twoStrands, "c", spoolMe())).toBe(false);
+    expect(canSplitFrom(twoStrands, "b", null)).toBe(false);
+    expect(canSplitFrom(twoStrands, "e", spoolMe())).toBe(false);
+    expect(canSplitFrom(twoStrands, "missing", spoolMe())).toBe(false);
+    // Not my own stitch, not already at two continuations, not a third
+    // strand, not knotted, and still under my two-per-thread.
+    const ownSplit = makeThread("t-split", [
+      s("a", null, true),
+      s("b", "a"),
+      s("c", "b", true),
+      s("d", "c"),
+    ]);
+    expect(canSplitFrom(ownSplit, "c", spoolMe())).toBe(false);
+    expect(canSplitFrom(branchedThread(), "d", spoolMe())).toBe(false);
+    expect(canSplitFrom(twoStrands, "b", spoolMe())).toBe(true);
+    const maxed = makeThread("t-split", [
+      s("a", null, true),
+      s("b", "a", true),
+      s("c", "b"),
+      s("d", "c"),
+    ]);
+    expect(canSplitFrom(maxed, "c", spoolMe())).toBe(false);
+    expect(
+      canSplitFrom(
+        makeThread("t-split", twoStrands.stitches, { knottedAt: "2026-06-01T12:00:00Z" }),
+        "b",
+        spoolMe(),
+      ),
+    ).toBe(false);
+  });
+
+  it("reads canAddStitch along the target stitch's path", () => {
+    const me = spoolMe();
+    expect(canAddStitch(branchedThread(), me, "word", "g")).toEqual({ ok: true });
+    expect(canAddStitch(branchedThread(), me, "word", "c")).toEqual({ ok: true });
+    expect(canAddStitch(branchedThread(), me, "word", "missing")).toEqual({
+      ok: false,
+      reason: "knotted",
+    });
+    // My stitch on a side strand refuses there even though the thread's
+    // last stitch is someone else's; the default end being mine does
+    // not refuse the other strand's end.
+    expect(canAddStitch(branchedThread({}, "e"), me, "word", "e")).toEqual({
+      ok: false,
+      reason: "twice-in-row",
+    });
+    expect(canAddStitch(branchedThread({}, "h"), me, "word", "g")).toEqual({ ok: true });
+    expect(canAddStitch(branchedThread({}, "h"), me)).toEqual({
+      ok: false,
+      reason: "twice-in-row",
+    });
+    // A knotted strand end refuses while its siblings stay open.
+    const oneKnotted = branchedThread({
+      strands: [
+        { endStitchId: "g", length: 6, knotted: true },
+        { endStitchId: "e", length: 4, knotted: false },
+        { endStitchId: "h", length: 6, knotted: false },
+      ],
+    });
+    expect(canAddStitch(oneKnotted, me, "word", "g")).toEqual({ ok: false, reason: "knotted" });
+    expect(canAddStitch(oneKnotted, me, "word", "e")).toEqual({ ok: true });
+  });
+
+  it("caps canAddStitch per strand path, not per thread", () => {
+    const me = spoolMe();
+    const linear = makeThread("t-cap", otherStitches(8));
+    expect(canAddStitch(linear, me, "word", linear.stitches[7]?.id)).toEqual({
+      ok: false,
+      reason: "knotted",
+    });
+    expect(canAddStitch(linear, me, "word", linear.stitches[2]?.id)).toEqual({ ok: true });
+  });
+
+  it("knots per strand through canKnot", () => {
+    const opener = spoolMe();
+    const s = (id: string, parentStitchId: string | null, isMine = false): Stitch =>
+      makeStitch({ id, parentStitchId, hand: `hand-${id}`, isMine });
+    const twoStrands = makeThread("t-knot", [
+      s("a", null, true),
+      s("b", "a"),
+      s("c", "b"),
+      s("d", "c"),
+      s("e", "c"),
+    ]);
+    expect(canKnot(twoStrands, opener)).toBe(true);
+    expect(canKnot(twoStrands, opener, "d")).toBe(true);
+    expect(canKnot(twoStrands, opener, "c")).toBe(false);
+    expect(canKnot(twoStrands, null)).toBe(false);
+    const notOpener = makeThread("t-knot", [
+      s("a", null),
+      s("b", "a"),
+      s("c", "b"),
+    ]);
+    expect(canKnot(notOpener, opener)).toBe(false);
+    const short = makeThread("t-knot", [s("a", null, true), s("b", "a")]);
+    expect(canKnot(short, opener)).toBe(false);
+    const capped = makeThread(
+      "t-knot",
+      Array.from({ length: 8 }, (_, i) =>
+        makeStitch({
+          id: `c${i}`,
+          parentStitchId: i === 0 ? null : `c${i - 1}`,
+          hand: `hand-c${i}`,
+          isMine: i === 0,
+        }),
+      ),
+    );
+    expect(canKnot(capped, opener)).toBe(false);
+  });
+
+  it("is full only when every strand path is at its cap", () => {
+    const trunk = [
+      makeStitch({ id: "a", parentStitchId: null, hand: "hand-a" }),
+      makeStitch({ id: "b", parentStitchId: "a", hand: "hand-b" }),
+    ];
+    const chain = (prefix: string, parent: string, count: number): Stitch[] =>
+      Array.from({ length: count }, (_, i) =>
+        makeStitch({
+          id: `${prefix}${i}`,
+          parentStitchId: i === 0 ? parent : `${prefix}${i - 1}`,
+          hand: `hand-${prefix}${i}`,
+        }),
+      );
+    const mainFull = makeThread("t-full", [...trunk, ...chain("m", "b", 6), ...chain("s", "b", 5)]);
+    expect(isFull(mainFull)).toBe(false);
+    const allFull = makeThread("t-full", [...trunk, ...chain("m", "b", 6), ...chain("s", "b", 6)]);
+    expect(isFull(allFull)).toBe(true);
+    expect(isFull(makeThread("t-full", otherStitches(8)))).toBe(true);
+    expect(isFull(makeThread("t-full", otherStitches(7)))).toBe(false);
+  });
+
+  it("shows the default strand on the feed card while hands stay per thread", () => {
+    const sized = (id: string, parentStitchId: string | null, hand: string, n: number, at?: string): Stitch =>
+      makeStitch({
+        id,
+        parentStitchId,
+        hand,
+        text: Array.from({ length: n }, (_, i) => `${id}${i}`).join(" "),
+        ...(at === undefined ? {} : { createdAt: at }),
+      });
+    const thread = makeThread("t-card", [
+      sized("a", null, "hand-a", 10),
+      sized("b", "a", "hand-b", 10),
+      sized("c", "b", "hand-c", 10),
+      sized("d", "c", "hand-d", 10),
+      sized("e", "c", "hand-e", 5),
+      sized("f", "d", "hand-f", 10),
+      sized("g", "f", "hand-g", 10),
+      sized("h", "f", "hand-h", 7, "2026-06-03T12:00:00Z"),
+    ]);
+    const card = feedCardForThread(thread, thread.stitches);
+    expect(card.strandCount).toBe(3);
+    expect(card.strands).toEqual([
+      { endStitchId: "g", length: 6, knotted: false },
+      { endStitchId: "e", length: 4, knotted: false },
+      { endStitchId: "h", length: 6, knotted: false },
+    ]);
+    expect(card.defaultStrandEndId).toBe("h");
+    expect(card.stitchCount).toBe(6);
+    expect(card.wordCount).toBe(57);
+    expect(card.handCount).toBe(8);
+    expect(card.visibleStitches.map((stitch) => stitch.id)).toEqual(["a", "b", "c", "d", "f", "h"]);
+    expect(card.visibleStitches.map((stitch) => stitch.parentStitchId)).toEqual([
+      null,
+      "a",
+      "b",
+      "c",
+      "d",
+      "f",
+    ]);
+    expect(card.lastSnippet).toBe(cardSnippet("h0 h1 h2 h3 h4 h5 h6"));
+    expect(card.lastStitchAt).toBe("2026-06-03T12:00:00Z");
+    // A blocked trunk stitch ends the shown path there on this view.
+    const withoutC = thread.stitches.filter((stitch) => stitch.id !== "c");
+    const subset = feedCardForThread(thread, withoutC);
+    expect(subset.stitchCount).toBe(3);
+    expect(subset.visibleStitches.map((stitch) => stitch.id)).toEqual(["d", "f", "h"]);
+  });
+
+  it("measures the next-stitch room on the default strand's path", () => {
+    const w = (n: number): string => Array.from({ length: n }, () => "word").join(" ");
+    const s = (id: string, parentStitchId: string | null, n: number): Stitch =>
+      makeStitch({ id, parentStitchId, hand: `hand-${id}`, text: w(n) });
+    const thread = makeThread("t-room", [
+      s("a", null, 30),
+      s("b", "a", 30),
+      s("x1", "b", 50),
+      s("x2", "x1", 50),
+      s("x3", "x2", 50),
+      s("y1", "x1", 50),
+      s("y2", "y1", 50),
+      s("y3", "y2", 50),
+      s("y4", "y3", 50),
+      s("y5", "y4", 50),
+      s("s3", "b", 10),
+    ]);
+    // Whole thread: 470 words (30 of room). Default strand (s3, last
+    // published): a+b+s3 = 70 words, so 430 of room — the stitch cap
+    // binds, where the whole-thread room would have allowed only 30.
+    expect(threadWords(thread)).toBe(470);
+    expect(stitchWordLimit(thread, spoolMe())).toBe(50);
   });
 });

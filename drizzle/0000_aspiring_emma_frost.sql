@@ -143,9 +143,9 @@ CREATE TABLE "threads" (
 	CONSTRAINT "threads_title_length" CHECK (length("threads"."title") <= 120),
 	CONSTRAINT "threads_title_controls" CHECK ("threads"."title" !~ '[\x00-\x08\x0B\x0C\x0D-\x1F\x7F-\x9F]' AND translate("threads"."title", chr(1564)||chr(8206)||chr(8207)||chr(8234)||chr(8235)||chr(8236)||chr(8237)||chr(8238)||chr(8294)||chr(8295)||chr(8296)||chr(8297), '') = "threads"."title"),
 	CONSTRAINT "threads_lang_shape" CHECK ("threads"."lang" ~ '^[a-z]{2,3}(-[A-Za-z0-9]+)*$|^und$'),
-	CONSTRAINT "threads_stitch_count_range" CHECK ("threads"."stitch_count" BETWEEN 0 AND 8),
-	CONSTRAINT "threads_word_count_range" CHECK ("threads"."word_count" BETWEEN 0 AND 500),
-	CONSTRAINT "threads_char_count_range" CHECK ("threads"."char_count" BETWEEN 0 AND 1500),
+	CONSTRAINT "threads_stitch_count_range" CHECK ("threads"."stitch_count" BETWEEN 0 AND 24),
+	CONSTRAINT "threads_word_count_range" CHECK ("threads"."word_count" BETWEEN 0 AND 1500),
+	CONSTRAINT "threads_char_count_range" CHECK ("threads"."char_count" BETWEEN 0 AND 4500),
 	CONSTRAINT "threads_keep_count_nonnegative" CHECK ("threads"."keep_count" >= 0),
 	CONSTRAINT "threads_bucket_shape" CHECK ("threads"."bucket" IN ('just-opened', 'moving', 'nearly-knotted')),
 	CONSTRAINT "threads_rank_band_nonnegative" CHECK ("threads"."rank_band" >= 0),
@@ -159,6 +159,7 @@ CREATE TABLE "stitches" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"thread_id" uuid NOT NULL,
 	"hand_id" uuid NOT NULL,
+	"parent_stitch_id" uuid,
 	"seq" integer NOT NULL,
 	"signature" text NOT NULL,
 	"display_pen_name" text,
@@ -170,7 +171,9 @@ CREATE TABLE "stitches" (
 	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
 	"hidden_at" timestamp with time zone,
 	"quarantined_at" timestamp with time zone,
-	CONSTRAINT "stitches_seq_range" CHECK ("stitches"."seq" BETWEEN 1 AND 8),
+	CONSTRAINT "stitches_thread_id_id_unique" UNIQUE("thread_id","id"),
+	CONSTRAINT "stitches_parent_not_self" CHECK ("stitches"."parent_stitch_id" IS NULL OR "stitches"."parent_stitch_id" <> "stitches"."id"),
+	CONSTRAINT "stitches_seq_range" CHECK ("stitches"."seq" BETWEEN 1 AND 24),
 	CONSTRAINT "stitches_signature_shape" CHECK ("stitches"."signature" IN ('named', 'anonymous')),
 	CONSTRAINT "stitches_count_unit_shape" CHECK ("stitches"."count_unit" IN ('word', 'char')),
 	CONSTRAINT "stitches_unit_bounds" CHECK (("stitches"."count_unit" = 'word' AND "stitches"."word_count" BETWEEN 1 AND 50 AND "stitches"."grapheme_count" BETWEEN 1 AND 400) OR ("stitches"."count_unit" = 'char' AND "stitches"."word_count" = 0 AND "stitches"."grapheme_count" BETWEEN 1 AND 120)),
@@ -179,6 +182,14 @@ CREATE TABLE "stitches" (
 	CONSTRAINT "stitches_created_at_minute" CHECK ("stitches"."created_at" = date_trunc('minute', "stitches"."created_at")),
 	CONSTRAINT "stitches_hidden_at_minute" CHECK ("stitches"."hidden_at" = date_trunc('minute', "stitches"."hidden_at")),
 	CONSTRAINT "stitches_quarantined_at_minute" CHECK ("stitches"."quarantined_at" IS NULL OR "stitches"."quarantined_at" = date_trunc('minute', "stitches"."quarantined_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "strand_knots" (
+	"thread_id" uuid NOT NULL,
+	"end_stitch_id" uuid NOT NULL,
+	"knotted_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "strand_knots_thread_id_end_stitch_id_pk" PRIMARY KEY("thread_id","end_stitch_id"),
+	CONSTRAINT "strand_knots_knotted_at_minute" CHECK ("strand_knots"."knotted_at" = date_trunc('minute', "strand_knots"."knotted_at"))
 );
 --> statement-breakpoint
 CREATE TABLE "follows" (
@@ -228,7 +239,7 @@ CREATE TABLE "read_markers" (
 	"last_stitch_id" uuid NOT NULL,
 	"seq" integer NOT NULL,
 	CONSTRAINT "read_markers_user_id_thread_id_pk" PRIMARY KEY("user_id","thread_id"),
-	CONSTRAINT "read_markers_seq_range" CHECK ("read_markers"."seq" BETWEEN 1 AND 8)
+	CONSTRAINT "read_markers_seq_range" CHECK ("read_markers"."seq" BETWEEN 1 AND 24)
 );
 --> statement-breakpoint
 CREATE TABLE "invites" (
@@ -483,6 +494,9 @@ ALTER TABLE "writer_profiles" ADD CONSTRAINT "writer_profiles_user_id_user_id_fk
 ALTER TABLE "writer_profiles" ADD CONSTRAINT "writer_profiles_current_hand_mark_id_hand_marks_id_fk" FOREIGN KEY ("current_hand_mark_id") REFERENCES "public"."hand_marks"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stitches" ADD CONSTRAINT "stitches_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stitches" ADD CONSTRAINT "stitches_hand_mark_id_hand_marks_id_fk" FOREIGN KEY ("hand_mark_id") REFERENCES "public"."hand_marks"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "stitches" ADD CONSTRAINT "stitches_parent_thread_fk" FOREIGN KEY ("thread_id","parent_stitch_id") REFERENCES "public"."stitches"("thread_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "strand_knots" ADD CONSTRAINT "strand_knots_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "strand_knots" ADD CONSTRAINT "strand_knots_end_thread_fk" FOREIGN KEY ("thread_id","end_stitch_id") REFERENCES "public"."stitches"("thread_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "follows" ADD CONSTRAINT "follows_follower_id_user_id_fk" FOREIGN KEY ("follower_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "follows" ADD CONSTRAINT "follows_following_id_user_id_fk" FOREIGN KEY ("following_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "keeps" ADD CONSTRAINT "keeps_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -532,6 +546,7 @@ CREATE INDEX "threads_knotted_feed_idx" ON "threads" USING btree ("lang","last_s
 CREATE INDEX "threads_opener_hand_id_idx" ON "threads" USING btree ("opener_hand_id");--> statement-breakpoint
 CREATE INDEX "threads_title_trgm_idx" ON "threads" USING gin ("title" gin_trgm_ops);--> statement-breakpoint
 CREATE UNIQUE INDEX "stitches_thread_seq_unique" ON "stitches" USING btree ("thread_id","seq");--> statement-breakpoint
+CREATE INDEX "stitches_thread_parent_idx" ON "stitches" USING btree ("thread_id","parent_stitch_id");--> statement-breakpoint
 CREATE INDEX "stitches_text_trgm_idx" ON "stitches" USING gin ("text" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "stitches_profile_idx" ON "stitches" USING btree ("display_pen_name","created_at" DESC NULLS LAST,"thread_id");--> statement-breakpoint
 CREATE INDEX "keeps_thread_id_idx" ON "keeps" USING btree ("thread_id");--> statement-breakpoint

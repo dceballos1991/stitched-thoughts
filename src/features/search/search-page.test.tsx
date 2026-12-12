@@ -66,6 +66,9 @@ function searchThread(
       tags: [],
       dailyLineId: null,
       dailyLineHead: null,
+      strands: byline ? [{ endStitchId: "matched-1", length: 1, knotted: false }] : [],
+      strandCount: byline ? 1 : 0,
+      defaultStrandEndId: byline ? "matched-1" : null,
       stitchCount: 1,
       wordCount: 0,
       charCount: 0,
@@ -79,6 +82,7 @@ function searchThread(
         ? [
             {
               id: "matched-1",
+              parentStitchId: null,
               text: "",
               signature: "named",
               penName: byline,

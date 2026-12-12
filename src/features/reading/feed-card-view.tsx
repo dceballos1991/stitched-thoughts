@@ -23,6 +23,7 @@ import type { FeedCard, HandMark, Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import { ShareButton } from "@/features/share";
 import { ThreadBody } from "./thread-body";
+import { openingWords, threadLangAttrs } from "./format";
 import { CardFooter, CardTitle, Colophon, DailyLineHead, KeepToggle } from "./thread-view";
 
 /** The card as a thread-shaped view model for the shared card pieces. */
@@ -45,9 +46,13 @@ export function threadFromCard(
     createdAt: card.lastStitchAt,
     knottedAt: card.knottedAt,
     keptByMe: me?.keeps.includes(card.id) ?? false,
+    /* Strands (ST0): the card's strands ride through unchanged — the
+       slice is the default strand (ST3 draws the split shape). */
+    strands: card.strands.map((strand) => ({ ...strand })),
     stitches: card.visibleStitches.map((stitch) => ({
       id: stitch.id,
       threadId: card.id,
+      parentStitchId: stitch.parentStitchId,
       hand: `card-hand-${stitch.colorSeq}`,
       signature: stitch.signature,
       penName: stitch.penName,
@@ -126,8 +131,14 @@ export function FeedCardView({ card }: { card: FeedCard }) {
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
      footer row (meta left, actions right), then the faint tags row. */
   return (
-    <article data-testid="thread-card">
-      {titled ? <CardTitle threadId={card.id} title={card.title as string} /> : null}
+    <article data-testid="thread-card" {...threadLangAttrs(card)}>
+      {titled ? (
+        <CardTitle threadId={card.id} title={card.title as string} />
+      ) : (
+        /* Untitled cards carry a visually-hidden h2 (seo-c, Q10),
+           mirroring CardThread and the full page's sr-only h1. */
+        <h2 className="sr-only">{openingWords(thread)}</h2>
+      )}
 
       <div className={titled ? "mt-3" : undefined}>
         <DailyLineHead headText={thread.dailyLineHead} />
@@ -145,6 +156,7 @@ export function FeedCardView({ card }: { card: FeedCard }) {
         hasMore={hasMore}
         door={door}
         reason={reason}
+        handCountOverride={card.handCount}
       >
         {card.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
         <KeepToggle thread={thread} />

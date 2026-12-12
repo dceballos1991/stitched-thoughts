@@ -26,9 +26,9 @@ Microcopy: quiet, plain, lowercase-friendly, no exclamation marks, no unearned p
 **Q1 Spool.** Words, **100 per day**, resets at local midnight, no rollover/banking/buying. One pool for opening and stitching.
 Each stitch **1–50 words**. Reading is always free. *(100 beats 150/200: it must work on a bad day.)*
 
-**Q2 Threads.** Linear, no forks. Opener picks a **form**: Story · Poem · Lyric · Fragment (default Fragment), locked.
+**Q2 Threads.** A thread can split into **strands** (strands round, below; it began linear, no forks). Opener picks a **form**: Story · Poem · Lyric · Fragment (default Fragment), locked.
 Optional **title** by the opener, max 6 words, locked; without one, the opening words stand in (italic).
-Max **8 stitches or 500 words** → auto-knots (round 3, decision 1; was 10). The opener may **knot it** after 3+ stitches.
+Per strand: max **8 stitches or 500 words** → that strand knots (round 3, decision 1; was 10). The opener may **knot a strand** after its 3+ stitches; the thread itself knots when every strand has.
 *(Title kept optional: it makes the timeline beautiful in serif without adding blank-page friction.)*
 
 **Q3 Stitching.** Instant, no approval, no editing or deleting anyone's stitch (yours included, once published).
@@ -248,7 +248,7 @@ pre-v6 keeps were never stored anywhere: their public kept counts genuinely rest
 while threads-stitched carries over. Seed corpus: all 27 original
 threads carry tags (two were trimmed to the 8-stitch cap), plus 8 new non-English threads — es ×2,
 fr ×2, pt, ja, de, ko — with tags in their language, openings detected as their stated language;
-35 threads in all (12 knotted). Ambient openings (18, six non-English) carry tags and language;
+37 threads in all (12 knotted; the last two are the strand seeds below). Ambient openings (18, six non-English) carry tags and language;
 ambient stitches (52, twelve non-English) prefer the thread's language and fall back to any.
 
 **Tags, language and the meta line (WP1, shipped).** The new-thread chips row now carries the tags
@@ -569,6 +569,201 @@ backend daily-line support, HTTP mode degrades quietly by design: snapshots carr
 (the today block shows the seed only), threads and feed cards serve null line fields, any
 line id opens headless, and no wall crosses the seam. The conformance suite's HTTP-arm daily
 rows assert exactly that degradation; the sim arm keeps the full D-50 rows.
+
+## Strands — the core contract (ST0, landed)
+
+Binding rules and plan: `docs/plans/strands-rules.md` and `docs/plans/strands-plan.md`
+(copies of the strands round brief); ADR D-52 in `docs/backend/00-decisions.md`. ST0
+lands the contract, domain rules and simulator only — no surface draws a split yet
+(ST1–ST3), and the backend follows in plan 19 (`docs/backend/19-strands.md`).
+
+**What a strand is.** Every stitch records the stitch it continues (`parentStitchId`;
+the opening has none). A strand is the path from the opening to an end stitch;
+`Thread.strands` lists every end in creation order (the original strand first, then
+each split's strand by when its first stitch published), and a stitch's number in the
+reading column is its depth on its strand — the shared prefix keeps its numbers.
+A writer always continues the stitch they were reading: publishing after a stitch
+that has since gained an unseen continuation is never silent — it returns
+`thread-moved` carrying the new stitches, spends nothing, and keeps the draft; the
+writer then adds theirs after the new end or starts a strand from where they were.
+
+**Limits, all per strand unless said otherwise.** At most 3 strands per thread;
+a stitch takes at most 2 continuations; deliberately splitting offers itself only
+on a stitch that already has a continuation (`canSplitFrom` — otherwise nothing
+shows). Caps are per strand: 8 stitches or 500 words (1500 graphemes in char mode)
+along the path. Never twice-in-row along the path (you cannot continue your own
+stitch, wherever it sits); max 2 stitches per hand still counts the whole thread.
+Knots are per strand: a strand knots at its cap or by the opener (after 3+ stitches
+on that strand); the thread is knotted only when every strand is, and an open feed
+keeps a thread while any strand is open. A stitch notifies writers on its own path
+only. Hands, colours, the colophon and kept days stay per thread. The reading
+default — and the feed card's shown strand, slice and counts — is the strand with
+the most recent stitch; strands are ordered by creation, never by popularity, and
+nothing here is a score, a vote or a leaderboard. Copy vocabulary is "strand" and
+"split" only.
+
+**The seam.** `addStitch` gains `afterStitchId` (omitted = the default strand's end)
+and `startStrand`; `knot(threadId, endStitchId?)` knots one strand (the default when
+omitted). Publish order, pinned by tests: mutation retry, signature lock, collision,
+targeted gates, split limits (`strand-limit`, `continuation-limit`), word room.
+Helpers (`src/domain/strands.ts`): `strandOf`, `strandPaths`, `strandDepth`,
+`defaultStrand`, `deriveStrands`, `childrenMap`, `descendantStitches`,
+`sharedPrefixLength`, `parentIdOf`; `canSplitFrom` sits with the other gates in
+`rules.ts`. The sim carried the full strand behaviour first; the conformance
+suite's strand rows run must-match on both arms over the shared seam.
+
+**Backend (plan 19, landed).** `stitches.parent_stitch_id` records the parent
+(null on the opening) behind a composite foreign key to `(thread_id, id)`, so a
+cross-thread parent is unrepresentable; `strand_knots` holds one row per knotted
+strand end, and the thread knots when every current end has a row. The publish
+transaction verdicts in the order above (spool spend-checked with the targeted
+gates, debited only on a publish), the collision returns its unseen descendants
+as data across the Server Action wire and back into the thrown error, the
+insert trigger guards the parent path, and fan-out notifies the writers on the
+new stitch's path only. Thread counters are whole-thread totals (at most
+3 strands × 8 stitches); caps themselves are per strand. The open feed keeps a
+thread while any strand path is under cap. Your-move keeps whole-thread
+published-order semantics for now; its strand alignment is ST2's to coordinate.
+
+**Simulator.** Storage v8 (`st-sim-v8`): older payloads migrate with linear parent
+backfill. Two new seeds: "The Letter Box on Mill Lane" (2 strands of 4) and
+"What the Loom Kept" (3 strands of 8/6/6, the 8-stitch strand knotted, mixed hands,
+anonymous stitches). The simulator panel's strands group — "someone stitches while
+i write" — stitches the loom thread's newest open end, so a composer aimed there
+collides on publish, for trying the choice by hand.
+
+## Strands — the diagram (ST1, shipped)
+
+`ThreadDiagram` (`src/ui/thread-diagram/`, demoed on `/kit`) draws the whole
+shape of a split thread — and only a split thread; an unsplit thread renders
+nothing and reads exactly as before. The opening is a small tied knot (roots'
+mark, not loom's beam); stitches are dots on organic coloured curves, each
+segment in its hand's thread colour, parting at their real split depths —
+a later split inside one strand still reads as a fork, because a shared
+stitch sits between its strands' lanes. Every strand ends at the bottom
+fringe in a tassel dyed by its last hand: tied with a bead when knotted,
+loose when open. Under the tassels, each ending is a quiet button — its
+first words in serif italic, then "8 stitches." and "knotted." when knotted —
+under "this thread splits here." / "pick an ending.". Picking an ending
+lights that path from its tassel up to the knot (the draw settles
+bottom to top, staggered stitch by stitch; instant, unstaggered, under
+reduced motion) while the other strands slacken — faded, and bowed a
+touch more; the lit path pulls taut. The diagram then folds to a slim
+strip: the same shape as a 40px miniature with the chosen path lit,
+one tap to unfold. The component is pure SVG over a strands model
+(`DiagramStrand[]` paths + the per-thread hand→colour map), driven by the
+caller (`activeEndId`, `onPick`, `variant="full" | "strip"`); the layout's
+slight irregularity is seeded by the stitch ids, so a thread always draws
+the same way. `diagramStrandsFromThread` is the adapter ST2 builds its
+props from. No strand is ever ranked, counted against another, or given a
+hue of its own. Captures: `docs/shots/strands-diagram-*.png`.
+
+## Strands — composer, card and bell (ST3, shipped)
+
+Binding plan item 5 and 6, on the ST0 contract above and the founder's card rework
+(title → excerpt → one footer meta row → actions → faint tag row). No new tokens,
+no new `src/ui` primitives, no new sounds.
+
+**The composer aims.** The stitch composer captures the stitch the writer is
+continuing when it opens on a thread — the default strand's end as first read —
+and carries it as `afterStitchId` on every publish. A stitch landing from another
+hand while they write never moves that aim silently; it re-aims only on the
+writer's own publish and on an explicit collision choice. The gate (`canAddStitch`
+with a target) and the word limit read along the aim's strand: caps are per
+strand, so on a split thread the room is the aim path's room under the 500-word
+cap, and the limit reason says so in words — "this strand has room for 10 more
+words." — while an unsplit thread keeps its "this thread has room…" copy exactly.
+
+**The collision moment.** Publishing onto a stitch that gained an unseen
+continuation answers `thread-moved`, and the composer opens a quiet panel in
+place — never a modal, never a toast — above the still-editable draft:
+"someone stitched while you wrote.", their stitch in serif with its hand-colour
+knot and a byline (pen name, or "anonymous", with its word count),
+"your words are kept below.", then two stacked choices of equal weight:
+"add mine after theirs." and "start a strand from where i was." Nothing is
+auto-picked and nothing publishes until a choice is pressed; the writer may
+edit their words first. Both choices retry with the same `clientMutationId` —
+after the last unseen stitch, or as a sibling continuation of the stitch they
+were on. A second move refreshes the panel (the strand choice still starts
+from where the writer was); a refusal such as `strand-limit` toasts in words
+and the panel stays for the other choice. A `thread-moved` verdict carrying
+no stitches (the wire loses the payload until plan 19) falls back to the
+quiet toast "someone stitched while you wrote. your words are kept." and the
+draft is kept either way.
+
+**The card footer.** A split thread names its strand count once, in its
+read action — "read 3 strands." on the loom seed — never again in the
+footer meta line (Opus taste round). The card body stays the default
+strand's (ST0), and the hands part is the whole thread's
+(`FeedCard.handCount`, per-thread by rules §6), not the bounded slice's.
+An unsplit card says nothing about strands and reads exactly as before.
+
+**The bell speaks for the path.** Notifications already follow the strand at
+fan-out (ST0: a stitch notifies writers on its own path only); the row's copy
+now says which path too. A stitch that is its parent's first continuation
+"continued:" as before; a sibling that split the thread away reads
+"started a strand:". The row quotes only the notice's own stitch behind its
+hand-colour rule, named or "someone" exactly as before, and lands on
+`?s=<that strand's end stitch>#new` — the reader arrives on the strand the
+notice is about (ST2 consumes `?s=`; until it lands the parameter is inert).
+Your-move lines are unchanged: their heads are derived server/sim-side (ST4)
+and the line itself carries no path claim.
+
+**Handoffs.** The aim capture point is where ST2's chosen strand plugs in:
+today the composer aims at the default strand, and when the thread page
+carries `?s=`, the aim follows the strand the writer is reading. Captures:
+`docs/shots/st3-card-*.png`, `docs/shots/st3-collision-*.png`.
+
+## Strands — reading a split thread (ST2, shipped)
+
+Binding plan `docs/plans/strands-plan.md` §1–§4 and §6–§7 as they touch the thread
+page; the diagram itself is ST1's (`<ThreadDiagram>` under `src/ui/thread-diagram`),
+consumed here by the props in `src/features/reading/strands/model.ts`.
+
+**Seeing the split, then reading one strand.** A split thread page opens on the
+whole shape: ST1's diagram under the title, headed "this thread splits here." /
+"pick an ending.", with the default strand (the most recent stitch's, rules §9)
+already reading below it. Picking an ending lights its path from tassel to knot,
+then the diagram folds to a slim strip pinned under the header; the strip is
+tappable to unfold the whole thread again. The URL names the strand being read
+(`?s=<endStitchId>`), and arriving with one folds the diagram from the first
+paint. A bare `#new` landing without `?s=` stays on the default strand — naming
+the moved strand in bell links is ST3's seam (below). Unsplit threads draw no
+diagram and read exactly as before.
+
+**Choosing inside the column.** Where the strands part (after the last stitch
+every strand shares), the fork chooser offers one tab per ending: its thread
+sample in hand colours, its ending's first words, its stitch count and knot
+state, the current strand underlined. Choosing re-flows the column below the
+split with a gentle cross-fade and follows the strip and URL. One chooser stands
+in the column (after the shared trunk), not one per split stitch: a continuation
+below the first split may itself hold two strands, so tabs name endings — the
+founder's pick-by-ending — and re-flows below that first split whichever ending
+is chosen. Stitch numbers, note counts ("stitch 5 of 5"), the new-since rule and
+the `#new` landing all count along the strand being read; new stitches on
+sibling strands stay silent in this reading (rules §7).
+
+**Starting a strand.** A stitch that already has a continuation shows the quiet
+"start a strand from here." in its stitch details, only when `canSplitFrom`
+allows (signed in, open thread, one continuation so far, under three strands,
+not my stitch, under two stitches of my own in the thread); otherwise nothing
+shows. The door arms the composer at the foot of the page under "starting a
+strand from this stitch." with a "cancel" — the composer itself, and publish
+targeting (`afterStitchId` / `startStrand` through the client seam, plus the
+`thread-moved` choice sheet), is ST3's work; the thread page already hands the
+composer the strand being read as its thread, so its gate and read-back read
+along that path.
+
+**Knots and meta.** "Knot it" knots the strand being read ("knot this strand?",
+"this strand will be complete. the others stay open.", no colophon preview —
+the preview belongs to the finished thread); the sheet's slip is offered only
+when the whole thread knots. A strand knotted while siblings stay open says so
+quietly under its column ("this strand is knotted.") and its seam ends in the
+closing knot. The meta line gains "3 strands." on the full page (after the
+hands count); the feed card's copy of that meta is ST3's (plan §6). Hands,
+colours and the colophon stay whole-thread; blocking a hand filters paths for
+reading but invents no split (geometry is whole-thread, lengths renumber over
+the visible path as they always have). Captures: `docs/shots/strands-*.png`.
 
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).

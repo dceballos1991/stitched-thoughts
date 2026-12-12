@@ -57,6 +57,7 @@ const HERON_MARK: HandMark = {
 function stitch(partial: Partial<Stitch> & { id: string }): Stitch {
   return {
     threadId: "card-1",
+    parentStitchId: null,
     hand: "hand-1",
     signature: "anonymous",
     penName: null,
@@ -89,16 +90,19 @@ const knottedThread: Thread = {
     }),
     stitch({
       id: "c2",
+      parentStitchId: "c1",
       hand: "hand-2",
       text: "A quiet anonymous reply.",
     }),
     stitch({
       id: "c3",
+      parentStitchId: "c2",
       signature: "named",
       penName: "moth light",
       text: "Moth light signs without ink.",
     }),
   ],
+  strands: [{ endStitchId: "c3", length: 3, knotted: true }],
 };
 
 const card = feedCardForThread(knottedThread, knottedThread.stitches);
@@ -206,9 +210,10 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     keptByMe: false,
     stitches: [
       stitch({ id: "u1", threadId: "ui1-1", text: "The harbour lights hum low tonight.", createdAt: AT }),
-      stitch({ id: "u2", threadId: "ui1-1", hand: "hand-2", text: "A second hand answers quietly.", createdAt: AT }),
-      stitch({ id: "u3", threadId: "ui1-1", hand: "hand-3", text: "And a third joins the song.", createdAt: AT }),
+      stitch({ id: "u2", threadId: "ui1-1", parentStitchId: "u1", hand: "hand-2", text: "A second hand answers quietly.", createdAt: AT }),
+      stitch({ id: "u3", threadId: "ui1-1", parentStitchId: "u2", hand: "hand-3", text: "And a third joins the song.", createdAt: AT }),
     ],
+    strands: [{ endStitchId: "u3", length: 3, knotted: false }],
   };
 
   function renderCard(thread: Thread) {
@@ -241,6 +246,42 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     const nightShift = screen.getByRole("link", { name: "search #night shift" });
     expect(nightShift.getAttribute("href")).toBe("/search?q=%23night%20shift");
     expect(screen.getByRole("link", { name: "search #harbour" })).toBeTruthy();
+  });
+
+  it("says nothing about strands on an unsplit card", () => {
+    renderCard(uiThread);
+    expect(screen.queryByText(/strands?\./)).toBeNull();
+  });
+
+  it("names the split once, in the read action: 'read 2 strands.' (Opus taste round)", () => {
+    const splitThread: Thread = {
+      ...uiThread,
+      id: "ui1-split",
+      stitches: [
+        /* A long opening saturates the slice budget, so the slice shows
+           the opening alone — the footer hands must still be the whole
+           thread's (ST0 handCount), not the slice's one hand. */
+        stitch({ id: "u1", threadId: "ui1-split", text: "The harbour lights hum low tonight over the water. ".repeat(6).trim(), createdAt: AT }),
+        stitch({ id: "u2", threadId: "ui1-split", parentStitchId: "u1", hand: "hand-2", text: "A second hand answers quietly.", createdAt: AT }),
+        stitch({ id: "u3", threadId: "ui1-split", parentStitchId: "u1", hand: "hand-3", text: "And a third joins the song.", createdAt: AT }),
+        stitch({ id: "u4", threadId: "ui1-split", parentStitchId: "u3", hand: "hand-2", text: "The second hand returns on this strand.", createdAt: AT }),
+      ],
+      strands: [
+        { endStitchId: "u2", length: 2, knotted: false },
+        { endStitchId: "u4", length: 3, knotted: false },
+      ],
+    };
+    renderCard(splitThread);
+    expect(screen.getByText("3 hands")).toBeTruthy();
+    expect(screen.queryByText("1 hand")).toBeNull();
+    /* The count lives only in the read action, never again in the meta line. */
+    const footer = screen.getByText("lyric").closest("p");
+    expect(footer?.textContent).toContain("lyric");
+    expect(footer?.textContent).toContain("3 hands");
+    expect(footer?.textContent).not.toContain("strands");
+    const read = screen.getByRole("link", { name: "read 2 strands." });
+    expect(read.getAttribute("href")).toBe("/t/ui1-split");
+    expect(screen.getAllByText(/2 strands\./)).toHaveLength(1);
   });
 
   it("folds the cut count into the read action", () => {

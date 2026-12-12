@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Stitch, Thread } from "@/domain/types";
+import { deriveStrands } from "@/domain/rules";
 import { stitchSlipPayload, threadSlipPayload } from "./slip-payload";
 
 // Plan 11 consent scan (unit): slip payloads carry words and
@@ -14,6 +15,7 @@ function stitch(overrides: Partial<Stitch> = {}): Stitch {
   return {
     id: overrides.id ?? "stitch-1",
     threadId: "thread-1",
+    parentStitchId: null,
     hand: HAND_ID,
     signature: "named",
     penName: "sabel",
@@ -31,7 +33,12 @@ function stitch(overrides: Partial<Stitch> = {}): Stitch {
   };
 }
 
-function thread(stitches: Stitch[], title: string | null = null): Thread {
+function thread(input: Stitch[], title: string | null = null): Thread {
+  const stitches = input.map((entry, index) =>
+    index === 0 || entry.parentStitchId !== null
+      ? entry
+      : { ...entry, parentStitchId: input[index - 1]?.id ?? null },
+  );
   return {
     id: "thread-1",
     form: "fragment",
@@ -45,6 +52,7 @@ function thread(stitches: Stitch[], title: string | null = null): Thread {
     knottedAt: null,
     keptByMe: false,
     stitches,
+    strands: deriveStrands({ stitches, knottedAt: null }),
   };
 }
 

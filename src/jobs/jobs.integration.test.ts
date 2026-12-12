@@ -166,17 +166,20 @@ async function insertThread(opts: {
 }): Promise<string> {
   const id = randomUUID();
   MY_THREADS.add(id);
-  // word_count at the thread cap (wave-2b isolation): keeps fixtures
-  // out of plan 06's golden open-feed candidates on the shared DB
-  // (its filter requires word_count < cap). stitch_count = 8 would
-  // trip the thread_tags freeze guard on reset deletes, and every
-  // job here counts stitch rows, never these columns.
+  // word_count at the cap is kept (harmless), but isolation from
+  // plan 06's golden open-feed candidates is now last_stitch_at
+  // past the golden LATER (2026-06-20): plan 19's per-strand
+  // fullness no longer reads the counter columns, and stitch_count
+  // = 8 would trip the thread_tags freeze guard on reset deletes.
+  // Jobs count stitch rows (rank derives last-activity from them);
+  // the idle-expiry legs overwrite last_stitch_at explicitly.
   await owner().sql`
     INSERT INTO threads
       (id, form, lang, opener_hand_id, word_count, created_at,
        last_stitch_at, knotted_at, hidden_at)
     VALUES (${id}, 'story', 'en', ${randomUUID()}, 500, ${opts.createdAt},
-            ${opts.createdAt}, ${opts.knottedAt ?? null},
+            greatest(${opts.createdAt}::timestamptz, '2026-06-21T09:00:00Z'::timestamptz),
+            ${opts.knottedAt ?? null},
             ${opts.hiddenAt ?? null})
   `;
   return id;

@@ -263,6 +263,7 @@ describeDb("plan 17 case 3 timing oracles (integration)", () => {
     const candidates = Array.from({ length: 8 }, () => ({
       threadId: randomUUID(),
       visibleStitchCount: 2,
+      allStrandsAtCap: false,
       wordUnits: 10,
       charUnits: 0,
       lastStitchAt: "2027-01-14T09:00:00.000Z",

@@ -26,7 +26,9 @@ import {
   openFeed,
   penNameSkeleton,
   primaryLanguageSubtag,
+  deriveStrands,
   spoolLeftToday,
+  strandOf,
   threadUnits,
   validatePenName,
   validateTags,
@@ -148,10 +150,12 @@ export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient
     text: string,
     signature: Signature,
     me: Me,
+    parentStitchId: string | null = null,
   ): Stitch {
     const base: Stitch = {
       id: nextId("stitch"),
       threadId,
+      parentStitchId,
       hand,
       signature,
       penName: signature === "named" ? me.penName : null,
@@ -271,6 +275,7 @@ export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient
         knottedAt: null,
         keptByMe: false,
         stitches: [stitch],
+        strands: [{ endStitchId: stitch.id, length: 1, knotted: false }],
       };
       recordPublish(me, counted, input.signature);
       ledger.set(input.clientMutationId, `thread:${threadId}`);
@@ -294,24 +299,48 @@ export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient
       if (mine && mine.signature !== input.signature) {
         throw new StitchedError("not-allowed", "signature is locked for this thread");
       }
-      const counted = validateCounted(input.text, me, thread);
-      const stitch = makeStitch(thread.id, mine?.hand ?? nextId("hand"), input.text, input.signature, me);
+      // Strands (ST0): the fake records the parent it was given (or
+      // the last stitch, like the sim's omitted-after fallback) and
+      // re-derives the strand shape; collision and split-limit
+      // verdicts stay the sim's job in feature tests.
+      const parentStitchId =
+        input.afterStitchId ?? thread.stitches[thread.stitches.length - 1]?.id ?? null;
+      const counted = validateCounted(input.text, me, {
+        ...thread,
+        stitches: strandOf(thread, parentStitchId ?? ""),
+      });
+      const stitch = makeStitch(
+        thread.id,
+        mine?.hand ?? nextId("hand"),
+        input.text,
+        input.signature,
+        me,
+        parentStitchId,
+      );
       thread.stitches.push(stitch);
       if (mine === undefined) stitch.isMine = true;
       recordPublish(me, counted, input.signature);
       ledger.set(input.clientMutationId, `stitch:${stitch.id}`);
       if (isFull(thread)) thread.knottedAt = state.now;
+      thread.strands = deriveStrands(thread);
       state = { ...state };
       notify();
       return clone(stitch);
     },
 
-    async knot(threadId) {
+    async knot(threadId, endStitchId) {
       const me = requireClaimed();
       void me;
       const thread = findThread(threadId);
       if (thread.knottedAt !== null) throw new StitchedError("not-allowed", "already knotted");
-      thread.knottedAt = state.now;
+      const endId =
+        endStitchId ?? thread.stitches[thread.stitches.length - 1]?.id;
+      if (endId === undefined) throw new StitchedError("not-allowed", "already knotted");
+      thread.strands = deriveStrands(thread, [
+        ...thread.strands.filter((strand) => strand.knotted).map((strand) => strand.endStitchId),
+        endId,
+      ]);
+      if (thread.strands.every((strand) => strand.knotted)) thread.knottedAt = state.now;
       state = { ...state };
       notify();
     },

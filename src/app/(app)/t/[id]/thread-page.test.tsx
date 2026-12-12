@@ -8,6 +8,8 @@ import { ThreadPage } from "./thread-page";
 
 const notFoundCalls = vi.hoisted(() => ({ count: 0 }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
   usePathname: () => window.location.pathname,
   // Records instead of throwing: the thread hook answers async, so
   // the boundary throw would land as an unhandled error after the
@@ -35,6 +37,7 @@ const thread: Thread = {
     {
       id: "s1",
       threadId: "t-1",
+      parentStitchId: null,
       hand: "hand-1",
       signature: "anonymous",
       penName: null,
@@ -43,6 +46,7 @@ const thread: Thread = {
       createdAt: NOW,
     },
   ],
+  strands: [{ endStitchId: "s1", length: 1, knotted: false }],
 };
 
 const me: Me = {
@@ -180,6 +184,7 @@ describe("ThreadPage readiness", () => {
           text: "the harbour lights were still on",
         },
       ],
+      strands: [{ endStitchId: "s-u1", length: 1, knotted: false }],
     };
     renderPage(makeState({ threads: [untitled] }), "t-2");
     await waitFor(() => {

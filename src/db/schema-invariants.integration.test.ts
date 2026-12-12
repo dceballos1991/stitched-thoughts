@@ -209,9 +209,12 @@ async function seedStitch(
   const signature = opts.signature ?? "named";
   const rows = await sql<{ id: string }[]>`
     insert into stitches
-      (thread_id, hand_id, seq, signature, display_pen_name, hand_mark_id,
-       text, word_count, grapheme_count, count_unit)
-    values (${threadId}, ${handId}, ${seq}, ${signature},
+      (thread_id, hand_id, parent_stitch_id, seq, signature,
+       display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+       count_unit)
+    values (${threadId}, ${handId},
+      (select id from stitches where thread_id = ${threadId} and seq = ${seq - 1}),
+      ${seq}, ${signature},
       ${signature === "named" ? (opts.penName ?? "SomePen") : null},
       ${opts.handMarkId ?? null},
       ${opts.text ?? "hello world"}, 2, 11, 'word')
@@ -685,15 +688,21 @@ describeDb("02b schema invariants", () => {
     const anon = await seedStitch(sql, threadId, handBee, 2, {
       signature: "anonymous",
     });
+    const latest = await seedStitch(sql, threadId, handCee, 3, {
+      penName: "FanCee",
+    });
 
-    await withGuc(runtime(), actor.sessionHash, async (tx) => {
+    // Strands (plan 19): a stitched notice reaches only the writers
+    // on the new stitch's path. The seq-3 stitch's path is all three
+    // hands, so its fan-out (caller cee) reaches actor + bee.
+    await withGuc(runtime(), cee.sessionHash, async (tx) => {
       const count = await tx<{ n: number }[]>`
-        select restricted.fanout_stitch_notifications(${threadId}, 'stitched', ${named}, ${handActor}, 0) as n`;
+        select restricted.fanout_stitch_notifications(${threadId}, 'stitched', ${latest}, ${handCee}, 0) as n`;
       expect(count[0]?.n).toBe(2);
       // Plan 05 stamps lead/label in the same transaction after fan-out.
-      await tx`update notifications set stitch_lead = 'lead', thread_label = 'label' where stitch_id = ${named}`;
+      await tx`update notifications set stitch_lead = 'lead', thread_label = 'label' where stitch_id = ${latest}`;
       const replay = await tx<{ n: number }[]>`
-        select restricted.fanout_stitch_notifications(${threadId}, 'stitched', ${named}, ${handActor}, 0) as n`;
+        select restricted.fanout_stitch_notifications(${threadId}, 'stitched', ${latest}, ${handCee}, 0) as n`;
       expect(replay[0]?.n).toBe(0);
     });
     const namedRows = await sql<
@@ -704,32 +713,34 @@ describeDb("02b schema invariants", () => {
       }[]
     >`
       select recipient_id, actor_pen_name, stitch_lead, thread_label, color_seq, stitch_id
-      from notifications where thread_id = ${threadId} and kind = 'stitched' and stitch_id = ${named}
+      from notifications where thread_id = ${threadId} and kind = 'stitched' and stitch_id = ${latest}
       order by recipient_id`;
     expect(namedRows.map((r) => r.recipient_id).sort()).toEqual(
-      [bee.userId, cee.userId].sort(),
+      [actor.userId, bee.userId].sort(),
     );
-    expect(namedRows.every((r) => r.actor_pen_name === "FanActor")).toBe(true);
+    expect(namedRows.every((r) => r.actor_pen_name === "FanCee")).toBe(true);
     expect(
       namedRows.every((r) => r.stitch_lead === "lead" && r.thread_label === "label"),
     ).toBe(true);
-    expect(namedRows.every((r) => r.color_seq === 0 && r.stitch_id === named)).toBe(true);
+    expect(namedRows.every((r) => r.color_seq === 0 && r.stitch_id === latest)).toBe(true);
     await expectSqlError(
-      withGuc(runtime(), actor.sessionHash, async (tx) => {
+      withGuc(runtime(), cee.sessionHash, async (tx) => {
         await tx`select restricted.fanout_stitch_notifications(${threadId}, 'bogus', ${named}, ${handActor}, 0)`;
       }),
       "22023",
     );
 
-    await withGuc(runtime(), cee.sessionHash, async (tx) => {
+    // The anonymous reply's path is actor + bee; caller actor
+    // reaches bee alone, with a null derived pen name.
+    await withGuc(runtime(), actor.sessionHash, async (tx) => {
       const count = await tx<{ n: number }[]>`
         select restricted.fanout_stitch_notifications(${threadId}, 'stitched', ${anon}, ${handBee}, 1) as n`;
-      expect(count[0]?.n).toBe(2);
+      expect(count[0]?.n).toBe(1);
     });
     const anonRows = await sql<{ actor_pen_name: string | null }[]>`
       select actor_pen_name from notifications
       where thread_id = ${threadId} and kind = 'stitched' and stitch_id = ${anon}`;
-    expect(anonRows).toHaveLength(2);
+    expect(anonRows).toHaveLength(1);
     expect(anonRows.every((r) => r.actor_pen_name === null)).toBe(true);
 
     await withGuc(runtime(), actor.sessionHash, async (tx) => {
@@ -1151,8 +1162,10 @@ describeDb("02b schema invariants", () => {
         hands.push(handId);
         await tx`
           insert into stitches
-            (thread_id, hand_id, seq, signature, display_pen_name, text, word_count, grapheme_count, count_unit)
-          values (${threadId}, ${handId}, ${index + 1}, 'named', ${writer.penName}, 'hello world', 2, 11, 'word')`;
+            (thread_id, hand_id, parent_stitch_id, seq, signature, display_pen_name, text, word_count, grapheme_count, count_unit)
+          values (${threadId}, ${handId},
+            (select id from stitches where thread_id = ${threadId} and seq = ${index}),
+            ${index + 1}, 'named', ${writer.penName}, 'hello world', 2, 11, 'word')`;
         await tx`update threads set stitch_count = ${index + 1} where id = ${threadId}`;
         const again = await tx<{ hand_id: string }[]>`
           select restricted.get_or_create_hand(${threadId}) as hand_id`;

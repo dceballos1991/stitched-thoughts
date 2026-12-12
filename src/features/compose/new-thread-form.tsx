@@ -278,6 +278,7 @@ export function NewThreadForm({
   const openingStitch: Stitch = {
     id: "draft-opening",
     threadId: "draft-new-thread",
+    parentStitchId: null,
     hand: "hand-readback-new",
     signature,
     penName: signature === "named" ? penName || null : null,
@@ -299,6 +300,10 @@ export function NewThreadForm({
     knottedAt: null,
     keptByMe: false,
     stitches: count > 0 ? [openingStitch] : [],
+    strands:
+      count > 0
+        ? [{ endStitchId: openingStitch.id, length: 1, knotted: false }]
+        : [],
   };
 
   const optionChips: { field: OptionField; label: string; filled: boolean; ariaLabel: string }[] = [

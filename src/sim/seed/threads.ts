@@ -7,11 +7,15 @@ export type SeedThread = {
   lang?: string;
   openedHoursAgo: number;
   knotted: boolean;
+  /** Strands (ST0): indexes into `stitches` whose strand is knotted while the thread itself stays open. */
+  knottedStrandIndexes?: number[];
   stitches: {
     by: string;
     anonymous: boolean;
     text: string;
     minutesAfterPrevious: number;
+    /** Strands (ST0): index into this stitch list that this stitch continues; absent = the previous stitch. */
+    parentIndex?: number;
   }[];
 };
 
@@ -505,6 +509,49 @@ export const SEED_THREADS: SeedThread[] = [
       { by: "ina lowe", anonymous: false, minutesAfterPrevious: 0, text: "새벽 세 시, 부엌 불빛이 유일하게 켜진 방이다. 우유는 거의 다 마셨고, 계란 하나가 협상 중이며, 절인 양파는 더 나은 달에 샀다는 이유로 아직 열지 않았다." },
       { by: "milo finch", anonymous: true, minutesAfterPrevious: 35, text: "버터에는 모서리를 똑 잘라낸 칼자국이 십자로 남아 있다. 치즈는 두 번 감쌌고, 사과잼에는 손글씨로 '어서 쓰세요'라고 적혀 있다. 냉장고 안이 집에서 가장 정직한 빛이다." },
       { by: "ina lowe", anonymous: false, minutesAfterPrevious: 50, text: "문을 닫고 갑자기 어두워진 곳에 선다. 위층 어딘가에서 난방이 똑딱이고, 나는 배가 고픈 게 아니라 집에 여전히 음식이 있는지 확인하러 온 것이다." },
+    ],
+  },
+  {
+    // Strands (ST0): a 2-strand thread — one split after the third stitch,
+    // both strands four stitches long and open.
+    form: "story",
+    title: "The Letter Box on Mill Lane",
+    tags: ["letter box", "mill lane", "posted"],
+    openedHoursAgo: 30,
+    knotted: false,
+    stitches: [
+      { by: "milo finch", anonymous: false, minutesAfterPrevious: 0, text: "The letter box on Mill Lane has stood since before the mill closed, its mouth rusted to the width of a thumb. Everyone in the lane has a letter they meant to send and perfectly good reasons not to." },
+      { by: "sabel", anonymous: true, minutesAfterPrevious: 240, text: "This morning there was a letter inside it anyway, addressed to the lane itself, no stamp, no name. We read it standing in the rain like a notice nobody had agreed to post." },
+      { by: "ina lowe", anonymous: false, minutesAfterPrevious: 300, text: "It said the lane could keep what it was given. Not the fields, not the mill. Just the unsent things, kept where everyone could fail to collect them. We pinned it back inside the box." },
+      { by: "ruth talbot", anonymous: false, parentIndex: 2, minutesAfterPrevious: 180, text: "So we began leaving ours. One a week, folded small, for neighbours we had rehearsed apologies to for years. The box filled slowly, like a lung learning again." },
+      { by: "p. renn", anonymous: true, parentIndex: 2, minutesAfterPrevious: 200, text: "No. Mine stays unsent. Some letters do their work in the drawer, where the only witness is the person who needed to write it. I have read mine twice. That is delivery enough." },
+    ],
+  },
+  {
+    // Strands (ST0): the maximal thread — 3 strands splitting at different
+    // depths (after the third stitch, then inside the third strand),
+    // the longest strand at the 8-stitch cap and knotted, mixed hands
+    // and anonymous stitches throughout (`docs/plans/strands-rules.md`).
+    form: "story",
+    title: "What the Loom Kept",
+    tags: ["loom", "weaving", "the shed"],
+    openedHoursAgo: 175,
+    knotted: false,
+    knottedStrandIndexes: [7],
+    stitches: [
+      { by: "milo finch", anonymous: false, minutesAfterPrevious: 0, text: "When my grandmother died, the loom stayed standing in the shed like a tall animal that had not yet heard the news. Warp threads going up and down, white as a held breath, every one of them still tied." },
+      { by: "sabel", anonymous: false, minutesAfterPrevious: 600, text: "We were going to strip it for firewood by Friday. She would have approved practical things. But the warp was still strung, and cutting it felt like the sort of hurry that outlives the people in it." },
+      { by: "ina lowe", anonymous: true, minutesAfterPrevious: 900, text: "So we left it strung and sat with tea in that thread-smelling dark. Someone had to decide whether a finished thing gets unmade, or whether it just waits, tied, for hands it will never meet." },
+      { by: "wren adler", anonymous: false, parentIndex: 2, minutesAfterPrevious: 240, text: "I chose the waiting. I came back each evening and wove one row, badly, the way she taught me: beat it gently, forgive the unevenness, keep the edges honest. By Sunday the cloth had a beginning it had not earned." },
+      { by: "joost v.", anonymous: true, parentIndex: 3, minutesAfterPrevious: 1440, text: "I unmade it instead. Row by row, the cloth gone back to thread, the warp breathing out. It took longer than weaving would have. Some releases are also work, and she taught me that too, though neither of us said so." },
+      { by: "marrow", anonymous: false, parentIndex: 4, minutesAfterPrevious: 300, text: "By the third evening the shed floor was soft with cut ends. I kept the longest piece and tied it to the doorpost, where it moves when the weather moves. Let the house decide what it is for, now." },
+      { by: "ana serrano", anonymous: true, parentIndex: 5, minutesAfterPrevious: 720, text: "Autumn came with the warp still up, shining in the door light. People stopped on the lane to look at the tall tied thing. Nobody cut it. That, we decided, was the answer arriving slowly." },
+      { by: "sabel", anonymous: false, parentIndex: 6, minutesAfterPrevious: 1440, text: "In spring i wove the last row and tied it off with her knot, the one that looks unfinished on purpose. The cloth came off the loom whole. We hung it in the shed, where the light makes it look, briefly, like weather." },
+      { by: "otto brunn", anonymous: false, parentIndex: 2, minutesAfterPrevious: 260, text: "I took the third way, which is only the second way slower. I left the loom strung and wrote down, each week, what the light did to the threads. A record is also a kind of keeping, and it asks less of anyone." },
+      { by: "henry quick", anonymous: true, parentIndex: 8, minutesAfterPrevious: 1000, text: "The entries are plain. Morning, shed, threads white. Evening, shed, threads grey. Nothing happened, written carefully, for eleven weeks. The notebook is duller than any weaving. I would not trade it." },
+      { by: "c. behar", anonymous: false, parentIndex: 8, minutesAfterPrevious: 400, text: "I mended it strand by strand instead, the broken ones spliced with thread from her own basket. A repair you can see is a sentence you can reread. The shed smells of oil and patience now." },
+      { by: "tomas grey", anonymous: true, parentIndex: 9, minutesAfterPrevious: 900, text: "Winter closed the shed door on its own, gently, twice. The notebook says the threads held through frost. I believe the notebook. Believing a plain record is most of what keeping ever was." },
+      { by: "late_ferry", anonymous: true, parentIndex: 10, minutesAfterPrevious: 700, text: "By thaw the splices had taken the strain and the warp sang when the wind came through. She would have called that a working loom, not a kept one. The distinction feels like hers. I kept it." },
     ],
   },
 ];

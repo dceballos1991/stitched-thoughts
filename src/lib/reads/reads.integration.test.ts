@@ -16,6 +16,7 @@ import { assembleFeedCards, signedOutViewer, type Viewer } from "./serialize";
 import {
   getPublicThreadBody,
   loadPublicThreadBodyUncached,
+  type PublicThreadBody,
 } from "./thread-body";
 import { getThreadOverlay } from "./overlay";
 import { invalidateThreads } from "./invalidate";
@@ -224,10 +225,11 @@ async function seedThread(opts: {
     stitchIds.push(stitchId);
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit,
-         created_at, hidden_at)
-      values (${stitchId}, ${threadId}, ${handFor(stitch.handKey)}, ${index + 1},
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
+      values (${stitchId}, ${threadId}, ${handFor(stitch.handKey)},
+        ${index === 0 ? null : stitchIds[index - 1]}, ${index + 1},
         ${stitch.signature},
         ${stitch.signature === "named" ? (stitch.penName ?? null) : null},
         ${stitch.signature === "named" ? (stitch.handMarkId ?? null) : null},
@@ -823,9 +825,11 @@ describeDb("plan 06 read paths (integration)", () => {
     const newStitchId = randomUUID();
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name, text,
-         word_count, grapheme_count, count_unit, created_at)
-      select ${newStitchId}, ${threadId}, hand_id, 3, 'named', 'ryow pen',
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, text, word_count, grapheme_count, count_unit,
+         created_at)
+      select ${newStitchId}, ${threadId}, hand_id, ${stitchIds[1] as string},
+             3, 'named', 'ryow pen',
              'third stitch words', 3, 18, 'word', '2026-06-08T11:00:00.000Z'
       from stitches where id = ${stitchIds[0]}`;
     await sql`
@@ -901,5 +905,209 @@ describeDb("plan 06 read paths (integration)", () => {
     const sql = owner().sql;
     await sql`insert into seeds (date, lang, word, gloss) values ('2026-06-01', 'zz', 'actionseed', 'a gloss') on conflict do nothing`;
     expect(await actions.fetchSeed("zz")).toEqual({ word: "actionseed", gloss: "a gloss" });
+  });
+});
+
+// --- plan 19 strands reads: real parents, knot rows, card defaults ---
+
+type StrandRowSeed = {
+  handId: string;
+  parentStitchId: string | null;
+  text: string;
+  createdAt: string;
+};
+
+async function seedStrandThread(opts: {
+  stitches: StrandRowSeed[];
+  knottedEnds?: string[];
+  lastStitchAt?: string;
+}): Promise<{ threadId: string; stitchIds: string[] }> {
+  const sql = owner().sql;
+  const threadId = randomUUID();
+  const opener = opts.stitches[0]?.handId ?? randomUUID();
+  await sql`
+    insert into threads (id, form, title, lang, seed_word, opener_hand_id)
+    values (${threadId}, 'fragment', null, 'en', null, ${opener})`;
+  const stitchIds: string[] = [];
+  let wordTotal = 0;
+  for (const [index, stitch] of opts.stitches.entries()) {
+    const counted = countForText(stitch.text);
+    if (counted.unit === "word") wordTotal += counted.units;
+    const stitchId = randomUUID();
+    stitchIds.push(stitchId);
+    await sql`
+      insert into stitches
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
+      values (${stitchId}, ${threadId}, ${stitch.handId},
+        ${stitch.parentStitchId === null
+          ? null
+          : stitchIds[Number(stitch.parentStitchId)]},
+        ${index + 1}, 'anonymous', null, null, ${stitch.text},
+        ${counted.unit === "word" ? counted.units : 0},
+        ${counted.graphemes}, ${counted.unit}, ${stitch.createdAt}, null)`;
+  }
+  for (const endIndex of opts.knottedEnds ?? []) {
+    await sql`
+      insert into strand_knots (thread_id, end_stitch_id, knotted_at)
+      values (${threadId}, ${stitchIds[Number(endIndex)]}, '2026-06-09T12:00:00Z')`;
+  }
+  await sql`
+    update threads set stitch_count = ${opts.stitches.length},
+      word_count = ${wordTotal}, char_count = 0,
+      last_stitch_at = ${opts.lastStitchAt ?? "2026-06-09T09:00:00Z"},
+      created_at = ${opts.stitches[0]?.createdAt ?? "2026-06-09T09:00:00Z"}
+    where id = ${threadId}`;
+  return { threadId, stitchIds };
+}
+
+describeDb("19 strands read paths (integration)", () => {
+  it("serves real parents and per-strand knots in body, overlay, and card", async () => {
+    const [ha, hb, hc, hd] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    // Parent references below are stitch indexes as strings, resolved
+    // by seedStrandThread ("0" = first stitch inserted).
+    const { threadId, stitchIds } = await seedStrandThread({
+      stitches: [
+        { handId: ha, parentStitchId: null, text: "strand opening words", createdAt: "2026-06-09T09:00:00Z" },
+        { handId: hb, parentStitchId: "0", text: "trunk second words", createdAt: "2026-06-09T09:01:00Z" },
+        { handId: hc, parentStitchId: "1", text: "first strand third", createdAt: "2026-06-09T09:02:00Z" },
+        { handId: hd, parentStitchId: "2", text: "first strand fourth", createdAt: "2026-06-09T09:03:00Z" },
+        { handId: ha, parentStitchId: "1", text: "divergent strand third", createdAt: "2026-06-09T09:04:00Z" },
+      ],
+      knottedEnds: ["3"],
+    });
+    const [s1, s2, s3, s4, s5] = stitchIds as string[];
+    const body = await loadPublicThreadBodyUncached(threadId, deps(LATER));
+    expect(body).not.toBeNull();
+    expect(body?.stitches.map((s) => s.parentStitchId)).toEqual([null, s1, s2, s3, s2]);
+    expect(body?.knottedEndIds).toEqual([s4]);
+    const overlay = await getThreadOverlay(
+      signedOutViewer(),
+      body as PublicThreadBody,
+      deps(LATER),
+    );
+    expect(overlay.strands).toEqual([
+      { endStitchId: s4, length: 4, knotted: true },
+      { endStitchId: s5, length: 3, knotted: false },
+    ]);
+    const cards = await assembleFeedCards([threadId], signedOutViewer(), deps(LATER));
+    const card = cards[0];
+    expect(card?.strandCount).toBe(2);
+    expect(card?.defaultStrandEndId).toBe(s5);
+    expect(card?.stitchCount).toBe(3);
+    expect(card?.handCount).toBe(4);
+    expect(card?.visibleStitches.map((s) => s.id)).toEqual([s1, s2, s5]);
+    expect(card?.visibleStitches.map((s) => s.parentStitchId)).toEqual([null, s1, s2]);
+  });
+
+  it("reproduces the strandCard golden through rows (plan 06 parity)", async () => {
+    const words = (prefix: string, n: number): string =>
+      Array.from({ length: n }, (_, k) => `${prefix}${k}`).join(" ");
+    const hands = Array.from({ length: 6 }, () => randomUUID());
+    const { threadId, stitchIds } = await seedStrandThread({
+      stitches: [
+        { handId: hands[0] as string, parentStitchId: null, text: words("a", 10), createdAt: "2026-06-01T09:00:00Z" },
+        { handId: hands[1] as string, parentStitchId: "0", text: words("b", 10), createdAt: "2026-06-01T09:01:00Z" },
+        { handId: hands[2] as string, parentStitchId: "1", text: words("c", 10), createdAt: "2026-06-01T09:02:00Z" },
+        { handId: hands[3] as string, parentStitchId: "2", text: words("d", 10), createdAt: "2026-06-01T09:03:00Z" },
+        { handId: hands[4] as string, parentStitchId: "2", text: words("e", 5), createdAt: "2026-06-01T09:04:00Z" },
+        { handId: hands[5] as string, parentStitchId: "3", text: words("f", 10), createdAt: "2026-06-01T09:05:00Z" },
+      ],
+      lastStitchAt: "2026-06-21T09:00:00Z",
+    });
+    const byGoldenId = new Map(
+      ["g-split-s1", "g-split-s2", "g-split-s3", "g-split-s4", "g-split-s5", "g-split-s6"].map(
+        (goldenId, index) => [goldenId, stitchIds[index] as string],
+      ),
+    );
+    const goldenCard = (
+      goldenJson as unknown as {
+        strandCard: {
+          visibleStitchIds: string[];
+          visibleParentIds: (string | null)[];
+          colorSeqs: number[];
+          handCount: number;
+          stitchCount: number;
+          wordCount: number;
+          charCount: number;
+          bucket: string;
+          openingSnippet: string | null;
+          lastSnippet: string | null;
+          strands: { endStitchId: string; length: number; knotted: boolean }[];
+          strandCount: number;
+          defaultStrandEndId: string | null;
+        };
+      }
+    ).strandCard;
+    const cards = await assembleFeedCards([threadId], signedOutViewer(), deps(LATER));
+    const card = cards[0];
+    expect(card?.visibleStitches.map((s) => s.id)).toEqual(
+      goldenCard.visibleStitchIds.map((id) => byGoldenId.get(id)),
+    );
+    expect(card?.visibleStitches.map((s) => s.parentStitchId)).toEqual(
+      goldenCard.visibleParentIds.map((id) => (id === null ? null : byGoldenId.get(id))),
+    );
+    expect(card?.visibleStitches.map((s) => s.colorSeq)).toEqual(goldenCard.colorSeqs);
+    expect({
+      handCount: card?.handCount,
+      stitchCount: card?.stitchCount,
+      wordCount: card?.wordCount,
+      charCount: card?.charCount,
+      bucket: card?.bucket,
+      openingSnippet: card?.openingSnippet,
+      lastSnippet: card?.lastSnippet,
+      strandCount: card?.strandCount,
+    }).toEqual({
+      handCount: goldenCard.handCount,
+      stitchCount: goldenCard.stitchCount,
+      wordCount: goldenCard.wordCount,
+      charCount: goldenCard.charCount,
+      bucket: goldenCard.bucket,
+      openingSnippet: goldenCard.openingSnippet,
+      lastSnippet: goldenCard.lastSnippet,
+      strandCount: goldenCard.strandCount,
+    });
+    expect(card?.strands).toEqual(
+      goldenCard.strands.map((s) => ({ ...s, endStitchId: byGoldenId.get(s.endStitchId) })),
+    );
+    expect(card?.defaultStrandEndId).toBe(byGoldenId.get(goldenCard.defaultStrandEndId ?? ""));
+  });
+
+  it("keeps a thread with one capped and one open strand in the open feed", async () => {
+    const pool = Array.from({ length: 8 }, () => randomUUID());
+    const at = (minute: number): string =>
+      `2026-06-09T09:${String(minute).padStart(2, "0")}:00Z`;
+    const chain = [0, 1, 2, 3, 0, 1, 2, 3].map((handIndex, index) => ({
+      handId: pool[handIndex] as string,
+      parentStitchId: index === 0 ? null : String(index - 1),
+      text: `capped chain words ${index}`,
+      createdAt: at(index),
+    }));
+    const open = await seedStrandThread({
+      stitches: [
+        ...chain,
+        { handId: pool[4] as string, parentStitchId: "1", text: "open branch words", createdAt: at(8) },
+        { handId: pool[5] as string, parentStitchId: "8", text: "open branch continues", createdAt: at(9) },
+      ],
+      knottedEnds: ["7"],
+      lastStitchAt: "2026-06-19T09:00:00Z",
+    });
+    const full = await seedStrandThread({
+      stitches: [
+        ...chain,
+        { handId: pool[4] as string, parentStitchId: "1", text: "second capped branch", createdAt: at(8) },
+        { handId: pool[5] as string, parentStitchId: "8", text: "branch words continue", createdAt: at(9) },
+        { handId: pool[6] as string, parentStitchId: "9", text: "branch words deepen", createdAt: at(10) },
+        { handId: pool[7] as string, parentStitchId: "10", text: "branch words lengthen", createdAt: at(11) },
+        { handId: pool[4] as string, parentStitchId: "11", text: "branch nearing its cap", createdAt: at(12) },
+        { handId: pool[5] as string, parentStitchId: "12", text: "branch reaches its cap", createdAt: at(13) },
+      ],
+      lastStitchAt: "2026-06-19T09:00:00Z",
+    });
+    const page = await getOpenFeedPage(signedOutViewer(), undefined, deps(LATER));
+    const ids = page.cards.map((c) => c.id);
+    expect(ids).toContain(open.threadId);
+    expect(ids).not.toContain(full.threadId);
   });
 });

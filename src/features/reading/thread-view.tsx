@@ -5,13 +5,14 @@
 // it row for the opener, composer). Meta, title, stitch text, links and the
 // composer all share the column's left edge (the tabs/intro edge); the seam,
 // knots and stitch numbers hang outside that edge to the left.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Bookmark } from "lucide-react";
 import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches, type StitchBlock } from "@/domain/rules";
-import type { HandMark, Me, Thread } from "@/domain/types";
+import type { HandMark, Me, Stitch, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
+import { ThreadDiagram } from "@/ui/thread-diagram";
 import {
   Button,
   ResponsiveDialog,
@@ -22,6 +23,7 @@ import {
   ResponsiveDialogTrigger,
   Text,
   Toggle,
+  cx,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -34,7 +36,15 @@ import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
 import { WallSheet } from "./wall-sheet";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel, threadLangAttrs } from "./format";
+import { ForkChooser } from "./strands/fork-chooser";
+import {
+  diagramModel,
+  forkAfterIndex as forkIndexOf,
+  forkTabs,
+  resolveStrand,
+  strandViews,
+} from "./strands/model";
 
 export function MetaLine({
   thread,
@@ -42,6 +52,7 @@ export function MetaLine({
   me,
   readLanguages,
   linkTime = false,
+  showStrandCount = false,
 }: {
   thread: Thread;
   now: string;
@@ -49,10 +60,14 @@ export function MetaLine({
   /** The reader's languages (primary subtags; [] = all). */
   readLanguages: string[];
   linkTime?: boolean;
+  /** The full thread page names the split count ("3 strands."); cards
+   * stay as they were until ST3 renders it there (plan §6). */
+  showStrandCount?: boolean;
 }) {
   const visible = visibleStitches(thread, me);
   const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
+  const strandTotal = showStrandCount ? strandViews(thread, me).length : 0;
   /* Tags sit quietly in the line, each linking to its search (round 3,
      decision 2). The language name shows only when the thread sits
      outside the reader's languages — reached by a link, since the feeds
@@ -63,10 +78,11 @@ export function MetaLine({
       ? [{ text: `seed · ${thread.seed}` }]
       : []),
     { text: handsLabel({ ...thread, stitches: visible }) },
+    ...(strandTotal > 1 ? [{ text: `${strandTotal} strands` }] : []),
     ...thread.tags.map((tag) => ({
       text: `#${tag}`,
-      href: `/search?q=${encodeURIComponent(`#${tag}`)}`,
-      ariaLabel: `search #${tag}`,
+      href: `/tag/${encodeURIComponent(tag)}`,
+      ariaLabel: `open #${tag}`,
     })),
     ...(inReaderLanguages(thread, readLanguages) ? [] : [{ text: languageLabel(thread.lang) }]),
     linkTime
@@ -86,7 +102,7 @@ export function MetaLine({
             <Link
               href={part.href}
               aria-label={part.ariaLabel}
-              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
+              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
             >
               {part.text}
             </Link>
@@ -160,9 +176,11 @@ export function CardTitle({ threadId, title }: { threadId: string; title: string
  * The card's one footer row (ui1): quiet meta at the left — form, hands,
  * the seed when the thread used it, time, then knotted / an outside
  * language / the daily-line origin when they apply — and at the right
- * the card action ("read all 4 stitches." when the slice is cut, else
- * "read the whole thread"), "add a stitch" secondary beside it (or the
- * reason in words), and the caller's toggles (keep, share). Under the
+ * the card action ("read 3 strands." when the thread has split, else
+ * "read all 4 stitches." when the slice is cut, else "read the whole
+ * thread"), "add a stitch" secondary beside it (or the reason in words),
+ * and the caller's toggles (keep, share). A split thread names its
+ * strand count once, in the read action. Under the
  * row, the tags sit in one faint row that never wraps; overflow fades
  * into the paper instead of breaking the line.
  */
@@ -175,6 +193,7 @@ export function CardFooter({
   hasMore,
   door,
   reason,
+  handCountOverride,
   children,
 }: {
   thread: Thread;
@@ -185,23 +204,39 @@ export function CardFooter({
   hasMore: boolean;
   door: boolean;
   reason: StitchBlock | null;
+  /**
+   * Whole-thread hands for a sliced card (ST0 card contract: `handCount`
+   * stays whole-thread even though the slice shows one strand). The
+   * snapshot card omits it and counts its whole visible thread instead.
+   */
+  handCountOverride?: number;
   children?: React.ReactNode;
 }) {
   const visible = visibleStitches(thread, me);
   const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
+  const strands = strandsLabel(thread);
+  const hands =
+    handCountOverride !== undefined
+      ? handCountOverride === 1
+        ? "1 hand"
+        : `${handCountOverride} hands`
+      : handsLabel({ ...thread, stitches: visible });
   const parts: string[] = [
     FORM_LABELS[thread.form],
-    handsLabel({ ...thread, stitches: visible }),
+    hands,
     ...(thread.seed !== null && thread.seed !== "" ? [`seed: ${thread.seed}`] : []),
     when,
     ...(thread.knottedAt !== null ? ["knotted"] : []),
     ...(inReaderLanguages(thread, readLanguages) ? [] : [languageLabel(thread.lang)]),
     ...(thread.dailyLineId !== null ? ["began with today's line."] : []),
   ];
-  const readLabel = hasMore
-    ? `read all ${totalStitches} ${totalStitches === 1 ? "stitch" : "stitches"}.`
-    : "read the whole thread";
+  const readLabel =
+    strands !== null
+      ? `read ${strands}`
+      : hasMore
+        ? `read all ${totalStitches} ${totalStitches === 1 ? "stitch" : "stitches"}.`
+        : "read the whole thread";
   return (
     <>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -243,7 +278,7 @@ export function CardFooter({
                 key={tag}
                 href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
                 aria-label={`search #${tag}`}
-                className="inline-flex items-center whitespace-nowrap font-mono text-meta text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
+                className="inline-flex items-center whitespace-nowrap font-mono text-meta text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
               >
                 {`#${tag}`}
               </Link>
@@ -468,8 +503,16 @@ function CardThread({ thread }: { thread: Thread }) {
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
      footer row (meta left, actions right), then the faint tags row. */
   return (
-    <article>
-      {titled ? <CardTitle threadId={thread.id} title={thread.title as string} /> : null}
+    <article {...threadLangAttrs(thread)}>
+      {titled ? (
+        <CardTitle threadId={thread.id} title={thread.title as string} />
+      ) : (
+        /* Untitled cards still carry a heading (seo-c, Q10): the
+           opening words, visually hidden — mirroring the full
+           thread page's sr-only h1 — so heading navigation does
+           not skip untitled threads. */
+        <h2 className="sr-only">{openingWords(thread)}</h2>
+      )}
 
       <div className={titled ? "mt-3" : undefined}>
         <DailyLineHead headText={thread.dailyLineHead} />
@@ -503,13 +546,17 @@ function KnotButton({
   open,
   onOpenChange,
   onKnotted,
+  endStitchId = null,
 }: {
   thread: Thread;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** called once the confirm sheet has closed, so the slip can be offered */
   onKnotted?: () => void;
+  /** The strand being knotted (ST2); null knots the whole thread. */
+  endStitchId?: string | null;
 }) {
+  const knottingStrand = endStitchId !== null;
   const client = useClient();
   const toast = useToast();
   const sound = useSoundOptional();
@@ -527,18 +574,24 @@ function KnotButton({
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
       <ResponsiveDialogTrigger variant="secondary">knot it</ResponsiveDialogTrigger>
       <ResponsiveDialogContent>
-        <ResponsiveDialogTitle>knot this thread?</ResponsiveDialogTitle>
+        <ResponsiveDialogTitle>{knottingStrand ? "knot this strand?" : "knot this thread?"}</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
-          it will be complete. no one can add a stitch to it.
+          {knottingStrand
+            ? "this strand will be complete. the others stay open."
+            : "it will be complete. no one can add a stitch to it."}
         </ResponsiveDialogDescription>
-        <ColophonPreview thread={thread} />
+        {knottingStrand ? null : <ColophonPreview thread={thread} />}
         <div className="flex items-center justify-end gap-3">
           <ResponsiveDialogClose variant="quiet">not yet</ResponsiveDialogClose>
           <Button
             variant="primary"
             onClick={async () => {
               try {
-                await client.knot(thread.id);
+                if (endStitchId !== null) {
+                  await client.knot(thread.id, endStitchId);
+                } else {
+                  await client.knot(thread.id);
+                }
                 sound?.play("thread.knot");
                 /* Close after the foreground window, so sheet.close is
                    heard instead of dropped (sound#5). The parent keeps
@@ -566,6 +619,31 @@ function KnotButton({
   );
 }
 
+/**
+ * The gentle cross-fade when the strand being read changes (ST2,
+ * plan §3): the column settles out and the new path settles in over
+ * duration-calm. Keyed by strand in the caller through `strandKey`;
+ * reduced motion removes the transition (motion-reduce class).
+ */
+function StrandFade({ strandKey, children }: { strandKey: string; children: ReactNode }) {
+  const [litKey, setLitKey] = useState<string | null>(null);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setLitKey(strandKey));
+    return () => cancelAnimationFrame(id);
+  }, [strandKey]);
+  return (
+    <div
+      data-strand-fade=""
+      className={cx(
+        "transition-opacity duration-calm ease-ink motion-reduce:transition-none",
+        litKey === strandKey ? "opacity-100" : "opacity-0",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 function FullThread({ thread }: { thread: Thread }) {
   const client = useClient();
   const sound = useSoundOptional();
@@ -583,13 +661,23 @@ function FullThread({ thread }: { thread: Thread }) {
      a new entry even though nothing remounts and no pageshow fires.
      Captured by adjusting state during render when the entry changes. */
   const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const activePath = `/t/${thread.id}`;
   const entryKey = `${thread.id}:${pathname ?? ""}`;
-  const [capture, setCapture] = useState<{ key: string; firstIndex: number | null } | null>(null);
+  /* The capture freezes the first unseen stitch's identity (ST2): the
+     new-since rule and the landing then locate it along whichever
+     strand is being read, instead of assuming the whole thread. */
+  const [capture, setCapture] = useState<{ key: string; firstIndex: number | null; firstUnseenId: string | null } | null>(null);
   if (capture === null || capture.key !== entryKey) {
-    setCapture({ key: entryKey, firstIndex: firstUnseenStitchIndex(thread, me) });
+    const firstIndex = firstUnseenStitchIndex(thread, me);
+    setCapture({
+      key: entryKey,
+      firstIndex,
+      firstUnseenId: firstIndex === null ? null : (visibleStitches(thread, me)[firstIndex]?.id ?? null),
+    });
   }
-  const newSinceIndex = capture !== null && capture.key === entryKey ? capture.firstIndex : null;
+  const captured = capture !== null && capture.key === entryKey ? capture : null;
   const [landingWash, setLandingWash] = useState(false);
   /* The slip is offered once, right after knotting, in its own sheet. */
   const [shareOpen, setShareOpen] = useState(false);
@@ -600,6 +688,23 @@ function FullThread({ thread }: { thread: Thread }) {
       setJustKnotted(false);
     }
   };
+  /* Strands (ST2): the diagram's folded state is local — auto (null)
+     follows the URL: open with no strand named, folded to the strip
+     once ?s= names the strand being read. Picks and strip taps set it
+     explicitly; a revisit (below) returns it to auto. */
+  const [diagramOpen, setDiagramOpen] = useState<boolean | null>(null);
+  /* The stitch a deliberate split was started from, held for the
+     composer (ST3 owns publish targeting; see the seam note at the
+     composer below). Cleared on revisit and by its cancel. */
+  const [strandTarget, setStrandTarget] = useState<string | null>(null);
+  const foldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (foldTimerRef.current !== null) {
+        clearTimeout(foldTimerRef.current);
+      }
+    };
+  }, [thread.id]);
 
   /* Opening a thread lifts a fresh sheet (docs/SOUND.md). Keyed on the
      pathname rather than mount: the router cache keeps a visited thread
@@ -624,6 +729,8 @@ function FullThread({ thread }: { thread: Thread }) {
       openedRef.current = null;
       setCapture(null);
       setLandingWash(false);
+      setDiagramOpen(null);
+      setStrandTarget(null);
       setShowTick((tick) => tick + 1);
     };
     window.addEventListener("pageshow", revisit);
@@ -642,7 +749,96 @@ function FullThread({ thread }: { thread: Thread }) {
     sound?.play("thread.open");
   });
   const visible = visibleStitches(thread, me);
-  const stitches = visible.map((stitch, index) => ({ stitch, index }));
+  /* Strands (ST2): the reading column is one strand path. The URL
+     names it (?s=<endStitchId>); without a valid name the default
+     strand (most recent stitch's) is read below the open diagram.
+     An unsplit thread has one view whose path is the whole visible
+     thread, so nothing below changes shape for it. */
+  const views = useMemo(() => strandViews(thread, me), [thread, me]);
+  const split = views.length > 1;
+  const paramEnd = searchParams.get("s");
+  const paramValid = paramEnd !== null && views.some((view) => view.ref.endStitchId === paramEnd) ? paramEnd : null;
+  const activeView = resolveStrand(thread, me, views, paramValid);
+  const activePathStitches = activeView?.path ?? visible;
+  const activeEndId = activeView?.ref.endStitchId ?? null;
+  const stitches = activePathStitches.map((stitch, index) => ({ stitch, index }));
+  /* The new-since rule and the landing locate the captured first
+     unseen stitch along this strand (ST2); on another strand it
+     simply is not here (rules §7). */
+  const newSinceIndex = (() => {
+    const id = captured?.firstUnseenId ?? null;
+    if (id === null) {
+      return null;
+    }
+    const index = activePathStitches.findIndex((stitch) => stitch.id === id);
+    return index >= 0 ? index : null;
+  })();
+  const diagram = useMemo(() => diagramModel(thread, me, views), [thread, me, views]);
+  const diagramIsOpen = diagramOpen ?? paramValid === null;
+  const replaceStrandParam = (endId: string) => {
+    const hash = typeof window === "undefined" ? "" : window.location.hash;
+    router.replace(`${activePath}?s=${encodeURIComponent(endId)}${hash}`, { scroll: false });
+  };
+  /* Picking an ending in the full diagram: the chosen path lights
+     (ST1 draws on), then the diagram folds to the strip — a held
+     beat so the lighting is seen, instant under reduced motion. */
+  const pickFromDiagram = (endId: string) => {
+    /* Freeze the diagram open before the URL lands: with the state
+       held, the ?s= arrival cannot fold it at once (the auto rule
+       reads the frozen state), so the lit path draws on in the full
+       diagram for its beat before the timer folds to the strip. */
+    setDiagramOpen(true);
+    replaceStrandParam(endId);
+    if (foldTimerRef.current !== null) {
+      clearTimeout(foldTimerRef.current);
+    }
+    const reduced =
+      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setDiagramOpen(false);
+    } else {
+      foldTimerRef.current = setTimeout(() => setDiagramOpen(false), 650);
+    }
+  };
+  /* Picking in the column's fork chooser keeps the diagram as it
+     stands: freeze the effective state so the auto rule, seeing the
+     new ?s=, does not fold an open diagram over the reader. */
+  const pickFromChooser = (endId: string) => {
+    setDiagramOpen(diagramIsOpen);
+    replaceStrandParam(endId);
+  };
+  const handleStartStrand = (stitch: Stitch) => {
+    setStrandTarget(stitch.id);
+    requestAnimationFrame(() => {
+      const root = document.getElementById("add");
+      root?.scrollIntoView?.({ block: "center" });
+      root?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true });
+    });
+  };
+  const forkIndex = split ? forkIndexOf(views) : null;
+  const forkSlot = split ? (
+    <ForkChooser tabs={forkTabs(thread, views)} activeEndId={activeEndId ?? ""} onPick={pickFromChooser} />
+  ) : null;
+  /* The composer writes into the strand being read: it receives
+     that strand's path as its thread, so its gate and read-back
+     already read along the path — twice-in-row follows the path,
+     caps are the strand's. A strand knotted at its cap reads
+     knotted here while siblings stay open; choosing another strand
+     in the chooser or diagram re-aims it. The held split target
+     (`strandTarget`, armed by "start a strand from here.") rides
+     along as the composer's publish aim: `afterStitchId` at that
+     stitch with `startStrand`, cleared once the split publishes. */
+  const composerThread: Thread =
+    split && activeView !== undefined
+      ? {
+          ...thread,
+          stitches: activeView.path,
+          knottedAt:
+            activeView.ref.knotted && thread.knottedAt === null
+              ? (activeView.path[activeView.path.length - 1]?.createdAt ?? thread.knottedAt)
+              : thread.knottedAt,
+        }
+      : thread;
   const titled = hasTitle(thread);
   /* The wall door (WP3; Opus taste round): once I have published
      today, the door stands only on a thread opened from today's line,
@@ -694,7 +890,7 @@ function FullThread({ thread }: { thread: Thread }) {
         return;
       }
       const root = articleRef.current;
-      const target = newSinceIndex ?? visible.length - 1;
+      const target = newSinceIndex ?? activePathStitches.length - 1;
       const stitchEl =
         root === null || target < 0
           ? null
@@ -730,14 +926,14 @@ function FullThread({ thread }: { thread: Thread }) {
   }, [thread.id, pathname, showTick]);
 
   return (
-    <article ref={articleRef}>
+    <article ref={articleRef} {...threadLangAttrs(thread)}>
       <Link href="/" className={quietLink}>
         <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
         back to all threads
       </Link>
 
       <div className="mt-8">
-        <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} />
+        <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} showStrandCount />
         <DailyLineMeta thread={thread} />
       </div>
 
@@ -747,18 +943,59 @@ function FullThread({ thread }: { thread: Thread }) {
         <h1 className="sr-only">{openingWords(thread)}</h1>
       )}
 
+      {/* Strands (ST2): only a split thread draws the shape of its
+          splitting — the full diagram under the title until an ending
+          is picked, then the folded strip pinned under the header
+          while the strand is read. Unsplit threads look as before. */}
+      {split ? (
+        diagramIsOpen ? (
+          <div className="mt-6" data-strand-diagram="">
+            <ThreadDiagram
+              strands={diagram.strands}
+              hands={diagram.hands}
+              activeEndId={activeEndId}
+              onPick={pickFromDiagram}
+              variant="full"
+            />
+          </div>
+        ) : (
+          <div data-strand-strip="" className="sticky top-14 z-30 mt-2 bg-texture-paper py-1">
+            <ThreadDiagram
+              strands={diagram.strands}
+              hands={diagram.hands}
+              activeEndId={activeEndId}
+              onPick={pickFromDiagram}
+              variant="strip"
+              onUnfold={() => setDiagramOpen(true)}
+            />
+          </div>
+        )
+      ) : null}
+
       <div className="mt-4">
         <DailyLineHead headText={thread.dailyLineHead} />
-        <ThreadBody
-          thread={thread}
-          stitches={stitches}
-          me={me}
-          client={client}
-          now={now}
-          newSinceIndex={newSinceIndex}
-          landingWash={landingWash}
-        />
+        <StrandFade strandKey={activeEndId ?? thread.id}>
+          {forkIndex !== null && forkIndex < 0 ? <div className="mb-2">{forkSlot}</div> : null}
+          <ThreadBody
+            thread={thread}
+            stitches={stitches}
+            me={me}
+            client={client}
+            now={now}
+            newSinceIndex={newSinceIndex}
+            landingWash={landingWash}
+            totalStitches={split ? activePathStitches.length : undefined}
+            seamKnotted={activeView?.ref.knotted}
+            forkSlot={forkSlot}
+            forkAfterIndex={forkIndex !== null && forkIndex >= 0 ? forkIndex : null}
+            onStartStrand={handleStartStrand}
+          />
+        </StrandFade>
       </div>
+
+      {split && activeView?.ref.knotted && thread.knottedAt === null ? (
+        <p className="mt-2 font-mono text-meta text-ink-faint">this strand is knotted.</p>
+      ) : null}
 
       <Colophon thread={thread} variant="full" />
 
@@ -777,27 +1014,46 @@ function FullThread({ thread }: { thread: Thread }) {
         justKnotted={justKnotted}
       />
 
-      {canKnot(thread, me) || knotOpen ? (
+      {canKnot(thread, me, split ? (activeEndId ?? undefined) : undefined) || knotOpen ? (
         <div
           className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-rule pt-5"
         >
           <p className="font-mono text-ui text-ink-soft">
-            you opened this thread. knot it when it feels complete.
+            {split
+              ? "you opened this thread. knot this strand when it feels complete."
+              : "you opened this thread. knot it when it feels complete."}
           </p>
           <KnotButton
             thread={thread}
             open={knotOpen}
             onOpenChange={setKnotOpen}
             onKnotted={() => {
-              setJustKnotted(true);
-              setShareOpen(true);
+              /* The slip is offered when the thread completes; knotting
+                 one strand of several leaves the others open. */
+              if (!split) {
+                setJustKnotted(true);
+                setShareOpen(true);
+              }
             }}
+            endStitchId={split ? activeEndId : null}
           />
         </div>
       ) : null}
 
       <div id="add" className="mt-12 scroll-mt-24">
-        <StitchComposer thread={thread} />
+        {strandTarget !== null ? (
+          <p className="mb-3 flex flex-wrap items-center gap-x-3 font-mono text-ui text-ink-soft">
+            starting a strand from this stitch.
+            <Button variant="quiet" size="sm" className="px-0" onClick={() => setStrandTarget(null)}>
+              cancel
+            </Button>
+          </p>
+        ) : null}
+        <StitchComposer
+          thread={composerThread}
+          strandTargetId={strandTarget}
+          onStrandPublished={() => setStrandTarget(null)}
+        />
       </div>
     </article>
   );
