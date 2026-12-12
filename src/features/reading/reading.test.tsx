@@ -97,8 +97,9 @@ vi.mock("@/features/share", async () => {
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: nav.push }),
+  useRouter: () => ({ push: nav.push, replace: vi.fn() }),
   usePathname: () => window.location.pathname,
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 const NOW = "2026-12-11T12:00:00.000Z";

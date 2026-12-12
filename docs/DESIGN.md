@@ -323,3 +323,55 @@ this contract. What is pinned here for them:
   per-thread first-appearance — no strand gets a hue of its own.
 - **Simulator panel.** The strands group ("someone stitches while i write") is sim
   chrome only, styled by the existing panel kit like every other group.
+
+## Strands reading page (ST2)
+
+Binding plan `docs/plans/strands-plan.md` §1–§4. ST2 owns the page around ST1's
+diagram; the model handed to `<ThreadDiagram>` (`strands` with ending leads,
+`hands` with parent links and whole-thread colour ranks, `activeEndId`,
+`onPick`, `variant`) is built in `src/features/reading/strands/model.ts` and is
+the contract ST1 builds to. No new tokens, no new `src/ui` primitives, no new
+sounds (the fork chooser reuses `nav.tab`).
+
+- **Diagram block** (`FullThread` in `thread-view.tsx`, split threads only):
+  under the title, a mono `text-meta text-ink-faint` header row — "this thread
+  splits here." left, "pick an ending." right — over the full diagram. The
+  default strand already reads below it. Picking an ending writes
+  `?s=<endStitchId>` (scroll preserved, hash kept) and folds after a held beat
+  (650 ms, instant under reduced motion) so ST1's lit-path draw-on is seen.
+- **Strip**: the folded miniature pinned under the header (`sticky top-14 z-30`,
+  `bg-texture-paper`), wrapped by ST2 in one quiet button ("show the whole
+  thread.") that unfolds — ST1's strip variant is presentational and emits no
+  picks. Open/fold is local state: auto follows the URL (open with no valid
+  `?s=`, folded with one), picks freeze it, revisits return it to auto.
+- **Fork chooser** (`strands/fork-chooser.tsx`, rendered by `ThreadBody`'s
+  `forkSlot` after the shared trunk): one kit `Toggle` (icon variant) per
+  ending in a `flex gap-2` row under "this thread splits here. choose a
+  strand." Each tab: the thread sample (`h-2 rounded-full` flex bands,
+  `data-thread` + `bg-thread`, faded to `opacity-45` off-strand), the ending's
+  first words in serif italic `text-meta` clamped to two lines, mono
+  `text-micro` count lines ("8 stitches." / "knotted."), and a 1px underline
+  (`bg-ink` current, `bg-rule` resting). The current tab sits on
+  `bg-paper-raised shadow-sheet`. Buttons (aria-pressed), not document tabs —
+  there is no panel behind them; the column below is the reading. Choosing
+  cross-fades the column (`StrandFade`, `duration-calm ease-ink`, instant under
+  reduced motion) and follows the URL; the diagram keeps its folded state.
+- **Column scoping**: `ThreadBody` gained `totalStitches`, `seamKnotted`,
+  `forkSlot`/`forkAfterIndex` and `onStartStrand` (all optional; cards and
+  unsplit reading pass none and behave exactly as before). Note totals, the
+  seam ending and the new-since rule count the shown strand. The "N stitches
+  hidden" line belongs to whole-thread reading only.
+- **Start a strand**: in the stitch note, one quiet row with "start a strand
+  from here." (`canSplitFrom`-gated, full page only). It settles the reveal,
+  scrolls to the composer and arms the line "starting a strand from this
+  stitch." + "cancel" held in `FullThread` — publish targeting is ST3's seam
+  (the composer already receives the active strand's path as its thread).
+- **Knot and meta**: per-strand knot copy ("knot this strand?" / "this strand
+  will be complete. the others stay open.", no colophon preview, no slip
+  offer), "this strand is knotted." under a knotted strand's column, and
+  "3 strands." in the full page's meta line only (`MetaLine`'s
+  `showStrandCount`; the feed card's is ST3's).
+- **ST1 wiring (temporary, delete on ST1 merge)**: `strands/thread-diagram.d.ts`
+  declares the not-yet-landed module's types; a `vitest.config.ts` alias resolves
+  `@/ui/thread-diagram` to `strands/__fixtures__/thread-diagram-stub.tsx` in
+  tests. Production imports the real path throughout.

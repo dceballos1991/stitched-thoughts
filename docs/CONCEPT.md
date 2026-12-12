@@ -619,5 +619,56 @@ anonymous stitches). The simulator panel's strands group — "someone stitches w
 i write" — stitches the loom thread's newest open end, so a composer aimed there
 collides on publish, for trying the choice by hand.
 
+## Strands — reading a split thread (ST2, shipped)
+
+Binding plan `docs/plans/strands-plan.md` §1–§4 and §6–§7 as they touch the thread
+page; the diagram itself is ST1's (`<ThreadDiagram>` under `src/ui/thread-diagram`),
+consumed here by the props in `src/features/reading/strands/model.ts`.
+
+**Seeing the split, then reading one strand.** A split thread page opens on the
+whole shape: ST1's diagram under the title, headed "this thread splits here." /
+"pick an ending.", with the default strand (the most recent stitch's, rules §9)
+already reading below it. Picking an ending lights its path from tassel to knot,
+then the diagram folds to a slim strip pinned under the header; the strip is
+tappable to unfold the whole thread again. The URL names the strand being read
+(`?s=<endStitchId>`), and arriving with one folds the diagram from the first
+paint. A bare `#new` landing without `?s=` stays on the default strand — naming
+the moved strand in bell links is ST3's seam (below). Unsplit threads draw no
+diagram and read exactly as before.
+
+**Choosing inside the column.** Where the strands part (after the last stitch
+every strand shares), the fork chooser offers one tab per ending: its thread
+sample in hand colours, its ending's first words, its stitch count and knot
+state, the current strand underlined. Choosing re-flows the column below the
+split with a gentle cross-fade and follows the strip and URL. One chooser stands
+in the column (after the shared trunk), not one per split stitch: a continuation
+below the first split may itself hold two strands, so tabs name endings — the
+founder's pick-by-ending — and re-flows below that first split whichever ending
+is chosen. Stitch numbers, note counts ("stitch 5 of 5"), the new-since rule and
+the `#new` landing all count along the strand being read; new stitches on
+sibling strands stay silent in this reading (rules §7).
+
+**Starting a strand.** A stitch that already has a continuation shows the quiet
+"start a strand from here." in its stitch details, only when `canSplitFrom`
+allows (signed in, open thread, one continuation so far, under three strands,
+not my stitch, under two stitches of my own in the thread); otherwise nothing
+shows. The door arms the composer at the foot of the page under "starting a
+strand from this stitch." with a "cancel" — the composer itself, and publish
+targeting (`afterStitchId` / `startStrand` through the client seam, plus the
+`thread-moved` choice sheet), is ST3's work; the thread page already hands the
+composer the strand being read as its thread, so its gate and read-back read
+along that path.
+
+**Knots and meta.** "Knot it" knots the strand being read ("knot this strand?",
+"this strand will be complete. the others stay open.", no colophon preview —
+the preview belongs to the finished thread); the sheet's slip is offered only
+when the whole thread knots. A strand knotted while siblings stay open says so
+quietly under its column ("this strand is knotted.") and its seam ends in the
+closing knot. The meta line gains "3 strands." on the full page (after the
+hands count); the feed card's copy of that meta is ST3's (plan §6). Hands,
+colours and the colophon stay whole-thread; blocking a hand filters paths for
+reading but invents no split (geometry is whole-thread, lengths renumber over
+the visible path as they always have). Captures: `docs/shots/strands-*.png`.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).
