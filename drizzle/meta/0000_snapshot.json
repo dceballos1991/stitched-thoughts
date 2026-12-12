@@ -1,5 +1,5 @@
 {
-  "id": "27c6482b-7fdb-4004-be70-f33a9df09b86",
+  "id": "ded06bd6-2329-474c-a7db-5351ef2f3063",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -4066,6 +4066,189 @@
       },
       "isRLSEnabled": false
     },
+    "public.email_consents": {
+      "name": "email_consents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stream": {
+          "name": "stream",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email_hmac": {
+          "name": "email_hmac",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "copy_version": {
+          "name": "copy_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "locale": {
+          "name": "locale",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window": {
+          "name": "window",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "granted_at": {
+          "name": "granted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('minute', now())"
+        },
+        "withdrawn_at": {
+          "name": "withdrawn_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "email_consents_open_unique": {
+          "name": "email_consents_open_unique",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "stream",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"email_consents\".\"withdrawn_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_consents_hmac_idx": {
+          "name": "email_consents_hmac_idx",
+          "columns": [
+            {
+              "expression": "email_hmac",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "granted_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_consents_user_idx": {
+          "name": "email_consents_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "stream",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "email_consents_user_id_user_id_fk": {
+          "name": "email_consents_user_id_user_id_fk",
+          "tableFrom": "email_consents",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "email_consents_stream_shape": {
+          "name": "email_consents_stream_shape",
+          "value": "\"email_consents\".\"stream\" IN ('line', 'digest', 'invites', 'bound-month', 'product-notes')"
+        },
+        "email_consents_source_shape": {
+          "name": "email_consents_source_shape",
+          "value": "\"email_consents\".\"source\" IN ('claim', 'preference-centre', 'unsubscribe-link', 'one-click')"
+        },
+        "email_consents_window_shape": {
+          "name": "email_consents_window_shape",
+          "value": "\"email_consents\".\"window\" IS NULL OR \"email_consents\".\"window\" IN ('morning', 'evening')"
+        },
+        "email_consents_window_line_only": {
+          "name": "email_consents_window_line_only",
+          "value": "\"email_consents\".\"stream\" = 'line' OR \"email_consents\".\"window\" IS NULL"
+        },
+        "email_consents_granted_at_minute": {
+          "name": "email_consents_granted_at_minute",
+          "value": "\"email_consents\".\"granted_at\" = date_trunc('minute', \"email_consents\".\"granted_at\")"
+        },
+        "email_consents_withdrawn_at_minute": {
+          "name": "email_consents_withdrawn_at_minute",
+          "value": "\"email_consents\".\"withdrawn_at\" = date_trunc('minute', \"email_consents\".\"withdrawn_at\")"
+        },
+        "email_consents_withdrawn_after_granted": {
+          "name": "email_consents_withdrawn_after_granted",
+          "value": "\"email_consents\".\"withdrawn_at\" IS NULL OR \"email_consents\".\"withdrawn_at\" >= \"email_consents\".\"granted_at\""
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.email_log": {
       "name": "email_log",
       "schema": "",
@@ -4179,6 +4362,289 @@
         "email_log_created_at_minute": {
           "name": "email_log_created_at_minute",
           "value": "\"email_log\".\"created_at\" = date_trunc('minute', \"email_log\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.email_preferences": {
+      "name": "email_preferences",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "line_cadence": {
+          "name": "line_cadence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'off'"
+        },
+        "line_window": {
+          "name": "line_window",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "digest": {
+          "name": "digest",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "invites": {
+          "name": "invites",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "bound_month": {
+          "name": "bound_month",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "product_notes": {
+          "name": "product_notes",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "paused_until": {
+          "name": "paused_until",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('minute', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "email_preferences_user_id_user_id_fk": {
+          "name": "email_preferences_user_id_user_id_fk",
+          "tableFrom": "email_preferences",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "email_preferences_cadence_shape": {
+          "name": "email_preferences_cadence_shape",
+          "value": "\"email_preferences\".\"line_cadence\" IN ('off', 'weekly', 'daily')"
+        },
+        "email_preferences_window_shape": {
+          "name": "email_preferences_window_shape",
+          "value": "\"email_preferences\".\"line_window\" IS NULL OR \"email_preferences\".\"line_window\" IN ('morning', 'evening')"
+        },
+        "email_preferences_window_only_when_on": {
+          "name": "email_preferences_window_only_when_on",
+          "value": "\"email_preferences\".\"line_cadence\" <> 'off' OR \"email_preferences\".\"line_window\" IS NULL"
+        },
+        "email_preferences_updated_at_minute": {
+          "name": "email_preferences_updated_at_minute",
+          "value": "\"email_preferences\".\"updated_at\" = date_trunc('minute', \"email_preferences\".\"updated_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.email_send_queue": {
+      "name": "email_send_queue",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stream": {
+          "name": "stream",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "template_key": {
+          "name": "template_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dedupe_key": {
+          "name": "dedupe_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scheduled_for": {
+          "name": "scheduled_for",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'queued'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('minute', now())"
+        }
+      },
+      "indexes": {
+        "email_send_queue_due_idx": {
+          "name": "email_send_queue_due_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "scheduled_for",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_send_queue_user_idx": {
+          "name": "email_send_queue_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "email_send_queue_user_id_user_id_fk": {
+          "name": "email_send_queue_user_id_user_id_fk",
+          "tableFrom": "email_send_queue",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "email_send_queue_dedupe_key_unique": {
+          "name": "email_send_queue_dedupe_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "dedupe_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "email_send_queue_stream_shape": {
+          "name": "email_send_queue_stream_shape",
+          "value": "\"email_send_queue\".\"stream\" IN ('line', 'digest', 'invites', 'bound-month', 'product-notes')"
+        },
+        "email_send_queue_status_shape": {
+          "name": "email_send_queue_status_shape",
+          "value": "\"email_send_queue\".\"status\" IN ('queued', 'sent', 'failed', 'suppressed', 'skipped')"
+        },
+        "email_send_queue_attempts_nonnegative": {
+          "name": "email_send_queue_attempts_nonnegative",
+          "value": "\"email_send_queue\".\"attempts\" >= 0"
+        },
+        "email_send_queue_scheduled_for_minute": {
+          "name": "email_send_queue_scheduled_for_minute",
+          "value": "\"email_send_queue\".\"scheduled_for\" = date_trunc('minute', \"email_send_queue\".\"scheduled_for\")"
+        },
+        "email_send_queue_sent_at_minute": {
+          "name": "email_send_queue_sent_at_minute",
+          "value": "\"email_send_queue\".\"sent_at\" = date_trunc('minute', \"email_send_queue\".\"sent_at\")"
+        },
+        "email_send_queue_created_at_minute": {
+          "name": "email_send_queue_created_at_minute",
+          "value": "\"email_send_queue\".\"created_at\" = date_trunc('minute', \"email_send_queue\".\"created_at\")"
         }
       },
       "isRLSEnabled": false

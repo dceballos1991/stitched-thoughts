@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { envSchema, parseEnv } from "./env";
+import {
+  envSchema,
+  lifecycleEnabledOf,
+  lifecycleFromOf,
+  lifecycleGranularityOf,
+  lifecycleLocalesOf,
+  lifecycleStreamEnabledOf,
+  parseEnv,
+} from "./env";
 
 const LONG_SECRET = "x".repeat(40);
 const PLACEHOLDER_SECRET = `replace-with-${"x".repeat(40)}`;
@@ -105,5 +113,61 @@ describe("parseEnv", () => {
     const env = parseEnv({ MAIL_TRANSPORT: "", NEXT_PUBLIC_ENABLE_SIM: "" });
     expect(env.MAIL_TRANSPORT).toBeUndefined();
     expect(env.NEXT_PUBLIC_ENABLE_SIM).toBeUndefined();
+  });
+});
+
+// Plan 21 WP-A: lifecycle env helpers are lenient by design (G2/G4/G5).
+// Unset master switch = no lifecycle sends; invalid values read as
+// the safe default, never a boot failure.
+describe("lifecycle env helpers (plan 21)", () => {
+  it("master switch is off unless exactly '1'", () => {
+    expect(lifecycleEnabledOf(parseEnv({}))).toBe(false);
+    expect(lifecycleEnabledOf(parseEnv({ LIFECYCLE_EMAIL_ENABLED: "0" }))).toBe(false);
+    expect(lifecycleEnabledOf(parseEnv({ LIFECYCLE_EMAIL_ENABLED: "yes" }))).toBe(false);
+    expect(lifecycleEnabledOf(parseEnv({ LIFECYCLE_EMAIL_ENABLED: "1" }))).toBe(true);
+  });
+
+  it("per-stream switch '0' disables one stream only", () => {
+    const env = parseEnv({
+      LIFECYCLE_EMAIL_ENABLED: "1",
+      LIFECYCLE_DIGEST_ENABLED: "0",
+    });
+    expect(lifecycleStreamEnabledOf(env, "digest")).toBe(false);
+    expect(lifecycleStreamEnabledOf(env, "line")).toBe(true);
+    expect(lifecycleStreamEnabledOf(env, "invites")).toBe(true);
+  });
+
+  it("per-stream switches stay off while the master switch is off", () => {
+    const env = parseEnv({ LIFECYCLE_LINE_ENABLED: "1" });
+    expect(lifecycleStreamEnabledOf(env, "line")).toBe(false);
+  });
+
+  it("locales default to English and parse a comma list", () => {
+    expect(lifecycleLocalesOf(parseEnv({}))).toEqual(["en"]);
+    expect(lifecycleLocalesOf(parseEnv({ LIFECYCLE_LOCALES: "en, es ,ja" }))).toEqual([
+      "en",
+      "es",
+      "ja",
+    ]);
+    expect(lifecycleLocalesOf(parseEnv({ LIFECYCLE_LOCALES: " , " }))).toEqual(["en"]);
+  });
+
+  it("granularity is daily unless exactly 'hourly'", () => {
+    expect(lifecycleGranularityOf(parseEnv({}))).toBe("daily");
+    expect(lifecycleGranularityOf(parseEnv({ LIFECYCLE_CRON_GRANULARITY: "hourly" }))).toBe(
+      "hourly",
+    );
+    expect(lifecycleGranularityOf(parseEnv({ LIFECYCLE_CRON_GRANULARITY: "*/15" }))).toBe(
+      "daily",
+    );
+  });
+
+  it("From falls back to the placeholder sender (G3)", () => {
+    expect(lifecycleFromOf(parseEnv({}))).toBe(
+      "Stitched Thoughts <letters@mail.stitchedthoughts.com>",
+    );
+    expect(
+      lifecycleFromOf(parseEnv({ LIFECYCLE_FROM: "Letters <letters@mail.example.test>" })),
+    ).toBe("Letters <letters@mail.example.test>");
   });
 });

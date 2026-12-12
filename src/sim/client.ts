@@ -1,9 +1,10 @@
 // Fake in-memory StitchedClient for local testing. Deleted with src/sim one day.
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
-import type { ClientState, DailyLine, DailyWallCard, Draft, DraftKey, Form, HandId, HandMark, InviteCandidate, Me, Notification, PublicStats, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, DailyLine, DailyWallCard, Draft, DraftKey, EmailPreferences, Form, HandId, HandMark, InviteCandidate, Me, Notification, PublicStats, Signature, Stitch, Thread } from "@/domain/types";
 import {
   DAILY_WALL_MAX,
+  DEFAULT_EMAIL_PREFERENCES,
   MAX_CONTINUATIONS_PER_STITCH,
   MAX_STITCHES_PER_HAND,
   MAX_STRANDS_PER_THREAD,
@@ -114,6 +115,9 @@ export type SimClient = Omit<StitchedClient, "saveDraft" | "discardDraft"> & {
   getPublicStats(penName: string): Promise<PublicStats | null>;
   /** The simulator implements the reveal wall (daily line round, WP0): words-only cards, stable per-viewer-per-day shuffle. */
   getDailyWall(lineId: string): Promise<DailyWallCard[]>;
+  /** WP-A stub (plan 21): in-memory preferences, replaced by WP-S's panel surface. */
+  getEmailPreferences(): Promise<EmailPreferences>;
+  setEmailPreferences(prefs: EmailPreferences): Promise<void>;
   hydrate(): void;
   dispose(): void;
   reset(): void;
@@ -1539,6 +1543,9 @@ export function createSimClient(): SimClient {
   let identities: Record<string, Identity> = {};
   let openingsIndex = 0;
   let sentInvites: SentInvite[] = [];
+  // Plan 21 WP-A stub: lifecycle preferences live in memory only;
+  // WP-S persists them with the sim state behind the panel surface.
+  let emailPreferences: EmailPreferences = { ...DEFAULT_EMAIL_PREFERENCES };
   /**
    * The daily snapshot boundary (decision 6; privacy F5): public
    * numbers and the frozen rank map recompute only when the UTC day
@@ -1756,7 +1763,7 @@ export function createSimClient(): SimClient {
     settleModeration(target);
     ensureDailySnapshot(target);
     ensureFeedRotation(target);
-    return toSnapshot(
+    const built = toSnapshot(
       target,
       target.me === null
         ? []
@@ -1764,6 +1771,11 @@ export function createSimClient(): SimClient {
             .filter((entry) => entry.invitedBy === target.me?.penName)
             .map(({ threadId, penName }) => ({ threadId, penName })),
     );
+    return {
+      ...built,
+      emailPreferences:
+        target.me === null ? null : clone(emailPreferences),
+    };
   };
   /** One page of a paged read; cursors are opaque decimal offsets in the sim. */
   const PAGE_SIZE = 20;
@@ -3303,6 +3315,21 @@ export function createSimClient(): SimClient {
         },
         ranks,
       );
+    },
+
+    async getEmailPreferences() {
+      // WP-A stub (plan 21 WP-S replaces): signed out reads defaults.
+      if (state.me === null) return { ...DEFAULT_EMAIL_PREFERENCES };
+      return clone(emailPreferences);
+    },
+
+    async setEmailPreferences(prefs) {
+      if (state.me === null) {
+        throw new StitchedError("not-allowed", "signed out");
+      }
+      emailPreferences = clone(prefs);
+      snapshot = snap(state);
+      emit();
     },
 
     async getPublicStats(penName) {

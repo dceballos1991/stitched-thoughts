@@ -3846,3 +3846,54 @@ no live model API calls):
 - `TEST_DB_PORT=54520 npm run test:db` exit 0 (348 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
 - `next build` exit 0.
+
+## lifecycle WP-A
+
+Plan 21 WP-A shipped (consent ledger + schema + env + domain/client
+stubs), on top of WP-0's plan doc + D-54 commit.
+
+Schema (one baseline regen): `email_consents` (append-only ledger,
+partial-unique open row per (user, stream), minute CHECKs),
+`email_preferences` (PK user_id, all-off defaults), `email_send_queue`
+(WP-C's enqueue/drain table). Grants + tombstone amendment in
+`drizzle-custom/0007_lifecycle_email.sql` (0006 pattern): ledger has
+no DELETE grant and UPDATE(withdrawn_at) only; `tombstone_self()`
+gained deletes for consents/preferences/queued sends (body otherwise
+verbatim from 0002); `email_suppressions` persists (F-2). The
+regenerated baseline re-prepends the `CREATE EXTENSION pg_trgm`
+line. Smoke test's expected table list grew 34 -> 37.
+
+Deviations/refinements (plan doc's signature block updated in-tree):
+- `setPreferences` meta gained `emailHmac` (grants must stamp it);
+  WP-D's actions resolve it via my_email in-tx, falling back to any
+  HMAC already on the ledger, refusing a first-ever grant on a stale
+  session rather than storing a blank.
+- `withdrawConsent`'s source union excludes "claim" (a claim never
+  withdraws); setPreferences maps claim-source diffs to
+  preference-centre for withdrawals.
+- `DEFAULT_EMAIL_PREFERENCES` lives in domain/rules.ts (types.ts
+  stays types-only), with `LIFECYCLE_STREAMS` and
+  `emailStreamGranted` beside it.
+- actions.ts gained interim get/setEmailPreferences arms (plan 20
+  requestSecondRead precedent); WP-D owns the centre surface and may
+  re-home them. http-client caches prefs per identity (wiped in
+  wipeCaches) and mirrors them into ClientState.emailPreferences;
+  signed out it resolves defaults / rejects not-allowed.
+- `window` is a reserved word: raw SQL quotes it ("window"); the
+  Drizzle column name is unchanged.
+- Sim stub is in-memory only (no persisted-state change); WP-S
+  persists it behind the panel surface.
+
+For B-H/S: consent.ts is the only writer (ledger + prefs never
+diverge); tokens are mint/verify with LIFECYCLE_TOKEN_SECRET;
+env helpers lifecycleEnabledOf/lifecycleStreamEnabledOf/
+lifecycleLocalesOf/lifecycleGranularityOf/lifecycleFromOf in
+lib/env.ts. No sends exist yet: master switch off by default and
+WP-B/C not built.
+
+Verification (no dev server left running; Postgres 54540 via
+TEST_DB_PORT=54540, harness-stopped):
+
+- `npm run check` exit 0, zero warnings (1745 passed, 296 skipped).
+- `TEST_DB_PORT=54540 npm run test:db` exit 0 (355 passed).
+- `npm run check:migrations` exit 0 (one baseline matches schema).

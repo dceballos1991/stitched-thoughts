@@ -1,5 +1,5 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
-import type { ClientState, FeedCard, HandMark, Me, MyStats, PublicStats, SearchScope, Stitch, Thread, HandId, WriterProfile } from "./types";
+import type { ClientState, EmailPreferences, FeedCard, HandMark, LifecycleStream, Me, MyStats, PublicStats, SearchScope, Stitch, Thread, HandId, WriterProfile } from "./types";
 import { LIMITS, unitForText, type CountUnit } from "./script-limits";
 import {
   MAX_CONTINUATIONS_PER_STITCH,
@@ -2226,4 +2226,55 @@ export function highlightRanges(text: string, q: string): [number, number][] {
     }
   }
   return merged;
+}
+
+// --- lifecycle email preferences (plan 21, D-54) ---
+
+/** Every lifecycle stream, in preference-centre order. */
+export const LIFECYCLE_STREAMS: readonly LifecycleStream[] = [
+  "line",
+  "digest",
+  "invites",
+  "bound-month",
+  "product-notes",
+];
+
+/**
+ * The all-off default (plan 21): no stream is ever preselected, at
+ * claim or anywhere else. A fresh copy is returned by callers that
+ * need to mutate; this constant is frozen shape, not shared state.
+ */
+export const DEFAULT_EMAIL_PREFERENCES: EmailPreferences = {
+  lineCadence: "off",
+  lineWindow: null,
+  digest: false,
+  invites: false,
+  boundMonth: false,
+  productNotes: false,
+  pausedUntil: null,
+};
+
+/**
+ * Whether consent for one stream is granted under these preferences.
+ * The line stream is granted exactly when its cadence is not off;
+ * onboarding rides line consent and return touches ride digest
+ * consent (plan 21 §Frozen contracts). Pause is not consent state:
+ * a paused writer still holds consent, sends merely defer.
+ */
+export function emailStreamGranted(
+  prefs: EmailPreferences,
+  stream: LifecycleStream,
+): boolean {
+  switch (stream) {
+    case "line":
+      return prefs.lineCadence !== "off";
+    case "digest":
+      return prefs.digest;
+    case "invites":
+      return prefs.invites;
+    case "bound-month":
+      return prefs.boundMonth;
+    case "product-notes":
+      return prefs.productNotes;
+  }
 }

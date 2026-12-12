@@ -4,7 +4,7 @@
 // period — the UI appends it when it shows the gloss
 // ("hoarfrost — white frost on grass."). A gloss that already ends with
 // a period would read with a double stop; strip it client-side.
-import type { ClientState, DailyWallCard, Draft, DraftKey, Form, HandMark, InviteCandidate, MyStats, PublicStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { ClientState, DailyWallCard, Draft, DraftKey, EmailPreferences, Form, HandMark, InviteCandidate, MyStats, PublicStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
 import type { FeedKind, FeedPage, NotificationsPage, ProfilePage } from "./feed-card";
 
 /**
@@ -227,6 +227,19 @@ export type StitchedClient = {
    * named counts are zero and the anonymous count is null.
    */
   getMyStats(): Promise<MyStats>;
+  /**
+   * My lifecycle email preferences (plan 21, D-54): every stream
+   * defaults off and is never preselected. Optional while clients
+   * grow into it; the real arms implement it against WP-D's surface.
+   * Signed out, resolves the all-off defaults.
+   */
+  getEmailPreferences?(): Promise<EmailPreferences>;
+  /**
+   * Replace my lifecycle email preferences (plan 21): the server
+   * diffs streams through the consent ledger, so preferences and
+   * ledger never diverge. Signed out, rejects `not-allowed`.
+   */
+  setEmailPreferences?(prefs: EmailPreferences): Promise<void>;
   /**
    * Publish a stitch (pessimistic, D-11). `clientMutationId` is
    * required and retry-safety only: the composer mints it once per

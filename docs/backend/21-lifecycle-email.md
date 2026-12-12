@@ -154,8 +154,8 @@ export function withdrawConsent(deps, input: {
 export function readConsent(deps, userId: string, stream: LifecycleStream): Promise<boolean>;
 export function getPreferences(deps, userId: string): Promise<EmailPreferences>;
 export function setPreferences(deps, userId: string, next: EmailPreferences, meta: {
-  source: ConsentSource; locale: string; at?: Date;
-}): Promise<EmailPreferences>; // diffs streams through grant/withdraw so ledger and prefs never diverge; emits WP-G's event via the caller's hook, not here
+  source: ConsentSource; locale: string; emailHmac: string; at?: Date;
+}): Promise<EmailPreferences>; // diffs streams through grant/withdraw so ledger and prefs never diverge; emits WP-G's event via the caller's hook, not here. emailHmac added at WP-A build (grants stamp it); recorded in build-notes.
 export function mintUnsubscribeToken(userId: string, stream: LifecycleStream, secret: string): string;
 export function verifyUnsubscribeToken(token: string, userId: string, stream: LifecycleStream, secret: string): boolean;
 ```

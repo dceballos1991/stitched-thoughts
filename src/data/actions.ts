@@ -7,7 +7,13 @@
 // the optional trailing headers parameter is the plan-03 harness
 // convention (clients call with the contract arguments only).
 import { getDbClientFromEnv } from "@/db/client";
-import type { HandId, Signature, Stitch, Thread } from "@/domain/types";
+import type {
+  EmailPreferences,
+  HandId,
+  Signature,
+  Stitch,
+  Thread,
+} from "@/domain/types";
 import { StitchedError } from "@/data/errors";
 import { requireRecentAuth } from "@/lib/auth/recent-auth";
 import { requireWriter } from "@/lib/auth/require-writer";
@@ -25,6 +31,9 @@ import {
   markThreadReadCore,
   setReadLanguagesCore,
 } from "@/lib/writes/read-markers";
+import { getPreferences, setPreferences } from "@/lib/email/consent";
+import { emailHmacFor, resolveEmailHmacKey } from "@/lib/email/suppression";
+import { setWriterGuc } from "@/lib/auth/require-writer";
 import { submitSecondRead } from "@/lib/moderation/actions";
 import { PROMPT_VERSION } from "@/lib/moderation/prompts";
 import { getEnv, moderationModeOf } from "@/lib/env";
@@ -207,6 +216,56 @@ export async function setReadLanguages(
   headers?: Headers,
 ): Promise<void> {
   await setReadLanguagesCore(langs, await writeDeps(headers));
+}
+
+/**
+ * Lifecycle email preferences (plan 21 WP-A interim arm; WP-D owns
+ * the preference-centre surface and may re-home these). Reads are
+ * own-account rows filtered by the session-derived writer. Writes
+ * resolve the grant HMAC through the my_email definer inside the
+ * caller's transaction (D-04; the definer's recent-auth rule means a
+ * stale session falls back to any HMAC already on the ledger, and a
+ * first-ever grant on a stale session refuses rather than storing a
+ * blank).
+ */
+export async function getEmailPreferences(
+  headers?: Headers,
+): Promise<EmailPreferences> {
+  const deps = await writeDeps(headers);
+  return getPreferences({ sql: deps.sql }, deps.writer.userId);
+}
+
+export async function setEmailPreferences(
+  prefs: EmailPreferences,
+  headers?: Headers,
+): Promise<EmailPreferences> {
+  const deps = await writeDeps(headers);
+  const { sql, writer } = deps;
+  const emailHmac = await sql.begin(async (tx) => {
+    await setWriterGuc(tx, writer.sessionTokenHash);
+    const rows = await tx<{ my_email: string | null }[]>`
+      select restricted.my_email() as my_email
+    `;
+    const email = rows[0]?.my_email ?? null;
+    if (email) {
+      return emailHmacFor(email, resolveEmailHmacKey());
+    }
+    const prior = await tx<{ email_hmac: string }[]>`
+      select email_hmac from email_consents
+      where user_id = ${writer.userId}
+      order by granted_at desc
+      limit 1
+    `;
+    return prior[0]?.email_hmac ?? null;
+  });
+  if (!emailHmac) {
+    throw new StitchedError("not-allowed");
+  }
+  return setPreferences({ sql }, writer.userId, prefs, {
+    source: "preference-centre",
+    locale: "en",
+    emailHmac,
+  });
 }
 
 /** Self-deletion gates on recent auth (plan 03), then runs the D-07 tx. */

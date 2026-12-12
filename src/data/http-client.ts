@@ -16,6 +16,7 @@ import type {
   ClientState,
   Draft,
   DraftKey,
+  EmailPreferences,
   HandMark,
   InviteCandidate,
   Me,
@@ -42,7 +43,7 @@ import * as handmarkActions from "@/lib/handmarks/actions";
 import * as claimActions from "@/lib/auth/claim-action";
 import * as sessionActions from "@/lib/auth/sessions";
 import type { PollResponse } from "@/lib/notifications/poll-service";
-import { deriveStrands } from "@/domain/rules";
+import { DEFAULT_EMAIL_PREFERENCES, deriveStrands } from "@/domain/rules";
 
 export type { SignInGateContextValue };
 
@@ -207,6 +208,9 @@ export type HttpTransport = {
   addStitch(input: { threadId: string; text: string; signature: Stitch["signature"]; clientMutationId: string; afterStitchId?: string | null; startStrand?: boolean }): Promise<Stitch>;
   /** Optional: transports predating the plan-20 second read may omit it. */
   requestSecondRead?(input: { text: string; threadId: string }): Promise<void>;
+  /** Optional: transports predating plan 21 may omit these. */
+  getEmailPreferences?(): Promise<EmailPreferences>;
+  setEmailPreferences?(prefs: EmailPreferences): Promise<EmailPreferences>;
   knot(threadId: string, endStitchId?: string): Promise<void>;
   invite(input: { threadId: string; penName: string }): Promise<void>;
   toggleKeep(threadId: string): Promise<void>;
@@ -261,6 +265,8 @@ export function defaultHttpTransport(): HttpTransport {
       return result.stitch;
     },
     requestSecondRead: (input) => mutationActions.requestSecondRead(input),
+    getEmailPreferences: () => mutationActions.getEmailPreferences(),
+    setEmailPreferences: (prefs) => mutationActions.setEmailPreferences(prefs),
     knot: (threadId, endStitchId) => mutationActions.knot(threadId, endStitchId),
     invite: (input) => mutationActions.invite(input),
     toggleKeep: (threadId) => mutationActions.toggleKeep(threadId),
@@ -404,6 +410,9 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
   const profileCache = new Map<string, ProfilePage>();
   const inviteCandidateCache = new Map<string, InviteCandidate[]>();
   const publicStatsByPenName = new Map<string, PublicStats>();
+  // My lifecycle email preferences (plan 21): per-viewer cache,
+  // wiped with the other private caches on identity change.
+  let emailPreferencesCache: EmailPreferences | null = null;
   // Public hand marks are viewer-independent (D-51): cached across
   // identities, unlike the per-viewer caches wipeCaches clears. A
   // cleared/hidden mark stops resolving server-side; memoized
@@ -456,6 +465,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
       seed,
       seedGloss,
       drafts: [...drafts],
+      emailPreferences: me === null ? null : emailPreferencesCache,
       now: snapshotNow,
       readLanguages: me?.readLanguages ?? signedOutReadLanguages,
     };
@@ -491,6 +501,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     profileCache.clear();
     inviteCandidateCache.clear();
     publicStatsByPenName.clear();
+    emailPreferencesCache = null;
     yourMoveHeads = [];
     unreadCount = 0;
   }
@@ -1069,6 +1080,34 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
         return { threadsStitched: 0, keptCount: 0, anonymousStitches: 0, namedStitches: 0 };
       }
       return guard(() => transport.getMyStats());
+    },
+
+    async getEmailPreferences() {
+      if (!(await transportReady())) {
+        return { ...DEFAULT_EMAIL_PREFERENCES };
+      }
+      if (emailPreferencesCache) return emailPreferencesCache;
+      const getEmailPreferences = transport.getEmailPreferences;
+      if (typeof getEmailPreferences !== "function") {
+        return { ...DEFAULT_EMAIL_PREFERENCES };
+      }
+      const prefs = await guard(() => getEmailPreferences());
+      emailPreferencesCache = prefs;
+      notify(["me"]);
+      return prefs;
+    },
+
+    async setEmailPreferences(prefs) {
+      if (!(await transportReady())) {
+        throw new StitchedError("not-allowed");
+      }
+      const setEmailPreferences = transport.setEmailPreferences;
+      if (typeof setEmailPreferences !== "function") {
+        throw new StitchedError("unknown");
+      }
+      const saved = await guard(() => setEmailPreferences(prefs));
+      emailPreferencesCache = saved;
+      notify(["me"]);
     },
 
     async saveDraft(draft) {

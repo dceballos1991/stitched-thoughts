@@ -147,6 +147,42 @@ export type Me = {
   lastReadStitchIds?: Record<string, string>;
 };
 
+/**
+ * Lifecycle email streams (plan 21, D-54): the five opt-in letters
+ * programmes. Transactional mail is not a stream and never opted out.
+ * Onboarding letters ride `line` consent; return touches ride
+ * `digest` consent (plan 21 §Frozen contracts).
+ */
+export type LifecycleStream =
+  | "line"
+  | "digest"
+  | "invites"
+  | "bound-month"
+  | "product-notes";
+
+/** Today's Line letter cadence; `weekly` is the ticked default once a writer opts in (G1). */
+export type LineCadence = "off" | "weekly" | "daily";
+
+/** The writer's chosen send window in their claimed timezone (D-16); never preselected (G1). */
+export type LifecycleWindow = "morning" | "evening";
+
+/**
+ * One writer's lifecycle email preferences (plan 21): every stream
+ * defaults off, unticked at claim, never bundled with terms or the
+ * 16+ attestation. `pausedUntil` (a local spool day, YYYY-MM-DD)
+ * pauses sends without withdrawing consent. The default value lives
+ * in rules.ts (`DEFAULT_EMAIL_PREFERENCES`).
+ */
+export type EmailPreferences = {
+  lineCadence: LineCadence;
+  lineWindow: LifecycleWindow | null;
+  digest: boolean;
+  invites: boolean;
+  boundMonth: boolean;
+  productNotes: boolean;
+  pausedUntil: string | null;
+};
+
 export type Notification = {
   id: string;
   /** moderation: a steward hid your stitch/thread — no actor, lead or colour, and no stitch is quoted. */
@@ -244,6 +280,12 @@ export type ClientState = {
    * line card. `date` is the local spool day the line belongs to.
    */
   dailyLine?: DailyLine | null;
+  /**
+   * My lifecycle email preferences (plan 21, D-54), or null signed
+   * out. Optional while clients grow into it; the preference centre
+   * reads it through `getEmailPreferences` and this snapshot mirror.
+   */
+  emailPreferences?: EmailPreferences | null;
   /** Drafts resting on this device, newest last. Optional while clients grow into it. */
   drafts?: Draft[];
   /** ISO time of the last state update from the source of truth. Don't tick it locally; format relative times from it. */
