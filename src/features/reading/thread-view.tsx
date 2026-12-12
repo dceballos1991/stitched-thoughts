@@ -53,21 +53,27 @@ function MetaLine({
   if (thread.knottedAt !== null) {
     parts.push({ text: "knotted" });
   }
+  // Each item never wraps mid-phrase; the line wraps only between items,
+  // with the separator dot trailing the item it follows.
   return (
-    <p className="font-mono text-meta text-ink-faint">
+    <p className="flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
       {parts.map((part, index) => (
-        <span key={index}>
-          {index > 0 ? <span aria-hidden="true"> · </span> : null}
+        <span key={index} className="inline-flex items-center whitespace-nowrap">
           {part.link ? (
             <Link
               href={`/t/${thread.id}`}
-              className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
+              className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
             >
               {part.text}
             </Link>
           ) : (
             part.text
           )}
+          {index < parts.length - 1 ? (
+            <span aria-hidden="true" className="mx-2">
+              ·
+            </span>
+          ) : null}
         </span>
       ))}
     </p>
@@ -75,7 +81,7 @@ function MetaLine({
 }
 
 const quietLink =
-  "inline-flex min-h-11 items-center gap-2 font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+  "inline-flex min-h-11 items-center gap-2 whitespace-nowrap font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
 
 function hasTitle(thread: Thread): boolean {
   return thread.title !== null && thread.title !== "";
@@ -93,6 +99,7 @@ function KeepToggle({ thread }: { thread: Thread }) {
   return (
     <Toggle
       aria-label="Keep"
+      variant="icon"
       pressed={kept}
       className="shrink-0"
       onPressedChange={async () => {
@@ -104,7 +111,8 @@ function KeepToggle({ thread }: { thread: Thread }) {
       }}
     >
       <Bookmark
-        className={`size-4 ${kept ? "fill-current" : ""}`}
+        className="size-4"
+        fill={kept ? "currentColor" : "none"}
         strokeWidth={1.25}
         aria-hidden="true"
       />
@@ -148,8 +156,14 @@ function CardThread({ thread }: { thread: Thread }) {
       {hasMore || isOpen ? (
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
           {hasMore ? (
-            <Link href={`/t/${thread.id}`} className={quietLink}>
-              {`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} · read the whole thread`}
+            <Link
+              href={`/t/${thread.id}`}
+              aria-label={`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} · read the whole thread`}
+              className={`${quietLink} flex-wrap`}
+            >
+              <span className="whitespace-nowrap">{`+ ${moreCount} more ${moreCount === 1 ? "stitch" : "stitches"} `}</span>
+              <span className="whitespace-nowrap">·</span>
+              <span className="whitespace-nowrap"> read the whole thread</span>
             </Link>
           ) : null}
           {isOpen ? (

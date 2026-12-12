@@ -52,9 +52,9 @@ export function stitchLimitReason(limit: number, threadRoom: number | null, spoo
   return null;
 }
 
-/** The day's seed, offered as a quiet nudge beside the signature control. */
+/** The day's seed, offered as a quiet nudge on its own line under the textarea. */
 export function SeedHint({ seed }: { seed: string }) {
-  return <p className="font-mono text-meta text-ink-faint">{"today's seed: "}{seed}</p>;
+  return <p className="whitespace-nowrap font-mono text-meta text-ink-faint">{"today's seed: "}{seed}</p>;
 }
 
 /** Shown when the writing holds characters but no word a letter or digit makes. */
@@ -78,11 +78,11 @@ export function WordCounts({
 }) {
   const remaining = wordsLeft - count;
   return (
-    <div className="flex items-center gap-4 font-mono text-meta text-ink-soft">
-      <span className={cx(count > limit ? "text-danger" : undefined)}>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-meta text-ink-soft">
+      <span className={cx("whitespace-nowrap", count > limit ? "text-danger" : undefined)}>
         {count} / {limit}
       </span>
-      <span className={cx(remaining < 0 ? "text-danger" : undefined)}>
+      <span className={cx("whitespace-nowrap", remaining < 0 ? "text-danger" : undefined)}>
         {remaining >= 0 ? `${remaining} left today` : `over by ${-remaining}`}
       </span>
     </div>

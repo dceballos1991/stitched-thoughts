@@ -14,6 +14,7 @@ import {
 } from "@/domain/rules";
 import type { Signature, Thread } from "@/domain/types";
 import { SignInDialog } from "@/features/me";
+import { KnotMark } from "@/features/reading/knot-mark";
 import { Button, Textarea, useToast } from "@/ui";
 import {
   composeErrorCopy,
@@ -107,22 +108,25 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
         <span
           aria-hidden="true"
           data-composer-knot=""
-          className="absolute top-2 -left-3 size-2.5 -translate-x-1/2 rounded-full border border-rule-strong bg-transparent sm:-left-6"
-        />
+          className="absolute top-2 -left-3 -translate-x-1/2 sm:-left-6"
+        >
+          <KnotMark variant="next" />
+        </span>
         <Textarea
           aria-label="Add a stitch"
-          placeholder="continue the thread…"
+          placeholder="continue the thread..."
           autosize
           value={text}
           onValueChange={setText}
         />
       </div>
       {punctuationOnly ? <ZeroWordsHint /> : null}
-      {/* One footer row on desktop (signature and seed left, counts and the
-          button right), stacked on phone. The seed sits under the signature
-          control so the row fits the column width. */}
-      <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-        <div className="flex flex-col items-start gap-1.5">
+      <SeedHint seed={seed} />
+      {/* Footer: above 1024px one row (signature left; counts then the
+          button right). At 1024px and below it stacks: the signature row
+          full width, then counts left and the button right. */}
+      <div className="flex flex-col gap-3 pt-1 wide:flex-row wide:items-center wide:justify-between wide:gap-4">
+        <div className="w-full wide:w-auto">
           {lockedSignature !== undefined ? (
             <p className="font-mono text-meta text-ink-soft">
               signing as {lockedSignature === "named" ? (me?.penName ?? "anonymous") : "anonymous"}, like before
@@ -130,9 +134,8 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           ) : (
             <SignatureControl value={signature} onChange={setSignatureChoice} penName={me?.penName ?? ""} />
           )}
-          <SeedHint seed={seed} />
         </div>
-        <div className="flex items-center justify-between gap-4 sm:justify-end">
+        <div className="flex items-center justify-between gap-4 wide:justify-end">
           <WordCounts count={count} limit={limit} wordsLeft={left} />
           <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
             add a stitch

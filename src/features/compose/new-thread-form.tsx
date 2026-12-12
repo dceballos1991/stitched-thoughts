@@ -106,7 +106,7 @@ export function NewThreadForm({
         ) : null}
         <Textarea
           aria-label="Opening stitch"
-          placeholder="begin the thread…"
+          placeholder="begin the thread..."
           autosize
           value={text}
           onValueChange={onTextChange}
