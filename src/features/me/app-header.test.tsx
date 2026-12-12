@@ -605,4 +605,13 @@ describe("AppHeader narrow-width structure", () => {
       screen.getByRole("button", { name: /sound: sounds and music on\. press for sound off\./ }),
     ).toBeTruthy();
   });
+
+  it("links to the languages section from the account menu", async () => {
+    renderHeader(makeClient(baseState()));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "late_ferry" }));
+    const item = await screen.findByText("languages i read");
+    const link = item.closest("a") ?? (item as unknown as HTMLElement).closest("[href]");
+    expect(link?.getAttribute("href")).toBe("/me#languages");
+  });
 });

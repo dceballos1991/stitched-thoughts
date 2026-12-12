@@ -349,4 +349,80 @@ describe("ProfilePage", () => {
     renderPage(client, "moth");
     expect(screen.queryByRole("img", { name: "moth's hand mark" })).toBeNull();
   });
+
+  it("shows the quiet snapshot line under the pen name, dated by its title", () => {
+    const { client } = makeClient(
+      makeState({
+        threads: [makeThread("t1")],
+        publicStatsSnapshot: {
+          moth: { threadsStitched: 14, keptCount: 31, asOf: "2026-12-11" },
+        },
+      }),
+    );
+    renderPage(client, "moth");
+    const heading = screen.getByRole("heading", { name: "moth" });
+    const line = screen.getByText("14 threads stitched · kept 31 times");
+    expect(line.getAttribute("title")).toBe("as of 2026-12-11");
+    expect(heading.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("uses singulars in the snapshot line", () => {
+    const { client } = makeClient(
+      makeState({
+        threads: [makeThread("t1")],
+        publicStatsSnapshot: {
+          moth: { threadsStitched: 1, keptCount: 1, asOf: "2026-12-10" },
+        },
+      }),
+    );
+    renderPage(client, "moth");
+    expect(screen.getByText("1 thread stitched · kept 1 time")).toBeTruthy();
+  });
+
+  it("hides a zero half of the snapshot line", () => {
+    const threadsOnly = makeClient(
+      makeState({
+        threads: [makeThread("t1")],
+        publicStatsSnapshot: {
+          moth: { threadsStitched: 2, keptCount: 0, asOf: "2026-12-11" },
+        },
+      }),
+    );
+    const first = renderPage(threadsOnly.client, "moth");
+    expect(screen.getByText("2 threads stitched")).toBeTruthy();
+    expect(screen.queryByText(/kept \d+ times?/)).toBeNull();
+    first.unmount();
+
+    const keptOnly = makeClient(
+      makeState({
+        threads: [makeThread("t1")],
+        publicStatsSnapshot: {
+          moth: { threadsStitched: 0, keptCount: 3, asOf: "2026-12-11" },
+        },
+      }),
+    );
+    renderPage(keptOnly.client, "moth");
+    expect(screen.getByText("kept 3 times")).toBeTruthy();
+    expect(screen.queryByText(/threads? stitched/)).toBeNull();
+  });
+
+  it("hides the snapshot line at zero, and without a snapshot", () => {
+    const zero = makeClient(
+      makeState({
+        threads: [makeThread("t1")],
+        publicStatsSnapshot: {
+          moth: { threadsStitched: 0, keptCount: 0, asOf: "2026-12-11" },
+        },
+      }),
+    );
+    const first = renderPage(zero.client, "moth");
+    expect(screen.queryByText(/threads? stitched/)).toBeNull();
+    expect(screen.queryByText(/kept \d+ times?/)).toBeNull();
+    first.unmount();
+
+    const bare = makeClient(makeState({ threads: [makeThread("t1")] }));
+    renderPage(bare.client, "moth");
+    expect(screen.queryByText(/threads? stitched/)).toBeNull();
+    expect(screen.queryByText(/kept \d+ times?/)).toBeNull();
+  });
 });

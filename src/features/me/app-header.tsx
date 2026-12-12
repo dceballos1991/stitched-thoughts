@@ -384,6 +384,7 @@ export function AppHeader(): ReactNode {
                 </MenuTrigger>
                 <MenuContent align="end" sideOffset={8}>
                   <MenuItem render={<Link href="/me" />}>your page</MenuItem>
+                  <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
                   <MenuItem value="sound-cycle">{`sound: ${SOUND_STATE_WORDS[soundSetting]}`}</MenuItem>
                   <MenuSeparator />
                   <MenuItem value="sign-out">sign out</MenuItem>

@@ -2,16 +2,41 @@
 
 // The /w/<pen name> page: how a writer's named work rests in the timeline.
 // Only named stitches count toward a profile (writerProfile guarantees
-// anonymous work never appears); there are no follower counts, ever.
+// anonymous work never appears); there are no follower counts, ever. The
+// single public line under the pen name comes from the daily snapshot.
 import { useEffect, useMemo, type ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { useStitched } from "@/data/provider";
 import { writerProfile } from "@/domain/rules";
+import type { PublicStats } from "@/domain/types";
 import { Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { ThreadView } from "@/features/reading";
 import { FollowButton } from "./index";
+
+/**
+ * The one quiet public line (round 3, decision 6), from the frozen daily
+ * snapshot only: "14 threads stitched · kept 31 times". A half at zero
+ * stays home, and the line itself hides when both halves are zero (or no
+ * snapshot exists). Never a live count: timing must not reveal anonymous
+ * work added today.
+ */
+function publicStatsLine(stats: PublicStats | null): string | null {
+  if (stats === null) {
+    return null;
+  }
+  const parts: string[] = [];
+  if (stats.threadsStitched > 0) {
+    parts.push(
+      `${stats.threadsStitched} ${stats.threadsStitched === 1 ? "thread" : "threads"} stitched`,
+    );
+  }
+  if (stats.keptCount > 0) {
+    parts.push(`kept ${stats.keptCount} ${stats.keptCount === 1 ? "time" : "times"}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
 
 export function ProfilePage(props: { penName: string }): ReactNode {
   const state = useStitched((clientState) => clientState);
@@ -41,6 +66,7 @@ export function ProfilePage(props: { penName: string }): ReactNode {
   if (profile === null) {
     return null;
   }
+  const statsLine = publicStatsLine(profile.publicStats);
 
   return (
     <div className="flex flex-col gap-12">
@@ -48,6 +74,15 @@ export function ProfilePage(props: { penName: string }): ReactNode {
         <Text as="h1" variant="display">
           {profile.penName}
         </Text>
+        {statsLine !== null && profile.publicStats !== null ? (
+          <Text
+            variant="meta"
+            className="text-ink-faint"
+            title={`as of ${profile.publicStats.asOf}`}
+          >
+            {statsLine}
+          </Text>
+        ) : null}
         {profile.handMark !== null ? (
           <HandMarkView mark={profile.handMark} penName={profile.penName} size="profile" />
         ) : null}

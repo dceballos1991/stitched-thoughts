@@ -138,3 +138,21 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Counts**: the profile line renders only the frozen daily snapshot (`publicStats`), never live
   numbers, and `thread.rank` never reaches the DOM. WP0 added no tokens and no components; the search
   sheet, tag input and language controls are WP1–WP3 work on the existing kit.
+
+## Profiles, /me and languages (round 3, WP3)
+
+- **Profile stats line**: one mono `text-meta` line in `text-ink-faint` directly under the pen
+  name, carrying the snapshot date in its `title` ("as of 2026-12-11"). No period — it sits with
+  the other fragments on the page. It is the only public count; cards and lists stay count-free.
+- **Private counts**: "your writing — only you see this." heads four mono `text-meta` lines in
+  `text-ink-soft`, each a full sentence with its period, on `/me` only. No display-size numerals.
+- **Anonymous section**: "your anonymous stitches — only you see these." reuses the ordinary
+  reading cards (`ThreadView` card) in the same list rhythm as "your threads" — no special
+  marking, because the heading already says who it is for.
+- **Languages control**: the kit `Checkbox` in `min-h-11` label rows (mono `text-ui`,
+  `text-ink-soft`), "all languages" first, then the twenty languages in a one-column grid that
+  goes two-column at `sm`. While all languages holds, the browser preselection boxes stand
+  checked-but-disabled under it. The account menu carries only a quiet link to the section
+  ("languages i read" → `/me#languages`); the editing lives on `/me`, signed in or out.
+- No new tokens, no new `src/ui` primitives (the existing `Checkbox` is reused), and no new
+  sounds — language toggles are silent, like the share sheet's checkbox.
