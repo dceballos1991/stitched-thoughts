@@ -3897,3 +3897,77 @@ TEST_DB_PORT=54540, harness-stopped):
 - `npm run check` exit 0, zero warnings (1745 passed, 296 skipped).
 - `TEST_DB_PORT=54540 npm run test:db` exit 0 (355 passed).
 - `npm run check:migrations` exit 0 (one baseline matches schema).
+
+## lifecycle WP-E
+
+Plan 21 WP-E shipped (digest translator + queue builder), on top of
+WP-A. Owns-list only, all new files: `src/lib/notifications/digest.ts`
+(translator), `src/lib/email/digest-build.ts` (queue builder), plus
+`digest.test.ts`, `digest-build.test.ts`, and
+`digest-build.integration.test.ts`. `bell-payload.ts` is read, never
+edited. No schema change, no new definer, no mailer import anywhere:
+nothing sends (master switch stays off by default; WP-C owns the
+switch checks before calling the builder).
+
+Translator API (`digest.ts`): `translateDigestRows(rows, options)`
+is pure over stored notification rows; `loadDigestLines(exec,
+{userId, now?, fetchLimit?})` derives the poll service's own
+re-validation (own-stitch hidden/missing lookup + recipient
+thread_blocks) on the caller's executor. Output `DigestLine =
+{kind: "moved"|"knotted", threadId, stitchId, at}` — structurally a
+WP-B `DigestLineInput` (extra fields never render). Rules: unread
+rows only (read = already seen in the bell, never mailed twice),
+current-minute bucket held (poll parity), optional exclusive
+`since`, newest move per thread with knot-wins ties, ≤3 lines
+newest first. `moderation` excluded always; `invited` excluded to
+WP-C's 48h prompt; unknown kinds fail closed; a stitched row with
+no stitch id, a hidden/missing stitch, or a blocked hand's stitch
+produces no line. Text-free by construction: lead/actor/label/colour
+have no output field; sentinel tests pin the drop, and production
+rows also pass through `toBellRow` as a second suppression check.
+
+Builder API (`digest-build.ts`): `buildDigestRows({sql, userId,
+spoolDay, scheduledFor, readLanguages}) -> Promise<0|1>` matches
+WP-C's frozen `LifecycleEnqueueDeps.buildDigestRows` seam exactly
+(read against the parallel WP-C build). It loads lines, requires an
+open digest consent and stamps its HMAC into the dedupe key
+`lifecycle:thread-digest:<hmac>:<spoolDay>` (WP-C's key convention;
+WP-C left digest keys to WP-E), then inserts one `email_send_queue`
+row (`stream=digest`, `template_key=thread-digest`, queued,
+minute-truncated schedule) `ON CONFLICT (dedupe_key) DO NOTHING`.
+Empty digest, absent/withdrawn consent, and same-day replay all
+insert 0. Pure `buildDigestQueueRow` + `digestDedupeKey` (+ frozen
+`DIGEST_STREAM`/`DIGEST_TEMPLATE_KEY`) are exported for tests and
+integrator flexibility. `readLanguages` is accepted for seam
+compatibility and deliberately not applied: bell rows are already
+per-writer participations (the bell does not language-filter).
+
+Integrator must-dos:
+- Wire `buildDigestRows` in `lifecycle-enqueue/route.ts` (WP-C
+  counts `digestSeamMissing` until then).
+- DRAIN GAP (needs an integrator decision): the queue has no
+  payload column and WP-C's `LifecycleDeliveryInput` carries no
+  lines, so WP-B's delivery must re-run `loadDigestLines` at drain
+  time (fresh ≤3 lines; `renderThreadDigest` accepts them directly).
+  If the writer read the bell between enqueue and drain the fresh
+  set is empty and delivery has no skip outcome — WP-C/WP-B must
+  decide the terminal handling (my recommendation: treat empty at
+  drain as suppressed queue-only, never retry-as-failure).
+- The builder never marks bell rows read and never checks the
+  master switch: a sent digest's rows stay unread until the writer
+  read-alls the bell, and WP-C's switch checks gate enqueue/drain.
+  If the program later wants mark-on-send, it belongs in WP-B's
+  delivery outcome path, not here.
+- Confirm the dedupe shape against WP-B's `email_log` handoff: the
+  queue key moves into `email_log` verbatim at send (HMAC form, no
+  writer id, matching plan 12's log shape).
+
+Verification (no dev server started; Postgres 54575 via
+TEST_DB_PORT=54575, harness-stopped, port free after):
+
+- `npm run check` exit 0 — typecheck, lint, tokens, and tests all
+  green (1767 passed, 302 skipped; 22 new WP-E unit tests).
+- `TEST_DB_PORT=54575 npm run test:db` exit 0 (31 files, 361
+  passed; 6 new WP-E integration cases: happy-path row + dedupe
+  replay, no/withdrawn consent, hidden stitch, blocked hand, read
+  rows).
