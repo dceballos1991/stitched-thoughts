@@ -624,6 +624,38 @@ describeDb("moderation actions (plan 10)", () => {
     expect(restored[0]).toEqual({ t: false, o: false });
   });
 
+  it("F-15: unhideThread also clears the opening's quarantined_at", async () => {
+    const ownerWriter = await seedWriter({ role: "owner" });
+    const author = await seedWriter({});
+    const { threadId, stitchIds } = await seedThread({
+      title: `unhideq ${uniq()}`,
+      stitches: [
+        {
+          handKey: "q1",
+          signature: "anonymous",
+          authorId: author.userId,
+          text: "quarantined opening words",
+        },
+      ],
+    });
+    const sql = owner().sql;
+    const stamp = minuteIso(new Date());
+    await sql`
+      update threads set hidden_at = ${stamp}::timestamptz where id = ${threadId}`;
+    await sql`
+      update stitches set hidden_at = ${stamp}::timestamptz,
+             quarantined_at = ${stamp}::timestamptz
+      where id = ${stitchIds[0] as string}`;
+    await unhideThread(depsFor(ownerWriter), threadId, "restored by owner");
+    const rows = (await sql`
+      select hidden_at, quarantined_at from stitches
+      where id = ${stitchIds[0] as string}`) as unknown as {
+      hidden_at: string | null;
+      quarantined_at: string | null;
+    }[];
+    expect(rows[0]).toEqual({ hidden_at: null, quarantined_at: null });
+  });
+
   it("dismissReports dismisses open reports with minute decided_at and a dismiss action row", async () => {
     const steward = await seedWriter({ role: "steward" });
     const author = await seedWriter({});

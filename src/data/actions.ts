@@ -147,6 +147,11 @@ export async function requestSecondRead(
   } catch {
     // Env unreadable: the core stamps prompt version and observe.
   }
+  // F-7: unset MODERATION_MODEL_T1 turns moderation fully off —
+  // second-read submissions are part of "off", never queued spend.
+  if (envModel === undefined) {
+    throw new StitchedError("not-allowed");
+  }
   await submitSecondRead(
     {
       runtimeSql: deps.sql,

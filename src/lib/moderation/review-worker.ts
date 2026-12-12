@@ -20,8 +20,8 @@ import {
 } from "./models";
 import {
   REVIEW_BATCH_MAX,
-  TIER2_REASONS,
-  TIER2_VERDICTS,
+  tier2HideEligible,
+  validateTier2Result,
   type DetailedModerator,
   type ModelId,
   type ModerationCategory,
@@ -61,7 +61,10 @@ import { createModeratorFromEnv } from "./models";
 
 export type Tier2CallResult = {
   result: Tier2Result;
+  /** Configured registry id we called (pricing key, F-1). */
   model: string;
+  /** Vendor-reported serving model id, audit only (F-1). */
+  providerModel?: string | null;
   promptVersion: string;
   usage?: Usage;
 };
@@ -184,23 +187,34 @@ async function monthSpendUsd(
     Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1),
   );
   const month = monthStart.toISOString().slice(0, 7);
+  // F-9: one indexed SQL aggregate grouped by model (a handful of
+  // rows), never a full-month in-memory scan per drain. F-1: rows
+  // price by the stored configured registry id (`model`).
   const rows = (await deps.moderatorSql`
-    select model, usage from moderation_verdicts
+    select model,
+           coalesce(sum((usage ->> 'input')::bigint), 0)::float8 as input_tokens,
+           coalesce(sum((usage ->> 'output')::bigint), 0)::float8 as output_tokens,
+           coalesce(sum((usage ->> 'cacheRead')::bigint), 0)::float8 as cache_read_tokens,
+           coalesce(sum((usage ->> 'cacheCreation')::bigint), 0)::float8 as cache_creation_tokens
+    from moderation_verdicts
     where created_at >= ${minuteIso(monthStart)}::timestamptz
-      and usage is not null`) as unknown as {
+      and usage is not null
+    group by model`) as unknown as {
     model: string;
-    usage: Usage | null;
+    input_tokens: number;
+    output_tokens: number;
+    cache_read_tokens: number;
+    cache_creation_tokens: number;
   }[];
   let spend = 0;
   for (const row of rows) {
-    if (row.usage === null) continue;
     const price = priceOf(deps, row.model);
     if (price === null) continue;
     spend +=
-      row.usage.input * price.input +
-      row.usage.output * price.output +
-      row.usage.cacheRead * price.cacheRead +
-      row.usage.cacheCreation * price.cacheCreation;
+      row.input_tokens * price.input +
+      row.output_tokens * price.output +
+      row.cache_read_tokens * price.cacheRead +
+      row.cache_creation_tokens * price.cacheCreation;
   }
   return { spendUsd: spend, month };
 }
@@ -242,6 +256,7 @@ type JobRow = {
   source: string;
   attempts: number;
   verdict_id: string | null;
+  review_text_id: string | null;
 };
 
 async function reclaimStale(
@@ -264,6 +279,8 @@ async function reportIntake(
 ): Promise<void> {
   const sql = deps.moderatorSql;
   const nowIso = minuteIso(now);
+  const mode: ModerationMode = deps.mode ?? "observe";
+  const promptVersion = deps.promptVersion ?? PROMPT_VERSION;
   const grouped = (await sql`
     select r.stitch_id as stitch_id,
            s.hidden_at as hidden_at, s.quarantined_at as quarantined_at,
@@ -289,7 +306,10 @@ async function reportIntake(
   }[];
   for (const group of grouped) {
     if (group.hidden_at !== null && group.quarantined_at === null) {
-      // Already hidden: no model call, reports actioned (plan 20).
+      // Already hidden: no model call. Enforce actions the reports;
+      // observe leaves them open for stewards (F-12: observe never
+      // dispositions steward work).
+      if (mode === "observe") continue;
       const rows = (await sql`
         update reports set status = 'actioned', decided_at = ${nowIso}::timestamptz
         where stitch_id = ${group.stitch_id} and status = 'open'
@@ -304,16 +324,43 @@ async function reportIntake(
         and status in ('pending', 'processing')
       limit 1`) as unknown as { id: string }[];
     if (live.length > 0) continue;
+    // F-5: at most one tier-2 read per stitch per prompt version
+    // unless a NEW weighted report arrives after that read (the M5
+    // 24 h rule). Refused/proposed-hide verdicts leave the old
+    // reports open; without this gate every drain re-calls them.
+    // Minute truncation makes same-minute arrivals indistinguishable
+    // (>=), which can reopen once; the next verdict's minute then
+    // blocks further loops.
     const verdictRows = (await sql`
       select created_at from moderation_verdicts
       where stitch_id = ${group.stitch_id} and tier = 2
-      order by created_at desc, id desc limit 1`) as unknown as {
+        and prompt_version = ${promptVersion}
+      order by seq desc limit 1`) as unknown as {
       created_at: Date | string;
     }[];
     const lastVerdict = verdictRows[0];
-    if (lastVerdict !== undefined && group.weight_sum < 3) {
+    if (lastVerdict !== undefined) {
+      const lastIso = new Date(lastVerdict.created_at).toISOString();
+      const newRows = (await sql`
+        select coalesce(sum(
+          case
+            when u.created_at is null then 0
+            when u.created_at > ${nowIso}::timestamptz - interval '8 days' then 0
+            when u.created_at > ${nowIso}::timestamptz - interval '31 days' then 1
+            when u.created_at > ${nowIso}::timestamptz - interval '366 days' then 2
+            else 3
+          end), 0)::int as new_weight
+        from reports r
+        left join "user" u on u.id = r.reporter_id
+        where r.stitch_id = ${group.stitch_id} and r.status = 'open'
+          and r.created_at >= ${lastIso}::timestamptz`) as unknown as {
+        new_weight: number;
+      }[];
+      const newWeight = Number(newRows[0]?.new_weight ?? 0);
       const ageMs = now.getTime() - new Date(lastVerdict.created_at).getTime();
-      if (ageMs <= DAY_MS) continue;
+      const reopen =
+        newWeight >= 3 || (newWeight >= 1 && ageMs > DAY_MS);
+      if (!reopen) continue;
     }
     const done = (await sql`
       select id from moderation_review_jobs
@@ -348,7 +395,8 @@ async function claimNext(
   const nowIso = minuteIso(now);
   const candidates = (await sql`
     select j.id as id, j.stitch_id as stitch_id, j.source as source,
-           j.attempts as attempts, j.verdict_id as verdict_id
+           j.attempts as attempts, j.verdict_id as verdict_id,
+           j.review_text_id as review_text_id
     from moderation_review_jobs j
     left join stitches s on s.id = j.stitch_id
     where j.status = 'pending'
@@ -371,7 +419,7 @@ async function claimNext(
     set status = 'processing', attempts = attempts + 1,
         updated_at = ${nowIso}::timestamptz
     where id = ${candidate.id} and status = 'pending'
-    returning id, stitch_id, source, attempts, verdict_id`) as unknown as JobRow[];
+    returning id, stitch_id, source, attempts, verdict_id, review_text_id`) as unknown as JobRow[];
   return claimed[0] ?? null;
 }
 
@@ -385,10 +433,10 @@ async function insertTier2Verdict(
   const sql = deps.moderatorSql;
   const rows = (await sql`
     insert into moderation_verdicts
-      (stitch_id, tier, verdict, reason, confidence, model, prompt_version, mode, usage)
+      (stitch_id, tier, verdict, reason, confidence, model, provider_model, prompt_version, mode, usage)
     values (${stitchId}, 2, ${call.result.verdict}, ${call.result.reason},
       ${nullConfidence ? null : String(call.result.confidence)},
-      ${call.model}, ${call.promptVersion}, ${mode},
+      ${call.model}, ${call.providerModel ?? null}, ${call.promptVersion}, ${mode},
       ${call.usage !== undefined ? JSON.stringify(call.usage) : null}::jsonb)
     returning id`) as unknown as { id: string }[];
   const id = rows[0]?.id;
@@ -452,6 +500,7 @@ function systemDeps(
 type RichTier2Result = Tier2Result & {
   usage?: Usage;
   model?: string;
+  providerModel?: string | null;
   promptVersion?: string;
 };
 
@@ -471,6 +520,7 @@ async function defaultTier2Call(
     return {
       result: judged.result,
       model: judged.model,
+      providerModel: judged.providerModel ?? null,
       promptVersion,
       usage: judged.usage ?? undefined,
     };
@@ -478,23 +528,19 @@ async function defaultTier2Call(
   const raw = (await deps.moderator.tier2(input)) as RichTier2Result;
   return {
     result: raw,
+    // F-1: plain moderators report no registry id; fall back to the
+    // configured tier-2 id (deps.modelT2), never a provider string.
     model: raw.model ?? deps.modelT2 ?? "unknown",
+    providerModel: raw.providerModel ?? null,
     promptVersion: raw.promptVersion ?? promptVersion,
     usage: raw.usage,
   };
 }
 
 function validTier2Result(result: Tier2Result): boolean {
-  return (
-    typeof result === "object" &&
-    result !== null &&
-    (TIER2_VERDICTS as readonly string[]).includes(result.verdict) &&
-    (TIER2_REASONS as readonly string[]).includes(result.reason) &&
-    typeof result.confidence === "number" &&
-    Number.isFinite(result.confidence) &&
-    result.confidence >= 0 &&
-    result.confidence <= 1
-  );
+  // Closed shape, note-is-a-string, and verdict/reason pairing all
+  // live in moderate.ts's validator (review fixes F-4/F-17).
+  return validateTier2Result(result) !== null;
 }
 
 type StitchRowFull = {
@@ -528,7 +574,8 @@ async function applyKeepEffects(
     const threadRows = (await sql`
       select t.title as title,
              (select o.text from stitches o
-              where o.thread_id = t.id and o.seq = 1) as opening_text
+              where o.thread_id = t.id and o.seq = 1
+                and o.hidden_at is null) as opening_text
       from threads t where t.id = ${stitch.thread_id} limit 1`) as unknown as {
       title: string | null;
       opening_text: string | null;
@@ -572,13 +619,16 @@ async function processStitchJob(
   }
   const quarantined = stitch.quarantined_at !== null;
   if (stitch.hidden_at !== null && !quarantined) {
-    // Already hidden: no model call, reports actioned, job done.
-    const nowIso = minuteIso(now);
-    const rows = (await sql`
-      update reports set status = 'actioned', decided_at = ${nowIso}::timestamptz
-      where stitch_id = ${stitchId} and status = 'open'
-      returning id`) as unknown as { id: string }[];
-    stats.reportsActioned = (stats.reportsActioned ?? 0) + rows.length;
+    // Already hidden: no model call, job done. Enforce actions the
+    // reports; observe leaves them for stewards (F-12).
+    if (mode !== "observe") {
+      const nowIso = minuteIso(now);
+      const rows = (await sql`
+        update reports set status = 'actioned', decided_at = ${nowIso}::timestamptz
+        where stitch_id = ${stitchId} and status = 'open'
+        returning id`) as unknown as { id: string }[];
+      stats.reportsActioned = (stats.reportsActioned ?? 0) + rows.length;
+    }
     await finishJob(deps, job.id, job.verdict_id, now);
     return;
   }
@@ -587,10 +637,11 @@ async function processStitchJob(
   // stored verdict without a new model call.
   if (job.verdict_id !== null) {
     const verdictRows = (await sql`
-      select verdict, reason from moderation_verdicts
+      select verdict, reason, confidence from moderation_verdicts
       where id = ${job.verdict_id} limit 1`) as unknown as {
       verdict: string;
       reason: string;
+      confidence: string | number | null;
     }[];
     const stored = verdictRows[0];
     if (stored === undefined || mode === "observe") {
@@ -614,17 +665,29 @@ async function processStitchJob(
       );
       stats.kept = (stats.kept ?? 0) + 1;
     } else if (stored.verdict === "hide") {
-      const applied = await applyHideEffect(
-        deps,
-        stitch,
-        stored.reason as Tier2Reason,
-        job.verdict_id,
-        "",
-        now,
-        stats,
-        true,
-      );
-      if (applied === "hidden") stats.hidden = (stats.hidden ?? 0) + 1;
+      // F-4: a stored hide applies only if it still passes the gate.
+      const eligible = tier2HideEligible({
+        verdict: "hide",
+        reason: stored.reason as Tier2Reason,
+        confidence:
+          stored.confidence === null ? 0 : Number(stored.confidence),
+        note: "",
+      });
+      if (eligible) {
+        const applied = await applyHideEffect(
+          deps,
+          stitch,
+          stored.reason as Tier2Reason,
+          job.verdict_id,
+          "",
+          now,
+          stats,
+          true,
+        );
+        if (applied === "hidden") stats.hidden = (stats.hidden ?? 0) + 1;
+      } else {
+        stats.proposedHide = (stats.proposedHide ?? 0) + 1;
+      }
     }
     await finishJob(deps, job.id, job.verdict_id, now);
     return;
@@ -650,7 +713,7 @@ async function processStitchJob(
     select verdict, reason, confidence from moderation_verdicts
     where stitch_id = ${stitchId} and tier = 1
       and verdict in ('pass', 'hold', 'reject')
-    order by created_at desc, id desc limit 1`) as unknown as {
+    order by seq desc limit 1`) as unknown as {
     verdict: string;
     reason: string;
     confidence: string | number | null;
@@ -727,6 +790,11 @@ async function processStitchJob(
       mode,
       invalid,
     );
+    if (!invalid && result.verdict === "keep" && quarantined) {
+      await aiPublishQuarantined(systemDeps(deps, now), {
+        stitchId: stitch.id,
+      });
+    }
     await finishJob(deps, job.id, verdictId, now);
     return;
   }
@@ -765,7 +833,13 @@ async function processStitchJob(
     stats.kept = (stats.kept ?? 0) + 1;
     return;
   }
-  // hide
+  // hide — F-4 gate: confidence floor + hide-eligible reason, else
+  // the verdict stands as a steward suggestion (proposed-hide).
+  if (!tier2HideEligible(result)) {
+    await finishJob(deps, job.id, verdictId, now);
+    stats.proposedHide = (stats.proposedHide ?? 0) + 1;
+    return;
+  }
   const applied = await applyHideEffect(
     deps,
     stitch,
@@ -798,7 +872,8 @@ async function processStitchJob(
 }
 
 /**
- * Returns "hidden", "proposed" (reply-aware deferral, job completes),
+ * Returns "hidden", "noop" (already hidden by a steward; job
+ * completes), "proposed" (reply-aware deferral, job completes),
  * or "deferred" (quantisation window still open; caller re-queues).
  */
 async function applyHideEffect(
@@ -810,7 +885,7 @@ async function applyHideEffect(
   now: Date,
   stats: JobStats,
   isEffectDue: boolean,
-): Promise<"hidden" | "proposed" | "deferred"> {
+): Promise<"hidden" | "noop" | "proposed" | "deferred"> {
   const sql = deps.moderatorSql;
   const quarantined = stitch.quarantined_at !== null;
   if (reason !== "legal-floor") {
@@ -832,14 +907,16 @@ async function applyHideEffect(
       return "deferred";
     }
   }
-  await aiHideStitch(systemDeps(deps, now), {
+  const hideResult = await aiHideStitch(systemDeps(deps, now), {
     stitchId: stitch.id,
     reason,
     verdictId,
     category: categoryForReason(reason, note),
     note,
   });
-  return "hidden";
+  // F-17: a no-op (steward hid it after our load) is not a hide —
+  // the job finishes without inflating hidden stats.
+  return hideResult.applied ? "hidden" : "noop";
 }
 
 type ReviewTextRow = {
@@ -874,18 +951,28 @@ async function processSecondReadJob(
 ): Promise<void> {
   const sql = deps.moderatorSql;
   const mode: ModerationMode = deps.mode ?? "observe";
+  // F-11: the job names its text (review_text_id) — never pair by
+  // oldest-unprocessed order across writers.
+  if (job.review_text_id === null) {
+    await finishJob(deps, job.id, null, now);
+    return;
+  }
   const textRows = (await sql`
     select rt.id as id, rt.text as text, rt.form as form,
            rt.writer_id as writer_id, a.id as attempt_id,
            a.stitch_id as attempt_stitch_id, a.screens as screens
     from moderation_review_texts rt
     join moderation_attempts a on a.id = rt.attempt_id
-    where a.screens ? 'secondReadThreadId'
-      and coalesce((a.screens ->> 'secondReadDone')::boolean, false) = false
-    order by rt.created_at asc, rt.id asc
-    limit 1`) as unknown as ReviewTextRow[];
+    where rt.id = ${job.review_text_id} limit 1`) as unknown as ReviewTextRow[];
   const reviewText = textRows[0];
   if (reviewText === undefined) {
+    await finishJob(deps, job.id, null, now);
+    return;
+  }
+  // Crash retry after disposition: effects already landed (cache
+  // insert is idempotent, the done marker precedes the notice), so
+  // a retry only finishes the job — no second call, no second bell.
+  if (reviewText.screens.secondReadDone === true) {
     await finishJob(deps, job.id, null, now);
     return;
   }
@@ -949,25 +1036,33 @@ async function processSecondReadJob(
         ${call.promptVersion})
       on conflict (text_hash, form, writer_id) where scope = 'writer'
       do nothing`;
+    await markReviewTextDone(deps, reviewText.attempt_id, "keep");
     if (mode === "enforce") {
       await sql`
         select restricted.ai_notify_second_read(
           ${reviewText.id}::uuid, 'second-read-kept')`;
     }
-    await markReviewTextDone(deps, reviewText.attempt_id, "keep");
     await finishJob(deps, job.id, null, now);
     stats.kept = (stats.kept ?? 0) + 1;
+    return;
+  }
+  // hide — F-4 gate: an ineligible hide (low confidence or wrong
+  // reason) sends no notice; the steward queue carries the refusal.
+  if (!tier2HideEligible(result)) {
+    await markReviewTextDone(deps, reviewText.attempt_id, "refused");
+    await finishJob(deps, job.id, null, now);
+    stats.refused = (stats.refused ?? 0) + 1;
     return;
   }
   // hide: category notice when the attempt names a thread stitch
   // (the definer resolves through it); otherwise no bell row can
   // be written in v1 (notifications require a thread).
+  await markReviewTextDone(deps, reviewText.attempt_id, "hide");
   if (mode === "enforce") {
     await sql`
       select restricted.ai_notify_second_read(
         ${reviewText.id}::uuid, ${categoryForReason(result.reason, result.note)})`;
   }
-  await markReviewTextDone(deps, reviewText.attempt_id, "hide");
   await finishJob(deps, job.id, null, now);
 }
 
@@ -984,6 +1079,12 @@ export async function drainAiReviews(
   const deadlineMs = deps.deadlineMs ?? 50_000;
   const batchMax = deps.batchMax ?? REVIEW_BATCH_MAX;
   const realStart = Date.now();
+
+  // F-7: unset MODERATION_MODEL_T1 builds no moderator (see
+  // createModeratorFromEnv); the whole drain then stays off.
+  if (deps.moderator === null && deps.tier2Call === undefined) {
+    return stats;
+  }
 
   stats.reclaimed = await reclaimStale(deps, now);
 
@@ -1046,10 +1147,6 @@ export async function drainAiReviews(
   }
 
   await reportIntake(deps, stats, now);
-
-  if (deps.moderator === null && deps.tier2Call === undefined) {
-    return stats;
-  }
 
   let claimed = 0;
   let guard = 0;

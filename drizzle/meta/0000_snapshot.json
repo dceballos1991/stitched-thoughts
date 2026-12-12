@@ -1,5 +1,5 @@
 {
-  "id": "0e47841b-4d5b-44db-bc04-93cddaf64677",
+  "id": "27c6482b-7fdb-4004-be70-f33a9df09b86",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2497,6 +2497,23 @@
       "name": "moderation_actions",
       "schema": "",
       "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "moderation_actions_seq_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
         "id": {
           "name": "id",
           "type": "uuid",
@@ -2555,7 +2572,29 @@
           "default": "date_trunc('minute', now())"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "moderation_actions_stitch_seq_idx": {
+          "name": "moderation_actions_stitch_seq_idx",
+          "columns": [
+            {
+              "expression": "stitch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "moderation_actions_actor_id_user_id_fk": {
           "name": "moderation_actions_actor_id_user_id_fk",
@@ -2707,6 +2746,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "provider_model": {
+          "name": "provider_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "prompt_version": {
           "name": "prompt_version",
@@ -2868,6 +2913,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "review_text_id": {
+          "name": "review_text_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2954,6 +3005,19 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "jobs_review_text_fk": {
+          "name": "jobs_review_text_fk",
+          "tableFrom": "moderation_review_jobs",
+          "tableTo": "moderation_review_texts",
+          "columnsFrom": [
+            "review_text_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2967,6 +3031,10 @@
         "moderation_review_jobs_stitch_shape": {
           "name": "moderation_review_jobs_stitch_shape",
           "value": "(\"moderation_review_jobs\".\"source\" = 'second-read' AND \"moderation_review_jobs\".\"stitch_id\" IS NULL) OR (\"moderation_review_jobs\".\"source\" <> 'second-read' AND \"moderation_review_jobs\".\"stitch_id\" IS NOT NULL)"
+        },
+        "moderation_review_jobs_text_shape": {
+          "name": "moderation_review_jobs_text_shape",
+          "value": "(\"moderation_review_jobs\".\"source\" = 'second-read' AND \"moderation_review_jobs\".\"review_text_id\" IS NOT NULL) OR (\"moderation_review_jobs\".\"source\" <> 'second-read' AND \"moderation_review_jobs\".\"review_text_id\" IS NULL)"
         },
         "moderation_review_jobs_status_shape": {
           "name": "moderation_review_jobs_status_shape",
@@ -3245,6 +3313,23 @@
       "name": "moderation_verdicts",
       "schema": "",
       "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "moderation_verdicts_seq_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
         "id": {
           "name": "id",
           "type": "uuid",
@@ -3287,6 +3372,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "provider_model": {
+          "name": "provider_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "prompt_version": {
           "name": "prompt_version",
@@ -3332,6 +3423,27 @@
             },
             {
               "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "moderation_verdicts_created_model_idx": {
+          "name": "moderation_verdicts_created_model_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "model",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

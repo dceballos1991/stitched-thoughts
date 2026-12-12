@@ -1,7 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -31,6 +33,11 @@ const REASON_LIST =
 export const moderationVerdicts = pgTable(
   "moderation_verdicts",
   {
+    // Monotonic insertion order (review fix F-8): timestamps are
+    // minute-truncated, so created_at ties must never fall back to uuid.
+    seq: bigint("seq", { mode: "number" })
+      .generatedAlwaysAsIdentity()
+      .notNull(),
     id: uuid("id").defaultRandom().primaryKey(),
     stitchId: uuid("stitch_id")
       .notNull()
@@ -39,7 +46,10 @@ export const moderationVerdicts = pgTable(
     verdict: text("verdict").notNull(),
     reason: text("reason").notNull(),
     confidence: numeric("confidence", { precision: 4, scale: 3 }),
+    // Configured registry id we called (review fix F-1: the pricing
+    // key); provider_model keeps the vendor-reported id for audit.
     model: text("model").notNull(),
+    providerModel: text("provider_model"),
     promptVersion: text("prompt_version").notNull(),
     mode: text("mode").notNull(),
     usage: jsonb("usage"),
@@ -52,6 +62,11 @@ export const moderationVerdicts = pgTable(
       table.stitchId,
       table.tier,
       table.createdAt,
+    ),
+    // Monthly spend rollup (F-9): one indexed aggregate by model.
+    index("moderation_verdicts_created_model_idx").on(
+      table.createdAt,
+      table.model,
     ),
     check("moderation_verdicts_tier_shape", sql`${table.tier} IN (1, 2)`),
     check(
@@ -93,6 +108,7 @@ export const moderationAttempts = pgTable(
     unit: text("unit").notNull(),
     units: integer("units").notNull(),
     model: text("model").notNull(),
+    providerModel: text("provider_model"),
     promptVersion: text("prompt_version").notNull(),
     mode: text("mode").notNull(),
     overCap: boolean("over_cap").notNull().default(false),
@@ -145,6 +161,10 @@ export const moderationReviewJobs = pgTable(
     verdictId: uuid("verdict_id").references(() => moderationVerdicts.id, {
       onDelete: "set null",
     }),
+    // Second-read pairing (review fix F-11): the job names its text.
+    // FK below carries an explicit short name (the auto name exceeds
+    // Postgres's 63-byte identifier limit).
+    reviewTextId: uuid("review_text_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .default(minuteNow),
@@ -168,6 +188,15 @@ export const moderationReviewJobs = pgTable(
     check(
       "moderation_review_jobs_stitch_shape",
       sql`(${table.source} = 'second-read' AND ${table.stitchId} IS NULL) OR (${table.source} <> 'second-read' AND ${table.stitchId} IS NOT NULL)`,
+    ),
+    foreignKey({
+      columns: [table.reviewTextId],
+      foreignColumns: [moderationReviewTexts.id],
+      name: "jobs_review_text_fk",
+    }).onDelete("cascade"),
+    check(
+      "moderation_review_jobs_text_shape",
+      sql`(${table.source} = 'second-read' AND ${table.reviewTextId} IS NOT NULL) OR (${table.source} <> 'second-read' AND ${table.reviewTextId} IS NULL)`,
     ),
     check(
       "moderation_review_jobs_status_shape",

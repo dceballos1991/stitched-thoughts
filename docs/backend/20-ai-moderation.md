@@ -9,8 +9,10 @@ and are reviewed asynchronously by a tier-2 model with full thread context; and 
 judged attempt, verdict, and review job lands in plan 10's queue world,
 where stewards oversee AI decisions and may reverse an AI hide. Production
 ships in **observe** mode until the held-out eval gate passes: verdicts are
-recorded and shown to stewards as suggestions, and nothing is rejected,
-quarantined, or hidden automatically. Writing never blocks on a model
+recorded and shown to stewards as suggestions, low-effort rejects and AI
+hides do not take effect — but a suspected legal-floor quarantine holds
+in **both** modes (review fix F-6: M1 fail-closed for the legal floor
+overrides observe). Writing never blocks on a model
 outage outside the legal-floor quarantine: timeouts, refusals, and a missing
 API key fail open to publish-plus-review. No vendor is chosen in code (M11): the provider sits behind one
 `moderate()` interface in `src/lib/moderation`, called through the Vercel
@@ -291,8 +293,8 @@ routing rules:
 - `quarantine` — unpublished (M1). Reached when the reason is
   `legal-floor` at either verdict value, or the deterministic legal screen
   fired, or the call failed (refusal, parse failure, truncation, timeout)
-  while that screen had fired. In observe mode quarantine never happens:
-  the stitch publishes and the attempt is recorded as a suggestion (§Modes).
+  while that screen had fired. Quarantine applies in both modes (F-6):
+  observe suppresses only the low-effort reject and AI hides (§Modes).
 - `"unavailable"` — missing provider key for the configured id, SDK
   timeout, network error, 5xx, exhausted retries → publish and queue
   tier 2 (`source: "fail-open"`), unless the legal screen fired (then
@@ -330,9 +332,12 @@ is read at call time in `moderateAtWrite` and in the tier-2 worker — never
 baked into prompts (the model must not know, and its verdict distribution
 must not shift when the house flips the switch). Observe: every disposition
 is computed, recorded (attempt, verdict, job rows), and shown in the queue
-as a suggestion; the publish flow ignores `reject` and `quarantine`
-(publishes normally), and the worker records tier-2 verdicts without
-hiding, dismissing reports, or stamping bell quotes. A steward may still
+as a suggestion; the publish flow suppresses only the low-effort `reject`
+(publishes normally) while a legal-floor `quarantine` still holds the
+stitch unpublished in both modes (F-6), and the worker records tier-2
+verdicts without hiding, dismissing reports, or stamping bell quotes —
+except that a tier-2 `keep` still publishes a quarantined stitch, since
+the hold is released, not suppressed. A steward may still
 hide by hand through plan 10's human path — that is a human hide, with
 human-hide reversal rights. Enforce: dispositions act (§publish flow,
 §Tier-2 worker). Switching observe → enforce is a deploy-time env change
@@ -543,12 +548,12 @@ network round trip (D-39). Concretely, in each core, after validation:
      stamped quoteless (`stitch_lead` NULL) until tier 2 clears them
      (§Tier-2 worker) — plan 05 step 10's stamp becomes conditional on
      `moderation.disposition`.
-   In observe mode every disposition publishes normally (steps 4's reject
-   and quarantine branches are inert): verdict, attempt, and job rows are
-   written exactly as above, holds/fail-opens still queue tier-2
-   suggestions, sampled passes queue too (so observe-mode tier-2 volume
-   forecasts enforce-mode cost), and bell quotes stamp normally (nothing
-   is pending a decision the house will act on).
+   In observe mode the low-effort reject branch is inert (the stitch
+   publishes and records as a suggestion) but the quarantine branch
+   still holds (F-6): verdict, attempt, and job rows are written exactly
+   as above, holds/fail-opens still queue tier-2 suggestions, sampled
+   passes queue too (so observe-mode tier-2 volume forecasts enforce-mode
+   cost), and bell quotes stamp normally for published stitches.
 5. **Knotted/full/twice-in-row failures still surface from inside the
    transaction** (steps 3–5 of plan 05) exactly as today: a stitch tier-1
    passed can still refuse as `knotted` under the lock, and that refusal
@@ -813,8 +818,10 @@ advisory lock, `job_runs` lifecycle, counts-only stats) as
     queue as needing a steward; never auto-hide on error). The `failed`
     status is reserved and unused in v1.
   - Observe mode: the verdict row, job completion, and queue suggestion
-    are recorded; no hide, dismiss, stamp, clear, or notice happens. A
-    steward acts by hand if they choose.
+    are recorded; no hide, dismiss, stamp, or notice happens — except a
+    `keep` still publishes a quarantined stitch (F-6: the legal-floor
+    hold releases on a keep in both modes). A steward acts by hand if
+    they choose.
 - Failure defaults (the full table, binding on any provider swap): tier 1 —
   timeout/network/no-key → publish + `fail-open` queue (quarantine only if
   the legal screen fired); refusal/parse/truncation/schema-invalid →
@@ -989,9 +996,11 @@ tier-1 disposition paths throw them), reveal-client's mapping table.
   magic-link only). Appeals beyond the second read have no new surface in
   v1; safety copy (§Privacy copy) says stewards review AI hides and can
   restore words.
-- Observe mode: no writer-visible difference from today, at either tier.
-  Rejects and quarantines publish; tier-2 suggestions hide nothing. The
-  reject state's second-read offer does not appear (nothing was refused).
+- Observe mode: low-effort rejects publish and tier-2 suggestions hide
+  nothing, but a legal-floor quarantine still holds the stitch with the
+  waiting copy below — the one writer-visible difference observe keeps
+  (F-6). The reject state's second-read offer does not appear (nothing
+  was refused).
 - Over-cap: indistinguishable from pass (publish, no queue); the flag is
   steward-side only.
 
@@ -1207,8 +1216,11 @@ All server-only, declared in `src/lib/env.ts` + `.env.example` by WP-A
 Opus-ratified exceptions, recorded here so 01's invariant — one
 declaration site — still holds). **Every moderation variable is optional;
 a missing model id means moderation is off** (M11): unset
-`MODERATION_MODEL_T1` ⇒ the publish flow skips moderation entirely —
-no model call and no attempt, verdict, or job rows — sim unaffected. Nothing here joins
+`MODERATION_MODEL_T1` ⇒ moderation is fully off everywhere (review fix
+F-7) — the publish flow skips moderation entirely (no model call and no
+attempt, verdict, or job rows), tier 2 never drains, report intake
+creates no jobs, second-read submissions refuse, and the cron route is
+a no-op — sim unaffected. Nothing here joins
 `REQUIRED_IN_PRODUCTION`: an unconfigured deploy is a valid observe/off
 deploy, never a boot failure. Previews carry no provider keys (R14
 pattern): preview publishes fail open without queueing, tier-2 drains
@@ -1438,8 +1450,9 @@ moderation off; `MODERATION_MODE` unset ⇒ observe).
   ⇒ `second-read` again with no second row or debit; hold/pass/sample ⇒
   published + verdict + attempt (+ job), quoteless fan-out iff held/
   fail-open/sampled in enforce; unavailable (throwing + hanging fakes) ⇒
-  published + `fail-open` job; observe mode ⇒ reject/quarantine/hide all
-  publish/record-only (the matrix above re-run with mode flipped);
+  published + `fail-open` job; observe mode ⇒ low-effort reject publishes/record-only while
+  quarantine still holds and tier-2 hides stay suggestions (the matrix
+  above re-run with mode flipped, F-6);
   retry after success ⇒ moderator called zero times; retry after reject
   with edited text ⇒ re-moderated; over-cap writer ⇒ published, no job,
   call not made, attempt flagged; knotted-under-lock after pass ⇒

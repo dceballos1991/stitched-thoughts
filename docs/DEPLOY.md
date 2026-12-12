@@ -506,8 +506,10 @@ never appear).
 Written by WP-F; the founder executes every step. No worker performs
 account, key, retention, or mode work. Until step 5 records a green
 gate, production runs `MODERATION_MODE=observe` (verdicts recorded as
-suggestions, nothing rejected, quarantined, or hidden automatically)
-or moderation off (unset `MODERATION_MODEL_T1`, the safe first deploy).
+suggestions; low-effort rejects publish and AI hides do not take
+effect, but suspected legal-floor content still quarantines in both
+modes, F-6) or moderation off (unset `MODERATION_MODEL_T1`, the safe
+first deploy — T1 unset turns every AI path off, F-7).
 
 1. Provider keys. Create the API key(s) the configured models need in
    each provider console and set them in production env only

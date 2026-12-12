@@ -22,6 +22,8 @@ import {
   mashScreen,
   parseEvalArgs,
   parseEvalJsonl,
+  productionSendWarnings,
+  resolveReversalExportPath,
   percentile,
   runItemsForModel,
   selectReversalExports,
@@ -548,6 +550,50 @@ describe("reversal export selection", () => {
     expect(appended[0]?.id).toBe("rev-001");
     expect(appended[0]?.split).toBe("dev");
     expect(skipped).toHaveLength(4);
+  });
+
+  it("F-10: production texts refuse any vendor without --include-production", () => {
+    const { appended } = selectReversalExports([base], allItems);
+    const items = appended;
+    expect(() =>
+      productionSendWarnings(items, ["anthropic/claude-haiku-5-5"], false),
+    ).toThrow(/Anthropic/);
+    expect(() =>
+      productionSendWarnings(items, ["anthropic/claude-haiku-5-5"], false),
+    ).toThrow(/--include-production/);
+    const warnings = productionSendWarnings(
+      items,
+      ["anthropic/claude-haiku-5-5", "deepinfra/openai/gpt-oss-20b"],
+      true,
+    );
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("anthropic/claude-haiku-5-5 (Anthropic)");
+    expect(warnings[1]).toContain("deepinfra/openai/gpt-oss-20b (DeepInfra)");
+    // Synthetic items never trigger the gate.
+    expect(productionSendWarnings(allItems.slice(0, 3), ["anthropic/claude-haiku-5-5"], false)).toEqual([]);
+  });
+
+  it("F-10: exports land only in the gitignored directory, never the committed set", () => {
+    const evalAbs = resolve(repoRoot, "docs/moderation/eval.jsonl");
+    expect(resolveReversalExportPath(repoRoot, null, evalAbs)).toBe(
+      resolve(repoRoot, "docs/moderation/exports/reversals.jsonl"),
+    );
+    expect(() =>
+      resolveReversalExportPath(repoRoot, "docs/moderation/eval.jsonl", evalAbs),
+    ).toThrow(/never land in the committed eval set/);
+    expect(() =>
+      resolveReversalExportPath(repoRoot, "docs/moderation/other.jsonl", evalAbs),
+    ).toThrow(/gitignored/);
+    expect(
+      resolveReversalExportPath(repoRoot, "/tmp/founder-exports/rev.jsonl", evalAbs),
+    ).toBe("/tmp/founder-exports/rev.jsonl");
+  });
+
+  it("F-10: --include-production and --export-out parse", () => {
+    const args = parseEvalArgs(["--include-production", "--export-out", "docs/moderation/exports/x.jsonl"]);
+    expect(args.includeProduction).toBe(true);
+    expect(args.exportOut).toBe("docs/moderation/exports/x.jsonl");
+    expect(parseEvalArgs([]).includeProduction).toBe(false);
   });
 });
 

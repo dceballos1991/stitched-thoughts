@@ -369,7 +369,7 @@ describeDb("WP-C moderation wiring (injected fakes, enforce/observe)", () => {
     expect(await jobsFor(second.id)).toEqual([{ source: "fail-open", status: "pending" }]);
   });
 
-  it("observe mode: reject and quarantine dispositions publish and record only", async () => {
+  it("observe mode: low-effort rejects publish; legal quarantine still holds (F-6)", async () => {
     const a = await seedWriter();
     const thread = await openSimple(a, "the harbour wall held steady");
     const rejectFake = fakeOf({ disposition: "reject", verdict: "reject", reason: "spam", confidence: 0.95 });
@@ -385,11 +385,80 @@ describeDb("WP-C moderation wiring (injected fakes, enforce/observe)", () => {
 
     const quarantineFake = fakeOf({ disposition: "quarantine", verdict: "reject", reason: "legal-floor" });
     const c = await seedWriter({ moderate: quarantineFake.moderate, mode: "observe" });
-    const second = await addStitchCore(
-      { threadId: thread.id, text: "words that would wait in enforce mode", signature: "named", clientMutationId: mid() },
+    // F-6 (Opus ruling): legal-floor quarantine applies in observe
+    // too — the stitch holds unpublished and the writer sees
+    // second-read. Only low-effort rejects are suppressed.
+    await expect(
+      addStitchCore(
+        { threadId: thread.id, text: "words that wait in both modes now", signature: "named", clientMutationId: mid() },
+        c.deps,
+      ),
+    ).rejects.toMatchObject({ code: "second-read" });
+    const heldRows = (await owner().sql`
+      select id, hidden_at, quarantined_at from stitches
+      where thread_id = ${thread.id} and quarantined_at is not null`) as unknown as {
+      id: string;
+      hidden_at: string | null;
+      quarantined_at: string | null;
+    }[];
+    expect(heldRows).toHaveLength(1);
+    expect(heldRows[0]?.hidden_at).not.toBeNull();
+    expect(await jobsFor(heldRows[0]?.id as string)).toHaveLength(1);
+  });
+
+  it("F-13: quarantined publishes fire no stitch_published analytics", async () => {
+    const a = await seedWriter();
+    const thread = await openSimple(a, "the harbour wall held steady");
+    const events: string[] = [];
+    const quarantineFake = fakeOf({ disposition: "quarantine", verdict: "reject", reason: "legal-floor" });
+    const b = await seedWriter({ moderate: quarantineFake.moderate, mode: "enforce" });
+    b.deps.trackAggregate = async (event) => {
+      events.push(event);
+    };
+    await expect(
+      addStitchCore(
+        { threadId: thread.id, text: "held words never count as published", signature: "named", clientMutationId: mid() },
+        b.deps,
+      ),
+    ).rejects.toMatchObject({ code: "second-read" });
+    expect(events).not.toContain("stitch_published");
+    // Control: a normal pass still counts.
+    const c = await seedWriter({ moderate: fakeOf({}).moderate, mode: "enforce" });
+    c.deps.trackAggregate = async (event) => {
+      events.push(event);
+    };
+    await addStitchCore(
+      { threadId: thread.id, text: "a counted sincere continuation here", signature: "named", clientMutationId: mid() },
       c.deps,
     );
-    expect((await stitchRow(second.id))?.quarantined_at).toBeNull();
+    expect(events).toContain("stitch_published");
+  });
+
+  it("F-14: concurrent publishes cannot overshoot the judged-attempt cap", async () => {
+    const fake = fakeOf({});
+    const b = await seedWriter({ moderate: fake.moderate, mode: "enforce" });
+    for (let i = 0; i < 39; i += 1) {
+      await rateLimitRecord("ai-write", b.userId, owner().sql as never);
+    }
+    await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        openThreadCore(
+          {
+            form: "fragment",
+            title: null,
+            text: `concurrent sincere opening number ${i} today`,
+            signature: "named",
+            useSeed: false,
+            tags: [],
+            clientMutationId: mid(),
+          },
+          b.deps,
+        ),
+      ),
+    );
+    // Exactly one caller wins the last judged slot; the rest publish
+    // over-cap without a model call.
+    expect(fake.calls).toBe(1);
   });
 
   it("over-cap writer publishes with no call, no job, flagged attempt", async () => {

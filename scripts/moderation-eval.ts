@@ -18,8 +18,8 @@
 // the runner-local interim copies for them at merge, so the eval scores
 // the exact path production runs. The gate (test split only,
 // provisional items excluded) follows M8/M12/M13.5.
-import { appendFile, readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getEnv, type Env } from "../src/lib/env";
 import {
@@ -954,7 +954,74 @@ export type EvalArgs = {
   jsonl: string | null;
   evalPath: string | null;
   exportReversalsIn: string | null;
+  exportOut: string | null;
+  includeProduction: boolean;
 };
+
+/** Gitignored home for production-derived reversal texts (F-10). */
+export const REVERSAL_EXPORT_DIR = "docs/moderation/exports";
+export const DEFAULT_REVERSAL_EXPORT_PATH =
+  "docs/moderation/exports/reversals.jsonl";
+
+/** Production-derived items carry the `rev-` id stamp. */
+export function isProductionItem(item: EvalItem): boolean {
+  return item.id.startsWith("rev-");
+}
+
+/**
+ * Vendor gate for production texts (F-10): refuse to send any
+ * production-derived item to a candidate vendor without the explicit
+ * --include-production flag; with it, return the per-vendor warning
+ * lines naming exactly where the texts would go.
+ */
+export function productionSendWarnings(
+  items: readonly EvalItem[],
+  models: readonly string[],
+  includeProduction: boolean,
+): string[] {
+  const production = items.filter(isProductionItem);
+  if (production.length === 0) return [];
+  const vendors = models.map((modelId) => {
+    const label = resolveModelEntry(modelId as ModelId)?.vendorLabel ?? "unknown vendor";
+    return `${modelId} (${label})`;
+  });
+  if (!includeProduction) {
+    throw new EvalUsageError(
+      `${production.length} production-derived reversal item(s) would be sent to ${vendors.join(", ")}. ` +
+        "Refusing without --include-production: production texts go only to a vendor the founder explicitly names here.",
+    );
+  }
+  return vendors.map(
+    (vendor) =>
+      `warning: ${production.length} production-derived reversal item(s) will be sent to ${vendor} (--include-production).`,
+  );
+}
+
+/**
+ * Resolve where reversal exports may land (F-10): never the committed
+ * eval set, and inside the repo only under the gitignored exports
+ * directory. Paths outside the repo are the founder's own business.
+ */
+export function resolveReversalExportPath(
+  repoRoot: string,
+  exportOut: string | null,
+  evalPathAbs: string,
+): string {
+  const outAbs = resolve(repoRoot, exportOut ?? DEFAULT_REVERSAL_EXPORT_PATH);
+  if (outAbs === evalPathAbs) {
+    throw new EvalUsageError(
+      "reversal exports never land in the committed eval set; use the gitignored docs/moderation/exports/ directory.",
+    );
+  }
+  const rel = relative(repoRoot, outAbs);
+  const insideRepo = !rel.startsWith("..") && !rel.startsWith(`..${sep}`);
+  if (insideRepo && !rel.startsWith(`${REVERSAL_EXPORT_DIR}${sep}`)) {
+    throw new EvalUsageError(
+      `reversal export path must stay under the gitignored ${REVERSAL_EXPORT_DIR}/ directory (or outside the repo).`,
+    );
+  }
+  return outAbs;
+}
 
 export function parseEvalArgs(argv: readonly string[]): EvalArgs {
   const args: EvalArgs = {
@@ -968,6 +1035,8 @@ export function parseEvalArgs(argv: readonly string[]): EvalArgs {
     jsonl: null,
     evalPath: null,
     exportReversalsIn: null,
+    exportOut: null,
+    includeProduction: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i] as string;
@@ -1020,6 +1089,12 @@ export function parseEvalArgs(argv: readonly string[]): EvalArgs {
         break;
       case "--export-reversals":
         args.exportReversalsIn = value();
+        break;
+      case "--export-out":
+        args.exportOut = value();
+        break;
+      case "--include-production":
+        args.includeProduction = true;
         break;
       default:
         throw new EvalUsageError(`unknown flag ${flag}.`);
@@ -1114,7 +1189,23 @@ export function formatGateLine(report: ModelReport): string {
   ].join("; ");
 }
 
-async function runExportReversals(args: EvalArgs, evalPathAbs: string): Promise<number> {
+async function readJsonlIfPresent(path: string): Promise<EvalItem[]> {
+  try {
+    return parseEvalJsonl(await readFile(path, "utf8"));
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+async function runExportReversals(
+  args: EvalArgs,
+  evalPathAbs: string,
+  repoRoot: string,
+): Promise<number> {
+  // F-10: exports land in the gitignored directory, never the
+  // committed eval set a writer deletion could haunt forever.
+  const exportPathAbs = resolveReversalExportPath(repoRoot, args.exportOut, evalPathAbs);
   const candidateText = await readFile(resolve(args.exportReversalsIn as string), "utf8");
   const candidates: ReversalCandidate[] = [];
   for (const line of candidateText.split("\n")) {
@@ -1126,16 +1217,20 @@ async function runExportReversals(args: EvalArgs, evalPathAbs: string): Promise<
     }
     candidates.push(parsed as ReversalCandidate);
   }
-  const existing = parseEvalJsonl(await readFile(evalPathAbs, "utf8"));
+  const existing = [
+    ...parseEvalJsonl(await readFile(evalPathAbs, "utf8")),
+    ...(await readJsonlIfPresent(exportPathAbs)),
+  ];
   const { appended, skipped } = selectReversalExports(candidates, existing);
   if (appended.length > 0) {
+    await mkdir(dirname(exportPathAbs), { recursive: true });
     const lines = appended.map((item) => `${JSON.stringify(item)}\n`).join("");
-    await appendFile(evalPathAbs, lines, "utf8");
+    await appendFile(exportPathAbs, lines, "utf8");
   }
   const byReason = new Map<string, number>();
   for (const skip of skipped) byReason.set(skip.reason, (byReason.get(skip.reason) ?? 0) + 1);
   console.log(
-    `reversal export: appended ${appended.length}${appended.length > 0 ? ` (${appended[0]?.id}..${appended[appended.length - 1]?.id})` : ""}; skipped ${skipped.length}`,
+    `reversal export: appended ${appended.length}${appended.length > 0 ? ` (${appended[0]?.id}..${appended[appended.length - 1]?.id})` : ""} to ${exportPathAbs} (gitignored, never committed); skipped ${skipped.length}`,
   );
   for (const [reason, count] of byReason) console.log(`  skipped ${count}: ${reason}`);
   return 0;
@@ -1144,14 +1239,14 @@ async function runExportReversals(args: EvalArgs, evalPathAbs: string): Promise<
 async function main(): Promise<void> {
   const args = parseEvalArgs(process.argv.slice(2));
   const scriptDir = resolve(fileURLToPath(new URL(".", import.meta.url)));
+  const repoRoot = resolve(scriptDir, "..");
   const evalPathAbs = resolve(
-    scriptDir,
-    "..",
+    repoRoot,
     args.evalPath ?? "docs/moderation/eval.jsonl",
   );
 
   if (args.exportReversalsIn !== null) {
-    process.exitCode = await runExportReversals(args, evalPathAbs);
+    process.exitCode = await runExportReversals(args, evalPathAbs, repoRoot);
     return;
   }
 
@@ -1167,10 +1262,22 @@ async function main(): Promise<void> {
   const env = getEnv();
   assertModelKeysPresent(args.models, env);
 
-  const allItems = parseEvalJsonl(await readFile(evalPathAbs, "utf8"));
+  // Production-derived reversal texts live only in the gitignored
+  // exports file; merge them for scoring, gated per vendor (F-10).
+  const exportPathAbs = resolve(
+    repoRoot,
+    args.exportOut ?? DEFAULT_REVERSAL_EXPORT_PATH,
+  );
+  const allItems = [
+    ...parseEvalJsonl(await readFile(evalPathAbs, "utf8")),
+    ...(await readJsonlIfPresent(exportPathAbs)),
+  ];
   const items = filterItems(allItems, args.split, args.slice);
   if (items.length === 0) {
     throw new EvalUsageError("no eval items match the split/slice filter.");
+  }
+  for (const warning of productionSendWarnings(items, args.models, args.includeProduction)) {
+    console.log(warning);
   }
 
   const promptVersion = args.promptVersion ?? PROMPT_VERSION;

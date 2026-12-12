@@ -4,6 +4,7 @@ import { emailDomain } from "@/lib/auth/canonical-email";
 import {
   getRateLimitHits,
   recordRateLimitHit,
+  tryRecordRateLimitHit,
   type RateLimitSql,
 } from "./rate-limit-postgres";
 
@@ -137,6 +138,28 @@ export async function rateLimitAllow(
     start,
   );
   return hits < RATE_LIMITS[bucket].limit;
+}
+
+/**
+ * Atomic allow-and-record (review fix F-14): one statement decides
+ * and counts, so concurrent callers cannot overshoot the limit
+ * between a separate check and record. True when this hit fit.
+ */
+export async function rateLimitAllowAndRecord(
+  bucket: RateLimitBucket,
+  subject: string,
+  sqlClient?: RateLimitSql,
+): Promise<boolean> {
+  assertBucket(bucket);
+  const { start, expiresAt } = bucketWindow(bucket);
+  return tryRecordRateLimitHit(
+    resolveSql(sqlClient),
+    bucket,
+    hashSubject(subject),
+    start,
+    expiresAt,
+    RATE_LIMITS[bucket].limit,
+  );
 }
 
 /** Record one hit in the bucket's current window. */

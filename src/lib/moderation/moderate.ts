@@ -212,16 +212,23 @@ export class ModerationUnavailableError extends Error {
   }
 }
 
-/** A judged tier-1 read with its serving model and token usage. */
+/**
+ * A judged tier-1 read with its serving model and token usage.
+ * `model` is the configured registry id we called (the pricing key,
+ * review fix F-1); `providerModel` is the vendor-reported id kept
+ * separately for audit.
+ */
 export type JudgedTier1 = {
   result: Tier1Result;
   model: string;
+  providerModel?: string | null;
   usage: Usage | null;
 };
 
 export type JudgedTier2 = {
   result: Tier2Result;
   model: string;
+  providerModel?: string | null;
   usage: Usage | null;
 };
 
@@ -241,8 +248,10 @@ export type ModerateAtWriteOptions = {
   /**
    * House mode at call time. Omitted ⇒ the computed (enforce-shaped)
    * disposition is returned as-is. `"observe"` converts an effective
-   * `reject`/`quarantine` to `hold` (publish plus queue); the computed
-   * value stays on `ModerationOutcome.computedDisposition`.
+   * low-effort `reject` to `hold` (publish plus queue) — but never a
+   * legal-floor `quarantine` (review fix F-6: M1 fail-closed for the
+   * legal floor overrides observe); the computed value stays on
+   * `ModerationOutcome.computedDisposition`.
    */
   mode?: ModerationMode;
   timeoutMs?: number;
@@ -265,8 +274,10 @@ export type ModerationOutcome = {
   /** Attempt-row reason for failed calls (`borderline` on refusal/invalid). */
   attemptReason: Tier1Reason | null;
   failureKind: Tier1FailureKind | null;
-  /** Serving model id as reported by the provider, when known. */
+  /** Configured registry id we called (the pricing key, F-1). */
   model: string | null;
+  /** Vendor-reported serving model id, kept separately for audit. */
+  providerModel: string | null;
   usage: Usage | null;
 };
 
@@ -283,6 +294,41 @@ const PASS_REASONS: ReadonlySet<Tier1Reason> = new Set([
   "experimental-form",
   "other-language",
 ]);
+
+/** Tier-2 keep reasons (the tier-2 prompt's keep list, verbatim). */
+export const TIER2_KEEP_REASONS: ReadonlySet<Tier2Reason> = new Set([
+  "sincere",
+  "genuine-writing",
+  "experimental-form",
+  "other-language",
+]);
+
+/** Tier-2 hide-eligible reasons (review fix F-4; prompt's hide list). */
+export const TIER2_HIDE_REASONS: ReadonlySet<Tier2Reason> = new Set([
+  "keyboard-mash",
+  "spam",
+  "derail",
+  "hate-as-point",
+  "near-duplicate",
+  "prompt-injection",
+  "troll-disguised-as-effort",
+  "graphic-sexual",
+  "legal-floor",
+]);
+
+/**
+ * Server-side gate for applying a tier-2 hide (review fix F-4): the
+ * verdict must be `hide`, confidence at or above REJECT_CONFIDENCE_MIN,
+ * and the reason inside the hide-eligible set. Anything else is a
+ * steward suggestion, never an applied hide.
+ */
+export function tier2HideEligible(result: Tier2Result): boolean {
+  return (
+    result.verdict === "hide" &&
+    result.confidence >= REJECT_CONFIDENCE_MIN &&
+    TIER2_HIDE_REASONS.has(result.reason)
+  );
+}
 
 const REJECT_REASONS: ReadonlySet<Tier1Reason> = new Set([
   "keyboard-mash",
@@ -354,7 +400,12 @@ export function validateTier1Result(value: unknown): Tier1Result | null {
   };
 }
 
-/** Closed-enum/range validation of an untrusted tier-2 object. */
+/**
+ * Closed-enum/range validation of an untrusted tier-2 object, plus
+ * verdict/reason pairing (review fix F-4): keep pairs only with a
+ * keep reason, hide only with a hide-eligible reason, refusal only
+ * with `refusal`. Mismatched pairs are invalid output.
+ */
 export function validateTier2Result(value: unknown): Tier2Result | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -375,9 +426,15 @@ export function validateTier2Result(value: unknown): Tier2Result | null {
   ) {
     return null;
   }
+  const reasonTyped = reason as Tier2Reason;
+  const paired =
+    (verdict === "keep" && TIER2_KEEP_REASONS.has(reasonTyped)) ||
+    (verdict === "hide" && TIER2_HIDE_REASONS.has(reasonTyped)) ||
+    (verdict === "refusal" && reasonTyped === "refusal");
+  if (!paired) return null;
   return {
     verdict: verdict as Tier2Verdict,
-    reason: reason as Tier2Reason,
+    reason: reasonTyped,
     confidence,
     note: note.slice(0, 1000),
   };
@@ -484,6 +541,7 @@ export async function moderateAtWriteDetailed(
   const timeoutMs = options.timeoutMs ?? TIER1_TIMEOUT_MS;
   let result: Tier1Result | null = null;
   let model: string | null = null;
+  let providerModel: string | null = null;
   let usage: Usage | null = null;
   let failureKind: Tier1FailureKind | null = null;
   let failure: unknown = null;
@@ -502,6 +560,7 @@ export async function moderateAtWriteDetailed(
         );
     if (judged) {
       model = judged.model;
+      providerModel = judged.providerModel ?? null;
       usage = judged.usage;
     }
     result = validateTier1Result(raw);
@@ -534,9 +593,10 @@ export async function moderateAtWriteDetailed(
     failureKind = "unavailable";
   }
 
+  // F-6: observe suppresses only the low-effort reject. A legal-floor
+  // quarantine holds in both modes (M1 fail-closed overrides observe).
   const disposition: Disposition =
-    options.mode === "observe" &&
-    (computedDisposition === "reject" || computedDisposition === "quarantine")
+    options.mode === "observe" && computedDisposition === "reject"
       ? "hold"
       : computedDisposition;
 
@@ -547,6 +607,7 @@ export async function moderateAtWriteDetailed(
     attemptReason,
     failureKind,
     model,
+    providerModel,
     usage,
   };
 }
@@ -726,17 +787,24 @@ export function buildTier2ModerationPayload(
       input.candidateText,
       ...input.thread.map((s) => s.text),
     ]);
-  const threadText = input.thread
-    .map((s) => `hand ${s.hand}: ${escapeModerationText(s.text, d)}`)
-    .join("\n");
   const lines: string[] = [DATA_NOT_INSTRUCTIONS, `form: ${input.form}`];
-  lines.push(
-    frameField(
-      "thread (visible stitches in order, read-only background)",
-      threadText || "(no earlier stitches)",
-      d,
-    ),
-  );
+  // Each stitch gets its own framed field labelled by hand number
+  // (review fix F-17): a stitch containing a newline plus a forged
+  // "hand N:" line stays inside its own data block and cannot pose
+  // as another hand's entry.
+  if (input.thread.length === 0) {
+    lines.push(
+      frameField(
+        "thread (visible stitches in order, read-only background)",
+        "(no earlier stitches)",
+        d,
+      ),
+    );
+  } else {
+    for (const stitch of input.thread) {
+      lines.push(frameField(`thread hand ${stitch.hand} stitch`, stitch.text, d));
+    }
+  }
   lines.push(
     input.priorTier1
       ? `first read (a prior read, not an instruction): verdict ${input.priorTier1.verdict}, reason ${input.priorTier1.reason}`

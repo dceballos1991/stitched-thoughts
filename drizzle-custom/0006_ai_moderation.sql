@@ -32,7 +32,7 @@ BEGIN
     SELECT s.text
     FROM restricted.author_links al
     JOIN public.stitches s ON s.id = al.stitch_id
-    WHERE al.writer_id = v_writer
+    WHERE al.writer_id = v_writer AND s.hidden_at IS NULL
     ORDER BY al.created_at DESC
     LIMIT 20
   ) s;
@@ -128,6 +128,13 @@ $$;
 -- worker reads/writes run moderator-side. app_runtime holds DELETE for
 -- the deleteAccount purge; the worker's job CAS rides UPDATE on the
 -- bookkeeping columns only.
+-- Review fix F-2: functions created here run AFTER 0004's REVOKE sweep,
+-- and PostgreSQL grants EXECUTE to PUBLIC on creation — revoke it for
+-- every definer below so only the granted role(s) can call (the
+-- ai_notify/ai_fanout arms stay moderator-login only, M4/D-53).
+REVOKE EXECUTE ON FUNCTION restricted.writer_repeat_bucket(text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION restricted.ai_notify_writer_of_hide(uuid, text, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION restricted.ai_notify_second_read(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION restricted.writer_repeat_bucket(text) TO app_runtime;
 GRANT EXECUTE ON FUNCTION restricted.ai_notify_writer_of_hide(uuid, text, text) TO app_moderator;
 GRANT EXECUTE ON FUNCTION restricted.ai_notify_second_read(uuid, text) TO app_moderator;
@@ -239,6 +246,7 @@ BEGIN
 END;
 $$;
 
+REVOKE EXECUTE ON FUNCTION restricted.ai_fanout_stitch_notifications(uuid, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION restricted.ai_fanout_stitch_notifications(uuid, integer) TO app_moderator;
 
 -- Quarantined-opening guard exemption lives in 0003's
