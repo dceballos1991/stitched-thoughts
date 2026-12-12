@@ -101,6 +101,10 @@ export type NewThreadDraft = {
   title: string;
   text: string;
   signature: Signature | null;
+  /** Thread tags chosen by the opener (round 3 WP1); absent on drafts written before tags. */
+  tags?: string[];
+  /** The opener's language override (primary subtag); null or absent means auto-detected from the opening. */
+  lang?: string | null;
   updatedAt: string;
 };
 

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, Bookmark } from "lucide-react";
-import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, visibleStitches } from "@/domain/rules";
+import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, visibleStitches } from "@/domain/rules";
 import type { HandMark, Me, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import {
@@ -33,29 +33,44 @@ import { ShareButton } from "@/features/share";
 import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, openingWords, threadLabel } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, languageLabel, openingWords, threadLabel } from "./format";
 
 function MetaLine({
   thread,
   now,
   me,
+  readLanguages,
   linkTime = false,
 }: {
   thread: Thread;
   now: string;
   me: Me | null;
+  /** The reader's languages (primary subtags; [] = all). */
+  readLanguages: string[];
   linkTime?: boolean;
 }) {
   const visible = visibleStitches(thread, me);
   const last = visible[visible.length - 1] ?? thread.stitches[thread.stitches.length - 1];
   const when = ago(last?.createdAt ?? thread.createdAt, now).long;
-  const parts: { text: string; link?: boolean }[] = [
+  /* Tags sit quietly in the line, each linking to its search (round 3,
+     decision 2). The language name shows only when the thread sits
+     outside the reader's languages — reached by a link, since the feeds
+     already filter those out (decision 3). */
+  const parts: { text: string; href?: string; ariaLabel?: string }[] = [
     { text: FORM_LABELS[thread.form] },
     ...(thread.seed !== null && thread.seed !== ""
       ? [{ text: `seed · ${thread.seed}` }]
       : []),
     { text: handsLabel({ ...thread, stitches: visible }) },
-    { text: when, link: linkTime },
+    ...thread.tags.map((tag) => ({
+      text: `#${tag}`,
+      href: `/search?q=${encodeURIComponent(`#${tag}`)}`,
+      ariaLabel: `search #${tag}`,
+    })),
+    ...(inReaderLanguages(thread, readLanguages) ? [] : [{ text: languageLabel(thread.lang) }]),
+    linkTime
+      ? { text: when, href: `/t/${thread.id}`, ariaLabel: `open thread from ${when}` }
+      : { text: when },
   ];
   if (thread.knottedAt !== null) {
     parts.push({ text: "knotted" });
@@ -66,10 +81,10 @@ function MetaLine({
     <p className="flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
       {parts.map((part, index) => (
         <span key={index} className="inline-flex items-center whitespace-nowrap">
-          {part.link ? (
+          {part.href !== undefined ? (
             <Link
-              href={`/t/${thread.id}`}
-              aria-label={`open thread from ${when}`}
+              href={part.href}
+              aria-label={part.ariaLabel}
               className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
             >
               {part.text}
@@ -285,7 +300,7 @@ function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full
 
 function CardThread({ thread }: { thread: Thread }) {
   const client = useClient();
-  const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
+  const { me, now, readLanguages } = useStitched((state) => ({ me: state.me, now: state.now, readLanguages: state.readLanguages }));
   const visible = visibleStitches(thread, me);
   const { stitches, hasMore, moreCount } = cardStitches(thread, visible);
   /* The card offers "add a stitch" only when this hand can actually
@@ -303,7 +318,7 @@ function CardThread({ thread }: { thread: Thread }) {
   return (
     <article>
       <div className="flex items-start justify-between gap-4">
-        <MetaLine thread={thread} now={now} me={me} linkTime={!titled} />
+        <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} linkTime={!titled} />
         <div className="flex shrink-0 items-center gap-1">
           {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} /> : null}
           <KeepToggle thread={thread} />
@@ -431,7 +446,7 @@ function KnotButton({
 function FullThread({ thread }: { thread: Thread }) {
   const client = useClient();
   const sound = useSoundOptional();
-  const { me, now } = useStitched((state) => ({ me: state.me, now: state.now }));
+  const { me, now, readLanguages } = useStitched((state) => ({ me: state.me, now: state.now, readLanguages: state.readLanguages }));
   /* The knot sheet stays mounted while open even after knotting makes
      canKnot false, so its delayed close (and sheet.close) can land. */
   const [knotOpen, setKnotOpen] = useState(false);
@@ -588,7 +603,7 @@ function FullThread({ thread }: { thread: Thread }) {
       </Link>
 
       <div className="mt-8">
-        <MetaLine thread={thread} now={now} me={me} />
+        <MetaLine thread={thread} now={now} me={me} readLanguages={readLanguages} />
       </div>
 
       {titled ? (

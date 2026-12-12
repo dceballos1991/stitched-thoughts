@@ -3,7 +3,17 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { useClient, useStitched } from "@/data/provider";
-import { countWords, keptDays, STITCH_MAX_WORDS, TITLE_MAX_WORDS, wordsLeftToday } from "@/domain/rules";
+import {
+  countWords,
+  detectLanguage,
+  keptDays,
+  normalizeTag,
+  primaryLanguageSubtag,
+  STITCH_MAX_WORDS,
+  TAG_MAX,
+  TITLE_MAX_WORDS,
+  wordsLeftToday,
+} from "@/domain/rules";
 import type { Draft, Form, NewThreadDraft, Signature } from "@/domain/types";
 import { HandMarkDialog } from "@/features/hand";
 import { SignInDialog } from "@/features/me";
@@ -34,6 +44,24 @@ import {
 } from "./controls";
 
 const EMPTY_DRAFTS: Draft[] = [];
+
+/** Tags kept aside in a resting draft, re-normalised on the way back in (round 3 WP1). */
+function restoredTags(draft: NewThreadDraft | undefined): string[] {
+  const out: string[] = [];
+  for (const raw of draft?.tags ?? []) {
+    const tag = normalizeTag(raw);
+    if (tag !== null && !out.includes(tag) && out.length < TAG_MAX) {
+      out.push(tag);
+    }
+  }
+  return out;
+}
+
+/** The language override kept aside in a resting draft, or null for auto-detection. */
+function restoredLang(draft: NewThreadDraft | undefined): string | null {
+  const primary = primaryLanguageSubtag(draft?.lang ?? "");
+  return primary === "" || primary === "und" ? null : primary;
+}
 import { usePublishSequelSounds } from "./sound-hooks";
 import { NewThreadForm } from "./new-thread-form";
 
@@ -84,6 +112,10 @@ function NewThreadEntry({
   const [title, setTitle] = useState(initialDraft?.title ?? "");
   const [text, setText] = useState(initialDraft?.text ?? "");
   const [signatureChoice, setSignatureChoice] = useState<Signature | null>(initialDraft?.signature ?? null);
+  const [tags, setTags] = useState<string[]>(() => restoredTags(initialDraft));
+  /* The writer's language pick; null means detection from the words,
+     which updates as the opening is typed until a pick overrides it. */
+  const [langOverride, setLangOverride] = useState<string | null>(() => restoredLang(initialDraft));
   const [restored, setRestored] = useState(initialDraft !== undefined);
   const [publishing, setPublishing] = useState(false);
   const suppressSaveRef = useRef(false);
@@ -106,6 +138,7 @@ function NewThreadEntry({
   const textareaId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-opening`;
 
   const signature: Signature = signatureChoice ?? me?.lastSignature ?? "anonymous";
+  const lang: string = langOverride ?? detectLanguage(text);
   const count = countWords(text);
   const left = wordsLeftToday(me);
   const limit = Math.min(STITCH_MAX_WORDS, left);
@@ -136,6 +169,16 @@ function NewThreadEntry({
     suppressSaveRef.current = false;
     setSignatureChoice(next);
   };
+  const changeTags = (next: string[]) => {
+    typedRef.current = true;
+    suppressSaveRef.current = false;
+    setTags(next);
+  };
+  const changeLangOverride = (next: string) => {
+    typedRef.current = true;
+    suppressSaveRef.current = false;
+    setLangOverride(primaryLanguageSubtag(next) || null);
+  };
 
   /* Adopt a resting draft that arrives after mount while this entry
      point has not been typed in (code#11), so the empty initial state
@@ -153,6 +196,8 @@ function NewThreadEntry({
       setTitle(live.title);
       setText(live.text);
       setSignatureChoice(live.signature);
+      setTags(restoredTags(live));
+      setLangOverride(restoredLang(live));
       setRestored(true);
     }
   }, [drafts]);
@@ -180,6 +225,8 @@ function NewThreadEntry({
             title,
             text,
             signature: signatureChoice,
+            tags: [...tags],
+            lang: langOverride,
             updatedAt: new Date().toISOString(),
           });
           saveFailureNoticedRef.current = false;
@@ -192,7 +239,7 @@ function NewThreadEntry({
       })();
     }, DRAFT_SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [client, form, signatureChoice, text, title, toast]);
+  }, [client, form, langOverride, signatureChoice, tags, text, title, toast]);
 
   const discardRestored = () => {
     suppressSaveRef.current = true;
@@ -203,6 +250,8 @@ function NewThreadEntry({
     setTitle("");
     setText("");
     setSignatureChoice(null);
+    setTags([]);
+    setLangOverride(null);
     discardPendingRef.current = (async () => {
       try {
         await client.discardDraft?.({ kind: "new-thread" });
@@ -232,6 +281,8 @@ function NewThreadEntry({
         setTitle(resting.title);
         setText(resting.text);
         setSignatureChoice(resting.signature);
+        setTags(restoredTags(resting));
+        setLangOverride(restoredLang(resting));
         setRestored(true);
       }
       if (startWithSeed && seed !== "") {
@@ -267,6 +318,7 @@ function NewThreadEntry({
     });
     try {
       const trimmedTitle = title.trim();
+      const publishPrimary = primaryLanguageSubtag(lang);
       const thread = await client.openThread({
         form,
         title: trimmedTitle === "" ? null : trimmedTitle,
@@ -275,7 +327,10 @@ function NewThreadEntry({
         /* A thread is tagged with the seed only when the word itself
            stands in the opening — never wordlessly (council-final #8). */
         useSeed: textUsesSeed(text, seed),
-        tags: [],
+        tags: [...tags],
+        /* The detected language, or the writer's pick; undetected is
+           left to the client, which detects from the opening itself. */
+        lang: publishPrimary === "" || publishPrimary === "und" ? undefined : publishPrimary,
       });
       sound?.play("thread.open");
       publishSequel({
@@ -301,6 +356,8 @@ function NewThreadEntry({
       setSignatureChoice(null);
       setText("");
       setTitle("");
+      setTags([]);
+      setLangOverride(null);
       /* The offer is a sheet of its own after the publish settles
          (code#2). This entry point may unmount on the navigation below,
          so the offer is marked pending for the new thread and that
@@ -356,6 +413,10 @@ function NewThreadEntry({
       signature={signature}
       onSignatureChange={changeSignatureChoice}
       penName={me?.penName ?? ""}
+      tags={tags}
+      onTagsChange={changeTags}
+      lang={lang}
+      onLangChange={changeLangOverride}
       titleInputId={titleInputId}
       textareaId={textareaId}
       signatureCarriedOver={signatureChoice === null && me?.lastSignature != null}

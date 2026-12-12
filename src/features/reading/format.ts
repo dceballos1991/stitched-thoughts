@@ -1,7 +1,19 @@
 // Small pure helpers for reading: labels, relative time, word truncation.
 import { errorCode } from "@/data/errors";
-import { countWords } from "@/domain/rules";
+import { countWords, languageName, primaryLanguageSubtag } from "@/domain/rules";
 import type { Form, Stitch, Thread } from "@/domain/types";
+
+/** A language code as readers see it in lowercase UI copy ("es" -> "spanish"); undetected reads "undetermined". */
+export function languageLabel(code: string): string {
+  const primary = primaryLanguageSubtag(code);
+  if (primary === "und") {
+    return "undetermined";
+  }
+  if (primary === "") {
+    return code.trim().toLowerCase();
+  }
+  return languageName(code).toLowerCase();
+}
 
 /** UI copy for a rejected client call. Codes map to copy; `error.message` is never shown. */
 export function errorToastCopy(error: unknown): string {

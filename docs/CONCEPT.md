@@ -215,5 +215,21 @@ fr ×2, pt, ja, de, ko — with tags in their language, openings detected as the
 35 threads in all (12 knotted). Ambient openings (18, six non-English) carry tags and language;
 ambient stitches (52, twelve non-English) prefer the thread's language and fall back to any.
 
+**Tags, language and the meta line (WP1, shipped).** The new-thread summary line now carries the tags —
+"fragment · no title · anonymous · no tags — change" (tags listed as "#casa, #noche" when set). Behind
+it, the tag field commits a chip on Enter or comma, Backspace on an empty field removes the last chip,
+and each chip has its own remove button. At most 3 tags; an invalid, duplicate or fourth tag says why
+inline under the field ("a tag is up to 24 letters, numbers, spaces or hyphens." / "that tag is already
+there." / "up to 3 tags."). Existing spellings suggest themselves from `client.suggestTags` as a quiet
+combobox listbox (arrows move, Enter or click picks, Escape settles) so tags converge. Below the tags,
+the detected language reads "in english — change"; detection follows the opening as it is typed until
+the writer picks another language from the select, and the pick then holds however the words change.
+Publishing sends the tags and the effective language; opening with nothing detected leaves the language
+to the client. A resting new-thread draft now also keeps its tags and language pick, restored (and
+re-normalised) on reopen. In the reading meta line, each tag is a quiet "#tag" link to
+`/search?q=%23tag`, and the thread's language name appears only when the thread sits outside the
+reader's languages (a thread reached by a link; the feeds already filter those out). The 8-stitch cap
+replaced every "10" in compose and reading copy and fixtures; no other thread-count copy existed there.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name.

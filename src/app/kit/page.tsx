@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Bookmark, Plus, X } from "lucide-react";
+import { Bookmark, Check, ChevronDown, Plus, X } from "lucide-react";
 import {
   Button,
   Dialog,
@@ -50,6 +50,12 @@ import {
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectItemIndicator,
+  SelectTrigger,
+  SelectValue,
   Separator,
   Sheet,
   SoundProvider,
@@ -566,6 +572,43 @@ function Kit() {
           >
             <FieldLabel>Title</FieldLabel>
             <Input defaultValue="notes from the last train north today" aria-invalid="true" autoComplete="off" />
+          </Field>
+          <Field>
+            <FieldLabel>Language</FieldLabel>
+            <Select
+              defaultValue="en"
+              items={[
+                { value: "en", label: "english" },
+                { value: "es", label: "spanish" },
+                { value: "fr", label: "french" },
+              ]}
+            >
+              <SelectTrigger>
+                <SelectValue />
+                <ChevronDown className="size-4 shrink-0 text-ink-soft" strokeWidth={1.25} aria-hidden="true" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="en">
+                  english
+                  <SelectItemIndicator>
+                    <Check className="size-4" strokeWidth={1.25} aria-hidden="true" />
+                  </SelectItemIndicator>
+                </SelectItem>
+                <SelectItem value="es">
+                  spanish
+                  <SelectItemIndicator>
+                    <Check className="size-4" strokeWidth={1.25} aria-hidden="true" />
+                  </SelectItemIndicator>
+                </SelectItem>
+                <SelectItem value="fr">
+                  french
+                  <SelectItemIndicator>
+                    <Check className="size-4" strokeWidth={1.25} aria-hidden="true" />
+                  </SelectItemIndicator>
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <FieldDescription>One choice from a popup list. The trigger sits in the same sunken well as Input.</FieldDescription>
           </Field>
           <Text variant="meta" className="self-start">
             The Field footer pairs error text on the left with the count right-aligned.

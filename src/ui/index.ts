@@ -240,6 +240,27 @@ export {
   type ToasterProps,
 } from "./toast";
 
+export {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectItemIndicator,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+  type SelectContentProps,
+  type SelectGroupLabelProps,
+  type SelectGroupProps,
+  type SelectItemIndicatorProps,
+  type SelectItemProps,
+  type SelectProps,
+  type SelectSeparatorProps,
+  type SelectTriggerProps,
+  type SelectValueProps,
+} from "./select";
+
 export { Separator, type SeparatorProps } from "./separator";
 
 export {

@@ -106,8 +106,8 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
   closing a composer never explains itself. The feed's resting line is mono `text-ui` ink-soft,
   a quiet link to the thread, present only while a draft exists.
 - **Words first**: the new-thread sheet opens focused on the textarea, seed row above it. The
-  summary line is a quiet full-width button ("fragment · no title · anonymous — change.") that
-  expands in place to form, title and signing; expanded it reads "— hide." Signing is also stated
+  summary line is a quiet full-width button ("fragment · no title · anonymous · no tags — change.") that
+  expands in place to form, title, tags, language and signing; expanded it reads "— hide." Signing is also stated
   in words beside its control in both composers (see CONCEPT.md for the exact sentences).
 - **Read back**: a "read it back" toggle (pressed = ink-filled) in the composer footer area swaps
   the textarea for the thread typeset by the same ThreadBody readers get, draft in place, headed
@@ -138,3 +138,23 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Counts**: the profile line renders only the frozen daily snapshot (`publicStats`), never live
   numbers, and `thread.rank` never reaches the DOM. WP0 added no tokens and no components; the search
   sheet, tag input and language controls are WP1–WP3 work on the existing kit.
+
+## Tags, language and the meta line (round 3 WP1)
+
+- **Tag field** (`src/features/compose/tag-field.tsx`, in the expanded new-thread controls): a `Field`
+  ("tags", count "n / 3" once any chip exists) whose reason line is the Field footer error, danger
+  only on refusal. Chips are sunken wells (`border-rule bg-paper-sunken`, mono `text-meta`) with a
+  quiet remove button (44px targets on coarse pointers); the input keeps the standard sunken Input
+  well and gains combobox duties (`role="combobox"`, `aria-expanded`/`aria-controls`/
+  `aria-activedescendant`). Suggestions open as a quiet `bg-paper-raised shadow-float` listbox directly
+  under the field; the active option takes `bg-ink-wash`. No new tokens.
+- **Language line**: the same quiet disclosure pattern as the summary line — "in english — change." /
+  "— hide." — opening a labelled `Field` whose control is the new kit `Select`
+  (`src/ui/select.tsx`, a themed wrapper over the UI SDK select; trigger in the sunken well, popup
+  `bg-paper-raised shadow-float`, highlighted/selected items `bg-ink-wash`; demo in the kit Fields
+  section). Options are lowercase language names; an undetected language reads "language — change."
+  with an "undetermined" placeholder.
+- **Meta line** (`MetaLine` in thread-view): tags join the existing mono `text-meta text-ink-faint`
+  parts after the hands count, each a quiet link in the time link's style (underline on hover,
+  coarse pointers get the tall target) to `/search?q=%23tag`. The lowercase language name is one more
+  quiet part, rendered only outside the reader's languages. No new tokens.

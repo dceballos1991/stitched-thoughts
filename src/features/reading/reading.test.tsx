@@ -724,7 +724,7 @@ describe("a draft resting line on the feed", () => {
     const fullThread = makeThread({
       id: "full-1",
       title: "No room left",
-      stitches: Array.from({ length: 10 }, (_, i) =>
+      stitches: Array.from({ length: 8 }, (_, i) =>
         makeStitch({ id: `f${i}`, threadId: "full-1", hand: `hand-f${i}` }),
       ),
     });
@@ -1964,5 +1964,65 @@ describe("your move; land on the new stitch", () => {
     } finally {
       window.history.pushState(null, "", "/");
     }
+  });
+});
+
+describe("meta line tags and language (round 3 WP1)", () => {
+  const taggedThread = makeThread({
+    id: "tagged-1",
+    title: "Tagged thread",
+    tags: ["casa", "pan caliente"],
+    lang: "en",
+    stitches: [makeStitch({ id: "tg1", threadId: "tagged-1", text: "An opening with tags." })],
+  });
+
+  const spanishThread = makeThread({
+    id: "spanish-1",
+    title: "El faro",
+    tags: ["faros"],
+    lang: "es",
+    stitches: [
+      makeStitch({ id: "sp1", threadId: "spanish-1", text: "El faro se apagó una noche de diciembre." }),
+    ],
+  });
+
+  it("shows each tag as a quiet link to its search", () => {
+    renderWith(makeState({ threads: [taggedThread] }), <ThreadView thread={taggedThread} variant="card" />);
+
+    const casa = screen.getByRole("link", { name: "search #casa" });
+    expect(casa.getAttribute("href")).toBe("/search?q=%23casa");
+    expect(casa.textContent).toBe("#casa");
+    expect(casa.className).toContain("underline-offset-4");
+    expect(casa.className).toContain("hover:underline");
+
+    const pan = screen.getByRole("link", { name: "search #pan caliente" });
+    expect(pan.getAttribute("href")).toBe("/search?q=%23pan%20caliente");
+    expect(pan.textContent).toBe("#pan caliente");
+  });
+
+  it("names the language only outside the reader's languages", () => {
+    renderWith(
+      makeState({ threads: [spanishThread], readLanguages: ["en"], me: makeMe({ readLanguages: ["en"] }) }),
+      <ThreadView thread={spanishThread} variant="full" />,
+    );
+    expect(screen.getByText("spanish")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "search #faros" })).toBeTruthy();
+  });
+
+  it("stays quiet about the language inside the reader's languages, or when all are read", () => {
+    renderWith(
+      makeState({ threads: [spanishThread], readLanguages: ["es"], me: makeMe({ readLanguages: ["es"] }) }),
+      <ThreadView thread={spanishThread} variant="full" />,
+    );
+    expect(screen.queryByText("spanish")).toBeNull();
+  });
+
+  it("shows no language name when the reader reads every language", () => {
+    renderWith(
+      makeState({ threads: [spanishThread], readLanguages: [] }),
+      <ThreadView thread={spanishThread} variant="card" />,
+    );
+    expect(screen.queryByText("spanish")).toBeNull();
+    expect(screen.getByRole("link", { name: "search #faros" })).toBeTruthy();
   });
 });

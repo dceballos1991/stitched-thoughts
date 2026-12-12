@@ -1,9 +1,11 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
 import { useStitched } from "@/data/provider";
-import { TITLE_MAX_WORDS, detectLanguage } from "@/domain/rules";
+import { primaryLanguageSubtag, TITLE_MAX_WORDS } from "@/domain/rules";
 import type { Form, Signature, Stitch, Thread } from "@/domain/types";
+import { languageLabel } from "@/features/reading/format";
 import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import {
   Button,
@@ -14,9 +16,16 @@ import {
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectItemIndicator,
+  SelectTrigger,
+  SelectValue,
   Textarea,
   Toggle,
 } from "@/ui";
+import { COMMON_LANGUAGES, TagField } from "./tag-field";
 import {
   DraftBanner,
   insertSeedAt,
@@ -33,10 +42,11 @@ import { useTypingSound, useWordLimitSound } from "./sound-hooks";
 
 /**
  * The fields of the new-thread sheet, words first (idea 3): the sheet opens
- * on the seed and the textarea; form, title and signing sit behind one
- * summary line ("fragment · no title · anonymous — change") until asked.
- * All values are controlled by the caller, so a draft survives closing
- * the sheet.
+ * on the seed and the textarea; form, title, tags, language and signing
+ * sit behind one summary line ("fragment · no title · anonymous · no
+ * tags — change") until asked. All values are controlled by the caller,
+ * so a draft survives closing the sheet. `lang` is the effective language
+ * (detected from the opening until the writer picks one; see the caller).
  */
 export function NewThreadForm({
   form,
@@ -54,6 +64,10 @@ export function NewThreadForm({
   signature,
   onSignatureChange,
   penName,
+  tags,
+  onTagsChange,
+  lang,
+  onLangChange,
   titleInputId,
   textareaId,
   signatureCarriedOver = false,
@@ -75,6 +89,13 @@ export function NewThreadForm({
   signature: Signature;
   onSignatureChange: (signature: Signature) => void;
   penName: string;
+  /** The opener's 0–3 thread tags, already committed as chips. */
+  tags: readonly string[];
+  onTagsChange: (tags: string[]) => void;
+  /** The effective thread language (BCP-47 primary subtag). */
+  lang: string;
+  /** Record the writer's own language pick (an override of detection). */
+  onLangChange: (lang: string) => void;
   /** Lets the sheet put initial focus on the title field. */
   titleInputId?: string;
   /** Lets the sheet put initial focus on the textarea (words first). */
@@ -128,9 +149,18 @@ export function NewThreadForm({
     });
   };
 
+  const [langOpen, setLangOpen] = useState(false);
   const signingPart = signature === "named" ? penName.trim() || "named" : "anonymous";
   const titlePart = title.trim() === "" ? "no title" : title.trim();
-  const summary = `${form} · ${titlePart} · ${signingPart}`;
+  const tagsPart = tags.length === 0 ? "no tags" : tags.map((tag) => `#${tag}`).join(", ");
+  const summary = `${form} · ${titlePart} · ${signingPart} · ${tagsPart}`;
+  const langPrimary = primaryLanguageSubtag(lang);
+  const langKnown = langPrimary !== "" && langPrimary !== "und";
+  const langBase = langKnown ? `in ${languageLabel(lang)}` : "language";
+  const langCodes = langKnown && !COMMON_LANGUAGES.includes(langPrimary)
+    ? [langPrimary, ...COMMON_LANGUAGES]
+    : [...COMMON_LANGUAGES];
+  const langItems = langCodes.map((code) => ({ value: code, label: languageLabel(code) }));
 
   /* Read back (idea 4): the opening stitch typeset as readers will see it. */
   const openingStitch: Stitch = {
@@ -149,8 +179,8 @@ export function NewThreadForm({
     form,
     title: title.trim() === "" ? null : title.trim(),
     seed: textUsesSeed(text, seed) ? seed : null,
-    tags: [],
-    lang: detectLanguage(text),
+    tags: [...tags],
+    lang,
     createdAt: now,
     knottedAt: null,
     stitches: count > 0 ? [openingStitch] : [],
@@ -244,6 +274,51 @@ export function NewThreadForm({
               aria-invalid={titleError !== undefined || undefined}
             />
           </Field>
+
+          <TagField tags={tags} onTagsChange={onTagsChange} />
+
+          <div className="flex flex-col gap-2">
+            <Button
+              type="button"
+              variant="quiet"
+              size="sm"
+              aria-expanded={langOpen}
+              onClick={() => setLangOpen((value) => !value)}
+              className="h-auto justify-start whitespace-normal px-0 text-left"
+            >
+              {langOpen ? `${langBase} — hide.` : `${langBase} — change.`}
+            </Button>
+            {langOpen ? (
+              <Field>
+                <FieldLabel>language</FieldLabel>
+                <Select
+                  value={langKnown ? langPrimary : null}
+                  placeholder="undetermined"
+                  items={langItems}
+                  onValueChange={(next) => {
+                    if (next !== null) {
+                      onLangChange(next);
+                    }
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                    <ChevronDown className="size-4 shrink-0 text-ink-soft" strokeWidth={1.25} aria-hidden="true" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {langItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                        <SelectItemIndicator>
+                          <Check className="size-4" strokeWidth={1.25} aria-hidden="true" />
+                        </SelectItemIndicator>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            ) : null}
+          </div>
 
           <div className="flex flex-col gap-2">
             <p className="font-mono text-meta text-ink-soft">

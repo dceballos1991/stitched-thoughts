@@ -37,6 +37,12 @@ import {
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectItemIndicator,
+  SelectTrigger,
+  SelectValue,
   Separator,
   Sheet,
   Tabs,
@@ -92,6 +98,28 @@ beforeAll(() => {
         currentTime: 0,
         playState: "finished",
       }) as unknown as Animation;
+  }
+  // jsdom has no Popover API, which popup parts present with. Show and hide by display instead.
+  if (!("showPopover" in HTMLElement.prototype)) {
+    Object.defineProperty(HTMLElement.prototype, "showPopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "block";
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "hidePopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "none";
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "togglePopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "block";
+        return true;
+      },
+    });
   }
 });
 
@@ -621,5 +649,46 @@ describe("Checkbox (code#7)", () => {
     expect(box.querySelector("svg")).toBeTruthy();
     await user.click(box);
     expect(box.getAttribute("aria-checked")).toBe("false");
+  });
+});
+
+describe("Select", () => {
+  it("opens from its trigger and reports the chosen value", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    const languages = [
+      { value: "en", label: "english" },
+      { value: "es", label: "spanish" },
+      { value: "fr", label: "french" },
+    ];
+    render(
+      <Field>
+        <FieldLabel>language</FieldLabel>
+        <Select value="en" onValueChange={onValueChange} items={languages}>
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {languages.map((language) => (
+              <SelectItem key={language.value} value={language.value}>
+                {language.label}
+                <SelectItemIndicator>
+                  <Plus />
+                </SelectItemIndicator>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "language" });
+    expect(trigger.textContent).toContain("english");
+
+    await user.click(trigger);
+    const option = await screen.findByRole("option", { name: "spanish" });
+    await user.click(option);
+
+    expect(onValueChange).toHaveBeenCalledWith("es", expect.objectContaining({ reason: expect.any(String) }));
   });
 });
