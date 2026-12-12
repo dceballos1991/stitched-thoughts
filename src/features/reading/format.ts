@@ -164,6 +164,28 @@ export function threadLabel(thread: Thread): string {
   return thread.title !== null && thread.title !== "" ? thread.title : openingWords(thread);
 }
 
+/**
+ * Language attributes for a thread's article (seo-c, quality Q5):
+ * screen readers pronounce stitches with the thread's own rules,
+ * and right-to-left threads (the set detectLanguage can return)
+ * lay out right-to-left. "und" (undetermined) omits lang entirely —
+ * there is no evidence to pronounce by. The seam and knot offsets
+ * stay physical-left for now; mirroring them for RTL needs a visual
+ * pass with an RTL seed (recorded in docs/backend/build-notes.md).
+ */
+const RTL_LANGUAGES = new Set(["ar", "fa", "ur", "he"]);
+
+export function threadLangAttrs(thread: Pick<Thread, "lang">): { lang?: string; dir?: "rtl" } {
+  const primary = primaryLanguageSubtag(thread.lang);
+  if (primary === "" || primary === "und") {
+    return {};
+  }
+  return {
+    lang: primary,
+    ...(RTL_LANGUAGES.has(primary) ? { dir: "rtl" as const } : {}),
+  };
+}
+
 /** The opening words that stand in when a thread has no title. */
 export function openingWords(thread: Thread): string {
   const opening: Stitch | undefined = thread.stitches[0];

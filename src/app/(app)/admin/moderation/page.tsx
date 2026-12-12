@@ -13,6 +13,7 @@ import { loadQueue } from "@/lib/moderation/queue";
 import { getModerationPool } from "@/lib/moderation/reveal-client";
 import { STEWARDS_CANNOT_REVEAL_SENTENCE } from "@/lib/moderation/safety-content";
 import { QueueClient } from "./queue-client";
+import { NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 
 // Steward/owner moderation queue (plan 10, D-31). Server page: the
 // role is re-read fresh via requireWriter, the queue loads only for
@@ -25,7 +26,8 @@ import { QueueClient } from "./queue-client";
 // headers read instead — same effect, no export.
 
 export const metadata: Metadata = {
-  title: "moderation · stitched thoughts",
+  title: "moderation",
+  robots: NOINDEX_ROBOTS,
 };
 
 async function moderationDeps(): Promise<ModerationDeps> {

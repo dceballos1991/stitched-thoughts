@@ -463,7 +463,9 @@ describe("StitchComposer", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    await user.type(screen.getByPlaceholderText("continue the thread..."), "word ".repeat(42).trim());
+    // paste, not type: 209 keystrokes outrun the 5 s timeout on a loaded machine.
+    await user.click(screen.getByPlaceholderText("continue the thread..."));
+    await user.paste("word ".repeat(42).trim());
 
     expect(screen.getByText("42 / 50 words")).toBeTruthy();
     expect(screen.getByText("58 words left today")).toBeTruthy();

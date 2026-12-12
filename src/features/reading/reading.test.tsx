@@ -793,12 +793,14 @@ describe("ThreadView card", () => {
     expect(screen.queryByRole("link", { name: /add a stitch/ })).toBeNull();
   });
 
-  it("has no title line when untitled; the footer action links into the thread", () => {
+  it("has no visible title line when untitled (sr-only h2, seo-c Q10); the footer action links into the thread", () => {
     renderWith(makeState(), <ThreadView thread={longThread} variant="card" />);
-    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    const heading = screen.getByRole("heading", { level: 2 });
+    expect(heading.getAttribute("class")).toContain("sr-only");
+    expect(heading.textContent).toContain("w1 w2 w3");
     const whole = screen.getByRole("link", { name: /^(read all \d+ stitches\.|read the whole thread)$/ });
     expect(whole.getAttribute("href")).toBe("/t/long-1");
-    expect(screen.getByText(/w1 w2 w3/)).toBeTruthy();
+    expect(screen.getByText(/w100 w101/)).toBeTruthy();
   });
 
   it("toasts mapped copy (never the error message) when keep fails", async () => {
@@ -1945,7 +1947,7 @@ describe("meta line tags and language (round 3 WP1)", () => {
     ],
   });
 
-  it("shows each tag as a quiet link to its search", () => {
+  it("shows each card tag as a quiet link to its search (ui1); the full meta line links the hub (SEO-A)", () => {
     renderWith(makeState({ threads: [taggedThread] }), <ThreadView thread={taggedThread} variant="card" />);
 
     const casa = screen.getByRole("link", { name: "search #casa" });
@@ -1965,7 +1967,7 @@ describe("meta line tags and language (round 3 WP1)", () => {
       <ThreadView thread={spanishThread} variant="full" />,
     );
     expect(screen.getByText("spanish")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "search #faros" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "open #faros" })).toBeTruthy();
   });
 
   it("stays quiet about the language inside the reader's languages, or when all are read", () => {
