@@ -1814,3 +1814,114 @@ the real Neon PITR drill + real preview cycle per DEPLOY.md
 secret inventory and sweep dry-run review per DEPLOY.md; no
 baseline regeneration happened this wave, so no
 `schema-template` recreate is owed.
+
+## 14a ui-http-client
+
+Shipped: `src/data/http-client.ts` (`makeHttpClient()` + injectable
+`HttpTransport`, `HttpStitchedClient` with `start`/`dispose`,
+surface subscriptions, `publicStatsByPenName`, your-move/unread
+accessors), `src/data/draft-store.ts` (IndexedDB `st-drafts`
+partitioned by SHA-256 account hash, per-key queues,
+`transferSignedOutDraft`, `wipeExcept`, in-memory seam store),
+`src/data/provider.tsx` (`SignInGateContextValue` context +
+`useSignInGate`, paged hooks `useFeedPage`/`useThread`/
+`useProfilePage`/`useNotificationsPage` keyed by account identity),
+`src/app/providers.tsx` (provider selection, demo banner, sound
+account bridge), the HTTP arm in the conformance suite (both arms,
+43 tests), unit suites for all three files, `e2e/14a` (3 tests),
+the `AGENTS.md` sim-paragraph amendment, and plan 15's three swaps
+(gate hook import + `transferHeldDraft` via the draft store,
+`SoundProvider accountId` bridge; `gates.test.tsx` injection now
+imports `SignInGateProvider` from `@/data/provider`). Verification:
+`npm run check` exit 0 (1254 tests); `TEST_DB_PORT=54014 npm run
+test:db` green (14 files, 189 tests); Playwright `e2e/14a` 3 passed
+against local Postgres 54014 + fake mailer (claimed draft survives
+reload under the sha256 partition, storage-blocked toast, two
+accounts partitioned; fresh cluster per run — the 5/day/IP cohort
+cap bites on re-runs); no-env production build (`env -i ... next
+build` + `next start`) exit 0 with a Playwright pass in simulator
+mode (home cards, thread page, search results, sign-in page);
+real-provider pass on the dev server (home 200 with no simulator
+UI, sign-in email flow exercised by the spec). No server or
+Postgres left running. No new tokens, no env vars.
+
+Deviations and interpretations (smallest sound choices):
+
+- **Provider selection is a runtime probe, not build-time only.**
+  The brief requires the live site (no backend env vars) to keep
+  serving the simulator, but a client bundle cannot read
+  `DATABASE_URL`. `providers.tsx` therefore renders the HTTP
+  client as the not-ready shell, fetches `/api/health` once, and
+  starts it only when `db:true`; on `db:false`, probe failure,
+  `NEXT_PUBLIC_ENABLE_SIM=1`, or a `demo.*` host it dynamically
+  imports the sim instead. Consequence: sim strings
+  (`SimPanel`/`st-sim-v6`) still exist in lazy chunks in every
+  build (grep finds them); the plan's "prod bundle contains no
+  sim strings" holds only as "HTTP mode never loads them" —
+  verified by DOM assertions (no simulator panel or text) in
+  `e2e/14a` and the real-provider pass. A build-time-only
+  exclusion would break the live no-env deployment. The demo
+  banner renders only for the flag/host demo signals, not for
+  the no-database fallback (live site looks exactly as before,
+  simulator panel included).
+- **Poll fetch is client-local.** `pollOnce` in poll-service.ts
+  pulls server modules (require-writer/auth), so the HTTP client
+  carries a same-origin `/api/poll` fetch of the same wire shape
+  (type-only import of `PollResponse`). Backoff 30s -> 60s on
+  failure, hidden-paused, focus/visibility refetch; the first
+  poll runs before `ready` flips so the sound baseline includes
+  it. Your-move heads and unread count ride the poll store.
+- **Identity wipe preserves the signed-out partition on a
+  signed-out -> claimed transition** (`wipeExcept(hash,
+  preserve?)`): wiping it at claim time would destroy the trial
+  draft before plan 15's gate can transfer it. Sign-out and
+  account-to-account transitions wipe every other partition.
+  `signOutEverywhere()` wipes on the action response, before
+  the refresh fetch, per plan.
+- **Draft-failure toast rides the composer's existing path.**
+  The client rejects (and fires its optional callback, unwired
+  in `providers.tsx`); composers already toast
+  "your words could not be kept aside." on rejection. Wiring
+  the callback too would double-toast.
+- **Conformance HTTP arm is sim-backed in the unit suite.**
+  Its transport delegates to a sim instance, so client mapping
+  (codes, retry ids, snapshot synthesis, partitions, poll
+  cursors) runs in `npm run check` with no database; real Server
+  Actions are covered by plans 03/05/06/07/08/11 integration
+  suites and `e2e/14a`. Named divergences inside the arm:
+  `getMyStats` returns the sim live count (real server returns
+  null without recent auth), and the signed-out language row
+  un-filters the backdoor sim (its browser `["en"]` default
+  hides the es card; the real signed-out viewer is
+  all-languages, and the HTTP client filters locally, keeping
+  `und` cards).
+- **SSR snapshot time is fixed until first client notify.**
+  `buildSnapshot` called `new Date()` during prerender, which
+  Cache Components rejects (found in the dev log, fixed):
+  the initial/server snapshot carries the epoch `now`; real
+  time stamps in from the first notify after start.
+- **Signed-out composer in HTTP mode still opens the sim-era
+  pen-name dialog** (feature UI is 14b's): e2e draft flows
+  therefore run claimed, and the signed-out partition is
+  covered by unit tests. HTTP `signIn` throws `not-allowed`
+  (sim-only, F2).
+- Error-code passthrough across Server Actions relies on the
+  thrown `StitchedError` code/message surviving transport;
+  production redaction may degrade unknown failures to
+  `unknown` (unprobed in a browser mutation; `offline` and
+  `rate-limited` mappings are unit-probed).
+
+Later plans must know: 14b — pages still read `snapshot.threads`
+(home/thread render empty/not-found in HTTP mode until surfaces
+migrate to the paged hooks shipped here); the auth dialog
+registers its opener via `useSignInGate().registerSignInOpener`
+and claim must go through `client.claimPenName` so the identity
+transition (and signed-out draft preservation for the gate)
+runs; delete/replace the sim-era pen-name dialog entry in the
+composer. 15 — swaps landed (see above); `SignInGateProvider`
+also accepts an injected `value` as the test seam.
+Founder — once Neon/Vercel env exists, no flag change is owed:
+the health probe flips the app to the HTTP client on the next
+deploy automatically; set `NEXT_PUBLIC_ENABLE_SIM=1` only on
+the demo project. 17 — e2e budget: one fresh DB per 14a spec
+run (4 sign-ins per run against the 5/day/IP cohort cap).

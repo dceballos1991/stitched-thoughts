@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SignInGateContextValue, StitchedClient } from "@/data/client";
-import { StitchedProvider } from "@/data/provider";
+import { SignInGateProvider, StitchedProvider } from "@/data/provider";
 import type { ClientState, Draft, Me } from "@/domain/types";
 import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import {
@@ -15,7 +15,6 @@ import { installFakeAudioContext } from "@/ui/sound/fake-audio.test-util";
 import { ScriptMeter } from "./script-meter";
 import { SoundOffer, SOUND_OFFER_COPY } from "./sound-offer";
 import {
-  SignInGateProvider,
   WRITE_FIRST_INTERRUPT_COPY,
   WriteFirstGate,
   type HeldPublish,
