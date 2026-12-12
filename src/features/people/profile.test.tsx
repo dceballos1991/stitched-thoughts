@@ -1,0 +1,302 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { StitchedProvider } from "@/data/provider";
+import type { StitchedClient } from "@/data/client";
+import type { ClientState, Me, Thread } from "@/domain/types";
+import { Toaster } from "@/ui";
+import { ProfilePage } from "./profile";
+
+vi.mock("next/navigation", () => ({
+  notFound: () => {
+    throw new Error("NEXT_NOT_FOUND");
+  },
+}));
+
+afterEach(() => {
+  cleanup();
+});
+
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  if (typeof Element.prototype.scrollIntoView !== "function") {
+    Element.prototype.scrollIntoView = () => {};
+  }
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return false;
+    },
+  }));
+});
+
+const NOW = "2026-12-11T12:00:00";
+
+function makeMe(overrides: Partial<Me> = {}): Me {
+  return {
+    id: "me-1",
+    penName: "wren",
+    keptDates: [],
+    wordsUsedToday: 0,
+    lastSignature: null,
+    following: [],
+    keeps: [],
+    blockedHands: [],
+    ...overrides,
+  };
+}
+
+function stitch(
+  partial: Partial<Thread["stitches"][number]> & { id: string },
+): Thread["stitches"][number] {
+  return {
+    threadId: "t",
+    hand: "h-moth",
+    signature: "named",
+    penName: "moth",
+    isMine: false,
+    text: "A stitch.",
+    createdAt: NOW,
+    ...partial,
+  };
+}
+
+function makeThread(id: string, partial: Partial<Thread> = {}): Thread {
+  return {
+    id,
+    form: "story",
+    title: `Thread ${id}`,
+    seed: null,
+    createdAt: "2026-12-10T09:00:00",
+    knottedAt: null,
+    stitches: [stitch({ id: `${id}-s1`, threadId: id, text: "Moth opens here." })],
+    ...partial,
+  };
+}
+
+function makeClient(initial: ClientState) {
+  let state = initial;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  const toggleFollow = vi.fn(async (penName: string) => {
+    if (state.me !== null) {
+      const following = state.me.following.includes(penName)
+        ? state.me.following.filter((name) => name !== penName)
+        : [...state.me.following, penName];
+      state = { ...state, me: { ...state.me, following } };
+      notify();
+    }
+  });
+  const client: StitchedClient = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => state,
+    getServerSnapshot: () => state,
+    signIn: vi.fn(async () => {}),
+    signOut: vi.fn(async () => {}),
+    openThread: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+    addStitch: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+    knot: vi.fn(async () => {}),
+    invite: vi.fn(async () => {}),
+    toggleKeep: vi.fn(async () => {}),
+    toggleFollow,
+    block: vi.fn(async () => {}),
+    report: vi.fn(async () => {}),
+    markNotificationsRead: vi.fn(async () => {}),
+  };
+  return { client, toggleFollow };
+}
+
+function makeState(overrides: Partial<ClientState> = {}): ClientState {
+  return {
+    ready: true,
+    me: makeMe(),
+    threads: [],
+    notifications: [],
+    seed: "tide",
+    now: NOW,
+    ...overrides,
+  };
+}
+
+function renderPage(client: StitchedClient, penName: string) {
+  return render(
+    <StitchedProvider client={client}>
+      <Toaster>
+        <ProfilePage penName={penName} />
+      </Toaster>
+    </StitchedProvider>,
+  );
+}
+
+describe("ProfilePage", () => {
+  it("shows the pen name in display serif, quiet counts, follow, and named threads newest first", async () => {
+    const older = makeThread("t1", {
+      title: "Older thread",
+      stitches: [
+        stitch({ id: "t1-s1", threadId: "t1", text: "Moth opens the older thread.", createdAt: "2026-12-08T09:00:00" }),
+        stitch({ id: "t1-s2", threadId: "t1", text: "Moth adds a second named stitch.", createdAt: "2026-12-08T10:00:00" }),
+      ],
+    });
+    const newer = makeThread("t2", {
+      title: "Newer thread",
+      stitches: [
+        stitch({ id: "t2-s1", threadId: "t2", text: "Moth opens the newer thread.", createdAt: "2026-12-10T09:00:00" }),
+        stitch({
+          id: "t2-s2",
+          threadId: "t2",
+          hand: "h-anon",
+          signature: "anonymous",
+          penName: null,
+          text: "An anonymous hand answers.",
+          createdAt: "2026-12-10T10:00:00",
+        }),
+      ],
+    });
+    const { client, toggleFollow } = makeClient(makeState({ threads: [older, newer] }));
+    renderPage(client, "moth");
+
+    const heading = screen.getByRole("heading", { name: "moth" });
+    expect(heading.className).toContain("font-serif");
+    expect(heading.className).toContain("text-display");
+
+    expect(screen.getByText("3 named stitches · 2 threads")).toBeTruthy();
+
+    const threadHeadings = screen
+      .getAllByRole("heading")
+      .map((element) => element.textContent)
+      .filter((text) => text !== "moth");
+    expect(threadHeadings).toEqual(["Newer thread", "Older thread"]);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "follow" }));
+    expect(toggleFollow).toHaveBeenCalledWith("moth");
+    expect(await screen.findByRole("button", { name: "following" })).toBeTruthy();
+  });
+
+  it("never shows anonymous-only work or counts anonymous stitches", () => {
+    const named = makeThread("t1", {
+      title: "Named thread",
+      stitches: [
+        stitch({ id: "t1-s1", threadId: "t1", text: "Signed with a pen name." }),
+        stitch({
+          id: "t1-s2",
+          threadId: "t1",
+          hand: "h-anon",
+          signature: "anonymous",
+          penName: null,
+          text: "Signed with no name.",
+          createdAt: "2026-12-10T10:00:00",
+        }),
+      ],
+    });
+    const anonymousOnly = makeThread("t2", {
+      title: "Anonymous only thread",
+      stitches: [
+        stitch({
+          id: "t2-s1",
+          threadId: "t2",
+          hand: "h-moth-anon",
+          signature: "anonymous",
+          penName: null,
+          text: "This anonymous stitch stays off the profile.",
+          createdAt: "2026-12-11T09:00:00",
+        }),
+      ],
+    });
+    const { client } = makeClient(makeState({ threads: [named, anonymousOnly] }));
+    renderPage(client, "moth");
+
+    expect(screen.getByText("1 named stitch · 1 thread")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Named thread" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Anonymous only thread" })).toBeNull();
+    expect(screen.queryByText(/This anonymous stitch stays off the profile/)).toBeNull();
+  });
+
+  it("shows following state for a followed writer", () => {
+    const { client } = makeClient(
+      makeState({
+        me: makeMe({ following: ["moth"] }),
+        threads: [makeThread("t1")],
+      }),
+    );
+    renderPage(client, "moth");
+    expect(screen.getByRole("button", { name: "following" })).toBeTruthy();
+  });
+
+  it("is how others see your named work when it is you, and links to your page", () => {
+    const { client } = makeClient(
+      makeState({
+        me: makeMe({ penName: "moth" }),
+        threads: [
+          makeThread("t1", {
+            stitches: [
+              stitch({ id: "t1-s1", threadId: "t1", isMine: true, text: "Mine, signed named." }),
+            ],
+          }),
+        ],
+      }),
+    );
+    renderPage(client, "moth");
+
+    expect(screen.getByText(/this is how others see your named work/)).toBeTruthy();
+    const yourPage = screen.getByRole("link", { name: "your page" });
+    expect(yourPage.getAttribute("href")).toBe("/me");
+    expect(screen.queryByRole("button", { name: /follow/i })).toBeNull();
+  });
+
+  it("is quiet when it is me with no named stitches yet", () => {
+    const { client } = makeClient(makeState({ me: makeMe({ penName: "moth" }), threads: [] }));
+    renderPage(client, "moth");
+
+    expect(screen.getByRole("heading", { name: "moth" })).toBeTruthy();
+    expect(screen.getByText("0 named stitches · 0 threads")).toBeTruthy();
+    expect(screen.getByText(/this is how others see your named work/)).toBeTruthy();
+    expect(screen.getByText("no named stitches yet.")).toBeTruthy();
+  });
+
+  it("shows the profile signed out, without a follow button", () => {
+    const { client } = makeClient(makeState({ me: null, threads: [makeThread("t1")] }));
+    renderPage(client, "moth");
+
+    expect(screen.getByRole("heading", { name: "moth" })).toBeTruthy();
+    expect(screen.getByText("1 named stitch · 1 thread")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /follow/i })).toBeNull();
+  });
+
+  it("404s once ready when the pen name has no named stitches", () => {
+    const { client } = makeClient(makeState({ threads: [makeThread("t1")] }));
+    expect(() => renderPage(client, "ghost")).toThrow("NEXT_NOT_FOUND");
+  });
+
+  it("renders nothing before ready instead of 404ing", () => {
+    const { client } = makeClient(makeState({ ready: false, threads: [] }));
+    const { container } = renderPage(client, "moth");
+    expect(container.textContent).toBe("");
+  });
+});

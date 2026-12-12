@@ -1,11 +1,12 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { useClient, useStitched } from "@/data/provider";
+import { useStitched } from "@/data/provider";
 import { keptDays, localDate } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
-import { Button, Text, useToast } from "@/ui";
+import { Button, Text } from "@/ui";
 import { ThreadView } from "@/features/reading";
+import { FollowButton, PenNameLink } from "@/features/people";
 import { KeptDays } from "./kept-days";
 import { SignInDialog } from "./sign-in-dialog";
 
@@ -49,8 +50,6 @@ function ThreadList({ threads }: { threads: Thread[] }): ReactNode {
 
 /** The /me page: pen name, kept days, your threads, kept threads, and who you follow. */
 export function MePage(): ReactNode {
-  const client = useClient();
-  const toast = useToast();
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
   const threads = useStitched((state) => state.threads);
@@ -124,20 +123,8 @@ export function MePage(): ReactNode {
           <ul className="flex flex-col divide-y divide-rule">
             {me.following.map((penName) => (
               <li key={penName} className="flex items-center justify-between gap-4 py-3">
-                <span className="font-mono text-ui text-ink">{penName}</span>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  className="min-h-11"
-                  aria-label={`unfollow ${penName}`}
-                  onClick={() => {
-                    void client.toggleFollow(penName).catch(() => {
-                      toast("Something went wrong. Try again.");
-                    });
-                  }}
-                >
-                  unfollow
-                </Button>
+                <PenNameLink penName={penName} className="font-mono text-ui" />
+                <FollowButton penName={penName} />
               </li>
             ))}
           </ul>

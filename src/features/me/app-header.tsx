@@ -22,6 +22,7 @@ import {
   useToast,
 } from "@/ui";
 import { NewThreadButton } from "@/features/compose";
+import { PenNameLink } from "@/features/people";
 import { truncateWords } from "../reading/format";
 import { SignInDialog } from "./sign-in-dialog";
 
@@ -40,16 +41,52 @@ function threadLabel(thread: Thread | undefined): string {
   return hasMore ? `${text}…` : text;
 }
 
-function notificationLabel(notification: Notification, thread: Thread | undefined): string {
-  const title = threadLabel(thread);
+function NotificationLabel({
+  notification,
+  thread,
+  onNavigate,
+}: {
+  notification: Notification;
+  thread: Thread | undefined;
+  onNavigate: () => void;
+}): ReactNode {
+  const title = (
+    <Link
+      href={`/t/${notification.threadId}`}
+      onClick={onNavigate}
+      className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+    >
+      {threadLabel(thread)}
+    </Link>
+  );
   if (notification.kind === "knotted") {
     const hands = new Set((thread?.stitches ?? []).map((stitch) => stitch.hand)).size;
-    return `${title} was knotted. ${hands} ${hands === 1 ? "hand" : "hands"}.`;
+    return (
+      <>
+        {title}
+        {` was knotted. ${hands} ${hands === 1 ? "hand" : "hands"}.`}
+      </>
+    );
   }
   if (notification.penName !== null) {
-    return `${notification.penName} added a stitch to ${title}`;
+    return (
+      <>
+        <span onClick={onNavigate}>
+          <PenNameLink penName={notification.penName} />
+        </span>
+        {notification.kind === "invited"
+          ? " invited you to add a stitch to "
+          : " added a stitch to "}
+        {title}
+      </>
+    );
   }
-  return `someone added a stitch to ${title}`;
+  return (
+    <>
+      {"someone added a stitch to "}
+      {title}
+    </>
+  );
 }
 
 function spoolCopy(wordsLeft: number): string {
@@ -109,13 +146,15 @@ function NotificationsButton(): ReactNode {
             <ul className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
               {visible.map((notification) => (
                 <li key={notification.id}>
-                  <Link
-                    href={`/t/${notification.threadId}`}
-                    onClick={() => setOpen(false)}
-                    className="flex min-h-11 items-center rounded-xs px-2 py-2 font-mono text-ui text-ink transition-colors duration-calm ease-ink hover:bg-ink-ghost"
-                  >
-                    {notificationLabel(notification, threadsById.get(notification.threadId))}
-                  </Link>
+                  <div className="flex min-h-11 items-center rounded-xs px-2 py-2 font-mono text-ui text-ink">
+                    <span className="min-w-0">
+                      <NotificationLabel
+                        notification={notification}
+                        thread={threadsById.get(notification.threadId)}
+                        onNavigate={() => setOpen(false)}
+                      />
+                    </span>
+                  </div>
                 </li>
               ))}
             </ul>

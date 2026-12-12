@@ -1,11 +1,57 @@
-// Owned by the "people" work package: profiles and follows.
+"use client";
 
-/** A pen name rendered as a quiet link to its profile (/w/<pen name>). Never use for anonymous stitches. */
-export function PenNameLink(props: { penName: string; className?: string }): React.ReactNode {
-  return props.penName;
+// People: pen-name links and the follow toggle. A pen name is only ever
+// linked when a stitch was signed named; anonymous hands stay unlinked.
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { useClient, useStitched } from "@/data/provider";
+import { cx, Toggle, useToast } from "@/ui";
+import { errorToastCopy } from "@/features/reading/format";
+
+/**
+ * A pen name rendered as a quiet link to its profile (/w/<pen name>).
+ * `text-thread` resolves through the thread-colour token: inside a
+ * `data-thread` subtree it takes that hand's dye, and elsewhere it falls
+ * back to ink (see --color-thread in tokens.css). Never use for anonymous stitches.
+ */
+export function PenNameLink(props: { penName: string; className?: string }): ReactNode {
+  return (
+    <Link
+      href={`/w/${encodeURIComponent(props.penName)}`}
+      className={cx(
+        "text-thread underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline",
+        props.className,
+      )}
+    >
+      {props.penName}
+    </Link>
+  );
 }
 
 /** Follow / following toggle for a pen name (hidden when signed out or it's me). */
-export function FollowButton(_props: { penName: string }): React.ReactNode {
-  return null;
+export function FollowButton(props: { penName: string }): ReactNode {
+  const client = useClient();
+  const toast = useToast();
+  const me = useStitched((state) => state.me);
+
+  if (me === null || me.penName === props.penName) {
+    return null;
+  }
+  const following = me.following.includes(props.penName);
+
+  return (
+    <Toggle
+      className="-ml-3"
+      pressed={following}
+      onPressedChange={async () => {
+        try {
+          await client.toggleFollow(props.penName);
+        } catch (error) {
+          toast(errorToastCopy(error));
+        }
+      }}
+    >
+      {following ? "following" : "follow"}
+    </Toggle>
+  );
 }
