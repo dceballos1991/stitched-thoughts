@@ -2,10 +2,13 @@
 -- Thread-row locking and counter upkeep stay plan 05 transaction duties;
 -- these triggers are the database backstop inside that transaction.
 
--- Stitch insert guard: open thread, room for one more, no twice-in-row,
--- no third stitch by one hand, signature locked per hand in a thread.
--- Counts read the actual stitch rows, so the guard agrees with plan 05
--- regardless of counter-update order inside its transaction.
+-- Stitch insert guard: open thread, room on the parent path, no
+-- twice-in-row along the path, no third stitch by one hand in the
+-- thread, signature locked per hand in a thread. Counts read the
+-- actual stitch rows through parent links, so the guard agrees with
+-- the publish transaction regardless of counter-update order.
+-- Strands (plan 19): caps are per strand (path from the opening to
+-- NEW.parent_stitch_id); the opening (null parent) has an empty path.
 CREATE OR REPLACE FUNCTION public.guard_stitch_insert()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -14,8 +17,10 @@ AS $$
 DECLARE
   v_knotted timestamp with time zone;
   v_hidden timestamp with time zone;
-  v_count integer;
-  v_last_hand uuid;
+  v_path_length integer := 0;
+  v_path_word integer := 0;
+  v_path_char integer := 0;
+  v_parent_hand uuid;
   v_hand_count integer;
   v_other_signature boolean;
 BEGIN
@@ -30,14 +35,32 @@ BEGIN
   IF v_hidden IS NOT NULL THEN
     RAISE EXCEPTION 'thread is hidden' USING ERRCODE = '22023';
   END IF;
-  SELECT count(*) INTO v_count FROM public.stitches s WHERE s.thread_id = NEW.thread_id;
-  IF v_count >= 8 THEN
-    RAISE EXCEPTION 'thread already has 8 stitches' USING ERRCODE = '22023';
-  END IF;
-  SELECT s.hand_id INTO v_last_hand FROM public.stitches s
-  WHERE s.thread_id = NEW.thread_id ORDER BY s.seq DESC LIMIT 1;
-  IF FOUND AND v_last_hand = NEW.hand_id THEN
-    RAISE EXCEPTION 'twice in a row' USING ERRCODE = '22023';
+  IF NEW.parent_stitch_id IS NOT NULL THEN
+    SELECT s.hand_id INTO v_parent_hand FROM public.stitches s
+    WHERE s.id = NEW.parent_stitch_id AND s.thread_id = NEW.thread_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'stitch parent not found in thread' USING ERRCODE = 'P0002';
+    END IF;
+    WITH RECURSIVE path AS (
+      SELECT s.id, s.parent_stitch_id, s.word_count, s.grapheme_count, s.count_unit
+      FROM public.stitches s
+      WHERE s.id = NEW.parent_stitch_id AND s.thread_id = NEW.thread_id
+      UNION ALL
+      SELECT p.id, p.parent_stitch_id, p.word_count, p.grapheme_count, p.count_unit
+      FROM public.stitches p
+      JOIN path ON p.id = path.parent_stitch_id AND p.thread_id = NEW.thread_id
+    )
+    SELECT count(*)::integer,
+           coalesce(sum(word_count) FILTER (WHERE count_unit = 'word'), 0)::integer,
+           coalesce(sum(grapheme_count) FILTER (WHERE count_unit = 'char'), 0)::integer
+    INTO v_path_length, v_path_word, v_path_char
+    FROM path;
+    IF v_path_length >= 8 OR v_path_word >= 500 OR v_path_char >= 1500 THEN
+      RAISE EXCEPTION 'strand path is full' USING ERRCODE = '22023';
+    END IF;
+    IF v_parent_hand = NEW.hand_id THEN
+      RAISE EXCEPTION 'twice in a row' USING ERRCODE = '22023';
+    END IF;
   END IF;
   SELECT count(*) INTO v_hand_count FROM public.stitches s
   WHERE s.thread_id = NEW.thread_id AND s.hand_id = NEW.hand_id;
@@ -71,6 +94,7 @@ BEGIN
   IF NEW.id IS DISTINCT FROM OLD.id
      OR NEW.thread_id IS DISTINCT FROM OLD.thread_id
      OR NEW.hand_id IS DISTINCT FROM OLD.hand_id
+     OR NEW.parent_stitch_id IS DISTINCT FROM OLD.parent_stitch_id
      OR NEW.seq IS DISTINCT FROM OLD.seq
      OR NEW.text IS DISTINCT FROM OLD.text
      OR NEW.word_count IS DISTINCT FROM OLD.word_count

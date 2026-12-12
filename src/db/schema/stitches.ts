@@ -1,11 +1,13 @@
 import { sql } from "drizzle-orm";
 import {
   check,
+  foreignKey,
   index,
   integer,
   pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -17,6 +19,12 @@ import { threads } from "./threads";
 // requires a pen name, anonymous requires null pen name and null mark.
 // Per-unit bounds mirror plan 04 LIMITS (E18). hand_id has no FK: hands
 // live in restricted.hand_links (02b).
+// Strands (plan 19, D-52): parent_stitch_id records the stitch this one
+// continues (null on the opening). The composite FK to (thread_id, id)
+// makes a cross-thread parent unrepresentable; the publish tx only ever
+// names a committed stitch, so cycles are impossible by construction.
+// seq is the whole-thread publish order, now bounded by the strand
+// tree maximum (3 strands x 8 stitches = 24), not the per-strand cap.
 
 const minuteNow = sql`date_trunc('minute', now())`;
 const bidiChars = sql`chr(1564)||chr(8206)||chr(8207)||chr(8234)||chr(8235)||chr(8236)||chr(8237)||chr(8238)||chr(8294)||chr(8295)||chr(8296)||chr(8297)`;
@@ -29,6 +37,7 @@ export const stitches = pgTable(
       .notNull()
       .references(() => threads.id, { onDelete: "restrict" }),
     handId: uuid("hand_id").notNull(),
+    parentStitchId: uuid("parent_stitch_id"),
     seq: integer("seq").notNull(),
     signature: text("signature").notNull(),
     displayPenName: text("display_pen_name"),
@@ -46,6 +55,19 @@ export const stitches = pgTable(
   },
   (table) => [
     uniqueIndex("stitches_thread_seq_unique").on(table.threadId, table.seq),
+    // Inline UNIQUE constraint (not a separate index) so it exists
+    // when the composite FKs below are added after CREATE TABLE.
+    unique("stitches_thread_id_id_unique").on(table.threadId, table.id),
+    index("stitches_thread_parent_idx").on(table.threadId, table.parentStitchId),
+    foreignKey({
+      columns: [table.threadId, table.parentStitchId],
+      foreignColumns: [table.threadId, table.id],
+      name: "stitches_parent_thread_fk",
+    }).onDelete("restrict"),
+    check(
+      "stitches_parent_not_self",
+      sql`${table.parentStitchId} IS NULL OR ${table.parentStitchId} <> ${table.id}`,
+    ),
     index("stitches_text_trgm_idx").using(
       "gin",
       table.text.op("gin_trgm_ops"),
@@ -57,7 +79,7 @@ export const stitches = pgTable(
     ),
     check(
       "stitches_seq_range",
-      sql`${table.seq} BETWEEN 1 AND 8`,
+      sql`${table.seq} BETWEEN 1 AND 24`,
     ),
     check(
       "stitches_signature_shape",

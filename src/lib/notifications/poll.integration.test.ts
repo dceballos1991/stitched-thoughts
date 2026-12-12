@@ -165,10 +165,11 @@ async function seedThread(opts: {
     stitchIds.push(stitchId);
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit,
-         created_at, hidden_at)
-      values (${stitchId}, ${threadId}, ${handFor(stitch.handKey)}, ${index + 1},
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
+      values (${stitchId}, ${threadId}, ${handFor(stitch.handKey)},
+        ${index === 0 ? null : stitchIds[index - 1]}, ${index + 1},
         ${stitch.signature},
         ${stitch.signature === "named" ? (stitch.penName ?? null) : null},
         null, ${stitch.text},
@@ -176,13 +177,16 @@ async function seedThread(opts: {
         ${counted.graphemes}, ${counted.unit},
         ${stitch.createdAt}, ${stitch.hiddenAt ?? null})`;
   }
-  // stitch_count = 8 (wave-2b isolation, plan 07 pattern): keeps
-  // seeded threads out of plan 06's golden open-feed candidates on
-  // the shared DB. Poll logic counts real stitch rows, never it.
+  // Isolation (plan 19 revision of the wave-2b pattern): per-strand
+  // fullness replaced the stitch_count = 8 fake-full exclusion, so
+  // seeded threads now sit past plan 06's golden bucket start
+  // (LATER 2026-06-20) in last_stitch_at — knotting them would hide
+  // them from your-move, which needs open threads. Poll logic
+  // counts real stitch rows, never this column.
   await sql`
     update threads set stitch_count = 8,
       word_count = ${wordTotal}, char_count = ${charTotal},
-      last_stitch_at = ${lastAt},
+      last_stitch_at = greatest(${lastAt}::timestamptz, '2026-06-21T09:00:00Z'::timestamptz),
       knotted_at = ${opts.knottedAt ?? null},
       created_at = ${opts.stitches[0]?.createdAt ?? lastAt}
     where id = ${threadId}`;
@@ -774,11 +778,12 @@ describeDb("plan 08 poll (integration)", () => {
       asWriter(signer, "2026-06-10T13:00:00.000Z"),
     );
     // Shared-DB isolation: publishes sit after plan 06's golden
-    // bucket start (2026-06-10T12:00Z) and stitch_count = 8 keeps
-    // this thread out of golden open-feed candidates at all times;
-    // poll counts real stitch rows, never the column.
+    // bucket start (2026-06-10T12:00Z); last_stitch_at past the
+    // golden LATER (2026-06-20) keeps this thread out of golden
+    // open-feed candidates (plan 19 isolation revision); poll
+    // counts real stitch rows, never the column.
     await owner().sql`
-      update threads set stitch_count = 8 where id = ${thread.id}`;
+      update threads set last_stitch_at = '2026-06-21T09:00:00Z' where id = ${thread.id}`;
 
     // Fan-out rows carry the DB wall-clock minute (the definer stamps
     // them inside SQL), so poll two minutes of real time on, exactly

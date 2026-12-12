@@ -209,10 +209,10 @@ export async function seedFixtures(
       WHERE NOT EXISTS (SELECT 1 FROM stitches WHERE id = ${STITCH_A1})`;
     await tx`
       INSERT INTO stitches (
-        id, thread_id, hand_id, seq, signature, display_pen_name,
-        hand_mark_id, text, word_count, grapheme_count, count_unit,
-        created_at, hidden_at)
-      SELECT ${STITCH_A2}, ${THREAD_A}, ${HAND_A2}, 2, 'anonymous', null, null,
+        id, thread_id, hand_id, parent_stitch_id, seq, signature,
+        display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+        count_unit, created_at, hidden_at)
+      SELECT ${STITCH_A2}, ${THREAD_A}, ${HAND_A2}, ${STITCH_A1}, 2, 'anonymous', null, null,
          ${TEXT_A2}, ${countsA2.wordCount}, ${countsA2.graphemeCount}, ${countsA2.countUnit},
          ${atIso}, null
       WHERE NOT EXISTS (SELECT 1 FROM stitches WHERE id = ${STITCH_A2})`;

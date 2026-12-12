@@ -2,6 +2,7 @@ export * from "./auth";
 export * from "./writers";
 export * from "./threads";
 export * from "./stitches";
+export * from "./strand-knots";
 export * from "./social";
 export * from "./notifications";
 export * from "./reads";

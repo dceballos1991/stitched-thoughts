@@ -45,12 +45,12 @@ export async function getThreadOverlay(
       .map((stitch) => stitch.handMarkId)
       .filter((id): id is string => id !== null),
   );
-  /* Strands (ST0): no parent column until plan 19 — parents degrade
-     to the linear chain (previous body stitch) here too. */
-  const stitches: Stitch[] = body.stitches.map((stitch, index) => ({
+  /* Strands (plan 19): real parent links and per-strand knot ends
+     ride the cached body; lengths recompute over this visible set. */
+  const stitches: Stitch[] = body.stitches.map((stitch) => ({
     id: stitch.id,
     threadId: body.id,
-    parentStitchId: index === 0 ? null : (body.stitches[index - 1]?.id ?? null),
+    parentStitchId: stitch.parentStitchId,
     hand: stitch.hand,
     signature: stitch.signature,
     penName: stitch.penName,
@@ -77,6 +77,6 @@ export async function getThreadOverlay(
     knottedAt: body.knottedAt,
     keptByMe,
     stitches,
-    strands: deriveStrands({ stitches, knottedAt: body.knottedAt }),
+    strands: deriveStrands({ stitches, knottedAt: body.knottedAt }, body.knottedEndIds),
   };
 }

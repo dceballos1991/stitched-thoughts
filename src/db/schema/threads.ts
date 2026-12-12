@@ -79,17 +79,20 @@ export const threads = pgTable(
       "threads_lang_shape",
       sql`${table.lang} ~ '^[a-z]{2,3}(-[A-Za-z0-9]+)*$|^und$'`,
     ),
+    // Strands (plan 19): the counters are whole-thread totals over
+    // every stitch row (3 strands x per-strand caps), while the caps
+    // themselves are per strand in the publish transaction.
     check(
       "threads_stitch_count_range",
-      sql`${table.stitchCount} BETWEEN 0 AND 8`,
+      sql`${table.stitchCount} BETWEEN 0 AND 24`,
     ),
     check(
       "threads_word_count_range",
-      sql`${table.wordCount} BETWEEN 0 AND 500`,
+      sql`${table.wordCount} BETWEEN 0 AND 1500`,
     ),
     check(
       "threads_char_count_range",
-      sql`${table.charCount} BETWEEN 0 AND 1500`,
+      sql`${table.charCount} BETWEEN 0 AND 4500`,
     ),
     check(
       "threads_keep_count_nonnegative",

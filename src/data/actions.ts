@@ -8,6 +8,7 @@
 // convention (clients call with the contract arguments only).
 import { getDbClientFromEnv } from "@/db/client";
 import type { HandId, Signature, Stitch, Thread } from "@/domain/types";
+import { StitchedError } from "@/data/errors";
 import { requireRecentAuth } from "@/lib/auth/recent-auth";
 import { requireWriter } from "@/lib/auth/require-writer";
 import { secGpcFromHeaders } from "@/lib/analytics";
@@ -49,20 +50,39 @@ export async function openThread(
   return openThreadCore(input, await writeDeps(headers));
 }
 
+/**
+ * The addStitch wire shape (plan 19, D-52): Server Actions do not
+ * preserve thrown-error properties across the wire (only the digest
+ * survives), so a thread-moved collision returns its payload as data
+ * instead of riding the throw. The HTTP transport converts the
+ * failure arm back into a thrown StitchedError, keeping the
+ * StitchedClient contract byte-identical. Every other verdict keeps
+ * the thrown StitchedError path it has today.
+ */
+export type AddStitchResult =
+  | { ok: true; stitch: Stitch }
+  | { ok: false; code: "thread-moved"; newStitches: Stitch[] };
+
 export async function addStitch(
   input: {
     threadId: string;
     text: string;
     signature: Signature;
     clientMutationId: string;
-    // Strands (ST0): carried to the core, which ignores them until
-    // plan 19 (see AddStitchInput in lib/writes/stitch).
     afterStitchId?: string | null;
     startStrand?: boolean;
   },
   headers?: Headers,
-): Promise<Stitch> {
-  return addStitchCore(input, await writeDeps(headers));
+): Promise<AddStitchResult> {
+  try {
+    const stitch = await addStitchCore(input, await writeDeps(headers));
+    return { ok: true, stitch };
+  } catch (error) {
+    if (error instanceof StitchedError && error.code === "thread-moved") {
+      return { ok: false, code: "thread-moved", newStitches: error.newStitches ?? [] };
+    }
+    throw error;
+  }
 }
 
 export async function knot(threadId: string, endStitchId?: string, headers?: Headers): Promise<void> {

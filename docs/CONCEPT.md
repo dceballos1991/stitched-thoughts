@@ -607,10 +607,21 @@ targeted gates, split limits (`strand-limit`, `continuation-limit`), word room.
 Helpers (`src/domain/strands.ts`): `strandOf`, `strandPaths`, `strandDepth`,
 `defaultStrand`, `deriveStrands`, `childrenMap`, `descendantStitches`,
 `sharedPrefixLength`, `parentIdOf`; `canSplitFrom` sits with the other gates in
-`rules.ts`. Until plan 19, the HTTP/backend arm degrades linearly by design (parents
-derived by sequence, one strand per thread) exactly as the daily line did before
-plan 18; the sim carries the full strand behaviour, and the conformance suite's
-strand rows run must-match on both arms over the shared seam.
+`rules.ts`. The sim carried the full strand behaviour first; the conformance
+suite's strand rows run must-match on both arms over the shared seam.
+
+**Backend (plan 19, landed).** `stitches.parent_stitch_id` records the parent
+(null on the opening) behind a composite foreign key to `(thread_id, id)`, so a
+cross-thread parent is unrepresentable; `strand_knots` holds one row per knotted
+strand end, and the thread knots when every current end has a row. The publish
+transaction verdicts in the order above (spool spend-checked with the targeted
+gates, debited only on a publish), the collision returns its unseen descendants
+as data across the Server Action wire and back into the thrown error, the
+insert trigger guards the parent path, and fan-out notifies the writers on the
+new stitch's path only. Thread counters are whole-thread totals (at most
+3 strands × 8 stitches); caps themselves are per strand. The open feed keeps a
+thread while any strand path is under cap. Your-move keeps whole-thread
+published-order semantics for now; its strand alignment is ST2's to coordinate.
 
 **Simulator.** Storage v8 (`st-sim-v8`): older payloads migrate with linear parent
 backfill. Two new seeds: "The Letter Box on Mill Lane" (2 strands of 4) and

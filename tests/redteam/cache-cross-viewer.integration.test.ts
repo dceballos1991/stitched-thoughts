@@ -145,10 +145,11 @@ async function seedThread(opts: {
     stitchIds.push(stitchId);
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit,
-         created_at, hidden_at)
-      values (${stitchId}, ${threadId}, ${hands.get(stitch.handKey) ?? openerHand}, ${index + 1},
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
+      values (${stitchId}, ${threadId}, ${hands.get(stitch.handKey) ?? openerHand},
+        ${index === 0 ? null : stitchIds[index - 1]}, ${index + 1},
         ${stitch.signature},
         ${stitch.signature === "named" ? (stitch.penName ?? null) : null},
         ${stitch.signature === "named" ? (stitch.handMarkId ?? null) : null},
@@ -158,7 +159,7 @@ async function seedThread(opts: {
   }
   await sql`
     update threads set stitch_count = 8, rank_dirty = false, word_count = ${wordTotal},
-      char_count = ${charTotal}, last_stitch_at = ${lastAt},
+      char_count = ${charTotal}, last_stitch_at = greatest(${lastAt}::timestamptz, '2026-06-21T09:00:00Z'::timestamptz),
       created_at = ${opts.stitches[0]?.createdAt ?? lastAt}
     where id = ${threadId}`;
   return { threadId, stitchIds, hands };

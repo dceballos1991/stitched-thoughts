@@ -85,7 +85,7 @@ SEED_FIXTURES=1 SEED_FIXTURES_CONFIRM_HOST=127.0.0.1 \
 }
 
 phase "integration cases 1-7,13(db),15" \
-  npx vitest run --config vitest.integration.config.ts tests/redteam/anonymity-linkage tests/redteam/cache-cross-viewer tests/redteam/idor-fuzz tests/redteam/timing-oracles tests/redteam/observer-timing tests/redteam/abuse-rate-limits tests/redteam/deletion-residue tests/redteam/validation-checks
+  npx vitest run --config vitest.integration.config.ts tests/redteam/anonymity-linkage tests/redteam/cache-cross-viewer tests/redteam/idor-fuzz tests/redteam/timing-oracles tests/redteam/observer-timing tests/redteam/abuse-rate-limits tests/redteam/deletion-residue tests/redteam/validation-checks tests/redteam/strands
 
 run_analytics_payload() {
   # vitest 5 file filters intersect the config include, so an explicit

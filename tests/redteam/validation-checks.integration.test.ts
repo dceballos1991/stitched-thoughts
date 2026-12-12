@@ -139,10 +139,12 @@ describeDb("plan 17 case 15 validation backstops + retention (integration)", () 
 
   it("S34: thread word/char caps, title length cap, and title controls reject as app_runtime", async () => {
     const { threadId } = await freshThread();
+    // Plan 19: thread counters are whole-thread totals over at most
+    // 3 strands (3 x per-strand 500 words / 1500 graphemes).
     await expectRejected(runtime().sql`
-      update threads set word_count = 501 where id = ${threadId}`);
+      update threads set word_count = 1501 where id = ${threadId}`);
     await expectRejected(runtime().sql`
-      update threads set char_count = 1501 where id = ${threadId}`);
+      update threads set char_count = 4501 where id = ${threadId}`);
     await expectRejected(runtime().sql`
       insert into threads (id, form, title, lang, seed_word, opener_hand_id)
       values (${randomUUID()}, 'fragment', ${"t".repeat(121)}, 'en', null, ${randomUUID()})`);

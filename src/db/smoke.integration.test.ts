@@ -42,6 +42,7 @@ const EXPECTED_TABLES = [
   "hand_marks",
   "threads",
   "stitches",
+  "strand_knots",
   "keeps",
   "follows",
   "thread_blocks",
@@ -76,6 +77,7 @@ const MINUTE_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["threads", "created_at"],
   ["stitches", "created_at"],
   ["stitches", "hidden_at"],
+  ["strand_knots", "knotted_at"],
   ["hand_marks", "deleted_at"],
   ["hand_marks", "created_at"],
   ["hand_marks", "updated_at"],
@@ -114,7 +116,10 @@ const EXPECTED_FK_ACTIONS: ReadonlyArray<
   ["account", "user_id", "c"],
   ["threads", "opener_hand_id", "absent"],
   ["stitches", "thread_id", "r"],
+  ["stitches", "parent_stitch_id", "r"],
   ["stitches", "hand_mark_id", "n"],
+  ["strand_knots", "thread_id", "r"],
+  ["strand_knots", "end_stitch_id", "r"],
   ["keeps", "user_id", "c"],
   ["keeps", "thread_id", "r"],
   ["follows", "follower_id", "c"],
@@ -161,7 +166,7 @@ describeDb("db smoke (plan 01 harness proof, kept)", () => {
 });
 
 describeDb("02a baseline schema (catalog acceptance)", () => {
-  it("creates exactly the 28 public tables", async () => {
+  it("creates exactly the 29 public tables", async () => {
     await withClient(ownerUrl(), async (client) => {
       const rows = await client.sql<{ table_name: string }[]>`
         select table_name from information_schema.tables
@@ -223,11 +228,15 @@ describeDb("02a baseline schema (catalog acceptance)", () => {
       // Moderation target shape per action.
       expect(defs).toContain("moderation_actions_target_shape");
       expect(defs).toContain("'hide_mark'");
-      // Thread caps mirror LIMITS.
+      // Thread counters are whole-thread totals (plan 19: 3 strands
+      // x per-strand caps); the caps themselves are per strand.
       expect(defs).toContain("threads_word_count_range");
-      expect(defs).toContain("word_count <= 500");
+      expect(defs).toContain("word_count <= 1500");
       expect(defs).toContain("threads_char_count_range");
-      expect(defs).toContain("char_count <= 1500");
+      expect(defs).toContain("char_count <= 4500");
+      // Strands (plan 19): self-parent belt beside the composite FK.
+      expect(defs).toContain("stitches_parent_not_self");
+      expect(defs).toContain("parent_stitch_id <>");
     });
   });
 

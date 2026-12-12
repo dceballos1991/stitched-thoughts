@@ -166,6 +166,10 @@ $$;
 -- from the stitch row so app code can never stamp another writer's name;
 -- stitch_lead/thread_label stay NULL for the same-tx app stamp (plan 05).
 -- Returns the inserted count only; no writer id leaves SQL.
+-- Strands (plan 19, D-52, rules section 7): a stitched notice reaches
+-- only the writers on the new stitch's own path (its ancestors through
+-- parent links); writers on sibling strands off the shared trunk are
+-- not notified. Knotted notices still reach every thread participant.
 CREATE OR REPLACE FUNCTION restricted.fanout_stitch_notifications(
   thread_id uuid, kind text, stitch_id uuid, actor_hand_id uuid, color_seq integer
 )
@@ -205,12 +209,32 @@ BEGIN
     END IF;
     v_actor_pen := NULL;
   END IF;
-  INSERT INTO public.notifications
-    (recipient_id, kind, actor_pen_name, stitch_id, thread_id, stitch_lead, thread_label, color_seq, read_at, created_at)
-  SELECT hl.writer_id, kind, v_actor_pen, stitch_id, thread_id, NULL, NULL, color_seq, NULL, date_trunc('minute', now())
-  FROM (SELECT DISTINCT hl2.writer_id FROM restricted.hand_links hl2
-        WHERE hl2.thread_id = thread_id AND hl2.writer_id <> v_writer) hl
-  ON CONFLICT DO NOTHING;
+  IF kind = 'stitched' THEN
+    INSERT INTO public.notifications
+      (recipient_id, kind, actor_pen_name, stitch_id, thread_id, stitch_lead, thread_label, color_seq, read_at, created_at)
+    SELECT hl.writer_id, kind, v_actor_pen, stitch_id, thread_id, NULL, NULL, color_seq, NULL, date_trunc('minute', now())
+    FROM (SELECT DISTINCT hl2.writer_id FROM restricted.hand_links hl2
+          WHERE hl2.thread_id = thread_id AND hl2.writer_id <> v_writer
+            AND hl2.hand_id IN (
+              WITH RECURSIVE path AS (
+                SELECT s.id, s.parent_stitch_id, s.hand_id, s.thread_id
+                FROM public.stitches s
+                WHERE s.id = stitch_id AND s.thread_id = thread_id
+                UNION ALL
+                SELECT p.id, p.parent_stitch_id, p.hand_id, p.thread_id
+                FROM public.stitches p
+                JOIN path ON p.id = path.parent_stitch_id AND p.thread_id = path.thread_id
+              )
+              SELECT hand_id FROM path)) hl
+    ON CONFLICT DO NOTHING;
+  ELSE
+    INSERT INTO public.notifications
+      (recipient_id, kind, actor_pen_name, stitch_id, thread_id, stitch_lead, thread_label, color_seq, read_at, created_at)
+    SELECT hl.writer_id, kind, v_actor_pen, stitch_id, thread_id, NULL, NULL, color_seq, NULL, date_trunc('minute', now())
+    FROM (SELECT DISTINCT hl2.writer_id FROM restricted.hand_links hl2
+          WHERE hl2.thread_id = thread_id AND hl2.writer_id <> v_writer) hl
+    ON CONFLICT DO NOTHING;
+  END IF;
   GET DIAGNOSTICS v_inserted = ROW_COUNT;
   RETURN v_inserted;
 END;

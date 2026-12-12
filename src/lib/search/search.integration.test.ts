@@ -154,10 +154,11 @@ async function seedThread(opts: {
     stitchIds.push(stitchId);
     await sql`
       insert into stitches
-        (id, thread_id, hand_id, seq, signature, display_pen_name,
-         hand_mark_id, text, word_count, grapheme_count, count_unit,
-         created_at, hidden_at)
-      values (${stitchId}, ${threadId}, ${hands.get(stitch.handKey) ?? openerHand}, ${index + 1},
+        (id, thread_id, hand_id, parent_stitch_id, seq, signature,
+         display_pen_name, hand_mark_id, text, word_count, grapheme_count,
+         count_unit, created_at, hidden_at)
+      values (${stitchId}, ${threadId}, ${hands.get(stitch.handKey) ?? openerHand},
+        ${index === 0 ? null : stitchIds[index - 1]}, ${index + 1},
         ${stitch.signature},
         ${stitch.signature === "named" ? (stitch.penName ?? null) : null},
         ${stitch.signature === "named" ? (stitch.handMarkId ?? null) : null},
@@ -166,14 +167,15 @@ async function seedThread(opts: {
         ${counted.graphemes}, ${counted.unit},
         ${stitch.createdAt}, ${stitch.hiddenAt ?? null})`;
   }
-  // stitch_count 8 keeps these seeds out of plan 06's open-feed
-  // candidate set (full threads leave by count), so the reads golden
-  // parity test over this shared database never sees them. Search
-  // and card assembly count real stitch rows, never this column.
+  // last_stitch_at past plan 06's golden LATER (2026-06-20) keeps
+  // these seeds out of the golden open-feed candidates (plan 19:
+  // per-strand fullness replaced the stitch_count = 8 fake-full
+  // exclusion; knotting them would instead pollute the knotted
+  // walk). Search reads them regardless.
   await sql`
     update threads set stitch_count = 8,
       word_count = ${wordTotal}, char_count = ${charTotal},
-      last_stitch_at = ${lastAt},
+      last_stitch_at = greatest(${lastAt}::timestamptz, '2026-06-21T09:00:00Z'::timestamptz),
       hidden_at = ${opts.hiddenAt ?? null},
       rank_band = ${opts.rankBand ?? 0},
       created_at = ${opts.stitches[0]?.createdAt ?? lastAt}
@@ -849,7 +851,7 @@ describeDb("plan 07 search (integration)", () => {
             ${"2026-06-10T09:00:00.000Z"}, null)`;
         await tx`
           update threads set stitch_count = 8, word_count = ${counted.units},
-            last_stitch_at = ${"2026-06-10T09:00:00.000Z"},
+            last_stitch_at = ${"2026-06-21T09:00:00.000Z"},
             created_at = ${"2026-06-10T09:00:00.000Z"}
           where id = ${threadId}`;
       }

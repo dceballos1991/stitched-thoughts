@@ -140,6 +140,7 @@ export type StitchRow = {
   id: string;
   thread_id: string;
   hand_id: string;
+  parent_stitch_id: string | null;
   seq: number;
   signature: string;
   display_pen_name: string | null;
@@ -274,15 +275,38 @@ export async function fetchStitchesByThreadIds(
     return out;
   }
   const rows = (await exec`
-    select id, thread_id, hand_id, seq, signature, display_pen_name,
-           hand_mark_id, text, word_count, grapheme_count, count_unit,
-           created_at, hidden_at
+    select id, thread_id, hand_id, parent_stitch_id, seq, signature,
+           display_pen_name, hand_mark_id, text, word_count,
+           grapheme_count, count_unit, created_at, hidden_at
     from stitches
     where thread_id = any(${[...threadIds]})
     order by thread_id, seq`) as unknown as StitchRow[];
   for (const row of rows) {
     const list = out.get(row.thread_id) ?? [];
     list.push(row);
+    out.set(row.thread_id, list);
+  }
+  return out;
+}
+
+/** Per-strand knot ends per thread (plan 19): strand_knots rows by thread. */
+export async function fetchKnottedEndsByThreadIds(
+  exec: SqlExec,
+  threadIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (threadIds.length === 0) {
+    return out;
+  }
+  const rows = (await exec`
+    select thread_id, end_stitch_id from strand_knots
+    where thread_id = any(${[...threadIds]})`) as unknown as {
+    thread_id: string;
+    end_stitch_id: string;
+  }[];
+  for (const row of rows) {
+    const list = out.get(row.thread_id) ?? [];
+    list.push(row.end_stitch_id);
     out.set(row.thread_id, list);
   }
   return out;
@@ -337,15 +361,23 @@ export async function assembleFeedCards(
   }
   const exec = resolveExec(deps);
   const bucketStart = minuteBucketStart(deps);
-  const [threads, stitchesByThread, tagsByThread, blockedByThread] = await Promise.all([
-    fetchThreadsByIds(exec, orderedIds),
-    fetchStitchesByThreadIds(exec, orderedIds),
-    fetchTagsByThreadIds(exec, orderedIds),
-    fetchBlockedHands(exec, viewer, orderedIds),
-  ]);
+  const [threads, stitchesByThread, tagsByThread, blockedByThread, knottedEndsByThread] =
+    await Promise.all([
+      fetchThreadsByIds(exec, orderedIds),
+      fetchStitchesByThreadIds(exec, orderedIds),
+      fetchTagsByThreadIds(exec, orderedIds),
+      fetchBlockedHands(exec, viewer, orderedIds),
+      fetchKnottedEndsByThreadIds(exec, orderedIds),
+    ]);
   const myHands = await fetchMyHands(deps, viewer, orderedIds);
 
-  type Prepared = { thread: ThreadRow; visible: StitchRow[]; tags: string[] };
+  type Prepared = {
+    thread: ThreadRow;
+    visible: StitchRow[];
+    whole: StitchRow[];
+    tags: string[];
+    knottedEnds: string[];
+  };
   const prepared: Prepared[] = [];
   const pinIds: string[] = [];
   for (const threadId of orderedIds) {
@@ -361,9 +393,9 @@ export async function assembleFeedCards(
     if (blocked.has(thread.opener_hand_id)) {
       continue;
     }
-    const visible = stitches.filter(
+    const whole = stitches.filter((stitch) => stitch.hidden_at === null);
+    const visible = whole.filter(
       (stitch) =>
-        stitch.hidden_at === null &&
         toDate(stitch.created_at).getTime() < bucketStart.getTime() &&
         !blocked.has(stitch.hand_id),
     );
@@ -375,19 +407,28 @@ export async function assembleFeedCards(
         pinIds.push(stitch.hand_mark_id);
       }
     }
-    prepared.push({ thread, visible, tags: tagsByThread.get(threadId) ?? [] });
+    prepared.push({
+      thread,
+      visible,
+      whole,
+      tags: tagsByThread.get(threadId) ?? [],
+      knottedEnds: knottedEndsByThread.get(threadId) ?? [],
+    });
   }
 
   const marks = await fetchHandMarksById(exec, pinIds);
   const cards: FeedCard[] = [];
-  for (const { thread, visible, tags } of prepared) {
+  for (const { thread, visible, whole, tags, knottedEnds } of prepared) {
     const myHand = myHands.get(thread.id);
     const knottedAt = thread.knotted_at === null ? null : isoMinute(thread.knotted_at);
-    /* Strands (ST0): linear degradation until plan 19 (see overlay). */
-    const stitches: Stitch[] = visible.map((stitch, index) => ({
+    /* Strands (plan 19): real parent links from the column. The whole
+       (hidden-filtered) set derives the known knot shape the card's
+       visible re-derivation preserves; the card itself slices and
+       counts the visible set's default strand (D-52). */
+    const mapStitch = (stitch: StitchRow): Stitch => ({
       id: stitch.id,
       threadId: thread.id,
-      parentStitchId: index === 0 ? null : (visible[index - 1]?.id ?? null),
+      parentStitchId: stitch.parent_stitch_id,
       hand: stitch.hand_id,
       signature: stitch.signature as Signature,
       penName: stitch.display_pen_name,
@@ -398,7 +439,10 @@ export async function assembleFeedCards(
           : null,
       text: stitch.text,
       createdAt: isoMinute(stitch.created_at),
-    }));
+    });
+    const allStitches = whole.map(mapStitch);
+    const visibleIds = new Set(visible.map((stitch) => stitch.id));
+    const stitches = allStitches.filter((stitch) => visibleIds.has(stitch.id));
     const domainThread: Thread = {
       id: thread.id,
       form: thread.form as Form,
@@ -413,7 +457,7 @@ export async function assembleFeedCards(
       knottedAt,
       keptByMe: false,
       stitches,
-      strands: deriveStrands({ stitches, knottedAt }),
+      strands: deriveStrands({ stitches: allStitches, knottedAt }, knottedEnds),
     };
     cards.push(feedCardForThread(domainThread, domainThread.stitches));
   }
