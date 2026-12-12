@@ -22,10 +22,10 @@ export function errorToastCopy(error: unknown): string {
 }
 
 export const FORM_LABELS: Record<Form, string> = {
-  story: "Story",
-  poem: "Poem",
-  lyric: "Lyric",
-  fragment: "Fragment",
+  story: "story",
+  poem: "poem",
+  lyric: "lyric",
+  fragment: "fragment",
 };
 
 export function handCount(thread: Thread): number {
@@ -95,6 +95,15 @@ export function truncateWords(text: string, maxWords: number): { text: string; h
     }
   }
   return { text, hasMore: false };
+}
+
+/**
+ * A thread's display name for context: its title, or the opening words
+ * when it has none. Used in accessible names ("keep …", "add a stitch
+ * to …") and document titles.
+ */
+export function threadLabel(thread: Thread): string {
+  return thread.title !== null && thread.title !== "" ? thread.title : openingWords(thread);
 }
 
 /** The opening words that stand in when a thread has no title. */

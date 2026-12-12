@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
 import type { ClientState, HandMark, Me, Stitch, Thread } from "@/domain/types";
+import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { Toaster } from "@/ui";
 import { Feed } from "./feed";
 import { ThreadView } from "./thread-view";
@@ -311,6 +312,12 @@ function makeFakeClient(initial: ClientState) {
   return client;
 }
 
+function seedRows(): HTMLElement[] {
+  return screen
+    .getAllByRole("link", { name: /word1 word2/ })
+    .filter((link) => link.getAttribute("href") === "/t/seed-1") as HTMLElement[];
+}
+
 function renderWith(state: ClientState, ui: ReactNode) {
   const client = makeFakeClient(state);
   render(
@@ -399,11 +406,11 @@ describe("Feed tabs", () => {
     expect(screen.getByText("The tide was turning")).toBeTruthy();
     expect(screen.queryByText("A finished thing")).toBeNull();
 
-    await user.click(screen.getByRole("tab", { name: "Knotted" }));
+    await user.click(screen.getByRole("tab", { name: "knotted" }));
     expect(await screen.findByText("A finished thing")).toBeTruthy();
     expect(screen.queryByText("The tide was turning")).toBeNull();
 
-    await user.click(screen.getByRole("tab", { name: "Following" }));
+    await user.click(screen.getByRole("tab", { name: "following" }));
     expect(await screen.findByText("Written by moth light")).toBeTruthy();
     expect(screen.queryByText("A finished thing")).toBeNull();
   });
@@ -412,7 +419,7 @@ describe("Feed tabs", () => {
     renderWith(makeState({ me: null }), <Feed />);
     expect(screen.getByText("A few words a day.")).toBeTruthy();
     expect(screen.getByText("Continue someone’s thread.")).toBeTruthy();
-    expect(screen.getByText("...or start one for others to continue.")).toBeTruthy();
+    expect(screen.getByText("...or start a thread for others.")).toBeTruthy();
   });
 
   it("shows the start-a-thread prompt at the top of the Open tab", () => {
@@ -427,13 +434,13 @@ describe("Feed tabs", () => {
 
   it("hides the Following tab when signed out", () => {
     renderWith(makeState({ me: null }), <Feed />);
-    expect(screen.queryByRole("tab", { name: "Following" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Open" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "following" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "open" })).toBeTruthy();
   });
 
   it("renders nothing before the client is ready", () => {
     renderWith(makeState({ ready: false, me: null }), <Feed />);
-    expect(screen.queryByRole("tab", { name: "Open" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "open" })).toBeNull();
     expect(screen.queryByText("A few words a day.")).toBeNull();
   });
 
@@ -442,7 +449,7 @@ describe("Feed tabs", () => {
       makeState({ me: makeMe({ wordsUsedToday: 100 }), threads: [] }),
       <Feed />,
     );
-    expect(screen.getByText("Nothing open right now. No words left today.")).toBeTruthy();
+    expect(screen.getByText("nothing open right now. no words left today.")).toBeTruthy();
     expect(screen.queryByText(/Start a thread/)).toBeNull();
   });
 
@@ -450,11 +457,11 @@ describe("Feed tabs", () => {
     const user = userEvent.setup();
     renderWith(makeState({ me: makeMe({ following: [] }), threads: [] }), <Feed />);
 
-    expect(screen.getByText("Nothing open right now. Start a thread.")).toBeTruthy();
+    expect(screen.getByText("nothing open right now. start a thread.")).toBeTruthy();
 
-    await user.click(screen.getByRole("tab", { name: "Following" }));
+    await user.click(screen.getByRole("tab", { name: "following" }));
     expect(
-      screen.getByText("Follow a pen name from any stitch to see their threads here."),
+      screen.getByText("follow a pen name from any stitch to see their threads here."),
     ).toBeTruthy();
   });
 });
@@ -467,7 +474,7 @@ describe("the seed strip", () => {
     expect(screen.getByText("tide")).toBeTruthy();
     expect(screen.getByText("a word to start from, if you want one")).toBeTruthy();
 
-    const row = screen.getByRole("link", { name: /word1 word2/ });
+    const row = seedRows()[0];
     expect(row.getAttribute("href")).toBe("/t/seed-1");
     expect(row.textContent).toContain("word12...");
     expect(row.textContent).toContain("2 hands");
@@ -498,26 +505,26 @@ describe("the seed strip", () => {
     const state = makeState({ threads: [seedThread, openThread] });
     renderWith(state, <Feed />);
 
-    expect(screen.getByRole("link", { name: /word1 word2/ })).toBeTruthy();
-    const hide = screen.getByRole("button", { name: "hide" });
+    expect(seedRows()).toHaveLength(1);
+    const hide = screen.getByRole("button", { name: "hide today's seed" });
     expect(hide.getAttribute("aria-expanded")).toBe("true");
     await user.click(hide);
 
-    expect(screen.queryByRole("link", { name: /word1 word2/ })).toBeNull();
+    expect(seedRows()).toHaveLength(0);
     expect(screen.queryByText("a word to start from, if you want one")).toBeNull();
     expect(screen.queryByRole("button", { name: "start one on tide" })).toBeNull();
     expect(screen.getByText("tide")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "show" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: "show today's seed" }).getAttribute("aria-expanded")).toBe("false");
 
     cleanup();
     renderWith(state, <Feed />);
     await waitFor(() =>
-      expect(screen.queryByRole("link", { name: /word1 word2/ })).toBeNull(),
+      expect(seedRows()).toHaveLength(0),
     );
-    expect(screen.getByRole("button", { name: "show" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "show today's seed" })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "show" }));
-    expect(await screen.findByRole("link", { name: /word1 word2/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "show today's seed" }));
+    expect(seedRows()).toHaveLength(1);
   });
 
   it("shows the seed word in a seed thread's card meta, and not otherwise", () => {
@@ -550,7 +557,7 @@ describe("ThreadView card", () => {
     });
     expect(whole.getAttribute("href")).toBe("/t/card-long-1");
 
-    const add = screen.getByRole("link", { name: "add a stitch" });
+    const add = screen.getByRole("link", { name: "add a stitch to A long one" });
     expect(add.getAttribute("href")).toContain("/t/card-long-1");
     expect(add.getAttribute("href")).toContain("add");
 
@@ -562,13 +569,13 @@ describe("ThreadView card", () => {
   it("does not link to the whole thread when the card shows it all", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
     expect(screen.queryByRole("link", { name: /read the whole thread/ })).toBeNull();
-    expect(screen.getByRole("link", { name: "add a stitch" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "add a stitch to The tide was turning" })).toBeTruthy();
   });
 
   it("has no title line when untitled; the meta time links into the thread", () => {
     renderWith(makeState(), <ThreadView thread={longThread} variant="card" />);
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
-    const time = screen.getByRole("link", { name: "5h ago" });
+    const time = screen.getByRole("link", { name: "open thread from 5h ago" });
     expect(time.getAttribute("href")).toBe("/t/long-1");
     expect(screen.getByText(/w1 w2 w3/)).toBeTruthy();
   });
@@ -577,7 +584,7 @@ describe("ThreadView card", () => {
     const user = userEvent.setup();
     const client = renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
     client.toggleKeep.mockRejectedValueOnce(new Error("raw client prose"));
-    await user.click(screen.getByRole("button", { name: "Keep" }));
+    await user.click(screen.getByRole("button", { name: "keep The tide was turning" }));
     expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
     expect(screen.queryByText("raw client prose")).toBeNull();
   });
@@ -586,7 +593,7 @@ describe("ThreadView card", () => {
     const user = userEvent.setup();
     const client = renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
 
-    const keep = screen.getByRole("button", { name: "Keep" });
+    const keep = screen.getByRole("button", { name: "keep The tide was turning" });
     expect(keep.getAttribute("aria-pressed")).toBe("false");
     await user.click(keep);
     expect(client.toggleKeep).toHaveBeenCalledWith("open-1");
@@ -596,7 +603,7 @@ describe("ThreadView card", () => {
   it("fills only the bookmark icon when kept, never the button", () => {
     renderWith(makeState({ me: makeMe({ keeps: ["open-1"] }) }), <ThreadView thread={openThread} variant="card" />);
 
-    const keep = screen.getByRole("button", { name: "Keep" });
+    const keep = screen.getByRole("button", { name: "kept" });
     expect(keep.getAttribute("aria-pressed")).toBe("true");
     expect(keep.className).not.toContain("data-pressed:bg-ink");
     expect(keep.className).not.toContain("data-pressed:border-ink");
@@ -606,7 +613,7 @@ describe("ThreadView card", () => {
 
   it("hides keep when signed out", () => {
     renderWith(makeState({ me: null }), <ThreadView thread={openThread} variant="card" />);
-    expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(keep|kept)/ })).toBeNull();
   });
 });
 
@@ -654,9 +661,10 @@ describe("the reveal", () => {
     const link = screen.getByRole("link", { name: "moth light" });
     expect(link.getAttribute("href")).toBe("/w/moth%20light");
 
-    const anonKnot = screen.getByRole("button", { name: "stitch 1 of 3 by Anonymous" });
+    const anonKnot = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
     fireEvent.focusIn(anonKnot);
-    expect(screen.getByText("Anonymous")).toBeTruthy();
+    const note = document.querySelector("[data-stitch-note]") as HTMLElement;
+    expect(within(note).getByText("anonymous")).toBeTruthy();
   });
 
   it("hides the follow control signed out", () => {
@@ -678,7 +686,7 @@ describe("the reveal", () => {
     expect(screen.queryByText(/cold water take our shoes/)).toBeNull();
     expect(screen.getByText("1 stitch hidden")).toBeTruthy();
     const renumbered = screen.getByRole("button", {
-      name: "stitch 2 of 2 by Anonymous",
+      name: "stitch 2 of 2 by anonymous",
     });
     expect(renumbered).toBeTruthy();
   });
@@ -743,42 +751,44 @@ describe("the reveal", () => {
     const article = knot.closest("article") as HTMLElement;
     fireEvent.focusIn(knot);
 
-    await user.click(screen.getByRole("button", { name: "Report" }));
-    expect(screen.queryByRole("button", { name: "Block" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "report" }));
+    expect(screen.queryByRole("button", { name: "block" })).toBeNull();
 
     fireEvent.pointerMove(article, { pointerType: "mouse" });
-    expect(screen.getByRole("button", { name: "Block" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "block" })).toBeTruthy();
   });
 
   it("lets Tab leave a knot whose note has no focusable content (signed out)", async () => {
     const user = userEvent.setup();
     renderWith(makeState({ me: null }), <ThreadView thread={openThread} variant="full" />);
-    const last = screen.getByRole("button", { name: "stitch 3 of 3 by Anonymous" });
+    const last = screen.getByRole("button", { name: "stitch 3 of 3 by anonymous" });
     last.focus();
     fireEvent.focusIn(last);
     await user.tab();
     expect(document.activeElement).not.toBe(last);
   });
 
-  it("names an anonymous stitch Anonymous", () => {
+  it("names an anonymous stitch anonymous", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
 
-    const knot = screen.getByRole("button", { name: "stitch 1 of 3 by Anonymous" });
+    const knot = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
     fireEvent.focusIn(knot);
 
-    expect(screen.getByText("Anonymous")).toBeTruthy();
+    const note = document.querySelector("[data-stitch-note]") as HTMLElement;
+    expect(within(note).getByText("anonymous")).toBeTruthy();
   });
 
   it("settles back on Escape", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
 
-    const knot = screen.getByRole("button", { name: "stitch 1 of 3 by Anonymous" });
+    const knot = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
     fireEvent.focusIn(knot);
-    expect(screen.getByText("Anonymous")).toBeTruthy();
+    const note = document.querySelector("[data-stitch-note]") as HTMLElement;
+    expect(within(note).getByText("anonymous")).toBeTruthy();
 
     fireEvent.keyDown(knot, { key: "Escape" });
 
-    expect(screen.queryByText("Anonymous")).toBeNull();
+    expect(document.querySelector("[data-stitch-note]")).toBeNull();
     expect(document.querySelector("[data-active]")).toBeNull();
   });
 
@@ -789,7 +799,7 @@ describe("the reveal", () => {
     const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
     fireEvent.focusIn(knot);
 
-    await user.click(screen.getByRole("button", { name: "Report" }));
+    await user.click(screen.getByRole("button", { name: "report" }));
     expect(client.report).toHaveBeenCalledWith("s2");
     expect(await screen.findByText("reported.")).toBeTruthy();
   });
@@ -801,7 +811,7 @@ describe("the reveal", () => {
     const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
     fireEvent.focusIn(knot);
 
-    await user.click(screen.getByRole("button", { name: "Block" }));
+    await user.click(screen.getByRole("button", { name: "block" }));
     expect(client.block).toHaveBeenCalledWith({ threadId: "open-1", hand: "hand-2" });
     expect(await screen.findByText("blocked. you won't see this hand.")).toBeTruthy();
     expect(await screen.findByText("1 stitch hidden")).toBeTruthy();
@@ -937,7 +947,7 @@ describe("share placement", () => {
   it("puts share next to keep in the full thread footer", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
     expect(screen.getByRole("button", { name: "share thread open-1" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Keep" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "keep The tide was turning" })).toBeTruthy();
   });
 });
 
@@ -962,7 +972,7 @@ describe("ThreadView full", () => {
 
     await user.click(screen.getByRole("button", { name: "knot it" }));
     expect(
-      await screen.findByText("it will be complete and no one can add to it."),
+      await screen.findByText("it will be complete. no one can add a stitch to it."),
     ).toBeTruthy();
 
     const confirmButtons = screen
@@ -995,7 +1005,7 @@ describe("ThreadView full", () => {
 
     expect(await screen.findByText("something went wrong. try again.")).toBeTruthy();
     expect(screen.queryByText("raw knot prose")).toBeNull();
-    expect(screen.getByText("it will be complete and no one can add to it.")).toBeTruthy();
+    expect(screen.getByText("it will be complete. no one can add a stitch to it.")).toBeTruthy();
   });
 });
 
@@ -1100,10 +1110,202 @@ describe("hand marks in reading", () => {
     const img = screen.getByRole("img", { name: "moth light's hand mark" });
     expect(img.getAttribute("class")).toContain("w-22");
 
-    fireEvent.focusIn(screen.getByRole("button", { name: "stitch 2 of 3 by Anonymous" }));
+    fireEvent.focusIn(screen.getByRole("button", { name: "stitch 2 of 3 by anonymous" }));
     expect(screen.queryByRole("img", { name: "moth light's hand mark" })).toBeNull();
 
     fireEvent.focusIn(screen.getByRole("button", { name: "stitch 3 of 3 by heron" }));
     expect(screen.queryByRole("img", { name: "heron's hand mark" })).toBeNull();
+  });
+});
+
+describe("the note, the dim and the headings", () => {
+  it("mounts the note only for the active stitch, as a group linked by aria-controls", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    expect(document.querySelectorAll("[data-stitch-note]")).toHaveLength(0);
+
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    fireEvent.focusIn(knot);
+
+    const notes = document.querySelectorAll("[data-stitch-note]");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.getAttribute("role")).toBe("group");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(knot.getAttribute("aria-controls")).toBe(notes[0]?.getAttribute("id"));
+  });
+
+  it("dims other stitches in ink-soft, never by opacity on the reading text", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    fireEvent.focusIn(screen.getByRole("button", { name: "stitch 2 of 3 by moth light" }));
+
+    const dimmed = document.querySelector('[data-stitch-index="0"]') as HTMLElement;
+    expect(dimmed.getAttribute("data-dimmed")).toBe("true");
+    expect(dimmed.className).not.toContain("opacity-60");
+    const text = dimmed.querySelector("[data-stitch-text] p");
+    expect(text?.className).toContain("text-ink-soft");
+    const active = document.querySelector('[data-stitch-index="1"] [data-stitch-text] p');
+    expect(active?.className).toContain("text-ink");
+    expect(active?.className).not.toContain("text-ink-soft");
+  });
+
+  it("lets Tab leave a signed-in reader's own control-less knot", async () => {
+    const user = userEvent.setup();
+    const mine = makeThread({
+      id: "mine-note",
+      title: "Mine",
+      stitches: [
+        makeStitch({ id: "mn1", threadId: "mine-note", isMine: true, text: "My anonymous words." }),
+        makeStitch({ id: "mn2", threadId: "mine-note", hand: "hand-2", text: "Another hand." }),
+      ],
+    });
+    renderWith(makeState(), <ThreadView thread={mine} variant="full" />);
+    const knot = screen.getByRole("button", { name: "stitch 1 of 2 by you, as anonymous" });
+    knot.focus();
+    fireEvent.focusIn(knot);
+    await user.tab();
+    expect(document.activeElement).not.toBe(knot);
+  });
+
+  it("gives the feed a visually-hidden h1 and untitled threads one from their first words", () => {
+    renderWith(makeState(), <Feed />);
+    const feedHeading = screen.getByRole("heading", { level: 1, name: "stitched thoughts" });
+    expect(feedHeading.className).toContain("sr-only");
+    cleanup();
+
+    renderWith(makeState(), <ThreadView thread={longThread} variant="full" />);
+    const heading = screen.getByRole("heading", { level: 1, name: /w1 w2 w3/ });
+    expect(heading.className).toContain("sr-only");
+  });
+
+  it("windows the feed: 30 cards first, then grows as the sentinel intersects", () => {
+    const instances: { callback: IntersectionObserverCallback; targets: Set<Element> }[] = [];
+    class MockObserver {
+      callback: IntersectionObserverCallback;
+      targets = new Set<Element>();
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback;
+        instances.push(this);
+      }
+      observe(el: Element) {
+        this.targets.add(el);
+      }
+      unobserve(el: Element) {
+        this.targets.delete(el);
+      }
+      disconnect() {
+        this.targets.clear();
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", MockObserver);
+    try {
+      const many = Array.from({ length: 35 }, (_, i) =>
+        makeThread({
+          id: `win-${i}`,
+          title: `Window thread ${i}`,
+          stitches: [makeStitch({ id: `win-s${i}`, threadId: `win-${i}`, text: `opening words ${i}` })],
+        }),
+      );
+      renderWith(makeState({ threads: many, seed: "" }), <Feed />);
+      // One heading per card; stitch rows are articles too, so count cards by heading.
+      expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(30);
+
+      act(() => {
+        for (const instance of instances) {
+          for (const target of instance.targets) {
+            instance.callback([{ isIntersecting: true, target } as IntersectionObserverEntry], instance as unknown as IntersectionObserver);
+          }
+        }
+      });
+      expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(35);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("knot sound gates", () => {
+  function renderWithSound(state: ClientState, ui: ReactNode) {
+    const fake = makeFakeSound();
+    const client = makeFakeClient(state);
+    render(
+      <StitchedProvider client={client}>
+        <FakeSoundProvider api={fake.api}>
+          <Toaster>{ui}</Toaster>
+        </FakeSoundProvider>
+      </StitchedProvider>,
+    );
+    return { fake, client };
+  }
+
+  it("sounds a hover pluck only after real pointer movement, never from a layout shift", () => {
+    const { fake } = renderWithSound(makeState(), <ThreadView thread={openThread} variant="full" />);
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+
+    // A knot sliding under a parked cursor fires pointerenter with no
+    // movement: the reveal shows, but nothing sounds (sound#9).
+    fireEvent.pointerEnter(knot, { pointerType: "mouse" });
+    expect(fake.count("knot.hover")).toBe(0);
+
+    fireEvent.pointerMove(document.body, { pointerType: "mouse" });
+    fireEvent.pointerEnter(knot, { pointerType: "mouse" });
+    expect(fake.count("knot.hover")).toBe(1);
+    const played = fake.plays[fake.plays.length - 1];
+    expect(played?.opts?.via).toBe("hover");
+    expect(played?.opts?.scrolling).toBe(false);
+    expect(played?.opts?.knotId).toBe("open-1:1");
+  });
+
+  it("passes scrolling to the engine within 150ms of a scroll, so no pluck sounds", () => {
+    const { fake } = renderWithSound(makeState(), <ThreadView thread={openThread} variant="full" />);
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+
+    fireEvent.pointerMove(document.body, { pointerType: "mouse" });
+    fireEvent.scroll(window);
+    fireEvent.pointerEnter(knot, { pointerType: "mouse" });
+
+    const played = fake.plays[fake.plays.length - 1];
+    expect(played?.name).toBe("knot.hover");
+    expect(played?.opts?.scrolling).toBe(true);
+  });
+
+  it("counts a focus pluck as keyboard only when the last input was Tab", () => {
+    const { fake } = renderWithSound(makeState(), <ThreadView thread={openThread} variant="full" />);
+    const knot2 = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    const knot1 = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
+
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    fireEvent.focusIn(knot2);
+    let played = fake.plays[fake.plays.length - 1];
+    expect(played?.opts?.keyboardFocus).toBe(true);
+    expect(played?.opts?.via).toBe("keyboard");
+
+    // A mouse click focuses too, but it is not keyboard focus (sound#15):
+    // under reduced motion the engine drops exactly this pluck.
+    fireEvent.pointerDown(document.body, { pointerType: "mouse" });
+    fireEvent.focusIn(knot1);
+    played = fake.plays[fake.plays.length - 1];
+    expect(played?.opts?.keyboardFocus).toBe(false);
+    expect(played?.opts?.via).toBe("focus");
+  });
+
+  it("replays thread.open on pageshow and popstate revisits, and silences the restored focus pluck", () => {
+    const { fake } = renderWithSound(makeState(), <ThreadView thread={openThread} variant="full" />);
+    expect(fake.count("thread.open")).toBeGreaterThanOrEqual(1);
+
+    fake.plays.length = 0;
+    act(() => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    expect(fake.count("thread.open")).toBe(1);
+
+    fake.plays.length = 0;
+    act(() => {
+      window.dispatchEvent(new Event("popstate"));
+    });
+    expect(fake.count("thread.open")).toBe(1);
+
+    // Focus restored by that same pageshow must not pluck.
+    const knot = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
+    fireEvent.focusIn(knot);
+    expect(fake.count("knot.hover")).toBe(0);
   });
 });

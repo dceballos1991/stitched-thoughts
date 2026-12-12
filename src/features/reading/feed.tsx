@@ -2,7 +2,7 @@
 
 // The timeline: Open / Knotted / Following, threads separated by space and a
 // hairline. Signed out, a quiet three-line intro sits above the tabs.
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { followingFeed, knottedFeed, openFeed, wordsLeftToday } from "@/domain/rules";
 import type { ClientState, Thread } from "@/domain/types";
@@ -12,14 +12,50 @@ import { NewThreadPrompt } from "@/features/compose";
 import { SeedStrip } from "./seed-strip";
 import { ThreadView } from "./thread-view";
 
+const PAGE_SIZE = 30;
+
+/**
+ * A windowed thread list (perf#4): render the first page of cards, then
+ * grow by a page as a sentinel nears the viewport, so the feed still
+ * feels endless while DOM cost stays bounded. Cards carry
+ * content-visibility:auto beyond the fold. Without IntersectionObserver
+ * (older engines, tests) every thread renders.
+ */
 function ThreadList({ threads }: { threads: Thread[] }): ReactNode {
+  const [count, setCount] = useState(PAGE_SIZE);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const shown = threads.slice(0, count);
+  const hasMore = count < threads.length;
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (el === null || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setCount((current) => Math.min(threads.length, current + PAGE_SIZE));
+        }
+      },
+      { rootMargin: "1200px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [threads.length, count]);
+
+  // No observer available: fall back to rendering the whole list.
+  const renderAll = typeof IntersectionObserver === "undefined";
+  const visible = renderAll ? threads : shown;
+
   return (
     <div className="flex flex-col divide-y divide-rule">
-      {threads.map((thread) => (
-        <div key={thread.id} className="py-10 first:pt-4 last:pb-2">
+      {visible.map((thread) => (
+        <div key={thread.id} className="cv-auto py-10 first:pt-4 last:pb-2">
           <ThreadView thread={thread} variant="card" />
         </div>
       ))}
+      {renderAll || !hasMore ? null : <div ref={sentinelRef} aria-hidden="true" />}
     </div>
   );
 }
@@ -48,19 +84,20 @@ export function Feed(): React.ReactNode {
 
   return (
     <div>
+      <h1 className="sr-only">stitched thoughts</h1>
       {signedOut ? (
         <div className="mb-10 flex flex-col gap-1">
           <p className="font-serif text-title text-balance text-ink-soft">A few words a day.</p>
           <p className="font-serif text-title text-balance text-ink-soft">Continue someone’s thread.</p>
-          <p className="font-serif text-title text-balance text-ink-soft">...or start one for others to continue.</p>
+          <p className="font-serif text-title text-balance text-ink-soft">...or start a thread for others.</p>
         </div>
       ) : null}
 
       <Tabs defaultValue="open">
-        <TabsList aria-label="Threads">
-          <TabsTab value="open">Open</TabsTab>
-          <TabsTab value="knotted">Knotted</TabsTab>
-          {signedOut ? null : <TabsTab value="following">Following</TabsTab>}
+        <TabsList aria-label="threads">
+          <TabsTab value="open">open</TabsTab>
+          <TabsTab value="knotted">knotted</TabsTab>
+          {signedOut ? null : <TabsTab value="following">following</TabsTab>}
           <TabsIndicator />
         </TabsList>
 
@@ -72,9 +109,9 @@ export function Feed(): React.ReactNode {
           {open.length > 0 ? (
             <ThreadList threads={open} />
           ) : spoolSpent ? (
-            <EmptyLine>Nothing open right now. No words left today.</EmptyLine>
+            <EmptyLine>nothing open right now. no words left today.</EmptyLine>
           ) : (
-            <EmptyLine>Nothing open right now. Start a thread.</EmptyLine>
+            <EmptyLine>nothing open right now. start a thread.</EmptyLine>
           )}
         </TabsPanel>
 
@@ -82,7 +119,7 @@ export function Feed(): React.ReactNode {
           {knotted.length > 0 ? (
             <ThreadList threads={knotted} />
           ) : (
-            <EmptyLine>Nothing knotted yet.</EmptyLine>
+            <EmptyLine>nothing knotted yet.</EmptyLine>
           )}
         </TabsPanel>
 
@@ -92,7 +129,7 @@ export function Feed(): React.ReactNode {
               <ThreadList threads={following} />
             ) : (
               <EmptyLine>
-                Follow a pen name from any stitch to see their threads here.
+                follow a pen name from any stitch to see their threads here.
               </EmptyLine>
             )}
           </TabsPanel>

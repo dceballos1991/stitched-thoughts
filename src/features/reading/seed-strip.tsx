@@ -129,6 +129,7 @@ export function SeedStrip(): React.ReactNode {
           type="button"
           variant="quiet"
           size="sm"
+          aria-label={collapsed ? "show today's seed" : "hide today's seed"}
           aria-expanded={!collapsed}
           aria-controls="today-seed-body"
           onClick={toggle}

@@ -30,7 +30,7 @@ import { PenNameLink } from "@/features/people";
 import { ShareButton } from "@/features/share";
 import { InviteControl } from "./invite-control";
 import { ThreadBody } from "./thread-body";
-import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel } from "./format";
+import { FORM_LABELS, ago, cardStitches, errorToastCopy, handsLabel, openingWords, threadLabel } from "./format";
 
 function MetaLine({
   thread,
@@ -66,6 +66,7 @@ function MetaLine({
           {part.link ? (
             <Link
               href={`/t/${thread.id}`}
+              aria-label={`open thread from ${when}`}
               className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
             >
               {part.text}
@@ -103,10 +104,10 @@ function KeepToggle({ thread }: { thread: Thread }) {
   const kept = me.keeps.includes(thread.id);
   return (
     <Toggle
-      aria-label="Keep"
+      aria-label={kept ? "kept" : `keep ${threadLabel(thread)}`}
       variant="icon"
       pressed={kept}
-      className="shrink-0"
+      className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
       onPressedChange={async (next) => {
         try {
           await client.toggleKeep(thread.id);
@@ -134,6 +135,39 @@ function KeepToggle({ thread }: { thread: Thread }) {
  * contribute nothing (colophon() already excludes them). Marks draw on
  * the first time the colophon scrolls into view, staggered 150 ms each.
  */
+/* One shared observer for every colophon (perf#12): a feed of knotted
+   cards must not mint an IntersectionObserver per card. */
+const colophonWatchers = new Map<Element, () => void>();
+let sharedColophonObserver: IntersectionObserver | null = null;
+
+function watchColophon(el: Element, seen: () => void): () => void {
+  if (typeof IntersectionObserver === "undefined") {
+    seen();
+    return () => {};
+  }
+  if (sharedColophonObserver === null) {
+    sharedColophonObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const callback = colophonWatchers.get(entry.target);
+            colophonWatchers.delete(entry.target);
+            sharedColophonObserver?.unobserve(entry.target);
+            callback?.();
+          }
+        }
+      },
+      { threshold: 0.25 },
+    );
+  }
+  colophonWatchers.set(el, seen);
+  sharedColophonObserver.observe(el);
+  return () => {
+    colophonWatchers.delete(el);
+    sharedColophonObserver?.unobserve(el);
+  };
+}
+
 function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full" }) {
   const me = useStitched((state) => state.me);
   const ref = useRef<HTMLDivElement>(null);
@@ -143,21 +177,11 @@ function Colophon({ thread, variant }: { thread: Thread; variant: "card" | "full
 
   useEffect(() => {
     const el = ref.current;
-    if (el === null || typeof IntersectionObserver === "undefined") {
+    if (el === null) {
       queueMicrotask(() => setSeenFor(seenId));
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setSeenFor(seenId);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.25 },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    return watchColophon(el, () => setSeenFor(seenId));
   }, [seenId]);
 
   if (thread.knottedAt === null) {
@@ -229,7 +253,7 @@ function CardThread({ thread }: { thread: Thread }) {
         <h2 className="mt-2 font-serif text-title text-ink">
           <Link
             href={`/t/${thread.id}`}
-            className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+            className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
           >
             {thread.title}
           </Link>
@@ -256,7 +280,11 @@ function CardThread({ thread }: { thread: Thread }) {
             </Link>
           ) : null}
           {isOpen ? (
-            <Link href={{ pathname: `/t/${thread.id}`, hash: "add" }} className={quietLink}>
+            <Link
+              href={{ pathname: `/t/${thread.id}`, hash: "add" }}
+              aria-label={`add a stitch to ${threadLabel(thread)}`}
+              className={quietLink}
+            >
               add a stitch
             </Link>
           ) : null}
@@ -278,10 +306,10 @@ function KnotButton({ thread }: { thread: Thread }) {
       <ResponsiveDialogContent>
         <ResponsiveDialogTitle>knot this thread?</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
-          it will be complete and no one can add to it.
+          it will be complete. no one can add a stitch to it.
         </ResponsiveDialogDescription>
         <div className="flex items-center justify-end gap-3">
-          <ResponsiveDialogClose variant="quiet">keep writing</ResponsiveDialogClose>
+          <ResponsiveDialogClose variant="quiet">not yet</ResponsiveDialogClose>
           <Button
             variant="primary"
             onClick={async () => {
@@ -315,13 +343,28 @@ function FullThread({ thread }: { thread: Thread }) {
      this header-adjacent tree out of prerender blocking. */
   const openedRef = useRef<string | null>(null);
   /* Forgotten on hide/unmount (the router cache hides visited pages
-     rather than unmounting them), so showing the thread again sounds. */
+     rather than unmounting them), so showing the thread again sounds.
+     Back/forward revisits fire pageshow/popstate without an unmount, so
+     those reset too and a state tick re-runs the play below (sound#12). */
+  const [, setShowTick] = useState(0);
   useEffect(() => {
     openedRef.current = null;
     return () => {
       openedRef.current = null;
     };
   }, [thread.id]);
+  useEffect(() => {
+    const revisit = () => {
+      openedRef.current = null;
+      setShowTick((tick) => tick + 1);
+    };
+    window.addEventListener("pageshow", revisit);
+    window.addEventListener("popstate", revisit);
+    return () => {
+      window.removeEventListener("pageshow", revisit);
+      window.removeEventListener("popstate", revisit);
+    };
+  }, []);
   useEffect(() => {
     const path = window.location.pathname;
     if (openedRef.current === path) {
@@ -347,7 +390,9 @@ function FullThread({ thread }: { thread: Thread }) {
 
       {titled ? (
         <h1 className="mt-2 font-serif text-title text-ink">{thread.title}</h1>
-      ) : null}
+      ) : (
+        <h1 className="sr-only">{openingWords(thread)}</h1>
+      )}
 
       <div className="mt-4">
         <ThreadBody thread={thread} stitches={stitches} me={me} client={client} now={now} />

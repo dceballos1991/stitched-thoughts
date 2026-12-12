@@ -4,7 +4,8 @@
 // whose stitches share the column's left edge, with the seam, knots and
 // stitch numbers hanging outside that edge to the left. Two tiers: hovering
 // the thread lights the whole seam; hovering, focusing or tapping a stitch
-// washes it, dims the others (opacity-60), and
+// washes it, dims the others to ink-soft (never opacity on reading text, so
+// the dimmed stitches keep AA contrast), and
 // opens its note — wide screens in the left margin beside the knot, narrower
 // screens directly below the active stitch at full column width, so the note
 // never covers the stitch it reveals. Blocked hands' stitches never render.
@@ -12,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countWords, threadColors, visibleStitches } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import type { StitchedClient } from "@/data/client";
-import { Button, Popover, PopoverContent, useMediaQuery, useSoundOptional, useToast, type ThreadIndex } from "@/ui";
+import { Button, useMediaQuery, useSoundOptional, useToast, type ThreadIndex } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { ago, errorToastCopy, wordsLabel, type DisplayStitch } from "./format";
@@ -28,7 +29,7 @@ function bylineName(stitch: Stitch): string {
       ? `you, as ${stitch.penName}`
       : "you, as anonymous";
   }
-  return stitch.signature === "named" && stitch.penName !== null ? stitch.penName : "Anonymous";
+  return stitch.signature === "named" && stitch.penName !== null ? stitch.penName : "anonymous";
 }
 
 export function ThreadBody({
@@ -51,6 +52,15 @@ export function ThreadBody({
   // After Report/Block settles the reveal, the next mouse move inside an
   // article re-arms it (flows#17) instead of waiting for a fresh mouseenter.
   const rearmRef = useRef(false);
+  // Sound gates for knot.hover (docs/SOUND.md): only real pointer movement
+  // sounds, never while scrolling and never from a layout shift sliding a
+  // knot under a parked cursor. Input modality decides whether a focus
+  // pluck counts as keyboard focus (sound#15); a pageshow focus
+  // restoration never sounds (sound#12).
+  const lastScrollAtRef = useRef(0);
+  const lastPointerMoveAtRef = useRef(0);
+  const modalityRef = useRef<"keyboard" | "pointer" | "none">("none");
+  const suppressFocusSoundUntilRef = useRef(0);
   const toast = useToast();
   const sound = useSoundOptional();
   // The margin note needs ~300px of page margin: only wide enough viewports
@@ -75,6 +85,46 @@ export function ThreadBody({
     rearmRef.current = true;
     settle();
   }, [settle]);
+
+  // Track scroll, real pointer movement and input modality for the knot
+  // sound gates above. Passive listeners; removed on unmount.
+  useEffect(() => {
+    const onScroll = () => {
+      lastScrollAtRef.current = Date.now();
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "mouse") {
+        lastPointerMoveAtRef.current = Date.now();
+      }
+    };
+    const onPointerDown = () => {
+      modalityRef.current = "pointer";
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        modalityRef.current = "keyboard";
+      }
+    };
+    const onPageShow = () => {
+      modalityRef.current = "none";
+      lastPointerMoveAtRef.current = 0;
+      suppressFocusSoundUntilRef.current = Date.now() + 1000;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("wheel", onScroll, { passive: true });
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("wheel", onScroll);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, []);
 
   // Escape settles the thread back to monochrome, wherever focus sits.
   useEffect(() => {
@@ -159,37 +209,21 @@ export function ThreadBody({
         const when = ago(original.createdAt, now).short;
         const canAct = me !== null && !original.isMine;
 
-        const note = (
-          <Popover
-            modal={false}
-            open={isActive}
-            onOpenChange={(open) => {
-              if (!open) {
-                // The SDK treats a press on the knot itself as outside the
-                // note; while this stitch is pinned, ignore that close so
-                // the knot's own click can toggle it off (flows#16). Our
-                // Escape / outside-tap / blur handlers settle pinned notes.
-                if (pinned === index) {
-                  return;
-                }
-                // Only settle if this stitch is still the active one, so a
-                // late close from the previous stitch can't kill a new reveal.
-                setActive((prev) => (prev === index ? null : prev));
-                setPinned((prev) => (prev === index ? null : prev));
-              }
-            }}
+        // The note mounts only for the active stitch, as a plain sheet
+        // (role="group", linked from its knot by aria-controls) — never
+        // through a focus-trapping popover, so Tab always leaves a
+        // control-less note (a11y#1) and inactive stitches cost no DOM
+        // (perf#10). Escape / outside-tap / blur above settle it.
+        const noteId = `stitch-note-${thread.id}-${index}`;
+        const note = isActive ? (
+          <div
+            id={noteId}
+            role="group"
+            data-stitch-note=""
+            className={`rounded-xs border border-rule border-l-2 border-l-thread bg-paper-raised p-4 text-ink shadow-float ${
+              sideNote ? "absolute top-0 right-full z-30 mr-14 w-72" : "mt-3 w-full"
+            }`}
           >
-            <PopoverContent
-              inline
-              variant="note"
-              initialFocus="none"
-              className={
-                sideNote
-                  ? "absolute top-0 right-full z-30 mr-14 w-72"
-                  : "mt-3 w-full"
-              }
-              aria-label={`stitch ${index + 1} of ${total} by ${name}`}
-            >
               <div className="flex flex-col gap-2">
                 <div className="flex items-start justify-between gap-3">
                   {original.isMine ? (
@@ -200,7 +234,7 @@ export function ThreadBody({
                       className="min-w-0 truncate font-mono text-ui text-thread"
                     />
                   ) : (
-                    <span className="min-w-0 font-mono text-ui text-ink-soft">Anonymous</span>
+                    <span className="min-w-0 font-mono text-ui text-ink-soft">{name}</span>
                   )}
                   {canAct && original.signature === "named" && original.penName !== null ? (
                     <FollowButton penName={original.penName} />
@@ -231,7 +265,7 @@ export function ThreadBody({
                     <Button
                       variant="quiet"
                       size="sm"
-                      className="px-0"
+                      className="px-0 pointer-coarse:min-h-11"
                       onClick={async () => {
                         try {
                           await client.report(original.id);
@@ -242,12 +276,12 @@ export function ThreadBody({
                         }
                       }}
                     >
-                      Report
+                      report
                     </Button>
                     <Button
                       variant="quiet"
                       size="sm"
-                      className="px-0"
+                      className="px-0 pointer-coarse:min-h-11"
                       onClick={async () => {
                         try {
                           await client.block({ threadId: thread.id, hand: original.hand });
@@ -258,14 +292,13 @@ export function ThreadBody({
                         }
                       }}
                     >
-                      Block
+                      block
                     </Button>
                   </div>
                 ) : null}
               </div>
-            </PopoverContent>
-          </Popover>
-        );
+          </div>
+        ) : null;
 
         return (
           <article
@@ -274,7 +307,7 @@ export function ThreadBody({
             data-stitch-index={index}
             {...(isActive ? { "data-active": "true" } : {})}
             {...(isDimmed ? { "data-dimmed": "true" } : {})}
-            className={`relative flex transition-opacity duration-slow ease-ink ${isDimmed ? "opacity-60" : ""}`}
+            className="relative flex"
             onPointerEnter={(event) => {
               // Touch taps fire a synthetic mouseenter first; only a real
               // mouse hover reveals (flows#16).
@@ -288,7 +321,15 @@ export function ThreadBody({
                 reveal(index);
               }
             }}
-            onFocus={() => reveal(index)}
+            onFocus={(event) => {
+              reveal(index);
+              // Keyboard focus near a viewport edge can leave the note
+              // below the fold; centre the stitch so its note is in view
+              // (a11y#25). Pointer focus never jumps the page.
+              if (modalityRef.current === "keyboard") {
+                event.currentTarget.scrollIntoView?.({ block: "center" });
+              }
+            }}
           >
             {/* Gutter anchor at the text edge (zero width, so nothing is
                 indented): seam segments, the knot and the number for this
@@ -312,6 +353,7 @@ export function ThreadBody({
                 type="button"
                 aria-label={`stitch ${index + 1} of ${total} by ${name}`}
                 aria-expanded={isActive}
+                {...(isActive ? { "aria-controls": noteId } : {})}
                 data-knot={index}
                 {...(isActive ? { "data-active": "true" } : {})}
                 className="group absolute -top-2 -left-3 z-20 flex size-11 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none sm:-left-6"
@@ -319,14 +361,39 @@ export function ThreadBody({
                 onPointerEnter={(event) => {
                   /* Brush the knot: mouse only (never a touch scroll), and
                      focus-only under reduced motion (docs/SOUND.md). The
-                     engine enforces the same gates and per-knot lockout. */
+                     engine enforces the same gates and per-knot lockout.
+                     Only real pointer movement sounds: a pointerenter with
+                     no recent movement is a layout shift under a parked
+                     cursor (sound#9), and within 150ms of scrolling the
+                     engine drops the pluck (sound#3). */
                   if (event.pointerType !== "mouse" || sound?.focusOnlyHover) {
                     return;
                   }
-                  sound?.play("knot.hover", { thread: threadIndex, via: "hover" });
+                  const now = Date.now();
+                  if (now - lastPointerMoveAtRef.current >= 1000) {
+                    return;
+                  }
+                  sound?.play("knot.hover", {
+                    thread: threadIndex,
+                    knotId: `${thread.id}:${index}`,
+                    via: "hover",
+                    scrolling: now - lastScrollAtRef.current < 150,
+                  });
                 }}
                 onFocus={() => {
-                  sound?.play("knot.hover", { thread: threadIndex, keyboardFocus: true, via: "focus" });
+                  /* Keyboard focus only when the last input really was the
+                     keyboard (sound#15): a mouse click focuses too, and a
+                     pageshow restoration is not an action at all (#12). */
+                  if (Date.now() < suppressFocusSoundUntilRef.current) {
+                    return;
+                  }
+                  const keyboard = modalityRef.current === "keyboard";
+                  sound?.play("knot.hover", {
+                    thread: threadIndex,
+                    knotId: `${thread.id}:${index}`,
+                    keyboardFocus: keyboard,
+                    via: keyboard ? "keyboard" : "focus",
+                  });
                 }}
               >
                 <KnotMark
@@ -337,7 +404,7 @@ export function ThreadBody({
               <span
                 aria-hidden="true"
                 data-stitch-number=""
-                className={`absolute top-3.5 -left-3 -ml-1 -translate-x-full -translate-y-1/2 font-mono text-micro text-ink-faint transition-opacity duration-slow ease-ink sm:-left-6 sm:-ml-3 ${
+                className={`absolute top-3.5 -left-3 -ml-3 -translate-x-full -translate-y-1/2 font-mono text-micro text-ink-faint transition-opacity duration-slow ease-ink sm:-left-6 ${
                   isActive ? "opacity-100" : "opacity-0"
                 }`}
               >
@@ -362,7 +429,7 @@ export function ThreadBody({
                 }}
               >
                 <p
-                  className={`font-serif text-piece text-ink ${preLine ? "whitespace-pre-line" : ""}`}
+                  className={`font-serif text-piece ${isDimmed ? "text-ink-soft" : "text-ink"} ${preLine ? "whitespace-pre-line" : ""}`}
                 >
                   {original.text}
                 </p>

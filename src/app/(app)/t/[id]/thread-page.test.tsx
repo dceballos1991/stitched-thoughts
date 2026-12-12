@@ -87,6 +87,7 @@ function renderPage(state: ClientState, id: string) {
 
 afterEach(() => {
   cleanup();
+  document.title = "Stitched Thoughts";
   window.history.pushState(null, "", "/");
 });
 
@@ -128,5 +129,30 @@ describe("ThreadPage readiness", () => {
     renderPage(makeState(), "t-1");
     const composer = screen.getByLabelText("Add a stitch");
     expect(document.activeElement).not.toBe(composer);
+  });
+
+  it("sets the document title from the thread title, and restores it on unmount", () => {
+    const { unmount } = renderPage(makeState(), "t-1");
+    expect(document.title).toBe("A ready thread · stitched thoughts");
+    unmount();
+    expect(document.title).toBe("Stitched Thoughts");
+  });
+
+  it("sets the document title from the first words of an untitled thread", () => {
+    const untitled: Thread = {
+      ...thread,
+      id: "t-2",
+      title: null,
+      stitches: [
+        {
+          ...thread.stitches[0],
+          id: "s-u1",
+          threadId: "t-2",
+          text: "the harbour lights were still on",
+        },
+      ],
+    };
+    renderPage(makeState({ threads: [untitled] }), "t-2");
+    expect(document.title).toBe("the harbour lights were still on · stitched thoughts");
   });
 });
