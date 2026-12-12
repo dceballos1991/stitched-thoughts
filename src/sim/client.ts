@@ -641,6 +641,24 @@ export function createSimClient(): SimClient {
   let ambientTimer: ReturnType<typeof setTimeout> | null = null;
   let inviteTimer: ReturnType<typeof setTimeout> | null = null;
   const replyTimers = new Set<ReturnType<typeof setTimeout>>();
+  /* Per-key write queues (code#10): draft saves/discards for one key and
+     read-markers for one thread apply in call order, even when callers
+     fire without awaiting — a slow discard can never land after, and
+     delete, a save typed after it. */
+  const writeQueues = new Map<string, Promise<void>>();
+
+  function enqueueWrite(key: string, op: () => void): Promise<void> {
+    const previous = writeQueues.get(key) ?? Promise.resolve();
+    const chained = previous.then(op);
+    const tail = chained.catch(() => undefined);
+    writeQueues.set(key, tail);
+    void tail.then(() => {
+      if (writeQueues.get(key) === tail) {
+        writeQueues.delete(key);
+      }
+    });
+    return chained;
+  }
 
   function nextSeq(): number {
     const value = seq;
@@ -1588,14 +1606,16 @@ export function createSimClient(): SimClient {
     },
 
     async markThreadRead(threadId) {
-      const draft = freshDraft();
-      const me = requireMe(draft);
-      const thread = findThread(draft, threadId);
-      const last = thread.stitches[thread.stitches.length - 1];
-      if (last === undefined) return;
-      if (me.lastReadStitchIds?.[threadId] === last.id) return;
-      markReadUpTo(me, threadId, last.id);
-      commit(draft);
+      await enqueueWrite(`read:${threadId}`, () => {
+        const draft = freshDraft();
+        const me = requireMe(draft);
+        const thread = findThread(draft, threadId);
+        const last = thread.stitches[thread.stitches.length - 1];
+        if (last === undefined) return;
+        if (me.lastReadStitchIds?.[threadId] === last.id) return;
+        markReadUpTo(me, threadId, last.id);
+        commit(draft);
+      });
     },
 
     async setHandMark(mark) {
@@ -1630,30 +1650,36 @@ export function createSimClient(): SimClient {
 
     async saveDraft(draft) {
       const key = draftKeyOf(draft);
-      const existing = (state.drafts ?? []).find((entry) => draftMatchesKey(entry, key));
-      const resting: Draft = { ...draft, updatedAt: new Date().toISOString() };
-      if (draftIsEmpty(resting)) {
-        // Saving nothing rests nothing; only a real change commits.
-        if (existing === undefined) return;
+      const queueKey = key.kind === "stitch" ? `draft:stitch:${key.threadId}` : "draft:new-thread";
+      await enqueueWrite(queueKey, () => {
+        const existing = (state.drafts ?? []).find((entry) => draftMatchesKey(entry, key));
+        const resting: Draft = { ...draft, updatedAt: new Date().toISOString() };
+        if (draftIsEmpty(resting)) {
+          // Saving nothing rests nothing; only a real change commits.
+          if (existing === undefined) return;
+          const next = freshDraft();
+          next.drafts = (next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key));
+          commit(next);
+          return;
+        }
+        if (existing !== undefined && sameDraftContent(existing, resting)) return;
         const next = freshDraft();
-        next.drafts = (next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key));
+        const stamped: Draft = { ...resting, updatedAt: next.now };
+        next.drafts = [...(next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key)), stamped].slice(
+          -MAX_DRAFTS,
+        );
         commit(next);
-        return;
-      }
-      if (existing !== undefined && sameDraftContent(existing, resting)) return;
-      const next = freshDraft();
-      const stamped: Draft = { ...resting, updatedAt: next.now };
-      next.drafts = [...(next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key)), stamped].slice(
-        -MAX_DRAFTS,
-      );
-      commit(next);
+      });
     },
 
     async discardDraft(key) {
-      if (!(state.drafts ?? []).some((entry) => draftMatchesKey(entry, key))) return;
-      const next = freshDraft();
-      next.drafts = (next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key));
-      commit(next);
+      const queueKey = key.kind === "stitch" ? `draft:stitch:${key.threadId}` : "draft:new-thread";
+      await enqueueWrite(queueKey, () => {
+        if (!(state.drafts ?? []).some((entry) => draftMatchesKey(entry, key))) return;
+        const next = freshDraft();
+        next.drafts = (next.drafts ?? []).filter((entry) => !draftMatchesKey(entry, key));
+        commit(next);
+      });
     },
 
     setPersistenceHandler(handler) {
@@ -1719,6 +1745,7 @@ export function createSimClient(): SimClient {
       clearAmbient();
       clearInviteTimer();
       clearReplies();
+      writeQueues.clear();
       try {
         globalThis.localStorage?.removeItem(SIM_STORAGE_KEY);
         globalThis.localStorage?.removeItem(SIM_BACKUP_KEY);

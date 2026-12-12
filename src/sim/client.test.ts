@@ -1961,4 +1961,93 @@ describe("drafts that rest and the seed gloss", () => {
     expect(second.getSnapshot().ready).toBe(true);
     expect(second.getSnapshot().drafts).toEqual([]);
   });
+
+  it("code#10: writes for one draft key apply in call order even when fired without awaiting", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const thread = client.getSnapshot().threads.find((entry) => entry.knottedAt === null);
+    if (!thread) throw new Error("seed has an open thread");
+    const key = { kind: "stitch" as const, threadId: thread.id };
+
+    /* The discard-then-type race: the discard is issued first, the new
+       save right behind it. Call order must win — the new words rest. */
+    const firstSave = client.saveDraft({
+      kind: "stitch",
+      threadId: thread.id,
+      text: "first resting words",
+      signature: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const discard = client.discardDraft(key);
+    const secondSave = client.saveDraft({
+      kind: "stitch",
+      threadId: thread.id,
+      text: "second resting words",
+      signature: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await Promise.all([firstSave, discard, secondSave]);
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({ kind: "stitch", threadId: thread.id, text: "second resting words" }),
+    ]);
+
+    /* And a discard issued last still discards. */
+    const thirdSave = client.saveDraft({
+      kind: "stitch",
+      threadId: thread.id,
+      text: "third resting words",
+      signature: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const finalDiscard = client.discardDraft(key);
+    await Promise.all([thirdSave, finalDiscard]);
+    expect(client.getSnapshot().drafts).toEqual([]);
+  });
+
+  it("code#3: knotting a thread keeps its resting words in the store for the read-only discard", async () => {
+    const client = makeClient();
+    client.hydrate();
+    client.setAutoActivity(false);
+    await client.signIn({ penName: "tester_one" });
+    const opened = await client.openThread({
+      form: "fragment",
+      title: null,
+      text: "a thread of my own to knot",
+      signature: "anonymous",
+      useSeed: false,
+    });
+    let guard = 0;
+    while (
+      (client.getSnapshot().threads.find((entry) => entry.id === opened.id)?.stitches.length ?? 0) < 3 &&
+      guard < 12
+    ) {
+      client.stitchLatestMineNow();
+      guard += 1;
+    }
+    const grown = client.getSnapshot().threads.find((entry) => entry.id === opened.id);
+    if (!grown || grown.stitches.length < 3) throw new Error("could not grow the thread to knot");
+
+    await client.saveDraft({
+      kind: "stitch",
+      threadId: opened.id,
+      text: "words resting when the knot comes",
+      signature: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await client.knot(opened.id);
+
+    expect(client.getSnapshot().threads.find((entry) => entry.id === opened.id)?.knottedAt).not.toBeNull();
+    expect(client.getSnapshot().drafts).toEqual([
+      expect.objectContaining({
+        kind: "stitch",
+        threadId: opened.id,
+        text: "words resting when the knot comes",
+      }),
+    ]);
+    /* The one explicit way to let them go still works on the knotted thread. */
+    await client.discardDraft({ kind: "stitch", threadId: opened.id });
+    expect(client.getSnapshot().drafts).toEqual([]);
+  });
 });

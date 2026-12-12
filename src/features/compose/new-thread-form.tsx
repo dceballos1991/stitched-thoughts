@@ -1,10 +1,9 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { useClient, useStitched } from "@/data/provider";
+import { useStitched } from "@/data/provider";
 import { TITLE_MAX_WORDS } from "@/domain/rules";
 import type { Form, Signature, Stitch, Thread } from "@/domain/types";
-import { ThreadBody } from "@/features/reading/thread-body";
 import {
   Button,
   cx,
@@ -20,6 +19,7 @@ import {
 import {
   DraftBanner,
   insertSeedAt,
+  ReadBackPreview,
   SeedWord,
   signingStatement,
   SignatureControl,
@@ -85,7 +85,6 @@ export function NewThreadForm({
   /** Discard the resting draft (shown only with `restored`). */
   onDiscardDraft?: () => void;
 }) {
-  const client = useClient();
   const now = useStitched((state) => state.now);
   const me = useStitched((state) => state.me);
   const typing = useTypingSound();
@@ -159,18 +158,14 @@ export function NewThreadForm({
       {restored && onDiscardDraft !== undefined ? <DraftBanner onDiscard={onDiscardDraft} /> : null}
 
       {readBack ? (
+        /* Read back (code#6): a static typeset preview under its title —
+           no knots, notes or actions on the unpublished opening. */
         <div className="flex flex-col gap-2">
           <p className="font-mono text-meta text-ink-soft">once added, a stitch stays. short is fine.</p>
           {previewThread.title !== null ? (
             <p className="font-serif text-title text-ink">{previewThread.title}</p>
           ) : null}
-          <ThreadBody
-            thread={previewThread}
-            stitches={previewThread.stitches.map((stitch, index) => ({ stitch, index }))}
-            me={me}
-            client={client}
-            now={now}
-          />
+          <ReadBackPreview stitches={previewThread.stitches} form={form} />
         </div>
       ) : (
         <div className="flex flex-col gap-2">

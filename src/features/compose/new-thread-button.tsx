@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import { countWords, keptDays, STITCH_MAX_WORDS, TITLE_MAX_WORDS, wordsLeftToday } from "@/domain/rules";
 import type { Draft, Form, NewThreadDraft, Signature } from "@/domain/types";
+import { HandMarkDialog } from "@/features/hand";
 import { SignInDialog } from "@/features/me";
 import {
   Button,
@@ -17,9 +18,16 @@ import {
 } from "@/ui";
 import {
   composeErrorCopy,
+  DRAFT_DISCARD_FAILED_COPY,
   DRAFT_SAVE_DEBOUNCE_MS,
+  DRAFT_SAVE_FAILED_COPY,
+  consumeHandOfferPending,
+  handOfferDismissed,
+  handOfferDue,
   insertSeedAt,
+  markHandOfferPending,
   NO_WORDS_COPY,
+  rememberHandOfferDismissed,
   stitchLimitReason,
   textUsesSeed,
   wordsLabel,
@@ -61,10 +69,12 @@ function NewThreadEntry({
   const seed = useStitched((state) => state.seed);
   const now = useStitched((state) => state.now);
   const drafts = useStitched((state) => state.drafts ?? EMPTY_DRAFTS);
+  const allThreads = useStitched((state) => state.threads);
   const sound = useSoundOptional();
   const publishSequel = usePublishSequelSounds();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [handOfferOpen, setHandOfferOpen] = useState(false);
   /* The one new-thread draft rests here between visits (idea 2): closing
      the sheet says nothing; reopening finds the words kept aside. */
   const initialDraft = drafts.find(
@@ -77,6 +87,21 @@ function NewThreadEntry({
   const [restored, setRestored] = useState(initialDraft !== undefined);
   const [publishing, setPublishing] = useState(false);
   const suppressSaveRef = useRef(false);
+  /* Draft adoption bookkeeping (code#11/#10), mirroring the stitch
+     composer: untouched state never autosaves, a pending discard lands
+     before the next save, and a save failure toasts once. */
+  const typedRef = useRef(false);
+  const adoptedRef = useRef<string | null>(initialDraft?.updatedAt ?? null);
+  const discardPendingRef = useRef<Promise<void> | null>(null);
+  const saveFailureNoticedRef = useRef(false);
+  const handOfferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (handOfferTimerRef.current !== null) {
+        clearTimeout(handOfferTimerRef.current);
+      }
+    };
+  }, []);
   const titleInputId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-title`;
   const textareaId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-opening`;
 
@@ -92,48 +117,99 @@ function NewThreadEntry({
   const spoolEmpty = me !== null && left === 0;
 
   const changeForm = (next: Form) => {
+    typedRef.current = true;
     suppressSaveRef.current = false;
     setForm(next);
   };
   const changeTitle = (next: string) => {
+    typedRef.current = true;
     suppressSaveRef.current = false;
     setTitle(next);
   };
   const changeText = (next: string) => {
+    typedRef.current = true;
     suppressSaveRef.current = false;
     setText(next);
   };
   const changeSignatureChoice = (next: Signature) => {
+    typedRef.current = true;
     suppressSaveRef.current = false;
     setSignatureChoice(next);
   };
 
-  /* Autosave (idea 2): edits rest on this device a breath after they settle. */
+  /* Adopt a resting draft that arrives after mount while this entry
+     point has not been typed in (code#11), so the empty initial state
+     can never autosave over it. Opening the sheet adopts again below. */
   useEffect(() => {
-    if (suppressSaveRef.current) {
+    if (typedRef.current) {
+      return;
+    }
+    const live = drafts.find(
+      (draft): draft is NewThreadDraft => draft.kind === "new-thread",
+    );
+    if (live !== undefined && live.updatedAt !== adoptedRef.current) {
+      adoptedRef.current = live.updatedAt;
+      setForm(live.form);
+      setTitle(live.title);
+      setText(live.text);
+      setSignatureChoice(live.signature);
+      setRestored(true);
+    }
+  }, [drafts]);
+
+  /* Autosave (idea 2): edits rest on this device a breath after they
+     settle. Untouched state never autosaves (code#11), and a pending
+     discard lands before the next save (code#10). */
+  useEffect(() => {
+    if (suppressSaveRef.current || !typedRef.current) {
       return;
     }
     const timer = setTimeout(() => {
-      void client.saveDraft?.({
-        kind: "new-thread",
-        form,
-        title,
-        text,
-        signature: signatureChoice,
-        updatedAt: new Date().toISOString(),
-      })?.catch(() => undefined);
+      void (async () => {
+        const pendingDiscard = discardPendingRef.current;
+        if (pendingDiscard !== null) {
+          await pendingDiscard;
+        }
+        if (suppressSaveRef.current) {
+          return;
+        }
+        try {
+          await client.saveDraft?.({
+            kind: "new-thread",
+            form,
+            title,
+            text,
+            signature: signatureChoice,
+            updatedAt: new Date().toISOString(),
+          });
+          saveFailureNoticedRef.current = false;
+        } catch {
+          if (!saveFailureNoticedRef.current) {
+            saveFailureNoticedRef.current = true;
+            toast(DRAFT_SAVE_FAILED_COPY);
+          }
+        }
+      })();
     }, DRAFT_SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [client, form, signatureChoice, text, title]);
+  }, [client, form, signatureChoice, text, title, toast]);
 
   const discardRestored = () => {
     suppressSaveRef.current = true;
+    typedRef.current = true;
+    adoptedRef.current = null;
     setRestored(false);
     setForm("fragment");
     setTitle("");
     setText("");
     setSignatureChoice(null);
-    void client.discardDraft?.({ kind: "new-thread" })?.catch(() => undefined);
+    discardPendingRef.current = (async () => {
+      try {
+        await client.discardDraft?.({ kind: "new-thread" });
+      } catch {
+        toast(DRAFT_DISCARD_FAILED_COPY);
+      }
+    })();
   };
 
   function openSheet() {
@@ -150,6 +226,8 @@ function NewThreadEntry({
         (draft): draft is NewThreadDraft => draft.kind === "new-thread",
       );
       if (resting !== undefined) {
+        typedRef.current = false;
+        adoptedRef.current = resting.updatedAt;
         setForm(resting.form);
         setTitle(resting.title);
         setText(resting.text);
@@ -171,6 +249,22 @@ function NewThreadEntry({
     setPublishing(true);
     const keptTodayBefore = keptDays(me.keptDates, now).keptToday;
     const wordsLeftBefore = wordsLeftToday(me);
+    /* The hand-mark offer counts an opening as a stitch (code#2): due
+       when this named opening is the first named stitch anywhere. */
+    const namedMineIds = new Set<string>();
+    for (const candidate of allThreads) {
+      for (const entry of candidate.stitches) {
+        if (entry.isMine && entry.signature === "named") {
+          namedMineIds.add(entry.id);
+        }
+      }
+    }
+    const willOfferHand = handOfferDue({
+      signature,
+      namedMineBefore: namedMineIds.size,
+      hasHandMark: Boolean(me.handMark),
+      dismissed: handOfferDismissed(),
+    });
     try {
       const trimmedTitle = title.trim();
       const thread = await client.openThread({
@@ -187,13 +281,40 @@ function NewThreadEntry({
         seal: !keptTodayBefore,
         spoolEmpty: wordsLeftBefore - count === 0,
       });
-      /* Opened words no longer rest: the draft is spent, quietly. */
+      /* Opened words no longer rest: the draft is spent, quietly. The
+         sheet resets to its defaults for the next opening (code#13):
+         fragment, no title, no words — while signing falls back to the
+         last choice, carried over as "as last time". */
       suppressSaveRef.current = true;
+      adoptedRef.current = null;
       setRestored(false);
-      void client.discardDraft?.({ kind: "new-thread" })?.catch(() => undefined);
+      discardPendingRef.current = (async () => {
+        try {
+          await client.discardDraft?.({ kind: "new-thread" });
+        } catch {
+          toast(DRAFT_DISCARD_FAILED_COPY);
+        }
+      })();
       setSheetOpen(false);
+      setForm("fragment");
+      setSignatureChoice(null);
       setText("");
       setTitle("");
+      /* The offer is a sheet of its own after the publish settles
+         (code#2). This entry point may unmount on the navigation below,
+         so the offer is marked pending for the new thread and that
+         thread's composer — which mounts on arrival — is the opener.
+         This timer is only the fallback for a surface with no composer
+         to pick it up: it stands down once the pending mark is consumed,
+         so exactly one sheet ever opens. */
+      if (willOfferHand) {
+        markHandOfferPending(thread.id);
+        handOfferTimerRef.current = setTimeout(() => {
+          if (consumeHandOfferPending(thread.id)) {
+            setHandOfferOpen(true);
+          }
+        }, 1500);
+      }
       toast(
         `thread opened. others can stitch to it now. ${wordsLabel(wordsLeftBefore - count)} left today.`,
       );
@@ -276,6 +397,12 @@ function NewThreadEntry({
         </Button>
       )}
       <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
+      <HandMarkDialog
+        offer
+        open={handOfferOpen}
+        onOpenChange={setHandOfferOpen}
+        onDismiss={rememberHandOfferDismissed}
+      />
       <ResponsiveDialog open={sheetOpen} onOpenChange={setSheetOpen}>
         <ResponsiveDialogContent initialFocus={`#${textareaId}`}>
           <ResponsiveDialogTitle>start a thread</ResponsiveDialogTitle>

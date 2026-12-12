@@ -5,11 +5,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { followingFeed, knottedFeed, openFeed, unseenStitches, wordsLeftToday } from "@/domain/rules";
+import { followingFeed, isFull, knottedFeed, openFeed, unseenStitches, wordsLeftToday } from "@/domain/rules";
 import type { ClientState, Stitch, Thread } from "@/domain/types";
-import { useStitched } from "@/data/provider";
-import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@/ui";
+import { useClient, useStitched } from "@/data/provider";
+import { Button, Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab, useToast } from "@/ui";
 import { NewThreadPrompt } from "@/features/compose";
+import { DRAFT_DISCARD_FAILED_COPY, STRANDED_DRAFT_COPY } from "@/features/compose/controls";
 import { stitchActorName, threadLabel, yourMoveText } from "./format";
 import { SeedStrip } from "./seed-strip";
 import { ThreadView } from "./thread-view";
@@ -67,6 +68,8 @@ function EmptyLine({ children }: { children: ReactNode }): ReactNode {
 }
 
 export function Feed(): React.ReactNode {
+  const client = useClient();
+  const toast = useToast();
   const state = useStitched(
     (clientState: ClientState) => clientState,
   );
@@ -90,6 +93,27 @@ export function Feed(): React.ReactNode {
       : undefined;
   const restingLabel =
     restingThread !== undefined ? threadLabel(restingThread).replace(/[.,;:]+$/u, "") : "";
+  /* A draft on a knotted or full thread can no longer be added anywhere
+     (code#3): the line says so and offers the one discard, here on the
+     feed and read-only on the thread page — nothing stays stranded. A
+     stitch draft whose thread is gone entirely is stranded the same way,
+     never the not-yet-opened line. */
+  const strandedDraft =
+    restingDraft?.kind === "stitch" &&
+    (restingThread === undefined || restingThread.knottedAt !== null || isFull(restingThread));
+  const discardStranded = () => {
+    if (restingDraft?.kind !== "stitch") {
+      return;
+    }
+    const threadId = restingDraft.threadId;
+    void (async () => {
+      try {
+        await client.discardDraft?.({ kind: "stitch", threadId });
+      } catch {
+        toast(DRAFT_DISCARD_FAILED_COPY);
+      }
+    })();
+  };
 
   /* Your move: at most three uncounted lines for open threads that moved
      since I last looked (stitched or opened by me) — newest move first.
@@ -166,7 +190,18 @@ export function Feed(): React.ReactNode {
         <TabsPanel value="open">
           {!signedOut && restingDraft !== undefined ? (
             <div className="mb-4">
-              {restingDraft.kind === "stitch" && restingThread !== undefined && restingLabel !== "" ? (
+              {strandedDraft ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <p className="font-mono text-ui text-ink-soft">
+                    {restingThread !== undefined && restingLabel !== ""
+                      ? `a draft is resting in ${restingLabel}. ${STRANDED_DRAFT_COPY}`
+                      : `a draft is resting. ${STRANDED_DRAFT_COPY}`}
+                  </p>
+                  <Button type="button" variant="quiet" size="sm" onClick={discardStranded}>
+                    discard
+                  </Button>
+                </div>
+              ) : restingDraft.kind === "stitch" && restingThread !== undefined && restingLabel !== "" ? (
                 <Link
                   href={`/t/${restingDraft.threadId}`}
                   className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline"

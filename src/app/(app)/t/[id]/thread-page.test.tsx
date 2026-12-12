@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
 import { StitchedProvider } from "@/data/provider";
@@ -131,6 +131,82 @@ describe("ThreadPage readiness", () => {
     renderPage(makeState(), "t-1");
     const composer = screen.getByLabelText("add a stitch");
     expect(document.activeElement).not.toBe(composer);
+  });
+
+  it("code#9: an ambient snapshot commit after landing does not re-scroll or steal focus back", () => {
+    window.history.pushState(null, "", "/t/t-1?next");
+    let state = makeState();
+    const listeners = new Set<() => void>();
+    const emit = () => {
+      for (const listener of listeners) {
+        listener();
+      }
+    };
+    const client: StitchedClient = {
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      getSnapshot: () => state,
+      getServerSnapshot: () => state,
+      signIn: vi.fn(async () => {}),
+      signOut: vi.fn(async () => {}),
+      openThread: vi.fn(async () => thread),
+      addStitch: vi.fn(async () => thread.stitches[0]),
+      knot: vi.fn(async () => {}),
+      invite: vi.fn(async () => {}),
+      toggleKeep: vi.fn(async () => {}),
+      toggleFollow: vi.fn(async () => {}),
+      block: vi.fn(async () => {}),
+      report: vi.fn(async () => {}),
+      markNotificationsRead: vi.fn(async () => {}),
+      saveDraft: vi.fn(async () => {}),
+      discardDraft: vi.fn(async () => {}),
+      setHandMark: vi.fn(async () => {}),
+    };
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <ThreadPage id="t-1" />
+        </Toaster>
+      </StitchedProvider>,
+    );
+
+    const composer = screen.getByLabelText("add a stitch") as HTMLElement;
+    const scroll = vi.fn();
+    composer.scrollIntoView = scroll as typeof composer.scrollIntoView;
+    expect(document.activeElement).toBe(composer);
+
+    /* The reader clicks back into the thread; an ambient stitch then
+       rebuilds the snapshot (fresh thread object, same id). */
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).not.toBe(composer);
+    const arrived: Thread = {
+      ...thread,
+      stitches: [
+        ...thread.stitches,
+        {
+          id: "s2",
+          threadId: "t-1",
+          hand: "hand-2",
+          signature: "anonymous",
+          penName: null,
+          isMine: false,
+          text: "A later stitch arrives while reading.",
+          createdAt: NOW,
+        },
+      ],
+    };
+    state = { ...state, threads: [arrived] };
+    act(() => {
+      emit();
+    });
+
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(composer);
+    expect(screen.getByLabelText("add a stitch")).toBeTruthy();
   });
 
   it("sets the document title from the thread title, and restores it on unmount", () => {

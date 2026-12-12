@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { notFound } from "next/navigation";
 import { useStitched } from "@/data/provider";
 import { ThreadView } from "@/features/reading";
@@ -12,6 +12,7 @@ export function ThreadPage({ id }: { id: string }) {
   const ready = useStitched((state) => state.ready);
   const thread = useStitched((state) => state.threads.find((t) => t.id === id) ?? null);
   const pageRef = useRef<HTMLDivElement>(null);
+  const threadId = thread?.id ?? null;
 
   // Per-page document title (a11y#7): "<title or first words> · stitched
   // thoughts". The label is client state, so it lands here rather than in
@@ -49,14 +50,34 @@ export function ThreadPage({ id }: { id: string }) {
   // from a card) puts the writer in the composer ready to write. The
   // browser's own hash scroll still happens; focus does not scroll again.
   // An outside invite (?next) lands the same way, scroll included.
+  // Entry-keyed (code#9): the thread object is fresh on every client
+  // commit, so landing happens at most once per entry (thread + search +
+  // hash + show tick) — ambient updates while reading never re-scroll or
+  // re-focus. The hashchange listener lives in its own stable effect.
+  const [showTick, setShowTick] = useState(0);
+  const showTickRef = useRef(0);
   useEffect(() => {
-    if (!ready || thread === null) {
-      return;
-    }
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const focusComposer = (attempt = 0) => {
+    showTickRef.current = showTick;
+  });
+  useEffect(() => {
+    const tick = () => setShowTick((value) => value + 1);
+    window.addEventListener("pageshow", tick);
+    window.addEventListener("popstate", tick);
+    return () => {
+      window.removeEventListener("pageshow", tick);
+      window.removeEventListener("popstate", tick);
+    };
+  }, []);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusedKeyRef = useRef<string | null>(null);
+  const attemptFocus = useCallback(() => {
+    const run = (attempt: number) => {
       const invited = new URLSearchParams(window.location.search).has("next");
       if (window.location.hash !== ADD_HASH && !invited) {
+        return;
+      }
+      const entryKey = `${window.location.pathname}:${window.location.search}:${window.location.hash}@${showTickRef.current}`;
+      if (focusedKeyRef.current === entryKey) {
         return;
       }
       const composer = [...(pageRef.current?.querySelectorAll<HTMLTextAreaElement>("textarea") ?? [])].find(
@@ -72,29 +93,40 @@ export function ThreadPage({ id }: { id: string }) {
         composer !== undefined &&
         (active === null || active === document.body || active === composer);
       if (!settled) {
-        if (attempt < 20 && timer === null) {
-          timer = setTimeout(() => {
-            timer = null;
-            focusComposer(attempt + 1);
+        if (attempt < 20 && retryTimerRef.current === null) {
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null;
+            run(attempt + 1);
           }, 50);
         }
         return;
       }
+      focusedKeyRef.current = entryKey;
       if (invited) {
         composer.scrollIntoView?.({ block: "center" });
       }
       composer.focus({ preventScroll: true });
     };
-    focusComposer();
-    const onHashChange = () => focusComposer();
-    window.addEventListener("hashchange", onHashChange);
+    run(0);
+  }, []);
+  useEffect(() => {
     return () => {
-      window.removeEventListener("hashchange", onHashChange);
-      if (timer !== null) {
-        clearTimeout(timer);
+      if (retryTimerRef.current !== null) {
+        clearTimeout(retryTimerRef.current);
       }
     };
-  }, [ready, thread]);
+  }, []);
+  useEffect(() => {
+    if (!ready || threadId === null) {
+      return;
+    }
+    attemptFocus();
+  }, [ready, threadId, showTick, attemptFocus]);
+  useEffect(() => {
+    const onHashChange = () => attemptFocus();
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [attemptFocus]);
 
   // Before the client is ready the snapshot may be only the server snapshot:
   // render nothing rather than 404ing a thread created this session (flows#1).

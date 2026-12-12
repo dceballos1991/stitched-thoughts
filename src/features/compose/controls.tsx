@@ -3,12 +3,119 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
 import { useStitched } from "@/data/provider";
-import { STITCH_MAX_WORDS, type StitchBlock } from "@/domain/rules";
-import type { Signature } from "@/domain/types";
+import { collapseBlankLines, STITCH_MAX_WORDS, type StitchBlock } from "@/domain/rules";
+import type { Form, Signature, Stitch } from "@/domain/types";
 import { Button, cx, SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@/ui";
 
 /** Autosave pause for resting drafts (idea 2): typing settles before it rests. */
 export const DRAFT_SAVE_DEBOUNCE_MS = 400;
+
+/** Quiet toasts when a resting-draft write fails (code#10): silent data loss is not silence. */
+export const DRAFT_SAVE_FAILED_COPY = "your words could not be kept aside.";
+export const DRAFT_DISCARD_FAILED_COPY = "your draft could not be discarded.";
+
+/** A draft resting on a thread that can take no more words (code#3). */
+export const STRANDED_DRAFT_COPY = "it can no longer be added.";
+
+/** An outside invite landing on a knotted thread (flows#1): no composer, one line. */
+export const INVITED_KNOTTED_COPY = "this thread was knotted before you arrived.";
+
+/** localStorage key remembering that the hand-mark offer was dismissed. */
+export const HAND_OFFER_KEY = "st-hand-offer";
+
+export function handOfferDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(HAND_OFFER_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function rememberHandOfferDismissed(): void {
+  try {
+    window.localStorage.setItem(HAND_OFFER_KEY, "dismissed");
+  } catch {
+    // Storage unavailable: the in-session dismissal still holds.
+  }
+}
+
+/**
+ * The hand-mark offer is due once, right after the first named stitch —
+ * an opening stitch counts (code#2) — when no mark exists yet and the
+ * offer was never dismissed. Shared by both publish paths.
+ */
+/** Session handoff for the hand-mark offer (code#2): publishing from the
+ *  new-thread sheet navigates at once, and the sheet's entry point may
+ *  unmount before its delayed offer could open — so the opening marks
+ *  the offer pending for its thread, and that thread's composer picks it
+ *  up on mount (whichever surface opens first wins; the other stands
+ *  down). */
+export const HAND_OFFER_PENDING_KEY = "st-hand-offer-pending";
+
+export function markHandOfferPending(threadId: string): void {
+  try {
+    window.sessionStorage.setItem(HAND_OFFER_PENDING_KEY, threadId);
+  } catch {
+    // Storage unavailable: the publishing entry point's own timer remains.
+  }
+}
+
+/** Peek without consuming: the thread composer schedules its opening and
+ *  consumes only when the timer fires, so a remount in between (dev
+ *  StrictMode double-effects clear the first timer) can schedule again. */
+export function handOfferPendingFor(threadId: string): boolean {
+  try {
+    return window.sessionStorage.getItem(HAND_OFFER_PENDING_KEY) === threadId;
+  } catch {
+    return false;
+  }
+}
+
+export function consumeHandOfferPending(threadId: string): boolean {
+  try {
+    if (window.sessionStorage.getItem(HAND_OFFER_PENDING_KEY) !== threadId) {
+      return false;
+    }
+    window.sessionStorage.removeItem(HAND_OFFER_PENDING_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function handOfferDue({
+  signature,
+  namedMineBefore,
+  hasHandMark,
+  dismissed,
+}: {
+  signature: Signature;
+  namedMineBefore: number;
+  hasHandMark: boolean;
+  dismissed: boolean;
+}): boolean {
+  return signature === "named" && namedMineBefore === 0 && !hasHandMark && !dismissed;
+}
+
+/**
+ * Read back (code#6): a static typeset preview of the words as readers
+ * will see them — no knots, no notes, no actions. A pause, never a gate.
+ */
+export function ReadBackPreview({ stitches, form }: { stitches: Stitch[]; form: Form }) {
+  const preLine = form === "poem" || form === "lyric";
+  return (
+    <div data-read-back-preview="" className="flex flex-col gap-3">
+      {stitches.map((stitch) => (
+        <p
+          key={stitch.id}
+          className={cx("font-serif text-piece wrap-anywhere text-ink", preLine ? "whitespace-pre-line" : undefined)}
+        >
+          {collapseBlankLines(stitch.text)}
+        </p>
+      ))}
+    </div>
+  );
+}
 
 /**
  * Signing, stated in words (idea 3): every composer says how this stitch

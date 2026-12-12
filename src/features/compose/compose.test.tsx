@@ -17,9 +17,18 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push }) }));
 vi.mock("@/features/me", async () => {
   const React = await import("react");
   return {
-    SignInDialog: ({ open }: { open: boolean; onOpenChange: (open: boolean) => void }) =>
+    SignInDialog: ({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) =>
       open
-        ? React.createElement("div", { role: "dialog", "aria-label": "Sign in" }, "Sign in dialog")
+        ? React.createElement(
+            "div",
+            { role: "dialog", "aria-label": "Sign in" },
+            "Sign in dialog",
+            React.createElement("button", {
+              type: "button",
+              "aria-label": "mock cancel sign in",
+              onClick: () => onOpenChange(false),
+            }),
+          )
         : null,
   };
 });
@@ -228,7 +237,12 @@ function makeFakeClient(initial: ClientState) {
         knottedAt: null,
         stitches: [opening],
       };
-      state = { ...state, threads: [...state.threads, thread] };
+      /* Like the sim's recordPublish: opening records the signing choice. */
+      state = {
+        ...state,
+        threads: [...state.threads, thread],
+        me: state.me === null ? null : { ...state.me, lastSignature: input.signature },
+      };
       notify();
       return thread;
     }),
@@ -1420,5 +1434,441 @@ describe("outside invite landing (?next)", () => {
 
     expect(await screen.findByText(/sign in to add a stitch/)).toBeTruthy();
     expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+  });
+});
+
+describe("findings regression (code#1/#11 thread switch and mount autosave)", () => {
+  it("code#1: following a thread-prop change resets words and signing, adopts the new thread's draft, and never cross-saves", async () => {
+    const user = userEvent.setup();
+    const t1 = makeThread({ id: "t1" });
+    const t2 = makeThread({
+      id: "t2",
+      stitches: [makeStitch({ id: "s-t2", threadId: "t2", text: "the second thread opens" })],
+    });
+    const { client, getState } = makeFakeClient(
+      makeState({
+        threads: [t1, t2],
+        drafts: [
+          {
+            kind: "stitch",
+            threadId: "t2",
+            text: "resting in the second thread",
+            signature: "named",
+            updatedAt: NOW,
+          },
+        ],
+      }),
+    );
+    const view = renderWith(client, <StitchComposer thread={t1} />);
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "words meant for thread one");
+    await user.click(screen.getByRole("radio", { name: "moth light" }));
+    await waitFor(() => {
+      expect(client.saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "stitch", threadId: "t1", text: "words meant for thread one" }),
+      );
+    });
+
+    view.rerender(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <StitchComposer thread={t2} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+
+    const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
+    expect(box.value).toBe("resting in the second thread");
+    expect(screen.getByText(/kept aside/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "moth light" }).getAttribute("aria-checked")).toBe("true");
+
+    /* No settle may carry thread one's words into thread two's draft. */
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(client.saveDraft).not.toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "t2", text: "words meant for thread one" }),
+    );
+    expect(
+      (getState().drafts ?? []).some(
+        (draft) => draft.kind === "stitch" && draft.threadId === "t2" && draft.text === "resting in the second thread",
+      ),
+    ).toBe(true);
+  });
+
+  it("code#1: switching to a thread with no draft starts from an empty box", async () => {
+    const user = userEvent.setup();
+    const t1 = makeThread({ id: "t1" });
+    const t2 = makeThread({
+      id: "t2",
+      stitches: [makeStitch({ id: "s-t2b", threadId: "t2", text: "another opening" })],
+    });
+    const { client } = makeFakeClient(makeState({ threads: [t1, t2] }));
+    const view = renderWith(client, <StitchComposer thread={t1} />);
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "thread one words");
+
+    view.rerender(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <StitchComposer thread={t2} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+
+    expect((screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByText(/kept aside/)).toBeNull();
+  });
+
+  it("code#11: the mount state never autosaves empty over a draft that arrives after mount", async () => {
+    const thread = makeThread();
+    const first = makeFakeClient(makeState({ threads: [thread] }));
+    const view = renderWith(first.client, <StitchComposer thread={thread} />);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(first.client.saveDraft).not.toHaveBeenCalled();
+
+    const second = makeFakeClient(
+      makeState({
+        threads: [thread],
+        drafts: [
+          { kind: "stitch", threadId: "t1", text: "late resting words", signature: null, updatedAt: NOW },
+        ],
+      }),
+    );
+    view.rerender(
+      <StitchedProvider client={second.client}>
+        <Toaster>
+          <StitchComposer thread={thread} />
+        </Toaster>
+      </StitchedProvider>,
+    );
+
+    const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
+    expect(box.value).toBe("late resting words");
+    expect(screen.getByText(/kept aside/)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(second.client.saveDraft).not.toHaveBeenCalled();
+    expect(box.value).toBe("late resting words");
+  });
+
+  it("code#11: the new-thread sheet adopts a late draft and never autosaves over it untouched", async () => {
+    const user = userEvent.setup();
+    const first = makeFakeClient(makeState());
+    const view = renderWith(first.client, <NewThreadButton variant="header" />);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(first.client.saveDraft).not.toHaveBeenCalled();
+
+    const second = makeFakeClient(
+      makeState({
+        drafts: [
+          {
+            kind: "new-thread",
+            form: "poem",
+            title: "late title",
+            text: "late opening words",
+            signature: "named",
+            updatedAt: NOW,
+          },
+        ],
+      }),
+    );
+    view.rerender(
+      <StitchedProvider client={second.client}>
+        <Toaster>
+          <NewThreadButton variant="header" />
+        </Toaster>
+      </StitchedProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    const box = (await screen.findByPlaceholderText("begin the thread...")) as HTMLTextAreaElement;
+    expect(box.value).toBe("late opening words");
+    expect(screen.getByText(/kept aside/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "poem · late title · moth light — change." })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(second.client.saveDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe("findings regression (code#2 hand offer on opening, code#13 reset)", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem("st-hand-offer");
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem("st-hand-offer");
+  });
+
+  it("code#2: a first-ever named opening offers the hand mark once", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    await expandSheet(user);
+    await user.click(screen.getByRole("radio", { name: "moth light" }));
+    await user.type(await screen.findByPlaceholderText("begin the thread..."), "an opening signed in my name");
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+
+    expect(client.openThread).toHaveBeenCalledWith(
+      expect.objectContaining({ signature: "named", text: "an opening signed in my name" }),
+    );
+    expect(await screen.findByText("a hand mark, if you like.", {}, { timeout: 3000 })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "not now" }));
+    await waitFor(() => expect(screen.queryByText("a hand mark, if you like.")).toBeNull());
+    expect(window.localStorage.getItem("st-hand-offer")).not.toBeNull();
+  });
+
+  it("code#2: a pending offer marked by a named opening is picked up by that thread's composer", async () => {
+    const { markHandOfferPending } = await import("./controls");
+    window.sessionStorage.removeItem("st-hand-offer-pending");
+    const thread = makeThread({ stitches: [myStitch({ signature: "named", penName: "moth light" })] });
+    const { client } = makeFakeClient(
+      makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
+    );
+    markHandOfferPending("t1");
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    expect(await screen.findByText("a hand mark, if you like.", {}, { timeout: 3000 })).toBeTruthy();
+    window.sessionStorage.removeItem("st-hand-offer-pending");
+  });
+
+  it("code#13: after publishing, the next sheet resets to fragment with no title, signing as last time", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    await expandSheet(user);
+    await user.click(screen.getByRole("radio", { name: "poem" }));
+    await user.type(screen.getByPlaceholderText("optional, up to 6 words"), "last train north");
+    await user.click(screen.getByRole("radio", { name: "moth light" }));
+    await user.type(screen.getByPlaceholderText("begin the thread..."), "the signal failed north of the river");
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+    expect(await screen.findByText(/^thread opened\. others can stitch to it now\./)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    const summary = await screen.findByRole("button", { name: /fragment · no title · moth light —/ });
+    if (summary.textContent.includes("change.")) {
+      await expandSheet(user);
+    }
+    expect(screen.getByRole("radio", { name: "fragment" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "moth light" }).getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByPlaceholderText("optional, up to 6 words") as HTMLInputElement).value).toBe("");
+    expect((screen.getByPlaceholderText("begin the thread...") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByText("signing as moth light, as last time.")).toBeTruthy();
+  });
+});
+
+describe("findings regression (code#3 stranded draft, flows#1 knotted invite)", () => {
+  afterEach(() => {
+    window.history.pushState({}, "", "/");
+  });
+
+  it("code#3: a knotted thread shows its resting draft read-only with discard, and discard lets it go", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread({ knottedAt: NOW });
+    const { client } = makeFakeClient(
+      makeState({
+        threads: [thread],
+        drafts: [
+          {
+            kind: "stitch",
+            threadId: "t1",
+            text: "kept words on a finished thread",
+            signature: null,
+            updatedAt: NOW,
+          },
+        ],
+      }),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    expect(screen.getByText("this thread is knotted.")).toBeTruthy();
+    expect(screen.getByText("kept words on a finished thread")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+    expect(screen.queryByLabelText("add a stitch")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "discard" }));
+    expect(client.discardDraft).toHaveBeenCalledWith({ kind: "stitch", threadId: "t1" });
+    await waitFor(() => expect(screen.queryByText("kept words on a finished thread")).toBeNull());
+  });
+
+  it("code#3: a full thread strands its draft the same way", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread({
+      stitches: Array.from({ length: 10 }, (_, i) =>
+        makeStitch({ id: `full-${i}`, hand: `hand-full-${i}` }),
+      ),
+    });
+    const { client } = makeFakeClient(
+      makeState({
+        threads: [thread],
+        drafts: [
+          { kind: "stitch", threadId: "t1", text: "words for a thread with no room", signature: null, updatedAt: NOW },
+        ],
+      }),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    expect(screen.getByText("this thread is knotted.")).toBeTruthy();
+    expect(screen.getByText("words for a thread with no room")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "discard" }));
+    expect(client.discardDraft).toHaveBeenCalledWith({ kind: "stitch", threadId: "t1" });
+  });
+
+  it("flows#1: an outside invite to a knotted thread shows one line and no composer", async () => {
+    window.history.pushState({}, "", "/t/t1?next");
+    const thread = makeThread({ knottedAt: NOW });
+    const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    expect(await screen.findByText("this thread was knotted before you arrived.")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+    expect(screen.queryByLabelText("add a stitch")).toBeNull();
+    expect(screen.queryByText("reading needs no account. writing asks for a pen name.")).toBeNull();
+    expect(screen.queryByText("sign in to add a stitch.")).toBeNull();
+  });
+
+  it("flows#1: an outside invite to a full thread shows the same line and no composer", async () => {
+    window.history.pushState({}, "", "/t/t1?next");
+    const thread = makeThread({
+      stitches: Array.from({ length: 10 }, (_, i) =>
+        makeStitch({ id: `full-${i}`, hand: `hand-full-${i}` }),
+      ),
+    });
+    const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    expect(await screen.findByText("this thread was knotted before you arrived.")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("continue the thread...")).toBeNull();
+  });
+});
+
+describe("findings regression (code#6 static read-back, code#10 failures, code#12 latch, flows#8 row)", () => {
+  afterEach(() => {
+    window.history.pushState({}, "", "/");
+  });
+
+  it("code#6: read-back is a static typeset preview with no knots, notes or actions", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    const view = renderWith(client, <StitchComposer thread={thread} />);
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "the tide turns tonight");
+    await user.click(screen.getByRole("button", { name: "read it back" }));
+
+    expect(await screen.findByText("once added, a stitch stays. short is fine.")).toBeTruthy();
+    expect(view.container.querySelector("[data-read-back-preview]")).not.toBeNull();
+    expect(view.container.querySelectorAll("[data-knot]")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "report" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "block" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "share this stitch" })).toBeNull();
+    expect(screen.getByText("the tide turns tonight")).toBeTruthy();
+    expect(screen.getByText("the ferry was late again")).toBeTruthy();
+  });
+
+  it("code#6: the opening read-back is static too", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    const view = renderWith(client, <NewThreadButton variant="header" />);
+    await user.click(screen.getByRole("button", { name: "start a thread" }));
+    await user.type(await screen.findByPlaceholderText("begin the thread..."), "an opening line");
+    await user.click(screen.getByRole("button", { name: "read it back" }));
+
+    expect(await screen.findByText("once added, a stitch stays. short is fine.")).toBeTruthy();
+    expect(view.container.querySelector("[data-read-back-preview]")).not.toBeNull();
+    expect(view.container.querySelectorAll("[data-knot]")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "report" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "block" })).toBeNull();
+  });
+
+  it("code#10: a failed draft save surfaces one quiet toast", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    client.saveDraft = vi.fn<NonNullable<StitchedClient["saveDraft"]>>(async () => {
+      throw new Error("quota");
+    });
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "words that will not rest");
+    expect(await screen.findByText("your words could not be kept aside.", {}, { timeout: 3000 })).toBeTruthy();
+
+    /* The toaster renders each toast at most twice (visual + announcer);
+       a second failure must not toast again, or the count would pass 2. */
+    await user.type(screen.getByPlaceholderText("continue the thread..."), " and more");
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(screen.getAllByText("your words could not be kept aside.").length).toBeLessThanOrEqual(2);
+  });
+
+  it("code#10: a failed discard after publishing is not swallowed", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread();
+    const { client } = makeFakeClient(makeState({ threads: [thread] }));
+    client.discardDraft = vi.fn<NonNullable<StitchedClient["discardDraft"]>>(async () => {
+      throw new Error("quota");
+    });
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    await user.type(screen.getByPlaceholderText("continue the thread..."), "words to publish");
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    expect(await screen.findByText("your draft could not be discarded.", {}, { timeout: 3000 })).toBeTruthy();
+  });
+
+  it("code#12: after cancelling the sign-in ask, typing does not re-ask until the words clear", async () => {
+    const user = userEvent.setup();
+    window.history.pushState({}, "", "/t/t1?next");
+    const thread = makeThread();
+    const { client } = makeFakeClient(makeState({ me: null, threads: [thread] }));
+    renderWith(client, <StitchComposer thread={thread} />);
+    const box = await screen.findByPlaceholderText("continue the thread...");
+
+    await user.type(box, "h");
+    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "mock cancel sign in" }));
+    await waitFor(() => expect(screen.queryByText("Sign in dialog")).toBeNull());
+
+    await user.type(box, "ello");
+    expect(screen.queryByText("Sign in dialog")).toBeNull();
+
+    await user.clear(box);
+    await user.type(box, "x");
+    expect(await screen.findByText("Sign in dialog")).toBeTruthy();
+  });
+
+  it("code#12: the invited composer shows the kept-aside row for a resting draft", async () => {
+    window.history.pushState({}, "", "/t/t1?next");
+    const thread = makeThread();
+    const { client } = makeFakeClient(
+      makeState({
+        me: null,
+        threads: [thread],
+        drafts: [
+          { kind: "stitch", threadId: "t1", text: "guest resting words", signature: null, updatedAt: NOW },
+        ],
+      }),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    const box = (await screen.findByPlaceholderText("continue the thread...")) as HTMLTextAreaElement;
+    expect(box.value).toBe("guest resting words");
+    expect(screen.getAllByText(/kept aside/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "discard" })).toBeTruthy();
+  });
+
+  it("flows#8: the signing statement sits in its own row above the control and counts", () => {
+    const thread = makeThread();
+    const { client } = makeFakeClient(
+      makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
+    );
+    renderWith(client, <StitchComposer thread={thread} />);
+
+    const statement = screen.getByText("signing as moth light, as last time.");
+    const counts = screen.getByText(/0 \/ 50 words/);
+    const control = screen.getByRole("radio", { name: "anonymous" });
+    /* The statement's own row is the footer column: it holds the counts
+       row below it, and the statement is not a sibling of the segmented
+       control competing for the same line. */
+    expect(statement.parentElement?.contains(counts)).toBe(true);
+    expect(statement.nextElementSibling?.contains(control)).toBe(true);
+    expect(statement.compareDocumentPosition(counts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

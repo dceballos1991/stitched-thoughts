@@ -268,6 +268,7 @@ function makeFakeClient(initial: ClientState) {
     toggleFollow: ReturnType<typeof vi.fn>;
     toggleKeep: ReturnType<typeof vi.fn>;
     invite: ReturnType<typeof vi.fn>;
+    discardDraft: ReturnType<typeof vi.fn>;
   } = {
     subscribe(listener) {
       listeners.add(listener);
@@ -317,6 +318,19 @@ function makeFakeClient(initial: ClientState) {
     }),
     report: vi.fn(async () => {}),
     invite: vi.fn(async () => {}),
+    discardDraft: vi.fn(
+      async (key: { kind: "stitch"; threadId: string } | { kind: "new-thread" }) => {
+        state = {
+          ...state,
+          drafts: (state.drafts ?? []).filter((draft) =>
+            key.kind === "new-thread"
+              ? draft.kind !== "new-thread"
+              : !(draft.kind === "stitch" && draft.threadId === key.threadId),
+          ),
+        };
+        emit();
+      },
+    ),
     markNotificationsRead: vi.fn(async () => {}),
     markThreadRead: vi.fn(async (threadId: string) => {
       const me = state.me;
@@ -646,6 +660,62 @@ describe("a draft resting line on the feed", () => {
     );
 
     expect(screen.getByText("a draft is resting in one two three four five six.")).toBeTruthy();
+  });
+
+  it("code#3: a draft on a knotted thread says it can no longer be added and offers discard", async () => {
+    const user = userEvent.setup();
+    const client = renderWith(
+      makeState({
+        drafts: [
+          { kind: "stitch", threadId: "knotted-1", text: "unfinished", signature: null, updatedAt: NOW },
+        ],
+      }),
+      <Feed />,
+    );
+
+    expect(screen.getByText("a draft is resting in A finished thing. it can no longer be added.")).toBeTruthy();
+    expect(screen.queryByText("a draft is resting in A finished thing.")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "discard" }));
+    expect(client.discardDraft).toHaveBeenCalledWith({ kind: "stitch", threadId: "knotted-1" });
+    await waitFor(() => expect(screen.queryByText(/can no longer be added/)).toBeNull());
+  });
+
+  it("code#3: a draft on a full thread says it can no longer be added and offers discard", () => {
+    const fullThread = makeThread({
+      id: "full-1",
+      title: "No room left",
+      stitches: Array.from({ length: 10 }, (_, i) =>
+        makeStitch({ id: `f${i}`, threadId: "full-1", hand: `hand-f${i}` }),
+      ),
+    });
+    renderWith(
+      makeState({
+        threads: [fullThread],
+        drafts: [
+          { kind: "stitch", threadId: "full-1", text: "unfinished", signature: null, updatedAt: NOW },
+        ],
+      }),
+      <Feed />,
+    );
+
+    expect(screen.getByText("a draft is resting in No room left. it can no longer be added.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "discard" })).toBeTruthy();
+  });
+
+  it("code#3: a stitch draft whose thread is gone is stranded, never the not-yet-opened line", () => {
+    renderWith(
+      makeState({
+        drafts: [
+          { kind: "stitch", threadId: "gone-1", text: "unfinished", signature: null, updatedAt: NOW },
+        ],
+      }),
+      <Feed />,
+    );
+
+    expect(screen.getByText("a draft is resting. it can no longer be added.")).toBeTruthy();
+    expect(screen.queryByText("a draft is resting, not yet opened.")).toBeNull();
+    expect(screen.getByRole("button", { name: "discard" })).toBeTruthy();
   });
 });
 

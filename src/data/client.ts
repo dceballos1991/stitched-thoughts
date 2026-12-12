@@ -24,7 +24,8 @@ export type StitchedClient = {
    * Remember that I have now seen every stitch currently in this thread:
    * later stitches are "new since I last read" until I open it again.
    * Optional so clients without read state need not invent any; the
-   * simulator implements it and a real client must be able to.
+   * simulator implements it and a real client must be able to. Writes
+   * for one thread apply in call order (code#10).
    */
   markThreadRead?(threadId: string): Promise<void>;
   /** set (or clear with null) my hand mark; future named stitches pin the new version */
@@ -35,8 +36,20 @@ export type StitchedClient = {
    * its thread (or the one new-thread draft). Saving an empty draft rests
    * nothing. Optional while clients grow into it; the real client must
    * implement it (on-device storage is enough — drafts never leave).
+   *
+   * Ordering and failures (code#10): writes for the same draft key apply
+   * in call order, even when callers do not await them — a discard issued
+   * before a save never lands after it. A rejected write rejects its
+   * promise; the UI surfaces that as a quiet toast, never silent loss.
+   * The first ready snapshot should already carry any resting drafts
+   * (code#11), so an untouched composer never needs to save over one it
+   * has not adopted.
    */
   saveDraft?(draft: Draft): Promise<void>;
-  /** Discard a resting draft by key (the composer's one explicit discard). */
+  /**
+   * Discard a resting draft by key (the composer's one explicit discard).
+   * Same call-order guarantee as saveDraft for the same key; rejections
+   * reach the caller for the same quiet toast.
+   */
   discardDraft?(key: DraftKey): Promise<void>;
 };

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import {
   canAddStitch,
+  collapseBlankLines,
   countWords,
   isFull,
   keptDays,
@@ -18,14 +19,22 @@ import type { Signature, Stitch, StitchDraft, Thread } from "@/domain/types";
 import { HandMarkDialog } from "@/features/hand";
 import { SignInDialog } from "@/features/me";
 import { KnotMark } from "@/features/reading/knot-mark";
-import { ThreadBody } from "@/features/reading/thread-body";
 import { Button, Textarea, Toggle, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
   composeErrorCopy,
+  consumeHandOfferPending,
+  DRAFT_DISCARD_FAILED_COPY,
   DRAFT_SAVE_DEBOUNCE_MS,
+  DRAFT_SAVE_FAILED_COPY,
   DraftBanner,
+  handOfferDismissed,
+  handOfferDue,
+  handOfferPendingFor,
   insertSeedAt,
+  INVITED_KNOTTED_COPY,
+  ReadBackPreview,
+  rememberHandOfferDismissed,
   SeedInsert,
   signingStatement,
   SignatureControl,
@@ -43,23 +52,7 @@ const EMPTY_DRAFTS: StitchDraft[] = [];
 export const AUTOKNOT_DELAY_MS = 200;
 
 /** localStorage key remembering that the hand-mark offer was dismissed. */
-export const HAND_OFFER_KEY = "st-hand-offer";
-
-function handOfferDismissed(): boolean {
-  try {
-    return window.localStorage.getItem(HAND_OFFER_KEY) !== null;
-  } catch {
-    return false;
-  }
-}
-
-function rememberHandOfferDismissed(): void {
-  try {
-    window.localStorage.setItem(HAND_OFFER_KEY, "dismissed");
-  } catch {
-    // Storage unavailable: the in-session dismissal still holds.
-  }
-}
+export { HAND_OFFER_KEY } from "./controls";
 
 function subscribeLocation(onChange: () => void): () => void {
   window.addEventListener("popstate", onChange);
@@ -112,6 +105,14 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   /* Autosave held off right after an explicit discard/publish, so a pending
      settle can never resurrect words just spent. */
   const suppressSaveRef = useRef(false);
+  /* An in-flight draft discard: the next autosave waits for it, so a slow
+     discard can never land after (and delete) freshly typed words (code#10). */
+  const discardPendingRef = useRef<Promise<void> | null>(null);
+  /* A save failure toasts once until a save lands again (code#10). */
+  const saveFailureNoticedRef = useRef(false);
+  /* The outside-invite sign-in ask latches per writing attempt (code#12):
+     dismissing it once is an answer, not a prompt per keystroke. */
+  const signInRequestedRef = useRef(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [handOfferOpen, setHandOfferOpen] = useState(false);
@@ -144,17 +145,56 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       }
     };
   }, []);
-  const scheduleAfterPublish = (ms: number, run: () => void) => {
+  const scheduleAfterPublish = useCallback((ms: number, run: () => void) => {
     const timer = setTimeout(() => {
       pendingTimersRef.current.delete(timer);
       run();
     }, ms);
     pendingTimersRef.current.add(timer);
-  };
+  }, []);
+
+  /* A named opening that was this writer's first (code#2) marks its
+     offer pending for the thread; the publishing entry point may already
+     have unmounted on navigation, so this composer — rendered in both
+     the gate and writable branches below — picks the offer up here. */
+  useEffect(() => {
+    if (handOfferPendingFor(thread.id)) {
+      scheduleAfterPublish(450, () => {
+        if (consumeHandOfferPending(thread.id)) {
+          setHandOfferOpen(true);
+        }
+      });
+    }
+  }, [thread.id, scheduleAfterPublish]);
   const describedByBase = useId();
   const countsId = `${describedByBase}-counts`;
   const zeroHintId = `${describedByBase}-zero-hint`;
   const reasonId = `${describedByBase}-reason`;
+
+  /* The gate verdict and the thread-closed fact, both pure: the autosave
+     and the stranded-draft rendering below read them before any return. */
+  const gate = canAddStitch(thread, me);
+  const threadClosed = thread.knottedAt !== null || isFull(thread);
+
+  /* A reused composer instance following a thread-prop change starts over
+     for the new thread (code#1): its own resting draft (if any) is adopted
+     and nothing of the old thread's words, signing or read-back state
+     survives into the new thread. Adjusted during render, like
+     FullThread's entry capture, so no commit ever pairs the old words
+     with the new thread id. */
+  const [composerThreadId, setComposerThreadId] = useState(thread.id);
+  if (composerThreadId !== thread.id) {
+    setComposerThreadId(thread.id);
+    const nextDraft = drafts.find(
+      (draft): draft is StitchDraft => draft.kind === "stitch" && draft.threadId === thread.id,
+    );
+    setText(nextDraft?.text ?? "");
+    setSignatureChoice(nextDraft?.signature ?? null);
+    setAdoptedAt(nextDraft?.updatedAt ?? null);
+    setReadBack(false);
+    setSignInOpen(false);
+    setHandOfferOpen(false);
+  }
 
   const changeText = (next: string) => {
     typedRef.current = true;
@@ -172,22 +212,59 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     draftsRef.current = drafts;
   });
 
+  /* The ref half of the thread-switch reset (code#1), ordered before the
+     adopt and autosave effects below: on the switch commit they read
+     typed/adopted as the new thread's, never the old thread's. */
+  useEffect(() => {
+    const live = draftsRef.current.find(
+      (entry): entry is StitchDraft => entry.kind === "stitch" && entry.threadId === thread.id,
+    );
+    adoptedRef.current = live?.updatedAt ?? null;
+    typedRef.current = false;
+    suppressSaveRef.current = false;
+    discardPendingRef.current = null;
+    saveFailureNoticedRef.current = false;
+    signInRequestedRef.current = false;
+    cursorRef.current = null;
+  }, [thread.id]);
+
+  /* Adopt a resting draft whenever one rests here and this visit has not
+     typed (code#11): a draft arriving after mount — from an async client,
+     another tab, or a thread showing again — is picked up with its words
+     and signing, never overwritten by the still-empty initial state.
+     Typing in this visit marks itself, so mid-draft autosaves are never
+     announced as found-again. */
+  useEffect(() => {
+    if (typedRef.current) {
+      return;
+    }
+    const live = drafts.find(
+      (entry): entry is StitchDraft => entry.kind === "stitch" && entry.threadId === thread.id,
+    );
+    if (live !== undefined && live.updatedAt !== adoptedRef.current) {
+      adoptedRef.current = live.updatedAt;
+      setAdoptedAt(live.updatedAt);
+      setText(live.text);
+      setSignatureChoice(live.signature);
+    }
+  }, [drafts, thread.id]);
+
   /* Adopt a resting draft when this thread is shown again. The router may
      keep a visited thread alive, so mount alone is not the only arrival:
-     pageshow/popstate and cache-restore effect re-runs all land here.
-     Typing in this visit marks itself, so mid-draft autosaves are never
-     announced as found-again; leaving resets the mark. */
+     pageshow/popstate and cache-restore effect re-runs all land here. */
   useEffect(() => {
     const adopt = () => {
-      if (adoptedRef.current !== null || typedRef.current) {
+      if (typedRef.current) {
         return;
       }
       const live = draftsRef.current.find(
         (entry): entry is StitchDraft => entry.kind === "stitch" && entry.threadId === thread.id,
       );
-      if (live !== undefined) {
+      if (live !== undefined && live.updatedAt !== adoptedRef.current) {
         adoptedRef.current = live.updatedAt;
         setAdoptedAt(live.updatedAt);
+        setText(live.text);
+        setSignatureChoice(live.signature);
       }
     };
     const frame = requestAnimationFrame(adopt);
@@ -202,30 +279,60 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   }, [thread.id]);
 
   /* Autosave (idea 2): the words rest on this device a breath after they
-     settle. Saving blank words rests nothing (the client drops the draft). */
+     settle. Saving blank words rests nothing (the client drops the draft).
+     Untouched state never autosaves (code#11): the empty mount state, a
+     just-adopted resting draft and a thread-switch reset are already
+     settled in the store, and saving them could only delete a resting
+     draft this visit never saw. A closed thread takes no new draft
+     either (code#3); its resting words stay readable below. A pending
+     discard lands first, so order is call order (code#10). */
   useEffect(() => {
-    if (suppressSaveRef.current) {
+    if (suppressSaveRef.current || !typedRef.current || threadClosed) {
       return;
     }
     const timer = setTimeout(() => {
-      void client.saveDraft?.({
-        kind: "stitch",
-        threadId: thread.id,
-        text,
-        signature: signatureChoice,
-        updatedAt: new Date().toISOString(),
-      })?.catch(() => undefined);
+      void (async () => {
+        const pendingDiscard = discardPendingRef.current;
+        if (pendingDiscard !== null) {
+          await pendingDiscard;
+        }
+        if (suppressSaveRef.current) {
+          return;
+        }
+        try {
+          await client.saveDraft?.({
+            kind: "stitch",
+            threadId: thread.id,
+            text,
+            signature: signatureChoice,
+            updatedAt: new Date().toISOString(),
+          });
+          saveFailureNoticedRef.current = false;
+        } catch {
+          if (!saveFailureNoticedRef.current) {
+            saveFailureNoticedRef.current = true;
+            toast(DRAFT_SAVE_FAILED_COPY);
+          }
+        }
+      })();
     }, DRAFT_SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [client, signatureChoice, text, thread.id]);
+  }, [client, signatureChoice, text, thread.id, threadClosed, toast]);
 
   const discardRestored = () => {
     suppressSaveRef.current = true;
+    typedRef.current = true;
     adoptedRef.current = null;
     setAdoptedAt(null);
     setText("");
     setSignatureChoice(null);
-    void client.discardDraft?.({ kind: "stitch", threadId: thread.id })?.catch(() => undefined);
+    discardPendingRef.current = (async () => {
+      try {
+        await client.discardDraft?.({ kind: "stitch", threadId: thread.id });
+      } catch {
+        toast(DRAFT_DISCARD_FAILED_COPY);
+      }
+    })();
   };
 
   /* Offered once, as a sheet (never a toast, so nothing can cover it),
@@ -247,16 +354,49 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   const draftLimit = stitchWordLimit(thread, me);
   useWordLimitSound(draftCount, draftLimit);
 
-  const gate = canAddStitch(thread, me);
+  /* A resting draft on a thread that can take no more words (code#3):
+     the words stay readable, read-only, with the one discard. Nothing
+     here is stranded — the feed line offers the same discard. */
+  const strandedBlock =
+    threadClosed && text.trim() !== "" ? (
+      <div className="flex flex-col gap-2">
+        <p className="font-serif text-piece wrap-anywhere text-ink">{collapseBlankLines(text)}</p>
+        <DraftBanner onDiscard={discardRestored} />
+      </div>
+    ) : null;
+
+  const handleSignInOpenChange = (open: boolean) => {
+    setSignInOpen(open);
+    if (open) {
+      signInRequestedRef.current = true;
+    }
+  };
+
+  if (invitedNext && threadClosed) {
+    /* An outside invite to a knotted (or full) thread (flows#1): the
+       finished thread itself, no composer, one quiet line. A resting
+       draft still shows its words read-only below, with discard. */
+    return (
+      <>
+        <div ref={composerRootRef} className="flex flex-col gap-2">
+          <p className="font-mono text-meta text-ink-soft">{INVITED_KNOTTED_COPY}</p>
+          {strandedBlock}
+        </div>
+        {handOffer}
+      </>
+    );
+  }
   if (!gate.ok && gate.reason === "signed-out" && invitedNext) {
     /* An outside invite lands on the composer itself: reading needed no
-       account, and signing in is asked for only when writing starts. */
+       account, and signing in is asked for only when writing starts —
+       once per writing attempt, not once per keystroke (code#12). */
     return (
       <>
         <div ref={composerRootRef} className="flex flex-col gap-2">
           <p className="font-mono text-meta text-ink-faint">
             reading needs no account. writing asks for a pen name.
           </p>
+          {restored ? <DraftBanner onDiscard={discardRestored} /> : null}
           <div className="relative border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
             <span
               aria-hidden="true"
@@ -276,8 +416,12 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
               autosize
               value={text}
               onValueChange={(value) => {
+                typedRef.current = true;
                 setText(value);
-                if (value.trim() !== "" && !signInOpen) {
+                if (value.trim() === "") {
+                  signInRequestedRef.current = false;
+                } else if (!signInOpen && !signInRequestedRef.current) {
+                  signInRequestedRef.current = true;
                   setSignInOpen(true);
                 }
               }}
@@ -286,11 +430,11 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
             />
           </div>
           <div className="flex items-center gap-4">
-            <Button type="button" variant="quiet" onClick={() => setSignInOpen(true)}>
+            <Button type="button" variant="quiet" onClick={() => handleSignInOpenChange(true)}>
               sign in
             </Button>
           </div>
-          <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
+          <SignInDialog open={signInOpen} onOpenChange={handleSignInOpenChange} />
         </div>
         {handOffer}
       </>
@@ -299,18 +443,21 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
   if (!gate.ok) {
     return (
       <>
-        <div ref={composerRootRef} className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <p ref={statusRef} tabIndex={-1} className="font-serif text-piece text-ink-soft outline-none">
-            {BLOCKED_COPY[gate.reason]}
-          </p>
-          {gate.reason === "signed-out" ? (
-            <>
-              <Button type="button" variant="quiet" onClick={() => setSignInOpen(true)}>
-                sign in
-              </Button>
-              <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
-            </>
-          ) : null}
+        <div ref={composerRootRef} className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p ref={statusRef} tabIndex={-1} className="font-serif text-piece text-ink-soft outline-none">
+              {BLOCKED_COPY[gate.reason]}
+            </p>
+            {gate.reason === "signed-out" ? (
+              <>
+                <Button type="button" variant="quiet" onClick={() => handleSignInOpenChange(true)}>
+                  sign in
+                </Button>
+                <SignInDialog open={signInOpen} onOpenChange={handleSignInOpenChange} />
+              </>
+            ) : null}
+          </div>
+          {gate.reason === "knotted" ? strandedBlock : null}
         </div>
         {handOffer}
       </>
@@ -331,8 +478,8 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     .join(" ");
   const carriedOver =
     lockedSignature === undefined && signatureChoice === null && me?.lastSignature != null;
-  /* Read back (idea 4): the thread exactly as readers will see it, with
-     this draft in place at the end — same seam, knots and typesetting. */
+  /* Read back (idea 4): the words exactly as readers will see them, with
+     this draft in place at the end — a static typeset preview (code#6). */
   const trimmedText = text.trim();
   const draftStitch: Stitch = {
     id: "draft-readback",
@@ -346,7 +493,6 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     createdAt: now,
   };
   const previewList = count > 0 ? [...visibleStitches(thread, me), draftStitch] : visibleStitches(thread, me);
-  const previewThread: Thread = { ...thread, stitches: previewList };
 
   /* "use seed" inserts the word at the cursor, deleting nothing. */
   const insertSeed = () => {
@@ -383,8 +529,12 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       }
     }
     const namedMineBefore = namedMineIds.size;
-    const willOfferHand =
-      signature === "named" && namedMineBefore === 0 && !hadHandMark && !handOfferDismissed();
+    const willOfferHand = handOfferDue({
+      signature,
+      namedMineBefore,
+      hasHandMark: hadHandMark,
+      dismissed: handOfferDismissed(),
+    });
     try {
       const stitch = await client.addStitch({ threadId: thread.id, text: text.trim(), signature });
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
@@ -394,7 +544,13 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       adoptedRef.current = null;
       setAdoptedAt(null);
       setReadBack(false);
-      void client.discardDraft?.({ kind: "stitch", threadId: thread.id })?.catch(() => undefined);
+      discardPendingRef.current = (async () => {
+        try {
+          await client.discardDraft?.({ kind: "stitch", threadId: thread.id });
+        } catch {
+          toast(DRAFT_DISCARD_FAILED_COPY);
+        }
+      })();
       setText("");
       sound?.play("stitch.publish");
       if (isFull(updated)) {
@@ -463,17 +619,13 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
     <div ref={composerRootRef} className="flex flex-col gap-2">
       {restored ? <DraftBanner onDiscard={discardRestored} /> : null}
       {readBack ? (
-        /* Read back (idea 4): the thread as readers will see it, draft in
-           place. Turning the toggle off returns to the same words. */
+        /* Read back (idea 4, code#6): a static typeset preview — the
+           words as readers will see them, draft in place, with no knots,
+           notes or actions. Turning the toggle off returns to the same
+           words, still editable. */
         <div className="flex flex-col gap-2">
           <p className="font-mono text-meta text-ink-soft">once added, a stitch stays. short is fine.</p>
-          <ThreadBody
-            thread={previewThread}
-            stitches={previewList.map((stitch, index) => ({ stitch, index }))}
-            me={me}
-            client={client}
-            now={now}
-          />
+          <ReadBackPreview stitches={previewList} form={thread.form} />
         </div>
       ) : (
         <>
@@ -528,28 +680,29 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
           read it back
         </Toggle>
       </div>
-      {/* Footer: above 1024px one row (signature left; counts then the
-          button right). At 1024px and below it stacks: the signature row
-          full width, then counts left and the button right. */}
-      <div className="flex flex-col gap-3 pt-1 wide:flex-row wide:items-center wide:justify-between wide:gap-4">
-        <div className="flex w-full flex-col gap-2 wide:w-auto">
-          <p className="font-mono text-meta text-ink-soft">
-            {signingStatement({
-              signature,
-              penName: me?.penName ?? "",
-              locked: lockedSignature !== undefined,
-              carriedOver,
-            })}
-          </p>
+      {/* Footer (flows#8): the signing statement takes its own full-width
+          row, so it never wraps mid-sentence against the counts and the
+          button. The signing control, counts and button share the row
+          below. */}
+      <div className="flex flex-col gap-3 pt-1">
+        <p className="font-mono text-meta text-ink-soft">
+          {signingStatement({
+            signature,
+            penName: me?.penName ?? "",
+            locked: lockedSignature !== undefined,
+            carriedOver,
+          })}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           {lockedSignature !== undefined ? null : (
             <SignatureControl value={signature} onChange={changeSignature} penName={me?.penName ?? ""} />
           )}
-        </div>
-        <div className="flex items-center justify-between gap-4 wide:justify-end">
-          <WordCounts id={countsId} count={count} limit={limit} wordsLeft={left} />
-          <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
-            add a stitch
-          </Button>
+          <div className="ml-auto flex items-center gap-4">
+            <WordCounts id={countsId} count={count} limit={limit} wordsLeft={left} />
+            <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
+              add a stitch
+            </Button>
+          </div>
         </div>
       </div>
       {reason !== null ? (
