@@ -403,5 +403,39 @@ their old ids; missing a day misses one line, never standing.
 and no 10k-user backlog simulation ship in the prototype. If the modelled flood ever threatens
 knotting, expiry is decided in simulation before any feed treatment touches it.
 
+## Daily line — the wall (WP3)
+
+Binding decisions live in `docs/plans/daily-line.md`; the Opus rulings at its top (T1–T7) win on
+any conflict with the chair text. WP3 landed the reveal wall and the reading of a line thread;
+WP1 (the daily block and doors) and WP2 (the line composer and published sheet) build beside it.
+
+**The door.** On a thread opened on today's line, one quiet door sits in the thread's action row —
+"see other lines from today." — beside share, keep and invite. It appears only once I have
+published today (any publish unlocks the wall, never the line stitch itself), only on today's
+line (yesterday's wall does not exist), and only when the client serves the wall seam
+(`getDailyWall`); a client without it has no door. It is offered, never imposed: nothing opens
+over the thread or its share slip, and the feed cards carry no wall door.
+
+**The sheet.** Opening the door fetches the sample fresh and shows it as served, in the client's
+stable per-viewer-per-day order (ruling T3), so reopening never reshuffles; the sheet renders
+the words only — no bylines, times, counts or colours cross it, and the sheet never re-sorts,
+six at most. Today's line stands at the sheet's head as context. With no continuations yet it
+says "few lines so far." Tapping a card opens its real thread at the composer, where signing
+appears as authored and every normal stitching rule applies (never two in a row, at most two
+per hand, the spool) — the words are the only thing the wall hides. Report is the one act the
+sheet keeps: it reports the continuation's opening stitch and removes the card at once
+("reported."; a second report reads "already reported." and still removes it). Removal lasts
+for the visit — the seam carries no wall-report state, so a later visit re-serves the card
+until a backend filters reported continuations server-side (a contract gap WP3 records, not
+one it fills).
+
+**Reading a line thread.** A line thread carries one meta line, "began with today's line.",
+in the feed card and on the thread page alike. On the day itself the head stands above stitch
+one as a given — today's words in serif italic under "today's line.", with no knot, number,
+colour or byline, and never a place in the colophon. Threads store only the line id, and the
+seam carries words only for today's line, so a past day's thread keeps its meta line while its
+head words rest off-seam; resolving them for every day is a backend convenience, not a reader
+need. Yesterday's line threads stay open and stitchable exactly as ordinary threads.
+
 ## Out of scope (recorded, not built in v1)
 Auto-knot after 7 idle days · moderation queue behind Report · weekly themes · push notifications · editing a pen name · daily-line backlog and idle expiry (backend gate, ruling T5).
