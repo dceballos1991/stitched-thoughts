@@ -75,3 +75,94 @@ fail-closed set is `DATABASE_URL` + `BETTER_AUTH_SECRET` + `CRON_SECRET`;
 D-49). `npm install` warned that esbuild postinstall scripts were deferred
 (allowScripts); `tsx` was verified working (`tsx v4.23.15`) under the same
 conditions locally.
+
+## 02a schema-tables
+
+Shipped: the 19 owned schema files under `src/db/schema/` (28 public
+tables), `src/lib/time.ts` (`truncateToMinute`, `isMinuteTruncated`,
+`hourBucket`), and the single generated baseline
+`drizzle/0000_harsh_micromacro.sql` (D-27). Verification on throwaway
+Postgres port 54002: empty DB -> `db:migrate` -> 28 tables + `pg_trgm`;
+`db:generate` re-run prints "No schema changes"; `check:migrations` ok;
+`TEST_DB_PORT=54002 npm run test:db` green (2 files, 10 tests);
+`npm run check` exit 0 (942 unit tests). Behavioural probes (throwaway,
+not committed): bidi/BEL titles and stitch text rejected, tab/newline and
+ZWJ/ZWNJ allowed, both anonymity violations rejected, per-unit bounds
+enforced both ways, unattested live writer rejected / tombstone accepted,
+untruncated explicit timestamp rejected, both-targets report and
+null `reason_code` rejected, ban-with-stitch rejected / hide_stitch
+accepted, user delete blocked by RESTRICT where a profile exists, CASCADE
+removes hand marks, SET NULL clears `stitches.hand_mark_id`.
+
+Deviations and interpretations (smallest sound choices):
+
+- **`CREATE EXTENSION` line hand-prepended to the baseline (first
+  statement).** Pinned drizzle-kit 0.31.11 cannot emit `CREATE EXTENSION`
+  from the TS schema (verified: a `sql` export is ignored, config has no
+  pg_trgm option), but the four `gin_trgm_ops` indexes fail on an empty
+  DB without it, so empty-DB migrate is impossible otherwise. **02b
+  regenerates the baseline: re-add this line after regenerating** (02b's
+  `0001` also creates `pg_trgm`, but custom SQL runs after the baseline).
+  Snapshot-based gates (`db:generate` no-diff, `check:migrations`) are
+  unaffected and both pass with the line present. The Step 3 drill was
+  therefore run as empty-DB migrate + generate-no-diff rather than a
+  literal wipe of `drizzle/` (which would only churn the random suffix
+  and drop this line).
+- **Feed partial indexes omit `INCLUDE(...)`.** The pinned `IndexBuilder`
+  has no `include()` (verified in installed types), so the covering
+  columns cannot be expressed without hand-editing generated SQL. The
+  partial predicates and key columns are exact; plan 06 queries are
+  unaffected (heap fetches instead of index-only scans). Mirrored knotted
+  index reading: same keys `(lang, last_stitch_at desc, id)` with
+  `knotted_at IS NOT NULL AND hidden_at IS NULL`.
+- **Cc/bidi CHECKs use two mechanisms.** Cc (except tab/newline) via
+  regex ranges `[\x00-\x08\x0B\x0C\x0D-\x1F\x7F-\x9F]` (PG ARE rejects
+  `\x{...}` forms); bidi controls (U+061C, U+200E/F, U+202A-E, U+2066-9)
+  via `translate(col, chr(...)||..., '') = col`. Both probe-verified.
+- **Minute-checked NOT NULL columns default to
+  `date_trunc('minute', now())`** instead of `now()`, so an omitted value
+  can never violate its CHECK; explicit values still must be truncated
+  by app code (plan 03 adapter note stands). Auth `expires_at` columns
+  keep no default and no CHECK.
+- **Passkey table** carries the plugin-required `name`, `device_type`,
+  `backed_up` (default false), `aaguid` columns (per 01 build-notes
+  correction to the plugin schema at `@better-auth/passkey` 1.7.30) plus
+  the specified `last_used_at`; `credential_id` is UNIQUE.
+- **Terse-spec readings:** `rank_score` double default 0, `rank_band` int
+  default 0, `rank_dirty` default true; `notifications.thread_label`
+  NULL-able (02b fanout inserts NULL pending the same-tx stamp);
+  invited dedupe is partial UNIQUE(recipient_id, thread_id) (the invitee
+  is the recipient on bell rows); stitched dedupe is partial
+  WHERE kind='stitched' so moderation rows stay exempt; `invites` has a
+  surrogate uuid PK plus the triple UNIQUE; `thread_tags` FK column is
+  `tag_id` (D-29 naming); `read_markers.last_stitch_id` FK RESTRICT with
+  seq CHECK 1..8; `tags_daily_counts.tag` deliberately has no FK (an
+  orphan count row is harmless, a blocked nightly insert is not);
+  counter columns carry uniform >= 0 CHECKs; `hand_marks.width/height`
+  are double precision (the ported validator accepts fractional numbers).
+- **`audit_log`** keeps studio columns minus org/ip/user-agent with no
+  FKs; studio actor CHECKs were not copied (that vocabulary —
+  member/staff/kiosk/signer — is studio-specific; ours is plan 10's).
+  Consequence: the plan's D-02/D-06 grep guard false-positives on studio
+  `actor_user_id`; the committed test scopes the ban to everywhere except
+  `audit-log.ts` (that column is the audit actor, never a stitch or
+  notification author).
+- **D-36 pen-name trigram:** added `writer_profiles_pen_name_trgm_idx`
+  (GIN on `pen_name`) per D-36's index list; the 02a section is silent.
+- **Test files beyond the strict Owns list** (plan 01 explicitly earmarks
+  the smoke replacement to 02a; AGENTS.md colocates tests):
+  `src/lib/time.test.ts` added; `src/db/smoke.integration.test.ts`
+  replaced/extended with the catalog acceptance (pg_get_constraintdef,
+  FK actions, column guarantees, grep guard). `src/db/client.ts` schema
+  wiring (01's one-line follow-up) was left untouched — not in Owns;
+  integrator/02b should wire `drizzle(sql, { schema })`.
+
+Later plans must know: table/column/constraint/index names above are
+frozen for 02b+; `src/lib/time.ts` is the only truncation helper (import
+it, never copy); limits duplicated in CHECKs (word stitch 50, graphemes
+400, char stitch 120, thread words 500 / chars 1500) must change together
+with plan 04 `LIMITS` plus a baseline regeneration that re-adds the
+extension line. `npm run check` carries two pre-existing warnings from
+plan-01-owned/base files (Vite CJS-config notice, jsdom canvas notices);
+no new warnings from 02a files. Simulator untouched and still the default
+provider.
