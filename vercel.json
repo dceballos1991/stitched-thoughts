@@ -8,7 +8,7 @@
     { "path": "/api/cron/cleanup-auth", "schedule": "30 0 * * *" },
     { "path": "/api/cron/prune", "schedule": "40 0 * * 1" },
     { "path": "/api/cron/idle-expiry", "schedule": "50 0 * * 1" },
-    { "path": "/api/cron/ai-review", "schedule": "* * * * *" }
+    { "path": "/api/cron/ai-review", "schedule": "10 1 * * *" }
   ],
   "functions": {
     "src/app/api/cron/*/route.ts": {

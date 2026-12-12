@@ -465,7 +465,7 @@ weekly jobs Monday. No OG/share cache entries exist (R4).
 | cleanup-auth | `/api/cron/cleanup-auth` | `30 0 * * *` |
 | prune | `/api/cron/prune` | `40 0 * * 1` |
 | idle-expiry | `/api/cron/idle-expiry` | `50 0 * * 1` |
-| ai-review | `/api/cron/ai-review` | `* * * * *` on Vercel Pro (plan 20 WP-D); on Hobby, the daily sweep time WP-D sets in `vercel.json` is the backstop behind the `after()` kick |
+| ai-review | `/api/cron/ai-review` | `10 1 * * *` daily backstop on Hobby (the `after()` kick does the real-time work); switch to `* * * * *` after the Vercel Pro upgrade (plan 20 WP-D, M13.4) |
 
 Routes are GET-only with a header Bearer `CRON_SECRET` (query
 secrets are rejected). A lock loser returns `{skipped: true}`.
