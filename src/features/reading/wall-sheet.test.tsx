@@ -108,6 +108,7 @@ function makeThread(partial: Partial<Thread> & { id: string }): Thread {
     dailyLineHead: null,
     createdAt: hoursAgo(30),
     knottedAt: null,
+    keptByMe: false,
     stitches: [],
     ...partial,
   };
@@ -184,11 +185,14 @@ const DEFAULT_CARDS: DailyWallCard[] = WALL_THREADS.map((thread) => ({
 }));
 
 function makeMe(partial: Partial<Me> = {}): Me {
+  const wordsUsedToday = partial.wordsUsedToday ?? 10;
   return {
     id: "me-1",
     penName: "wren",
+    claimed: true,
+    spoolByUnit: partial.spoolByUnit ?? { word: wordsUsedToday, char: 0 },
     keptDates: [],
-    wordsUsedToday: 10,
+    wordsUsedToday,
     lastSignature: null,
     following: [],
     keeps: [],
@@ -238,6 +242,17 @@ function makeFakeClient(options: FakeOptions = {}) {
     getServerSnapshot: () => state,
     signIn: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}),
+    signOutEverywhere: vi.fn(async () => {}),
+    requestMagicLink: vi.fn(async () => {}),
+    claimPenName: vi.fn(async () => {}),
+    checkPenNameAvailability: vi.fn(async () => ({ available: true })),
+    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
+    fetchThread: vi.fn(async () => null),
+    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
+    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
+    getInviteCandidates: vi.fn(async () => []),
+    fetchSeed: vi.fn(async () => ({ word: state.seed, gloss: null })),
+    fetchSentInvites: vi.fn(async () => []),
     openThread: vi.fn(async () => lineThread),
     getDailyWall,
     search: vi.fn(async () => ({ writers: [], tags: [], threads: [] })),

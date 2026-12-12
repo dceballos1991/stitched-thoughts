@@ -1,3 +1,6 @@
+import type { OpenBucket } from "./rules";
+import type { CountUnit } from "./script-limits";
+
 export type Form = "story" | "poem" | "lyric" | "fragment";
 export type Signature = "named" | "anonymous";
 
@@ -63,6 +66,8 @@ export type Thread = {
    */
   createdAt: string;
   knottedAt: string | null;
+  /** Whether I have kept this thread (a per-viewer overlay, never a live count). */
+  keptByMe: boolean;
   /** in order; stitches[0] is the opening */
   stitches: Stitch[];
 };
@@ -70,9 +75,24 @@ export type Thread = {
 export type Me = {
   id: string;
   penName: string;
+  /**
+   * Whether the pen name has been claimed (required, D-12): a
+   * signed-in-but-unclaimed session is read-only until it claims.
+   * The timezone is set at claim and never serialised (S24).
+   */
+  claimed: boolean;
   /** local dates (YYYY-MM-DD) with at least one published stitch */
   keptDates: string[];
-  /** words published today (local day of `ClientState.now`) */
+  /**
+   * Units published today per counting mode (required, D-15): the
+   * word and char spools are independent pools.
+   */
+  spoolByUnit: Record<CountUnit, number>;
+  /**
+   * Words published today (local day of `ClientState.now`): the
+   * word-pool compatibility field, always equal to `spoolByUnit.word`.
+   * The char pool reads `spoolByUnit.char`; there is no second scalar.
+   */
   wordsUsedToday: number;
   lastSignature: Signature | null;
   handMark?: HandMark | null;
@@ -92,15 +112,40 @@ export type Me = {
 
 export type Notification = {
   id: string;
-  kind: "stitched" | "knotted" | "invited";
+  /** moderation: a steward hid your stitch/thread — no actor, lead or colour, and no stitch is quoted. */
+  kind: "stitched" | "knotted" | "invited" | "moderation";
   threadId: string;
-  /** stitched: the stitcher (null if anonymous); invited: who invited you; knotted: null */
+  /** stitched: the stitcher (null if anonymous); invited: who invited you; knotted/moderation: null */
   penName: string | null;
   /** stitched: the stitch that arrived, so the bell can quote and land on it. Absent on older notices. */
   stitchId?: string;
+  /** the arriving stitch's lead, stamped at fan-out; always null for moderation */
+  stitchLead?: string | null;
+  /** the arriving hand's colour rank; always null for moderation */
+  colorSeq?: number | null;
   createdAt: string;
   read: boolean;
 };
+
+/**
+ * The head of a your-move line (plan 08 produces these): the newest
+ * unseen stitch of a thread I am in, with its thread-colour rank.
+ */
+export type YourMoveHead = {
+  threadId: string;
+  stitchId: string;
+  actorPenName: string | null;
+  stitchLead: string;
+  threadLabel: string;
+  colorSeq: number;
+  createdAt: string;
+};
+
+/**
+ * One invite candidate row: a pen name I may invite, with a recent
+ * line from their latest named stitch in this thread, else null.
+ */
+export type InviteCandidate = { penName: string; recentLine: string | null };
 
 /**
  * Writing kept aside on this device (idea 2, "drafts that rest"): a stitch
@@ -221,12 +266,64 @@ export type PublicStats = {
   asOf: string;
 };
 
-/** My own counts, live, including anonymous work (only I ever see these). */
+/**
+ * My own counts, live, including anonymous work (only I ever see these).
+ * `anonymousStitches` is null when recent auth is absent — never a
+ * fabricated 0; signed out it is null in both arms.
+ */
 export type MyStats = {
   threadsStitched: number;
   keptCount: number;
-  anonymousStitches: number;
+  anonymousStitches: number | null;
   namedStitches: number;
+};
+
+/** One stitch of a feed card's bounded visible slice, in thread order. */
+export type FeedCardStitch = {
+  id: string;
+  text: string;
+  signature: Signature;
+  penName: string | null;
+  isMine: boolean;
+  /** Null for anonymous stitches and for marks hidden by stewards. */
+  handMarkId: string | null;
+  /** The hand's first-appearance colour rank (0–5) over the full visible thread. */
+  colorSeq: number;
+};
+
+/**
+ * A feed/profile/search projection (D-34): counts, snippets and a
+ * visible-stitch slice over the per-viewer visible set, assembled by
+ * `feedCardForThread` in rules.ts. Re-exported from
+ * `@/data/feed-card`, which owns the page/cursor types beside it.
+ * No keep count, no rank, no owner field ever appears on a card.
+ */
+export type FeedCard = {
+  id: string;
+  form: Form;
+  title: string | null;
+  lang: string;
+  seed: string | null;
+  tags: string[];
+  /**
+   * The daily line this thread opened on (D-50, plan 18 backend
+   * support), or null for an ordinary thread. The head words are
+   * resolved from the shard line table at serve time, never stored
+   * on the thread, and never counted in stitch/word/char counts.
+   */
+  dailyLineId: string | null;
+  /** Head words for `dailyLineId` at serve time; null when headless. */
+  dailyLineHead: string | null;
+  stitchCount: number;
+  wordCount: number;
+  charCount: number;
+  handCount: number;
+  knottedAt: string | null;
+  lastStitchAt: string;
+  lastSnippet: string | null;
+  openingSnippet: string | null;
+  bucket: OpenBucket;
+  visibleStitches: FeedCardStitch[];
 };
 
 export type SearchScope = "all" | "writers" | "tags" | "threads";
@@ -248,29 +345,23 @@ export type SearchQuery = {
 };
 
 /**
- * One search thread row: only what the row renders (privacy F3).
- * No full thread, no stitches, no hand ids, no rank, no exact times,
- * and no matched-stitch id — so a search cannot be turned into a bulk
- * oracle over anonymous stitches. `byline` is set only when the matched
- * stitch itself was signed named and is visible to this reader.
+ * One search thread row (v2, D-36): the card carries the thread, and a
+ * windowed snippet carries the match. `matchedStitchId` is present
+ * only when the matched stitch was signed named and is visible to this
+ * reader (the byline lookup); it is absent — the key omitted, never
+ * null — for anonymous matches and title/tag-only matches, so a search
+ * cannot be turned into a bulk oracle over anonymous stitches. There
+ * is no thread count anywhere in search results.
  */
 export type SearchThreadResult = {
-  threadId: string;
-  /** The thread title, or the opening words when it has none. */
-  heading: string;
-  form: Form;
-  lang: string;
-  tags: string[];
+  card: FeedCard;
   /**
    * A window of the matching words (match ± a few words, never the whole
    * stitch), highlighted by `ranges` (code-unit spans into `text`) —
    * null when only a title or tag matched.
    */
   snippet: { text: string; ranges: [number, number][] } | null;
-  /** The matched stitch's pen name when it was signed named; otherwise null. */
-  byline: string | null;
-  /** The UTC date (YYYY-MM-DD) the thread opened; times are coarsened to the day. */
-  day: string;
+  matchedStitchId?: string;
 };
 
 export type SearchResults = {
@@ -284,8 +375,12 @@ export type WriterProfile = {
   penName: string;
   isMe: boolean;
   isFollowing: boolean;
-  /** threads with at least one NAMED stitch by this pen name, newest stitch first. Anonymous stitches never appear. */
-  threads: Thread[];
+  /**
+   * Feed cards for threads with at least one NAMED stitch by this pen
+   * name, newest named stitch first (deliberate break from whole
+   * threads, D-34): anonymous stitches never appear as profile rows.
+   */
+  threads: FeedCard[];
   namedStitchCount: number;
   /** the writer's current hand mark, if any */
   handMark: HandMark | null;

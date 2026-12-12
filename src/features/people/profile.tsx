@@ -9,11 +9,40 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { useClient, useStitched } from "@/data/provider";
 import { writerProfile } from "@/domain/rules";
+import type { FeedCard } from "@/data/feed-card";
 import type { PublicStats } from "@/domain/types";
 import { Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
-import { ThreadView } from "@/features/reading";
 import { FollowButton } from "./index";
+
+/**
+ * One profile card (interim render until plan 14b rewires this surface
+ * onto paged reads): the title heading when the thread has one, and
+ * the card's visible stitches as plain serif lines.
+ */
+function ProfileCard({ card }: { card: FeedCard }): ReactNode {
+  return (
+    <article>
+      {card.title !== null && card.title !== "" ? (
+        <h2 className="font-serif text-title text-ink">
+          <Link
+            href={`/t/${card.id}`}
+            className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+          >
+            {card.title}
+          </Link>
+        </h2>
+      ) : null}
+      <div className="mt-3 flex flex-col gap-3">
+        {card.visibleStitches.map((stitch) => (
+          <p key={stitch.id} className="font-serif text-piece whitespace-pre-line text-ink">
+            {stitch.text}
+          </p>
+        ))}
+      </div>
+    </article>
+  );
+}
 
 /**
  * The one quiet public line (round 3, decision 6), from the frozen daily
@@ -133,9 +162,9 @@ export function ProfilePage(props: { penName: string }): ReactNode {
         </Text>
       ) : (
         <div className="flex flex-col divide-y divide-rule">
-          {profile.threads.map((thread) => (
-            <div key={thread.id} className="py-10 first:pt-4 last:pb-2">
-              <ThreadView thread={thread} variant="card" />
+          {profile.threads.map((card) => (
+            <div key={card.id} className="py-10 first:pt-4 last:pb-2">
+              <ProfileCard card={card} />
             </div>
           ))}
         </div>

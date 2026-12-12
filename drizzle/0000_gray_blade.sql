@@ -1,0 +1,446 @@
+CREATE EXTENSION IF NOT EXISTS "pg_trgm";--> statement-breakpoint
+CREATE TABLE "account" (
+	"id" text PRIMARY KEY NOT NULL,
+	"account_id" text NOT NULL,
+	"provider_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"access_token" text,
+	"refresh_token" text,
+	"id_token" text,
+	"access_token_expires_at" timestamp with time zone,
+	"refresh_token_expires_at" timestamp with time zone,
+	"scope" text,
+	"password" text,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "account_created_at_minute" CHECK ("account"."created_at" = date_trunc('minute', "account"."created_at")),
+	CONSTRAINT "account_updated_at_minute" CHECK ("account"."updated_at" = date_trunc('minute', "account"."updated_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "passkey" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text,
+	"public_key" text NOT NULL,
+	"user_id" text NOT NULL,
+	"credential_id" text NOT NULL,
+	"counter" bigint DEFAULT 0 NOT NULL,
+	"device_type" text NOT NULL,
+	"backed_up" boolean DEFAULT false NOT NULL,
+	"transports" text,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()),
+	"last_used_at" timestamp with time zone,
+	"aaguid" text,
+	CONSTRAINT "passkey_created_at_minute" CHECK ("passkey"."created_at" = date_trunc('minute', "passkey"."created_at")),
+	CONSTRAINT "passkey_last_used_at_minute" CHECK ("passkey"."last_used_at" = date_trunc('minute', "passkey"."last_used_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "session" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_id" text NOT NULL,
+	"token" text NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "session_created_at_minute" CHECK ("session"."created_at" = date_trunc('minute', "session"."created_at")),
+	CONSTRAINT "session_updated_at_minute" CHECK ("session"."updated_at" = date_trunc('minute', "session"."updated_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "user" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text,
+	"email" text NOT NULL,
+	"email_verified" boolean DEFAULT false NOT NULL,
+	"image" text,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "user_created_at_minute" CHECK ("user"."created_at" = date_trunc('minute', "user"."created_at")),
+	CONSTRAINT "user_updated_at_minute" CHECK ("user"."updated_at" = date_trunc('minute', "user"."updated_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "verification" (
+	"id" text PRIMARY KEY NOT NULL,
+	"identifier" text NOT NULL,
+	"value" text NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "verification_created_at_minute" CHECK ("verification"."created_at" = date_trunc('minute', "verification"."created_at")),
+	CONSTRAINT "verification_updated_at_minute" CHECK ("verification"."updated_at" = date_trunc('minute', "verification"."updated_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "hand_marks" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"version" integer NOT NULL,
+	"width" double precision NOT NULL,
+	"height" double precision NOT NULL,
+	"strokes" jsonb,
+	"deleted_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "hand_marks_version_positive" CHECK ("hand_marks"."version" >= 1),
+	CONSTRAINT "hand_marks_width_positive" CHECK ("hand_marks"."width" > 0),
+	CONSTRAINT "hand_marks_height_positive" CHECK ("hand_marks"."height" > 0),
+	CONSTRAINT "hand_marks_strokes_shape" CHECK ("hand_marks"."strokes" IS NULL OR (jsonb_typeof("hand_marks"."strokes") = 'array' AND pg_column_size("hand_marks"."strokes") <= 12288)),
+	CONSTRAINT "hand_marks_deleted_at_minute" CHECK ("hand_marks"."deleted_at" = date_trunc('minute', "hand_marks"."deleted_at")),
+	CONSTRAINT "hand_marks_created_at_minute" CHECK ("hand_marks"."created_at" = date_trunc('minute', "hand_marks"."created_at")),
+	CONSTRAINT "hand_marks_updated_at_minute" CHECK ("hand_marks"."updated_at" = date_trunc('minute', "hand_marks"."updated_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "writer_profiles" (
+	"user_id" text PRIMARY KEY NOT NULL,
+	"pen_name" text,
+	"pen_name_skeleton" text NOT NULL,
+	"read_languages" text[] DEFAULT '{}'::text[] NOT NULL,
+	"last_signature" text,
+	"current_hand_mark_id" uuid,
+	"timezone" text,
+	"status" text DEFAULT 'active' NOT NULL,
+	"role" text DEFAULT 'writer' NOT NULL,
+	"terms_version" text,
+	"age_attested_at" timestamp with time zone,
+	"legal_hold_at" timestamp with time zone,
+	"threads_stitched" integer DEFAULT 0 NOT NULL,
+	"kept_count" integer DEFAULT 0 NOT NULL,
+	"tz_changed_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "writer_profiles_pen_name_skeleton_unique" UNIQUE("pen_name_skeleton"),
+	CONSTRAINT "writer_profiles_pen_name_present" CHECK ("writer_profiles"."pen_name" IS NOT NULL OR "writer_profiles"."status" = 'deleted'),
+	CONSTRAINT "writer_profiles_age_attested" CHECK ("writer_profiles"."age_attested_at" IS NOT NULL OR "writer_profiles"."status" = 'deleted'),
+	CONSTRAINT "writer_profiles_status_shape" CHECK ("writer_profiles"."status" IN ('active', 'banned', 'deleted')),
+	CONSTRAINT "writer_profiles_role_shape" CHECK ("writer_profiles"."role" IN ('writer', 'steward', 'owner')),
+	CONSTRAINT "writer_profiles_last_signature_shape" CHECK ("writer_profiles"."last_signature" IS NULL OR "writer_profiles"."last_signature" IN ('named', 'anonymous')),
+	CONSTRAINT "writer_profiles_threads_stitched_nonnegative" CHECK ("writer_profiles"."threads_stitched" >= 0),
+	CONSTRAINT "writer_profiles_kept_count_nonnegative" CHECK ("writer_profiles"."kept_count" >= 0),
+	CONSTRAINT "writer_profiles_age_attested_at_minute" CHECK ("writer_profiles"."age_attested_at" = date_trunc('minute', "writer_profiles"."age_attested_at")),
+	CONSTRAINT "writer_profiles_legal_hold_at_minute" CHECK ("writer_profiles"."legal_hold_at" = date_trunc('minute', "writer_profiles"."legal_hold_at")),
+	CONSTRAINT "writer_profiles_tz_changed_at_minute" CHECK ("writer_profiles"."tz_changed_at" = date_trunc('minute', "writer_profiles"."tz_changed_at")),
+	CONSTRAINT "writer_profiles_created_at_minute" CHECK ("writer_profiles"."created_at" = date_trunc('minute', "writer_profiles"."created_at")),
+	CONSTRAINT "writer_profiles_updated_at_minute" CHECK ("writer_profiles"."updated_at" = date_trunc('minute', "writer_profiles"."updated_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "threads" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"form" text NOT NULL,
+	"title" text,
+	"lang" text NOT NULL,
+	"seed_word" text,
+	"opener_hand_id" uuid NOT NULL,
+	"stitch_count" integer DEFAULT 0 NOT NULL,
+	"word_count" integer DEFAULT 0 NOT NULL,
+	"char_count" integer DEFAULT 0 NOT NULL,
+	"keep_count" integer DEFAULT 0 NOT NULL,
+	"bucket" text DEFAULT 'just-opened' NOT NULL,
+	"rank_score" double precision DEFAULT 0 NOT NULL,
+	"rank_band" integer DEFAULT 0 NOT NULL,
+	"rank_dirty" boolean DEFAULT true NOT NULL,
+	"last_stitch_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"knotted_at" timestamp with time zone,
+	"hidden_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "threads_form_shape" CHECK ("threads"."form" IN ('story', 'poem', 'lyric', 'fragment')),
+	CONSTRAINT "threads_title_length" CHECK (length("threads"."title") <= 120),
+	CONSTRAINT "threads_title_controls" CHECK ("threads"."title" !~ '[\x00-\x08\x0B\x0C\x0D-\x1F\x7F-\x9F]' AND translate("threads"."title", chr(1564)||chr(8206)||chr(8207)||chr(8234)||chr(8235)||chr(8236)||chr(8237)||chr(8238)||chr(8294)||chr(8295)||chr(8296)||chr(8297), '') = "threads"."title"),
+	CONSTRAINT "threads_lang_shape" CHECK ("threads"."lang" ~ '^[a-z]{2,3}(-[A-Za-z0-9]+)*$|^und$'),
+	CONSTRAINT "threads_stitch_count_range" CHECK ("threads"."stitch_count" BETWEEN 0 AND 8),
+	CONSTRAINT "threads_word_count_range" CHECK ("threads"."word_count" BETWEEN 0 AND 500),
+	CONSTRAINT "threads_char_count_range" CHECK ("threads"."char_count" BETWEEN 0 AND 1500),
+	CONSTRAINT "threads_keep_count_nonnegative" CHECK ("threads"."keep_count" >= 0),
+	CONSTRAINT "threads_bucket_shape" CHECK ("threads"."bucket" IN ('just-opened', 'moving', 'nearly-knotted')),
+	CONSTRAINT "threads_rank_band_nonnegative" CHECK ("threads"."rank_band" >= 0),
+	CONSTRAINT "threads_last_stitch_at_minute" CHECK ("threads"."last_stitch_at" = date_trunc('minute', "threads"."last_stitch_at")),
+	CONSTRAINT "threads_knotted_at_minute" CHECK ("threads"."knotted_at" = date_trunc('minute', "threads"."knotted_at")),
+	CONSTRAINT "threads_hidden_at_minute" CHECK ("threads"."hidden_at" = date_trunc('minute', "threads"."hidden_at")),
+	CONSTRAINT "threads_created_at_minute" CHECK ("threads"."created_at" = date_trunc('minute', "threads"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "stitches" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"thread_id" uuid NOT NULL,
+	"hand_id" uuid NOT NULL,
+	"seq" integer NOT NULL,
+	"signature" text NOT NULL,
+	"display_pen_name" text,
+	"hand_mark_id" uuid,
+	"text" text NOT NULL,
+	"word_count" integer NOT NULL,
+	"grapheme_count" integer NOT NULL,
+	"count_unit" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"hidden_at" timestamp with time zone,
+	CONSTRAINT "stitches_seq_range" CHECK ("stitches"."seq" BETWEEN 1 AND 8),
+	CONSTRAINT "stitches_signature_shape" CHECK ("stitches"."signature" IN ('named', 'anonymous')),
+	CONSTRAINT "stitches_count_unit_shape" CHECK ("stitches"."count_unit" IN ('word', 'char')),
+	CONSTRAINT "stitches_unit_bounds" CHECK (("stitches"."count_unit" = 'word' AND "stitches"."word_count" BETWEEN 1 AND 50 AND "stitches"."grapheme_count" BETWEEN 1 AND 400) OR ("stitches"."count_unit" = 'char' AND "stitches"."word_count" = 0 AND "stitches"."grapheme_count" BETWEEN 1 AND 120)),
+	CONSTRAINT "stitches_anonymity_shape" CHECK (("stitches"."signature" = 'named' AND "stitches"."display_pen_name" IS NOT NULL) OR ("stitches"."signature" = 'anonymous' AND "stitches"."display_pen_name" IS NULL AND "stitches"."hand_mark_id" IS NULL)),
+	CONSTRAINT "stitches_text_controls" CHECK ("stitches"."text" !~ '[\x00-\x08\x0B\x0C\x0D-\x1F\x7F-\x9F]' AND translate("stitches"."text", chr(1564)||chr(8206)||chr(8207)||chr(8234)||chr(8235)||chr(8236)||chr(8237)||chr(8238)||chr(8294)||chr(8295)||chr(8296)||chr(8297), '') = "stitches"."text"),
+	CONSTRAINT "stitches_created_at_minute" CHECK ("stitches"."created_at" = date_trunc('minute', "stitches"."created_at")),
+	CONSTRAINT "stitches_hidden_at_minute" CHECK ("stitches"."hidden_at" = date_trunc('minute', "stitches"."hidden_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "follows" (
+	"follower_id" text NOT NULL,
+	"following_id" text NOT NULL,
+	CONSTRAINT "follows_follower_id_following_id_pk" PRIMARY KEY("follower_id","following_id"),
+	CONSTRAINT "follows_not_self" CHECK ("follows"."follower_id" <> "follows"."following_id")
+);
+--> statement-breakpoint
+CREATE TABLE "keeps" (
+	"user_id" text NOT NULL,
+	"thread_id" uuid NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "keeps_user_id_thread_id_pk" PRIMARY KEY("user_id","thread_id"),
+	CONSTRAINT "keeps_created_at_minute" CHECK ("keeps"."created_at" = date_trunc('minute', "keeps"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "thread_blocks" (
+	"blocker_id" text NOT NULL,
+	"thread_id" uuid NOT NULL,
+	"hand_id" uuid NOT NULL,
+	CONSTRAINT "thread_blocks_blocker_id_thread_id_hand_id_pk" PRIMARY KEY("blocker_id","thread_id","hand_id")
+);
+--> statement-breakpoint
+CREATE TABLE "notifications" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"recipient_id" text NOT NULL,
+	"kind" text NOT NULL,
+	"actor_pen_name" text,
+	"stitch_id" uuid,
+	"thread_id" uuid NOT NULL,
+	"stitch_lead" text,
+	"thread_label" text,
+	"color_seq" integer,
+	"read_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "notifications_kind_shape" CHECK ("notifications"."kind" IN ('stitched', 'knotted', 'invited', 'moderation')),
+	CONSTRAINT "notifications_created_at_minute" CHECK ("notifications"."created_at" = date_trunc('minute', "notifications"."created_at")),
+	CONSTRAINT "notifications_read_at_minute" CHECK ("notifications"."read_at" = date_trunc('minute', "notifications"."read_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "read_markers" (
+	"user_id" text NOT NULL,
+	"thread_id" uuid NOT NULL,
+	"last_stitch_id" uuid NOT NULL,
+	"seq" integer NOT NULL,
+	CONSTRAINT "read_markers_user_id_thread_id_pk" PRIMARY KEY("user_id","thread_id"),
+	CONSTRAINT "read_markers_seq_range" CHECK ("read_markers"."seq" BETWEEN 1 AND 8)
+);
+--> statement-breakpoint
+CREATE TABLE "invites" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"thread_id" uuid NOT NULL,
+	"inviter_id" text NOT NULL,
+	"invitee_id" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"accepted_at" timestamp with time zone,
+	CONSTRAINT "invites_created_at_minute" CHECK ("invites"."created_at" = date_trunc('minute', "invites"."created_at")),
+	CONSTRAINT "invites_accepted_at_minute" CHECK ("invites"."accepted_at" = date_trunc('minute', "invites"."accepted_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "reports" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"reporter_id" text,
+	"stitch_id" uuid,
+	"hand_mark_id" uuid,
+	"reason_code" text NOT NULL,
+	"note" text,
+	"status" text DEFAULT 'open' NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	"decided_at" timestamp with time zone,
+	CONSTRAINT "reports_exactly_one_target" CHECK (("reports"."stitch_id" IS NOT NULL AND "reports"."hand_mark_id" IS NULL) OR ("reports"."stitch_id" IS NULL AND "reports"."hand_mark_id" IS NOT NULL)),
+	CONSTRAINT "reports_reason_code_length" CHECK (length("reports"."reason_code") <= 32),
+	CONSTRAINT "reports_note_length" CHECK (length("reports"."note") <= 280),
+	CONSTRAINT "reports_status_shape" CHECK ("reports"."status" IN ('open', 'dismissed', 'actioned')),
+	CONSTRAINT "reports_created_at_minute" CHECK ("reports"."created_at" = date_trunc('minute', "reports"."created_at")),
+	CONSTRAINT "reports_decided_at_minute" CHECK ("reports"."decided_at" = date_trunc('minute', "reports"."decided_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "moderation_actions" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"actor_id" text,
+	"action" text NOT NULL,
+	"stitch_id" uuid,
+	"thread_id" uuid,
+	"hand_mark_id" uuid,
+	"reason_internal" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "moderation_actions_action_shape" CHECK ("moderation_actions"."action" IN ('hide_stitch', 'hide_thread', 'hide_mark', 'dismiss', 'ban', 'unban', 'unhide_stitch', 'unhide_thread')),
+	CONSTRAINT "moderation_actions_target_shape" CHECK (("moderation_actions"."action" IN ('hide_stitch', 'unhide_stitch') AND "moderation_actions"."stitch_id" IS NOT NULL AND "moderation_actions"."thread_id" IS NULL AND "moderation_actions"."hand_mark_id" IS NULL) OR ("moderation_actions"."action" IN ('hide_thread', 'unhide_thread') AND "moderation_actions"."thread_id" IS NOT NULL AND "moderation_actions"."stitch_id" IS NULL AND "moderation_actions"."hand_mark_id" IS NULL) OR ("moderation_actions"."action" = 'hide_mark' AND "moderation_actions"."hand_mark_id" IS NOT NULL AND "moderation_actions"."stitch_id" IS NULL AND "moderation_actions"."thread_id" IS NULL) OR ("moderation_actions"."action" IN ('ban', 'unban', 'dismiss') AND "moderation_actions"."stitch_id" IS NULL AND "moderation_actions"."thread_id" IS NULL AND "moderation_actions"."hand_mark_id" IS NULL)),
+	CONSTRAINT "moderation_actions_reason_length" CHECK (length("moderation_actions"."reason_internal") <= 500),
+	CONSTRAINT "moderation_actions_created_at_minute" CHECK ("moderation_actions"."created_at" = date_trunc('minute', "moderation_actions"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "daily_spool" (
+	"user_id" text NOT NULL,
+	"local_date" date NOT NULL,
+	"unit" text NOT NULL,
+	"units_used" integer DEFAULT 0 NOT NULL,
+	CONSTRAINT "daily_spool_user_id_local_date_unit_pk" PRIMARY KEY("user_id","local_date","unit"),
+	CONSTRAINT "daily_spool_unit_shape" CHECK ("daily_spool"."unit" IN ('word', 'char')),
+	CONSTRAINT "daily_spool_units_nonnegative" CHECK ("daily_spool"."units_used" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE "seeds" (
+	"date" date NOT NULL,
+	"lang" text NOT NULL,
+	"word" text NOT NULL,
+	"gloss" text,
+	CONSTRAINT "seeds_date_lang_pk" PRIMARY KEY("date","lang")
+);
+--> statement-breakpoint
+CREATE TABLE "tags" (
+	"name" text PRIMARY KEY NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "thread_tags" (
+	"thread_id" uuid NOT NULL,
+	"tag_id" text NOT NULL,
+	"position" integer NOT NULL,
+	CONSTRAINT "thread_tags_thread_id_tag_id_pk" PRIMARY KEY("thread_id","tag_id"),
+	CONSTRAINT "thread_tags_position_range" CHECK ("thread_tags"."position" BETWEEN 0 AND 2)
+);
+--> statement-breakpoint
+CREATE TABLE "public_stats_snapshots" (
+	"user_id" text NOT NULL,
+	"as_of" date NOT NULL,
+	"threads_stitched" integer NOT NULL,
+	"kept_count" integer NOT NULL,
+	CONSTRAINT "public_stats_snapshots_user_id_as_of_pk" PRIMARY KEY("user_id","as_of"),
+	CONSTRAINT "public_stats_snapshots_threads_nonnegative" CHECK ("public_stats_snapshots"."threads_stitched" >= 0),
+	CONSTRAINT "public_stats_snapshots_kept_nonnegative" CHECK ("public_stats_snapshots"."kept_count" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE "tags_daily_counts" (
+	"tag" text NOT NULL,
+	"as_of" date NOT NULL,
+	"thread_count" integer NOT NULL,
+	CONSTRAINT "tags_daily_counts_tag_as_of_pk" PRIMARY KEY("tag","as_of"),
+	CONSTRAINT "tags_daily_counts_thread_count_nonnegative" CHECK ("tags_daily_counts"."thread_count" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE "job_runs" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"job" text NOT NULL,
+	"status" text NOT NULL,
+	"stats" jsonb,
+	"started_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"finished_at" timestamp with time zone
+);
+--> statement-breakpoint
+CREATE TABLE "audit_log" (
+	"id" bigserial PRIMARY KEY NOT NULL,
+	"actor_type" text NOT NULL,
+	"actor_user_id" text,
+	"actor_label" text,
+	"action" text NOT NULL,
+	"entity_type" text NOT NULL,
+	"entity_id" text,
+	"data" jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "rate_limit_windows" (
+	"limiter" text NOT NULL,
+	"bucket_key" text NOT NULL,
+	"window_start" timestamp with time zone NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"hits" integer NOT NULL,
+	CONSTRAINT "rate_limit_windows_pk" PRIMARY KEY("limiter","bucket_key","window_start"),
+	CONSTRAINT "rate_limit_windows_hits_positive" CHECK ("rate_limit_windows"."hits" >= 1),
+	CONSTRAINT "rate_limit_windows_limiter_shape" CHECK ("rate_limit_windows"."limiter" ~ '^[a-z0-9-]{1,64}$'),
+	CONSTRAINT "rate_limit_windows_bucket_key_shape" CHECK ("rate_limit_windows"."bucket_key" ~ '^[a-f0-9]{64}$'),
+	CONSTRAINT "rate_limit_windows_window_order" CHECK ("rate_limit_windows"."expires_at" > "rate_limit_windows"."window_start")
+);
+--> statement-breakpoint
+CREATE TABLE "email_log" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"template_key" text NOT NULL,
+	"dedupe_key" text NOT NULL,
+	"email_hmac" text NOT NULL,
+	"status" text NOT NULL,
+	"provider_id" text,
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"sent_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "email_log_dedupe_key_unique" UNIQUE("dedupe_key"),
+	CONSTRAINT "email_log_status_shape" CHECK ("email_log"."status" IN ('queued', 'sent', 'failed', 'suppressed')),
+	CONSTRAINT "email_log_attempts_nonnegative" CHECK ("email_log"."attempts" >= 0),
+	CONSTRAINT "email_log_sent_at_minute" CHECK ("email_log"."sent_at" = date_trunc('minute', "email_log"."sent_at")),
+	CONSTRAINT "email_log_created_at_minute" CHECK ("email_log"."created_at" = date_trunc('minute', "email_log"."created_at"))
+);
+--> statement-breakpoint
+CREATE TABLE "email_suppressions" (
+	"email_hmac" text PRIMARY KEY NOT NULL,
+	"reason" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT date_trunc('minute', now()) NOT NULL,
+	CONSTRAINT "email_suppressions_reason_shape" CHECK ("email_suppressions"."reason" IN ('bounce', 'complaint')),
+	CONSTRAINT "email_suppressions_created_at_minute" CHECK ("email_suppressions"."created_at" = date_trunc('minute', "email_suppressions"."created_at"))
+);
+--> statement-breakpoint
+ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "passkey" ADD CONSTRAINT "passkey_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "hand_marks" ADD CONSTRAINT "hand_marks_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "writer_profiles" ADD CONSTRAINT "writer_profiles_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "writer_profiles" ADD CONSTRAINT "writer_profiles_current_hand_mark_id_hand_marks_id_fk" FOREIGN KEY ("current_hand_mark_id") REFERENCES "public"."hand_marks"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "stitches" ADD CONSTRAINT "stitches_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "stitches" ADD CONSTRAINT "stitches_hand_mark_id_hand_marks_id_fk" FOREIGN KEY ("hand_mark_id") REFERENCES "public"."hand_marks"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "follows" ADD CONSTRAINT "follows_follower_id_user_id_fk" FOREIGN KEY ("follower_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "follows" ADD CONSTRAINT "follows_following_id_user_id_fk" FOREIGN KEY ("following_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "keeps" ADD CONSTRAINT "keeps_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "keeps" ADD CONSTRAINT "keeps_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "thread_blocks" ADD CONSTRAINT "thread_blocks_blocker_id_user_id_fk" FOREIGN KEY ("blocker_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "thread_blocks" ADD CONSTRAINT "thread_blocks_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "notifications" ADD CONSTRAINT "notifications_recipient_id_user_id_fk" FOREIGN KEY ("recipient_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "notifications" ADD CONSTRAINT "notifications_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "notifications" ADD CONSTRAINT "notifications_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "read_markers" ADD CONSTRAINT "read_markers_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "read_markers" ADD CONSTRAINT "read_markers_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "read_markers" ADD CONSTRAINT "read_markers_last_stitch_id_stitches_id_fk" FOREIGN KEY ("last_stitch_id") REFERENCES "public"."stitches"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "invites" ADD CONSTRAINT "invites_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "invites" ADD CONSTRAINT "invites_inviter_id_user_id_fk" FOREIGN KEY ("inviter_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "invites" ADD CONSTRAINT "invites_invitee_id_user_id_fk" FOREIGN KEY ("invitee_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "reports" ADD CONSTRAINT "reports_reporter_id_user_id_fk" FOREIGN KEY ("reporter_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "reports" ADD CONSTRAINT "reports_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "reports" ADD CONSTRAINT "reports_hand_mark_id_hand_marks_id_fk" FOREIGN KEY ("hand_mark_id") REFERENCES "public"."hand_marks"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_actor_id_user_id_fk" FOREIGN KEY ("actor_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_stitch_id_stitches_id_fk" FOREIGN KEY ("stitch_id") REFERENCES "public"."stitches"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_hand_mark_id_hand_marks_id_fk" FOREIGN KEY ("hand_mark_id") REFERENCES "public"."hand_marks"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "daily_spool" ADD CONSTRAINT "daily_spool_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "thread_tags" ADD CONSTRAINT "thread_tags_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "public"."threads"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "thread_tags" ADD CONSTRAINT "thread_tags_tag_id_tags_name_fk" FOREIGN KEY ("tag_id") REFERENCES "public"."tags"("name") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "public_stats_snapshots" ADD CONSTRAINT "public_stats_snapshots_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "account_user_id_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "account_user_id_provider_id_unique" ON "account" USING btree ("user_id","provider_id");--> statement-breakpoint
+CREATE INDEX "account_provider_id_account_id_idx" ON "account" USING btree ("provider_id","account_id");--> statement-breakpoint
+CREATE INDEX "passkey_user_id_idx" ON "passkey" USING btree ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "passkey_credential_id_unique" ON "passkey" USING btree ("credential_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "session_token_unique" ON "session" USING btree ("token");--> statement-breakpoint
+CREATE INDEX "session_user_id_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "user_email_unique" ON "user" USING btree ("email");--> statement-breakpoint
+CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");--> statement-breakpoint
+CREATE UNIQUE INDEX "hand_marks_user_version_unique" ON "hand_marks" USING btree ("user_id","version");--> statement-breakpoint
+CREATE INDEX "writer_profiles_pen_name_trgm_idx" ON "writer_profiles" USING gin ("pen_name" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "threads_open_feed_idx" ON "threads" USING btree ("lang","last_stitch_at" DESC NULLS LAST,"id") WHERE "threads"."knotted_at" IS NULL AND "threads"."hidden_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "threads_knotted_feed_idx" ON "threads" USING btree ("lang","last_stitch_at" DESC NULLS LAST,"id") WHERE "threads"."knotted_at" IS NOT NULL AND "threads"."hidden_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "threads_opener_hand_id_idx" ON "threads" USING btree ("opener_hand_id");--> statement-breakpoint
+CREATE INDEX "threads_title_trgm_idx" ON "threads" USING gin ("title" gin_trgm_ops);--> statement-breakpoint
+CREATE UNIQUE INDEX "stitches_thread_seq_unique" ON "stitches" USING btree ("thread_id","seq");--> statement-breakpoint
+CREATE INDEX "stitches_text_trgm_idx" ON "stitches" USING gin ("text" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "stitches_profile_idx" ON "stitches" USING btree ("display_pen_name","created_at" DESC NULLS LAST,"thread_id");--> statement-breakpoint
+CREATE INDEX "keeps_thread_id_idx" ON "keeps" USING btree ("thread_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "notifications_knotted_unique" ON "notifications" USING btree ("recipient_id","kind","thread_id") WHERE "notifications"."kind" = 'knotted';--> statement-breakpoint
+CREATE UNIQUE INDEX "notifications_invited_unique" ON "notifications" USING btree ("recipient_id","thread_id") WHERE "notifications"."kind" = 'invited';--> statement-breakpoint
+CREATE UNIQUE INDEX "notifications_stitched_unique" ON "notifications" USING btree ("recipient_id","kind","stitch_id") WHERE "notifications"."kind" = 'stitched';--> statement-breakpoint
+CREATE INDEX "notifications_recipient_created_idx" ON "notifications" USING btree ("recipient_id","created_at" DESC NULLS LAST,"id");--> statement-breakpoint
+CREATE INDEX "notifications_unread_idx" ON "notifications" USING btree ("recipient_id","created_at" DESC NULLS LAST,"id") WHERE "notifications"."read_at" IS NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "invites_thread_inviter_invitee_unique" ON "invites" USING btree ("thread_id","inviter_id","invitee_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "reports_open_stitch_unique" ON "reports" USING btree ("reporter_id","stitch_id") WHERE "reports"."status" = 'open' AND "reports"."stitch_id" IS NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "reports_open_mark_unique" ON "reports" USING btree ("reporter_id","hand_mark_id") WHERE "reports"."status" = 'open' AND "reports"."hand_mark_id" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "reports_status_created_idx" ON "reports" USING btree ("status","created_at");--> statement-breakpoint
+CREATE INDEX "tags_name_trgm_idx" ON "tags" USING gin ("name" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "thread_tags_tag_thread_idx" ON "thread_tags" USING btree ("tag_id","thread_id");--> statement-breakpoint
+CREATE INDEX "rate_limit_windows_expires_at_idx" ON "rate_limit_windows" USING btree ("expires_at");--> statement-breakpoint
+CREATE INDEX "email_log_hmac_created_idx" ON "email_log" USING btree ("email_hmac","created_at" DESC NULLS LAST);

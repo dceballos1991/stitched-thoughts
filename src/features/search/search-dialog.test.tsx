@@ -110,6 +110,8 @@ function meFixture(overrides: Partial<Me> = {}): Me {
     penName: "late_ferry",
     keptDates: [],
     wordsUsedToday: 23,
+    claimed: true,
+    spoolByUnit: { word: 23, char: 0 },
     lastSignature: null,
     following: [],
     keeps: [],
@@ -143,6 +145,17 @@ function makeClient(options: FakeOptions = {}) {
     getServerSnapshot: () => state,
     signIn: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}),
+    signOutEverywhere: vi.fn(async () => {}),
+    requestMagicLink: vi.fn(async () => {}),
+    claimPenName: vi.fn(async () => {}),
+    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
+    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
+    fetchThread: vi.fn(async () => null),
+    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
+    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
+    getInviteCandidates: vi.fn(async () => []),
+    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
+    fetchSentInvites: vi.fn(async () => []),
     openThread: vi.fn(async () => {
       throw new Error("not used");
     }),
@@ -189,18 +202,53 @@ async function openAndType(user: ReturnType<typeof userEvent.setup>, text: strin
   return input;
 }
 
-/** A minimal search projection (privacy F3). */
-function searchThread(overrides: Partial<SearchThreadResult> = {}): SearchThreadResult {
+/** A minimal v2 search projection (D-36); see results.test for the mapping. */
+function searchThread(
+  overrides: Partial<SearchThreadResult> & {
+    heading?: string;
+    byline?: string | null;
+    threadId?: string;
+  } = {},
+): SearchThreadResult {
+  const { heading, byline, threadId, card, ...rest } = overrides;
+  const title = heading ?? "Harbour lights";
   return {
-    threadId: "t1",
-    heading: "Harbour lights",
-    form: "story",
-    lang: "en",
-    tags: ["harbour"],
+    card: {
+      id: threadId ?? "t1",
+      form: "story",
+      title,
+      lang: "en",
+      seed: null,
+      tags: ["harbour"],
+      dailyLineId: null,
+      dailyLineHead: null,
+      stitchCount: 1,
+      wordCount: 0,
+      charCount: 0,
+      handCount: 0,
+      knottedAt: null,
+      lastStitchAt: "2026-12-10T09:00:00.000Z",
+      lastSnippet: null,
+      openingSnippet: title,
+      bucket: "just-opened",
+      visibleStitches: byline
+        ? [
+            {
+              id: "matched-1",
+              text: "",
+              signature: "named",
+              penName: byline,
+              isMine: false,
+              handMarkId: null,
+              colorSeq: 0,
+            },
+          ]
+        : [],
+      ...card,
+    },
     snippet: null,
-    byline: null,
-    day: "2026-12-10",
-    ...overrides,
+    ...(byline ? { matchedStitchId: "matched-1" } : {}),
+    ...rest,
   };
 }
 

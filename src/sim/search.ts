@@ -7,12 +7,14 @@
 // and tags; ordering is relevance, then the server-internal frozen rank
 // bucket, then creation day and id — rank and hand ids never appear in
 // a result, so anonymous stitches can neither be grouped with each
-// other nor traced to a writer. Results are minimal projections only
-// (SearchThreadResult): a windowed snippet, a byline only for a named
-// visible match, and the opening day coarsened to the UTC day. The
+// other nor traced to a writer. Results are v2 projections
+// (SearchThreadResult, D-36): a feed card over the reader-visible set,
+// a windowed snippet, and a matched stitch id only for a named visible
+// match (the byline lookup) — absent, never null, otherwise. The
 // reader's blocks apply before scoring and every projection (F8), and
 // tag rows carry no counts (F9).
 import {
+  feedCardForThread,
   foldForSearch,
   highlightRanges,
   inReaderLanguages,
@@ -80,28 +82,6 @@ function openingBlocked(thread: Thread, blocked: ReadonlySet<string>): boolean {
 
 function visibleStitches(thread: Thread, blocked: ReadonlySet<string>): Thread["stitches"] {
   return thread.stitches.filter((stitch) => !isBlockedHand(blocked, thread.id, stitch.hand));
-}
-
-/** The UTC day (YYYY-MM-DD) of an ISO instant, or "" when unparsable. Exact times never leave search (F3/F13). */
-function utcDayOf(iso: string): string {
-  const time = Date.parse(iso);
-  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : "";
-}
-
-/** The first few whitespace-separated words of a text, with an ellipsis when cut. */
-function firstWords(text: string, maxWords = 6): string {
-  const trimmed = text.trim();
-  const words = [...trimmed.matchAll(/\S+/gu)];
-  if (words.length <= maxWords) return trimmed;
-  const last = words[maxWords - 1];
-  if (last === undefined) return trimmed;
-  return `${trimmed.slice(0, (last.index ?? 0) + last[0].length)}...`;
-}
-
-/** A thread row's heading: its title, or the opening words when it has none. */
-function headingOf(thread: Thread): string {
-  if (thread.title !== null && thread.title !== "") return thread.title;
-  return firstWords(thread.stitches[0]?.text ?? "");
 }
 
 /**
@@ -370,12 +350,13 @@ export function runSearch(
       return compareText(a.thread.id, b.thread.id);
     });
     for (const entry of scored.slice(0, limit)) {
-      // Minimal projection (F3): only what the row renders. A byline
-      // appears only when the matched stitch itself was signed named
-      // (and, having scored, it is visible to this reader). No matched
-      // stitch id, no hands, no rank, no exact times. A head that
-      // outscored every stitch matches title-like: no snippet, no
-      // byline (WP0 gate) — the head has no hand to name.
+      // V2 projection (D-36): the card over the reader-visible set
+      // carries the thread; the matched stitch id rides along only
+      // when that stitch was signed named (and, having scored, it is
+      // visible to this reader) — the key is omitted otherwise, so
+      // anonymous matches cannot be grouped or traced through it.
+      // (Daily line round, WP0) a head that outscored every stitch still
+      // matches title-like here: no snippet, no matched stitch id.
       const matched =
         entry.bestStitch !== null &&
         entry.bestStitchScore > 0 &&
@@ -383,15 +364,11 @@ export function runSearch(
           ? entry.bestStitch
           : null;
       threadResults.push({
-        threadId: entry.thread.id,
-        heading: headingOf(entry.thread),
-        form: entry.thread.form,
-        lang: entry.thread.lang,
-        tags: [...entry.thread.tags],
+        card: feedCardForThread(entry.thread, visibleStitches(entry.thread, blocked)),
         snippet: matched !== null ? windowedSnippet(matched.text, parsed.term) : null,
-        byline:
-          matched !== null && matched.signature === "named" ? matched.penName : null,
-        day: utcDayOf(entry.thread.createdAt),
+        ...(matched !== null && matched.signature === "named"
+          ? { matchedStitchId: matched.id }
+          : {}),
       });
     }
   }

@@ -1,0 +1,27 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Postgres (initdb / pg_config for test:db, E28)
+        run: sudo apt-get update && sudo apt-get install -y postgresql
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run check:tokens
+      - name: Unit tests
+        run: npm test
+        env:
+          DATABASE_URL: ""
+      - run: npm run check:migrations
+      - run: npm run test:db

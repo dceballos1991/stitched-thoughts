@@ -18,12 +18,16 @@ export const NOTIFICATION_SOUND_PRIORITY: Record<Notification["kind"], number> =
   stitched: 3,
   knotted: 2,
   invited: 1,
+  // A moderation hide notice arrives at most quietly (plan 04 froze
+  // the kind; plan 10's surface may revisit the sound).
+  moderation: 0,
 };
 
 export const NOTIFICATION_SOUNDS: Record<Notification["kind"], "notify.stitched" | "notify.knotted" | "notify.invited"> = {
   stitched: "notify.stitched",
   knotted: "notify.knotted",
   invited: "notify.invited",
+  moderation: "notify.invited",
 };
 
 /** The thread id of the open /t/<id> page, or null elsewhere. */

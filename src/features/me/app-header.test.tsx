@@ -43,6 +43,8 @@ function makeMe(overrides: Partial<Me> = {}): Me {
     penName: "late_ferry",
     keptDates: [],
     wordsUsedToday: 23,
+    claimed: true,
+    spoolByUnit: { word: 23, char: 0 },
     lastSignature: null,
     following: [],
     keeps: [],
@@ -64,6 +66,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     dailyLineHead: null,
     createdAt: "2026-12-10T09:00:00",
     knottedAt: null,
+    keptByMe: false,
     stitches: [
       {
         id: "s1",
@@ -102,6 +105,17 @@ function makeClient(initial: ClientState) {
       state = { ...state, me: null };
       notify();
     }),
+    signOutEverywhere: vi.fn(async () => {}),
+    requestMagicLink: vi.fn(async () => {}),
+    claimPenName: vi.fn(async () => {}),
+    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
+    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
+    fetchThread: vi.fn(async () => null),
+    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
+    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
+    getInviteCandidates: vi.fn(async () => []),
+    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
+    fetchSentInvites: vi.fn(async () => []),
     openThread: vi.fn(async () => {
       throw new Error("not used");
     }),

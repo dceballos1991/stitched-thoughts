@@ -537,7 +537,12 @@ export function StitchComposer({ thread }: { thread: Thread }): React.ReactNode 
       dismissed: handOfferDismissed(),
     });
     try {
-      const stitch = await client.addStitch({ threadId: thread.id, text: text.trim(), signature });
+      const stitch = await client.addStitch({
+        threadId: thread.id,
+        text: text.trim(),
+        signature,
+        clientMutationId: globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`,
+      });
       const updated: Thread = { ...thread, stitches: [...thread.stitches, stitch] };
       const wordsAfter = wordsLeftBefore - countWords(stitch.text);
       /* Published words no longer rest: the draft is spent, quietly. */

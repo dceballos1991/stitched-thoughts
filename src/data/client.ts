@@ -4,15 +4,60 @@
 // period — the UI appends it when it shows the gloss
 // ("hoarfrost — white frost on grass."). A gloss that already ends with
 // a period would read with a double stop; strip it client-side.
-import type { ClientState, DailyWallCard, Draft, DraftKey, Form, HandMark, MyStats, PublicStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { ClientState, DailyWallCard, Draft, DraftKey, Form, HandMark, InviteCandidate, MyStats, PublicStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { FeedKind, FeedPage, NotificationsPage, ProfilePage } from "./feed-card";
+
+/**
+ * The write-first sign-in gate (plan 15 mounts through this hook only,
+ * plan 14b's auth dialog registers the opener): resolves "claimed"
+ * only after a successful pen-name claim, "abandoned" on
+ * close/abandon/expire and whenever no opener is registered.
+ */
+export type SignInGateContextValue = {
+  requestSignIn(): Promise<"claimed" | "abandoned">;
+  registerSignInOpener(opener: (() => Promise<"claimed" | "abandoned">) | null): void;
+};
 
 export type StitchedClient = {
   subscribe(listener: () => void): () => void;
   getSnapshot(): ClientState;
   getServerSnapshot(): ClientState;
 
+  /**
+   * Sim only: the simulator's fake login. Real sign-in is the magic-link
+   * flow below; this name never appears in the HTTP client and is
+   * excluded from the conformance matrix.
+   */
   signIn(input: { penName: string }): Promise<void>;
   signOut(): Promise<void>;
+  /** Sign out on every device (server plan 03; settings surface 14b). */
+  signOutEverywhere(): Promise<void>;
+  /**
+   * Ask for a magic sign-in link (5-minute, single-use token, plan 03).
+   * The Turnstile token is pass-through; enforcement is server-side.
+   */
+  requestMagicLink(input: { email: string; turnstileToken: string }): Promise<void>;
+  /**
+   * Claim the pen name for a signed-in-but-unclaimed session. The two
+   * attestations are the literal-true contract form of the 16+ age rule
+   * (no region field exists) and the terms acceptance: `false` or
+   * missing refuses with `not-allowed` and writes no row. The timezone
+   * is stored server-side and never serialised back.
+   */
+  claimPenName(input: {
+    penName: string;
+    timezone: string;
+    readLanguages: string[];
+    acceptTerms: true;
+    ageAttestation: true;
+    turnstileToken: string;
+  }): Promise<void>;
+  /**
+   * Is this pen name claimable right now? Server-side it requires a
+   * signed-in unclaimed session plus Turnstile, with padded answers;
+   * the token is pass-through, enforcement is never client-side.
+   */
+  checkPenNameAvailability(penName: string, turnstileToken: string): Promise<{ available: boolean }>;
 
   /**
    * Open a thread. `tags` are the opener's 0–3 thread tags: the client
@@ -22,20 +67,22 @@ export type StitchedClient = {
    * with `invalid-tags`. `lang` is a BCP-47 primary subtag; omitted or
    * unusable, it is auto-detected from the opening.
    *
-   * `dailyLineId` (daily line round, WP0) names today's line this
-   * opening continues. It is checked against today's line for the
-   * opener's shard: a stale or wrong-shard id opens an ordinary
-   * headless thread instead (`dailyLineId: null` on the result) and
-   * never blocks publishing. Head words never spend spool and never
-   * count toward either thread cap.
+   * `dailyLineId` (daily line round, WP0; plan 18 backend support) names today's
+   * line this opening continues. It is checked against today's line for the
+   * opener's shard: a stale or wrong-shard id opens an ordinary headless thread
+   * instead (`dailyLineId: null` on the result) and never blocks publishing.
+   * Head words never spend spool and never count toward either thread cap.
    *
-   * Every thread the seam serves (snapshots, open results, profiles)
-   * also carries `dailyLineHead`: the head words resolved from the
-   * line table by its `dailyLineId` at serve time — derived, never
-   * stored on the thread, and null for headless threads — so a past
-   * day's thread still shows the head it began with.
+   * Every thread the seam serves (snapshots, open results, profiles, feed
+   * cards) also carries `dailyLineHead`: the head words resolved from the line
+   * table by its `dailyLineId` at serve time — derived, never stored on the
+   * thread, and null for headless threads — so a past day's thread still shows
+   * the head it began with.
+   *
+   * `clientMutationId` is required: a retry with the same key returns the
+   * existing thread with no double spool debit, detected before any other check.
    */
-  openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean; tags: string[]; lang?: string; dailyLineId?: string }): Promise<Thread>;
+  openThread(input: { form: Form; title: string | null; text: string; signature: Signature; useSeed: boolean; tags: string[]; lang?: string; dailyLineId?: string; clientMutationId: string }): Promise<Thread>;
   /**
    * The reveal wall for one line (daily line round, WP0): at most six
    * other continuations of that line as words-only cards — thread id
@@ -88,19 +135,46 @@ export type StitchedClient = {
    * thread id. Rank itself never appears in any payload (F4), and no
    * hand identity ever takes part.
    *
-   * Thread rows are minimal projections (`SearchThreadResult`, F3):
-   * thread id, heading (title or first words), form, lang, tags, a
-   * windowed snippet (match ± a few words, ranges recomputed on the
-   * window), a byline only when the matched stitch was signed named
-   * and is visible to this reader, and the opening day coarsened to
-   * the UTC day. No full thread, no matched-stitch id, no hands, no
-   * rank, no exact timestamps. `snippet` and `byline` are both null
-   * when no stitch matched (title- or tag-only match, or tags scope).
-   * A daily-line head scores like a title (daily line round, WP0): a
-   * match found only in the head carries no snippet and no byline —
-   * the head is a given of the day and has no hand to name.
+   * Thread rows are v2 projections (`SearchThreadResult`, D-36): a
+   * feed card carries the thread, a windowed snippet carries the
+   * match (ranges recomputed on the window), and `matchedStitchId` is
+   * present only when the matched stitch was signed named and is
+   * visible to this reader — absent, never null, for anonymous and
+   * title/tag-only matches. No thread count anywhere. `snippet` is
+   * null when no stitch matched (title- or tag-only match, or tags
+   * scope). The card carries the result, so the UI fetches the thread
+   * on tap only.
+   *
+   * A daily-line head scores like a title (daily line round, WP0): a match
+   * found only in the head carries no snippet and no `matchedStitchId` — the
+   * head is a given of the day with no hand to name. The card still carries
+   * the head through `dailyLineId`/`dailyLineHead`.
    */
   search(query: SearchQuery): Promise<SearchResults>;
+  /**
+   * Paged reads (D-34 projections; transports land in plans 06/07/08).
+   * Cursors are opaque strings; `nextCursor` is null at the end.
+   * Facade state (`threads`, notifications, drafts) stays for the
+   * surfaces plan 14a retains; these methods feed the paged surfaces.
+   */
+  fetchFeedPage(kind: FeedKind, cursor?: string): Promise<FeedPage>;
+  /**
+   * The whole thread (at most 8 stitches, in order) with the viewer
+   * overlay applied. Block filtering of the display list stays
+   * client-side (D-10): the body text itself is public thread text.
+   * Null when the thread is not found or not visible to this reader.
+   */
+  fetchThread(id: string): Promise<Thread | null>;
+  /** One writer's profile page of feed cards; null profile when not found. */
+  fetchProfilePage(penName: string, cursor?: string): Promise<ProfilePage>;
+  /** The bell history, walked by the poll cursor (plan 08's endpoint). */
+  fetchNotificationsPage(cursor?: string): Promise<NotificationsPage>;
+  /** Writers I may invite to continue a thread, with their recent lines. */
+  getInviteCandidates(threadId: string): Promise<InviteCandidate[]>;
+  /** Today's seed word and gloss ("en" at launch, unfiltered). */
+  fetchSeed(lang?: string): Promise<{ word: string; gloss: string | null }>;
+  /** Invites I have sent (the same rows `ClientState.sentInvites` carries). */
+  fetchSentInvites(): Promise<{ threadId: string; penName: string }[]>;
   /**
    * One writer's frozen daily public numbers, fetched per profile
    * (privacy F7): named work only, as of the last UTC boundary. Null
@@ -120,9 +194,20 @@ export type StitchedClient = {
   suggestTags(prefix: string): Promise<string[]>;
   /** Set the reader's languages (primary subtags; [] = all). Applies signed in or out. */
   setReadLanguages(langs: string[]): Promise<void>;
-  /** My live counts including anonymous work; zeros while signed out. */
+  /**
+   * My live counts including anonymous work. `anonymousStitches` is
+   * null without recent auth (never a fabricated 0); signed out the
+   * named counts are zero and the anonymous count is null.
+   */
   getMyStats(): Promise<MyStats>;
-  addStitch(input: { threadId: string; text: string; signature: Signature }): Promise<Stitch>;
+  /**
+   * Publish a stitch (pessimistic, D-11). `clientMutationId` is
+   * required and retry-safety only: the composer mints it once per
+   * attempt sequence and reuses it on retry, and a retry with the same
+   * key returns the existing stitch with no double spool debit before
+   * any other check runs.
+   */
+  addStitch(input: { threadId: string; text: string; signature: Signature; clientMutationId: string }): Promise<Stitch>;
   knot(threadId: string): Promise<void>;
   /** invite a pen name to continue a thread you're in; they get an "invited" notification */
   invite(input: { threadId: string; penName: string }): Promise<void>;

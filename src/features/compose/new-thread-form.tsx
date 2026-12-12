@@ -231,6 +231,7 @@ export function NewThreadForm({
     dailyLineHead: pinnedHead?.text ?? null,
     createdAt: now,
     knottedAt: null,
+    keptByMe: false,
     stitches: count > 0 ? [openingStitch] : [],
   };
 

@@ -488,6 +488,7 @@ function NewThreadEntry({
            revalidates the id against the opener's shard and opens an
            ordinary thread instead when it no longer matches. */
         ...(pinnedLine !== null ? { dailyLineId: pinnedLine.id } : {}),
+        clientMutationId: globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`,
       });
       sound?.play("thread.open");
       publishSequel({

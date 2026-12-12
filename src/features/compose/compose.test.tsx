@@ -135,6 +135,8 @@ function makeMe(overrides: Partial<Me> = {}): Me {
     penName: "moth light",
     keptDates: [],
     wordsUsedToday: 0,
+    claimed: true,
+    spoolByUnit: { word: 0, char: 0 },
     lastSignature: null,
     following: [],
     keeps: [],
@@ -182,6 +184,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     dailyLineHead: null,
     createdAt: NOW,
     knottedAt: null,
+    keptByMe: false,
     stitches: [makeStitch({})],
     ...overrides,
   };
@@ -222,6 +225,17 @@ function makeFakeClient(initial: ClientState) {
     getServerSnapshot: () => state,
     signIn: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}),
+    signOutEverywhere: vi.fn(async () => {}),
+    requestMagicLink: vi.fn(async () => {}),
+    claimPenName: vi.fn(async () => {}),
+    checkPenNameAvailability: vi.fn(async () => ({ available: false })),
+    fetchFeedPage: vi.fn(async () => ({ cards: [], nextCursor: null })),
+    fetchThread: vi.fn(async () => null),
+    fetchProfilePage: vi.fn(async () => ({ profile: null, nextCursor: null })),
+    fetchNotificationsPage: vi.fn(async () => ({ notifications: [], nextCursor: null })),
+    getInviteCandidates: vi.fn(async () => []),
+    fetchSeed: vi.fn(async () => ({ word: "", gloss: null })),
+    fetchSentInvites: vi.fn(async () => []),
     openThread: vi.fn<StitchedClient["openThread"]>(async (input) => {
       seq += 1;
       const opening: Stitch = {
@@ -247,6 +261,7 @@ function makeFakeClient(initial: ClientState) {
         dailyLineHead: input.dailyLineId !== undefined && input.dailyLineId === state.dailyLine?.id ? (state.dailyLine?.text ?? null) : null,
         createdAt: state.now,
         knottedAt: null,
+        keptByMe: false,
         stitches: [opening],
       };
       /* Like the sim's recordPublish: opening records the signing choice. */
@@ -569,11 +584,11 @@ describe("StitchComposer", () => {
     await user.type(box, "the tide turns ");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
-    expect(client.addStitch).toHaveBeenCalledWith({
+    expect(client.addStitch).toHaveBeenCalledWith(expect.objectContaining({
       threadId: "t1",
       text: "the tide turns",
       signature: "anonymous",
-    });
+    }));
     expect(await screen.findByText(/^stitched\. \d+ words? left today\./)).toBeTruthy();
     expect(box.value).toBe("");
   });
@@ -637,11 +652,11 @@ describe("StitchComposer", () => {
     await user.type(screen.getByPlaceholderText("continue the thread..."), "quiet water");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
-    expect(client.addStitch).toHaveBeenCalledWith({
+    expect(client.addStitch).toHaveBeenCalledWith(expect.objectContaining({
       threadId: "t1",
       text: "quiet water",
       signature: "anonymous",
-    });
+    }));
   });
 
   it("locks the signature to my earlier anonymous stitch in this thread", async () => {
@@ -663,11 +678,11 @@ describe("StitchComposer", () => {
     await user.type(screen.getByPlaceholderText("continue the thread..."), "and then the harbour lights");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
-    expect(client.addStitch).toHaveBeenCalledWith({
+    expect(client.addStitch).toHaveBeenCalledWith(expect.objectContaining({
       threadId: "t1",
       text: "and then the harbour lights",
       signature: "anonymous",
-    });
+    }));
   });
 
   it("locks the signature to my earlier named stitch in this thread", async () => {
@@ -686,11 +701,11 @@ describe("StitchComposer", () => {
     await user.type(screen.getByPlaceholderText("continue the thread..."), "the light held");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
-    expect(client.addStitch).toHaveBeenCalledWith({
+    expect(client.addStitch).toHaveBeenCalledWith(expect.objectContaining({
       threadId: "t1",
       text: "the light held",
       signature: "named",
-    });
+    }));
   });
 
   it("toasts the knotted line with the hand count when the stitch fills the thread", async () => {
@@ -812,7 +827,7 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("radio", { name: "moth light" }));
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
-    expect(client.openThread).toHaveBeenCalledWith({
+    expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({
       form: "poem",
       title: "last train north",
       text: "the signal failed north of the river",
@@ -820,7 +835,7 @@ describe("NewThreadButton", () => {
       useSeed: false,
       tags: [],
       lang: "en",
-    });
+    }));
     expect(await screen.findByText(/^thread opened\. others can stitch to it now\. \d+ words? left today\.$/)).toBeTruthy();
     expect(nav.push).toHaveBeenCalledWith("/t/t-new");
   });
@@ -858,14 +873,14 @@ describe("NewThreadButton", () => {
     await user.type(box, " opening");
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
-    expect(client.openThread).toHaveBeenCalledWith({
+    expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({
       form: "fragment",
       title: null,
       text: `${SEED} opening`,
       signature: "anonymous",
       useSeed: true,
       tags: [],
-    });
+    }));
   });
 
   it("does not tag the thread when the inserted seed is taken back out", async () => {
@@ -882,7 +897,7 @@ describe("NewThreadButton", () => {
 
     // "a plain opening" ties at low evidence, so detection stays
     // undetermined and no language is sent (code#9).
-    expect(client.openThread).toHaveBeenCalledWith({
+    expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({
       form: "fragment",
       title: null,
       text: "a plain opening",
@@ -890,7 +905,7 @@ describe("NewThreadButton", () => {
       useSeed: false,
       tags: [],
       lang: undefined,
-    });
+    }));
   });
 
   it("the seed variant opens the sheet with the seed word inserted", async () => {
@@ -915,7 +930,7 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("button", { name: "open thread" }));
 
     // Undetermined at low evidence (code#9): no language sent.
-    expect(client.openThread).toHaveBeenCalledWith({
+    expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({
       form: "fragment",
       title: null,
       text: "a short opening",
@@ -923,7 +938,7 @@ describe("NewThreadButton", () => {
       useSeed: false,
       tags: [],
       lang: undefined,
-    });
+    }));
   });
 
   it("disables open thread over the stitch limit and over the title limit", async () => {
