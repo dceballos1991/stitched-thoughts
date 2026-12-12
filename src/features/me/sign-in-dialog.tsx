@@ -29,19 +29,19 @@ function validationCopy(raw: string): string | null {
     return null;
   }
   if (problem === "length") {
-    return name.length < 3 ? "At least 3 characters." : "At most 20 characters.";
+    return name.length < 3 ? "at least 3 characters." : "at most 20 characters.";
   }
-  return "Letters, numbers, space, dot, underscore, or hyphen only.";
+  return "letters, numbers, space, dot, underscore, or hyphen only.";
 }
 
 function serverCopy(code: StitchedErrorCode, raw: string): string {
   if (code === "invalid-pen-name") {
-    return validationCopy(raw) ?? "That pen name does not work. Try another.";
+    return validationCopy(raw) ?? "that pen name does not work. try another.";
   }
   if (code === "not-allowed") {
-    return "You are already signed in.";
+    return "you are already signed in.";
   }
-  return "Something went wrong. Try again.";
+  return "something went wrong. try again.";
 }
 
 /** Opens a sign-in dialog when a signed-out user tries to write. Controlled. */
@@ -104,7 +104,7 @@ export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolea
   const form = (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <Field invalid={shownError !== null ? true : undefined}>
-        <FieldLabel htmlFor={inputId}>Pen name</FieldLabel>
+        <FieldLabel htmlFor={inputId}>pen name</FieldLabel>
         <Input
           id={inputId}
           value={name}
@@ -124,13 +124,13 @@ export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolea
           </FieldError>
         ) : null}
         <FieldDescription>
-          This is how named stitches are signed. You can always write anonymously.
+          this is how named stitches are signed. you can always write anonymously.
         </FieldDescription>
       </Field>
       <div className="flex items-center justify-end gap-2">
         <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
         <Button type="submit" variant="primary" disabled={!canSubmit}>
-          begin
+          sign in
         </Button>
       </div>
     </form>
@@ -139,7 +139,7 @@ export function SignInDialog(props: { open: boolean; onOpenChange: (open: boolea
   return (
     <ResponsiveDialog open={props.open} onOpenChange={handleOpenChange}>
       <ResponsiveDialogContent>
-        <ResponsiveDialogTitle>Choose a pen name</ResponsiveDialogTitle>
+        <ResponsiveDialogTitle>choose a pen name</ResponsiveDialogTitle>
         {form}
       </ResponsiveDialogContent>
     </ResponsiveDialog>

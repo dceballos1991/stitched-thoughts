@@ -78,4 +78,18 @@ describe("seed.reveal", () => {
     renderStrip();
     expect(fake.names()).toEqual([]);
   });
+
+  it("does not burn the heard flag when the play is dropped, and replays on the first gesture", () => {
+    vi.mocked(fake.api.play).mockImplementationOnce(() => false);
+    const first = renderStrip();
+    expect(localStorage.getItem("st-seed-heard")).toBeNull();
+
+    window.dispatchEvent(new Event("pointerdown"));
+    expect(fake.names()).toEqual(["seed.reveal"]);
+    expect(localStorage.getItem("st-seed-heard")).toBe(localDate(new Date().toISOString()));
+
+    window.dispatchEvent(new Event("pointerdown"));
+    expect(fake.names()).toEqual(["seed.reveal"]);
+    first.unmount();
+  });
 });

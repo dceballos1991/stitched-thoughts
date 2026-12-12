@@ -485,7 +485,7 @@ describe("the seed strip", () => {
     const user = userEvent.setup();
     const client = renderWith(makeState({ threads: [seedThread] }), <Feed />);
 
-    await user.click(screen.getByRole("button", { name: "start one on tide" }));
+    await user.click(screen.getByRole("button", { name: "start a thread on tide" }));
     const dialog = await screen.findByRole("dialog", { hidden: true });
     const toggle = within(dialog).getByRole("button", { name: "use today's seed", hidden: true });
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
@@ -512,7 +512,7 @@ describe("the seed strip", () => {
 
     expect(seedRows()).toHaveLength(0);
     expect(screen.queryByText("a word to start from, if you want one")).toBeNull();
-    expect(screen.queryByRole("button", { name: "start one on tide" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "start a thread on tide" })).toBeNull();
     expect(screen.getByText("tide")).toBeTruthy();
     expect(screen.getByRole("button", { name: "show today's seed" }).getAttribute("aria-expanded")).toBe("false");
 

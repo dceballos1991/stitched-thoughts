@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import { countWords, keptDays, STITCH_MAX_WORDS, TITLE_MAX_WORDS, wordsLeftToday } from "@/domain/rules";
 import type { Form, Signature } from "@/domain/types";
@@ -15,7 +15,7 @@ import {
   useSoundOptional,
   useToast,
 } from "@/ui";
-import { composeErrorCopy, NO_WORDS_COPY, stitchLimitReason } from "./controls";
+import { composeErrorCopy, NO_WORDS_COPY, stitchLimitReason, wordsLabel } from "./controls";
 import { usePublishSequelSounds } from "./sound-hooks";
 import { NewThreadForm } from "./new-thread-form";
 
@@ -30,11 +30,11 @@ const PROMPT_LINE =
   "min-h-11 w-full items-center pb-2 font-serif text-piece italic text-ink-faint";
 
 /**
- * The "write" entry points (header, empty feed, seed strip, and the feed
- * prompt); each opens the new-thread sheet (Dialog desktop, Drawer phone).
- * The "seed" variant is the seed strip's quiet start link; with
- * `startWithSeed` the sheet opens with "use today's seed" on. Signed out,
- * every entry point opens the sign-in dialog instead.
+ * The "start a thread" entry points (header, empty feed, seed strip, and
+ * the feed prompt); each opens the new-thread sheet (Dialog desktop,
+ * Drawer phone). The "seed" variant is the seed strip's quiet start link;
+ * with `startWithSeed` the sheet opens with "use today's seed" on. Signed
+ * out, every entry point opens the sign-in dialog instead.
  */
 function NewThreadEntry({
   variant = "header",
@@ -59,6 +59,7 @@ function NewThreadEntry({
   const [signatureChoice, setSignatureChoice] = useState<Signature | null>(null);
   const [useSeedChoice, setUseSeedChoice] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const titleInputId = `${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-title`;
 
   const signature: Signature = signatureChoice ?? me?.lastSignature ?? "anonymous";
   const count = countWords(text);
@@ -110,8 +111,21 @@ function NewThreadEntry({
       setText("");
       setTitle("");
       setUseSeedChoice(false);
-      toast("thread opened. others can stitch to it now.");
+      toast(
+        `thread opened. others can stitch to it now. ${wordsLabel(wordsLeftBefore - count)} left today.`,
+      );
       router.push(`/t/${thread.id}`);
+      /* Land focus on the opened thread's first knot once it mounts,
+         instead of dropping it on <body> after navigation. Scoped to
+         the current page's <main> and this thread's path, so a late
+         timer can never focus a knot belonging to another screen. */
+      const threadPath = `/t/${thread.id}`;
+      setTimeout(() => {
+        if (!window.location.pathname.startsWith(threadPath)) {
+          return;
+        }
+        document.querySelector<HTMLElement>("main [data-knot]")?.focus();
+      }, 400);
     } catch (error) {
       /* The toast explains the failure on screen, so no error sound. */
       toast(composeErrorCopy(error));
@@ -139,6 +153,7 @@ function NewThreadEntry({
       signature={signature}
       onSignatureChange={setSignatureChoice}
       penName={me?.penName ?? ""}
+      titleInputId={titleInputId}
     />
   );
 
@@ -164,24 +179,24 @@ function NewThreadEntry({
         )
       ) : variant === "seed" ? (
         <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
-          {seed !== "" ? `start one on ${seed}` : "start one on today’s seed"}
+          {seed !== "" ? `start a thread on ${seed}` : "start a thread on today's seed"}
         </Button>
       ) : variant === "inline" ? (
         <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
-          Start a thread.
+          start a thread
         </Button>
       ) : (
         <Button type="button" variant="primary" size="sm" aria-haspopup="dialog" onClick={openSheet}>
-          write
+          start a thread
         </Button>
       )}
       <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
       <ResponsiveDialog open={sheetOpen} onOpenChange={setSheetOpen}>
-        <ResponsiveDialogContent>
-          <ResponsiveDialogTitle>Open a thread</ResponsiveDialogTitle>
+        <ResponsiveDialogContent initialFocus={`#${titleInputId}`}>
+          <ResponsiveDialogTitle>start a thread</ResponsiveDialogTitle>
           {fields}
           <div className="flex items-center justify-end gap-3">
-            <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
+            <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
             <Button type="button" variant="primary" disabled={!canPublish} onClick={() => void publish()}>
               open thread
             </Button>

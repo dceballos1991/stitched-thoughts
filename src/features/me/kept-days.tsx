@@ -55,11 +55,28 @@ function dayLabel(day: MonthDay): string {
     month: "long",
     day: "numeric",
   });
-  return `${spoken}, ${day.state}`;
+  return `${spoken}, ${day.state === "missed" ? "not kept" : day.state}`;
 }
 
-/** One month of kept days: ink dots, hollow rings for freezes, faint dashes for misses. Cells are 2rem; only the weeks of the month render. */
-export function KeptDays({ month, today }: { month: MonthDay[]; today: string }): ReactNode {
+/**
+ * One month of kept days: ink dots, hollow rings for freezes, faint
+ * dashes for days not kept. Cells are 2rem; only the weeks of the month
+ * render. `fromDate` (the account's first kept day, or today before the
+ * first kept day) bounds the spoken list, so days before the account
+ * existed are never called not kept. `showLegend` keeps one quiet line
+ * under the grid until the writer has kept a day.
+ */
+export function KeptDays({
+  month,
+  today,
+  fromDate,
+  showLegend = false,
+}: {
+  month: MonthDay[];
+  today: string;
+  fromDate?: string;
+  showLegend?: boolean;
+}): ReactNode {
   const first = month[0];
   const year = first === undefined ? 0 : Number(first.date.slice(0, 4));
   const monthNumber = first === undefined ? 1 : Number(first.date.slice(5, 7));
@@ -77,6 +94,17 @@ export function KeptDays({ month, today }: { month: MonthDay[]; today: string })
   for (let index = 0; index < cells.length; index += 7) {
     weeks.push(cells.slice(index, index + 7));
   }
+
+  const spoken = month.filter(
+    (day) => day.state !== "future" && (fromDate === undefined || day.date >= fromDate),
+  );
+  const keptCount = spoken.filter((day) => day.state === "kept").length;
+  const frozenCount = spoken.filter((day) => day.state === "frozen").length;
+  const notKeptCount = spoken.filter((day) => day.state === "missed").length;
+  const summary =
+    spoken.length === 0
+      ? `${monthLabel}: no kept days yet.`
+      : `${monthLabel}: ${keptCount} kept, ${frozenCount} frozen, ${notKeptCount} not kept.`;
 
   return (
     <div className="flex w-fit flex-col gap-3">
@@ -106,8 +134,15 @@ export function KeptDays({ month, today }: { month: MonthDay[]; today: string })
           </div>
         ))}
       </div>
-      <ul className="sr-only">
-        {month.map((day) => (
+      {showLegend ? (
+        <Text variant="meta" className="max-w-72 text-ink-faint">
+          a dot is a kept day. a hollow ring is a freeze, a day quietly bridged. a dash is a day not
+          kept.
+        </Text>
+      ) : null}
+      <p className="sr-only">{summary}</p>
+      <ul aria-label={`${monthLabel}, kept days`} className="sr-only">
+        {spoken.map((day) => (
           <li key={day.date}>{dayLabel(day)}</li>
         ))}
       </ul>

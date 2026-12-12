@@ -175,8 +175,8 @@ describe("KeptDays calendar", () => {
     render(<KeptDays month={month} today="2026-12-05" />);
     expect(screen.getByText("December 1, kept")).toBeTruthy();
     expect(screen.getByText("December 2, frozen")).toBeTruthy();
-    expect(screen.getByText("December 3, missed")).toBeTruthy();
-    expect(screen.getByText("December 4, future")).toBeTruthy();
+    expect(screen.getByText("December 3, not kept")).toBeTruthy();
+    expect(screen.queryByText("December 4, future")).toBeNull();
     expect(screen.getByText("December 5, kept")).toBeTruthy();
   });
 
@@ -222,6 +222,45 @@ describe("MePage", () => {
     expect(screen.getByRole("heading", { name: "late_ferry" })).toBeTruthy();
     expect(screen.getByText("10 days in a row · 10 kept days")).toBeTruthy();
     expect(screen.getByText("2 freezes left this month")).toBeTruthy();
+    /* The legend retires once a day has been kept. */
+    expect(screen.queryByText(/a dot is a kept day/)).toBeNull();
+  });
+
+  it("hides the run under two days and legends the grid until the first kept day", () => {
+    const { client } = makeClient(
+      baseState({ me: makeMe({ keptDates: [], following: [], keeps: [] }) }),
+    );
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(screen.getByText("0 kept days")).toBeTruthy();
+    expect(screen.queryByText(/in a row/)).toBeNull();
+    expect(
+      screen.getByText(/a dot is a kept day\. a hollow ring is a freeze, a day quietly bridged\. a dash is a day not kept\./),
+    ).toBeTruthy();
+    /* Days before the account existed are never spoken as not kept. */
+    expect(screen.getByText("December 2026: no kept days yet.")).toBeTruthy();
+    expect(screen.queryByText(/December \d+, not kept/)).toBeNull();
+  });
+
+  it("shows a single kept day without naming a run", () => {
+    const { client } = makeClient(
+      baseState({ me: makeMe({ keptDates: dec([11]), following: [], keeps: [] }) }),
+    );
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(screen.getByText("1 kept day")).toBeTruthy();
+    expect(screen.queryByText(/in a row/)).toBeNull();
+    expect(screen.queryByText(/a dot is a kept day/)).toBeNull();
   });
 
   it("seals today when today is kept", () => {
@@ -250,7 +289,7 @@ describe("MePage", () => {
       </StitchedProvider>,
     );
     const yourThreads = screen.getByText("your threads").closest("section");
-    const kept = screen.getByText("kept").closest("section");
+    const kept = screen.getByText("kept threads").closest("section");
     if (yourThreads === null || kept === null) {
       throw new Error("missing section");
     }
@@ -286,7 +325,7 @@ describe("MePage", () => {
     );
     const section = screen.getByText("your hand").closest("section");
     if (section === null) throw new Error("missing your hand section");
-    expect(within(section).getByText("no hand mark yet. draw one if you like — it appears when your threads are knotted.")).toBeTruthy();
+    expect(within(section).getByText("no hand mark yet. draw one if you like — it shows beside your named stitches.")).toBeTruthy();
     expect(within(section).queryByRole("img")).toBeNull();
     expect(within(section).queryByRole("button", { name: "redraw" })).toBeNull();
     expect(within(section).queryByRole("button", { name: "remove" })).toBeNull();
@@ -343,9 +382,9 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    expect(screen.getByRole("heading", { name: "Your page" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "your page" })).toBeTruthy();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "sign in" }));
-    expect(await screen.findByText("Choose a pen name")).toBeTruthy();
+    expect(await screen.findByText("choose a pen name")).toBeTruthy();
   });
 });

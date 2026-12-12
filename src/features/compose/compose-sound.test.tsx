@@ -8,7 +8,7 @@ import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
 import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
 import { Toaster } from "@/ui";
 import { StitchComposer } from "./index";
-import { typingSoundForKey } from "./sound-hooks";
+import { inputSoundForDelta, typingSoundForKey } from "./sound-hooks";
 
 vi.mock("@/features/me", async () => {
   const React = await import("react");
@@ -234,6 +234,57 @@ describe("composer typing sounds", () => {
     expect(fake.ducks).toEqual([]);
   });
 
+  it("neither sounds nor ducks on navigation or modifier keys", () => {
+    const client = makeFakeClient(makeState());
+    renderComposer(client, makeThread());
+    const box = screen.getByPlaceholderText("continue the thread...");
+
+    for (const key of ["Shift", "ArrowLeft", "ArrowUp", "Home", "End", "CapsLock", "Escape"]) {
+      fireEvent.keyDown(box, { key });
+    }
+    expect(fake.names()).toEqual([]);
+    expect(fake.ducks).toEqual([]);
+  });
+
+  it("sounds and ducks from the input event when a keydown carries no key (IME or virtual keyboard)", () => {
+    const client = makeFakeClient(makeState());
+    renderComposer(client, makeThread());
+    const box = screen.getByPlaceholderText("continue the thread...");
+
+    fireEvent.keyDown(box, { key: "Unidentified" });
+    expect(fake.names()).toEqual([]);
+    expect(fake.ducks).toEqual([]);
+
+    fireEvent.input(box, { target: { value: "h" } });
+    expect(fake.names()).toEqual(["type.letter"]);
+    expect(fake.ducks).toEqual([{ reason: "typing", active: true }]);
+
+    fireEvent.input(box, { target: { value: "" } });
+    expect(fake.names()).toEqual(["type.letter", "type.erase"]);
+  });
+
+  it("stays silent on paste", async () => {
+    const user = userEvent.setup();
+    const client = makeFakeClient(makeState());
+    renderComposer(client, makeThread());
+    const box = screen.getByPlaceholderText("continue the thread...");
+
+    box.focus();
+    await user.paste("pasted words that arrive all at once");
+    expect(fake.count("type.letter")).toBe(0);
+    expect(fake.ducks).toEqual([]);
+  });
+
+  it("reads typing sounds from value deltas", () => {
+    expect(inputSoundForDelta("", "a")).toBe("type.letter");
+    expect(inputSoundForDelta("a", "a ")).toBe("type.space");
+    expect(inputSoundForDelta("a ", "a .")).toBe("type.punct");
+    expect(inputSoundForDelta("a", "a\n")).toBe("type.newline");
+    expect(inputSoundForDelta("ab", "a")).toBe("type.erase");
+    expect(inputSoundForDelta("a", "a")).toBeNull();
+    expect(inputSoundForDelta("", "x".repeat(21))).toBeNull();
+  });
+
   it("ducks the music while typing and releases 1.4 s after the last key", () => {
     vi.useFakeTimers();
     const client = makeFakeClient(makeState());
@@ -315,6 +366,33 @@ describe("publish sounds", () => {
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
     expect(fake.count("stitch.publish")).toBe(1);
     await waitFor(() => expect(fake.count("spool.empty")).toBe(1), { timeout: 3000 });
+  });
+
+  it("staggers thread.autoknot after the publish that fills the thread", async () => {
+    const user = userEvent.setup();
+    const base = makeThread();
+    const opening = base.stitches[0] as Stitch;
+    const thread: Thread = {
+      id: base.id,
+      form: base.form,
+      title: base.title,
+      seed: base.seed,
+      createdAt: base.createdAt,
+      knottedAt: null,
+      stitches: [{ ...opening, text: "word ".repeat(459).trim() }],
+    };
+    const client = makeFakeClient(makeState({ threads: [thread] }));
+    renderComposer(client, thread);
+
+    const words = Array.from({ length: 41 }, (_, index) => `w${index}`).join(" ");
+    await user.type(screen.getByPlaceholderText("continue the thread..."), words);
+    await user.click(screen.getByRole("button", { name: "add a stitch" }));
+    expect(fake.count("stitch.publish")).toBe(1);
+    /* The auto-knot lands after the publish settles, not in the same beat. */
+    expect(fake.count("thread.autoknot")).toBe(0);
+    await waitFor(() => expect(fake.count("thread.autoknot")).toBe(1), { timeout: 2000 });
+    await waitFor(() => expect(fake.count("day.seal")).toBe(1), { timeout: 2000 });
+    expect(fake.names().indexOf("thread.autoknot")).toBeLessThan(fake.names().indexOf("day.seal"));
   });
 
   it("plays no error when a failed publish explains itself with a toast", async () => {

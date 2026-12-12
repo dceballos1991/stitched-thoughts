@@ -122,17 +122,17 @@ function renderDialog(client: StitchedClient, onOpenChange: (open: boolean) => v
 }
 
 function beginButton(): HTMLButtonElement {
-  return screen.getByRole("button", { name: "begin", hidden: true }) as HTMLButtonElement;
+  return screen.getByRole("button", { name: "sign in", hidden: true }) as HTMLButtonElement;
 }
 
 function typePenName(value: string) {
-  const input = screen.getByLabelText("Pen name");
+  const input = screen.getByLabelText("pen name");
   fireEvent.change(input, { target: { value } });
   return input;
 }
 
 function blurPenName() {
-  fireEvent.blur(screen.getByLabelText("Pen name"));
+  fireEvent.blur(screen.getByLabelText("pen name"));
 }
 
 describe("SignInDialog", () => {
@@ -140,22 +140,22 @@ describe("SignInDialog", () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
     expect(
-      await screen.findByText("This is how named stitches are signed. You can always write anonymously."),
+      await screen.findByText("this is how named stitches are signed. you can always write anonymously."),
     ).toBeTruthy();
   });
 
   it("rejects a pen name shorter than 3 characters, only after blur", async () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
-    await screen.findByLabelText("Pen name");
+    await screen.findByLabelText("pen name");
     typePenName("a");
-    expect(screen.queryByText("At least 3 characters.")).toBeNull();
+    expect(screen.queryByText("at least 3 characters.")).toBeNull();
     typePenName("ab");
-    expect(screen.queryByText("At least 3 characters.")).toBeNull();
+    expect(screen.queryByText("at least 3 characters.")).toBeNull();
     blurPenName();
-    const error = await screen.findByText("At least 3 characters.");
+    const error = await screen.findByText("at least 3 characters.");
     expect(beginButton().disabled).toBe(true);
-    const input = screen.getByLabelText("Pen name");
+    const input = screen.getByLabelText("pen name");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
   });
@@ -163,22 +163,22 @@ describe("SignInDialog", () => {
   it("rejects a pen name longer than 20 characters after blur", async () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
-    await screen.findByLabelText("Pen name");
+    await screen.findByLabelText("pen name");
     typePenName("abcdefghijklmnopqrstu");
-    expect(screen.queryByText("At most 20 characters.")).toBeNull();
+    expect(screen.queryByText("at most 20 characters.")).toBeNull();
     blurPenName();
-    expect(await screen.findByText("At most 20 characters.")).toBeTruthy();
+    expect(await screen.findByText("at most 20 characters.")).toBeTruthy();
     expect(beginButton().disabled).toBe(true);
   });
 
   it("rejects characters outside letters, numbers, space, dot, underscore, and hyphen after blur", async () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
-    await screen.findByLabelText("Pen name");
+    await screen.findByLabelText("pen name");
     typePenName("bad!!");
     blurPenName();
     expect(
-      await screen.findByText("Letters, numbers, space, dot, underscore, or hyphen only."),
+      await screen.findByText("letters, numbers, space, dot, underscore, or hyphen only."),
     ).toBeTruthy();
     expect(beginButton().disabled).toBe(true);
   });
@@ -186,11 +186,11 @@ describe("SignInDialog", () => {
   it("rejects a pen name of pure punctuation after blur", async () => {
     stubMatchMedia(false);
     renderDialog(makeClient(), () => {});
-    await screen.findByLabelText("Pen name");
+    await screen.findByLabelText("pen name");
     typePenName("...");
     blurPenName();
     expect(
-      await screen.findByText("Letters, numbers, space, dot, underscore, or hyphen only."),
+      await screen.findByText("letters, numbers, space, dot, underscore, or hyphen only."),
     ).toBeTruthy();
     expect(beginButton().disabled).toBe(true);
   });
@@ -203,12 +203,12 @@ describe("SignInDialog", () => {
     });
     renderDialog(client, () => {});
     const user = userEvent.setup();
-    await screen.findByLabelText("Pen name");
+    await screen.findByLabelText("pen name");
     typePenName("late_ferry");
     await user.click(beginButton());
-    const error = await screen.findByText("That pen name does not work. Try another.");
+    const error = await screen.findByText("that pen name does not work. try another.");
     expect(screen.queryByText("raw backend prose")).toBeNull();
-    const input = screen.getByLabelText("Pen name");
+    const input = screen.getByLabelText("pen name");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
   });
@@ -219,9 +219,9 @@ describe("SignInDialog", () => {
     const onOpenChange = vi.fn();
     renderDialog(client, onOpenChange);
     const user = userEvent.setup();
-    await screen.findByLabelText("Pen name");
+    await screen.findByLabelText("pen name");
     typePenName("late_ferry");
-    expect(screen.queryByText("At least 3 characters.")).toBeNull();
+    expect(screen.queryByText("at least 3 characters.")).toBeNull();
     expect(beginButton().disabled).toBe(false);
 
     await user.click(beginButton());
@@ -233,7 +233,7 @@ describe("SignInDialog", () => {
   it("uses a drawer on narrow screens", async () => {
     stubMatchMedia(true);
     renderDialog(makeClient(), () => {});
-    expect(await screen.findByText("Choose a pen name")).toBeTruthy();
-    expect(await screen.findByLabelText("Pen name")).toBeTruthy();
+    expect(await screen.findByText("choose a pen name")).toBeTruthy();
+    expect(await screen.findByLabelText("pen name")).toBeTruthy();
   });
 });

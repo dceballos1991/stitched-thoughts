@@ -52,8 +52,7 @@ const DUCKED_FILTER_HZ = 1700;
 const TYPING_DUCK_DB = -7;
 const SHEET_DUCK_DB = -3;
 const DUCK_ATTACK_SEC = 0.3; // typing duck lands within 300 ms
-const DUCK_RELEASE_DELAY_SEC = 1.4; // held this long after duck(false)…
-const DUCK_RELEASE_SEC = 0.6; // …then released over this ramp
+const DUCK_RELEASE_SEC = 0.6; // released over this ramp once duck(false) lands; the 1.4 s pause before it is the caller's clock (compose sound-hooks)
 
 const D2_MIDI = 38;
 const D3_MIDI = 50;
@@ -404,7 +403,6 @@ function createEngine(
 
   function duck(reason: "typing" | "sheet", active: boolean): void {
     if (stopped) return;
-    const now = ctx.currentTime;
     if (reason === "typing") {
       if (typingActive === active) return;
       typingActive = active;
@@ -413,10 +411,10 @@ function createEngine(
         rampDuckGain(duckTargetGain(), DUCK_ATTACK_SEC);
         rampDuckFilter(DUCKED_FILTER_HZ, DUCK_ATTACK_SEC);
       } else {
-        // Release 1.4 s after duck(false), then ramp back.
-        const releaseAt = now + DUCK_RELEASE_DELAY_SEC;
-        rampDuckGain(duckTargetGain(), DUCK_RELEASE_SEC, releaseAt);
-        rampDuckFilter(DUCK_FILTER_HZ, DUCK_RELEASE_SEC, releaseAt);
+        // Ramp back at once: the caller already waited out its 1.4 s
+        // pause, so there is exactly one release clock (sound#4).
+        rampDuckGain(duckTargetGain(), DUCK_RELEASE_SEC);
+        rampDuckFilter(DUCK_FILTER_HZ, DUCK_RELEASE_SEC);
       }
     } else {
       if (sheetActive === active) return;

@@ -86,10 +86,14 @@ export function SeedStrip(): React.ReactNode {
   const threads = useMemo(() => seedFeed(state), [state]);
 
   /* seed.reveal the first time the strip shows on a local day; the date
-     is remembered in localStorage so remounts stay silent that day. */
+     is remembered in localStorage so remounts stay silent that day. The
+     flag is written only when the sound actually played (sound#1): on a
+     direct load no gesture exists yet, so the engine drops the play and
+     the reveal is retried once on the first pointer/key gesture while
+     the strip is showing. */
   const seedWord = state.seed;
   useEffect(() => {
-    if (seedWord === "") {
+    if (seedWord === "" || sound === null) {
       return;
     }
     const today = localDate(new Date().toISOString());
@@ -102,12 +106,30 @@ export function SeedStrip(): React.ReactNode {
     if (heard) {
       return;
     }
-    sound?.play("seed.reveal");
-    try {
-      window.localStorage.setItem(SEED_HEARD_KEY, today);
-    } catch {
-      /* storage unavailable: the reveal still sounded for this showing */
+    const markHeard = () => {
+      try {
+        window.localStorage.setItem(SEED_HEARD_KEY, today);
+      } catch {
+        /* storage unavailable: the reveal still sounded for this showing */
+      }
+    };
+    if (sound.play("seed.reveal")) {
+      markHeard();
+      return;
     }
+    const replay = () => {
+      cleanup();
+      if (sound.play("seed.reveal")) {
+        markHeard();
+      }
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointerdown", replay);
+      window.removeEventListener("keydown", replay);
+    };
+    window.addEventListener("pointerdown", replay);
+    window.addEventListener("keydown", replay);
+    return cleanup;
   }, [seedWord, sound]);
 
   if (state.seed === "") {

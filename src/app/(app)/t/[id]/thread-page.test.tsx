@@ -122,13 +122,13 @@ describe("ThreadPage readiness", () => {
   it("focuses the composer when landing on the add hash, ready to write", () => {
     window.history.pushState(null, "", "/t/t-1#" + "add");
     renderPage(makeState(), "t-1");
-    const composer = screen.getByLabelText("Add a stitch");
+    const composer = screen.getByLabelText("add a stitch");
     expect(document.activeElement).toBe(composer);
   });
 
   it("does not focus the composer without the add hash", () => {
     renderPage(makeState(), "t-1");
-    const composer = screen.getByLabelText("Add a stitch");
+    const composer = screen.getByLabelText("add a stitch");
     expect(document.activeElement).not.toBe(composer);
   });
 

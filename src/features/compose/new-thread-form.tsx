@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { TITLE_MAX_WORDS } from "@/domain/rules";
 import type { Form, Signature } from "@/domain/types";
 import {
@@ -13,7 +14,7 @@ import {
   Textarea,
   Toggle,
 } from "@/ui";
-import { SignatureControl, WordCounts, ZeroWordsHint } from "./controls";
+import { SignatureControl, ThresholdAnnouncer, WordCounts, ZeroWordsHint } from "./controls";
 import { useTypingSound, useWordLimitSound } from "./sound-hooks";
 
 /** The fields of the new-thread sheet. All values are controlled by the caller, so a draft survives closing the sheet. */
@@ -35,6 +36,7 @@ export function NewThreadForm({
   signature,
   onSignatureChange,
   penName,
+  titleInputId,
 }: {
   form: Form;
   onFormChange: (form: Form) => void;
@@ -53,22 +55,31 @@ export function NewThreadForm({
   signature: Signature;
   onSignatureChange: (signature: Signature) => void;
   penName: string;
+  /** Lets the sheet put initial focus on the title field. */
+  titleInputId?: string;
 }) {
   const typing = useTypingSound();
   useWordLimitSound(count, limit);
+  const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const countsId = `${baseId}-counts`;
+  const zeroHintId = `${baseId}-zero-hint`;
+  const reasonId = `${baseId}-reason`;
   const titleOver = titleCount > TITLE_MAX_WORDS;
   const titlePunctuationOnly = title.trim() !== "" && titleCount === 0;
   const titleError = titleOver
-    ? "Titles are up to 6 words."
+    ? "titles are up to 6 words."
     : titlePunctuationOnly
-      ? "words need a letter or a number"
+      ? "words need a letter or a number."
       : undefined;
   const punctuationOnly = text.trim() !== "" && count === 0;
+  const describedBy = [countsId, punctuationOnly ? zeroHintId : null, limitReason !== null ? reasonId : null]
+    .filter((id) => id !== null)
+    .join(" ");
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap">
-        <SegmentedControl aria-label="Form" value={form} onValueChange={(next) => onFormChange(next as Form)}>
+        <SegmentedControl aria-label="thread form" value={form} onValueChange={(next) => onFormChange(next as Form)}>
           <SegmentedControlIndicator />
           <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
           <SegmentedControlItem value="poem" casing="none">poem</SegmentedControlItem>
@@ -89,6 +100,7 @@ export function NewThreadForm({
       >
         <FieldLabel>title</FieldLabel>
         <Input
+          id={titleInputId}
           placeholder="optional, up to 6 words"
           value={title}
           onValueChange={onTitleChange}
@@ -107,25 +119,34 @@ export function NewThreadForm({
             ) : null}
           </div>
         ) : null}
-        <Textarea
-          aria-label="Opening stitch"
-          placeholder="begin the thread..."
-          autosize
-          value={text}
-          onValueChange={onTextChange}
-          onKeyDown={typing.onKeyDown}
-        />
-        {punctuationOnly ? <ZeroWordsHint /> : null}
+        <div className="border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
+          <Textarea
+            aria-label="opening stitch"
+            placeholder="begin the thread..."
+            autosize
+            value={text}
+            onValueChange={onTextChange}
+            onKeyDown={typing.onKeyDown}
+            onInput={typing.onInput}
+            aria-describedby={describedBy}
+          />
+        </div>
+        {punctuationOnly ? <ZeroWordsHint id={zeroHintId} /> : null}
+        <ThresholdAnnouncer count={count} limit={limit} wordsLeft={wordsLeft} />
       </div>
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
           <div className="ml-auto">
-            <WordCounts count={count} limit={limit} wordsLeft={wordsLeft} />
+            <WordCounts id={countsId} count={count} limit={limit} wordsLeft={wordsLeft} />
           </div>
         </div>
-        {limitReason !== null ? <p className="font-mono text-meta text-ink-faint">{limitReason}</p> : null}
+        {limitReason !== null ? (
+          <p id={reasonId} className="font-mono text-meta text-ink-faint">
+            {limitReason}
+          </p>
+        ) : null}
       </div>
     </div>
   );
