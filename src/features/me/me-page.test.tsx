@@ -258,7 +258,7 @@ describe("MePage", () => {
     expect(screen.queryByText("t3")).toBeNull();
   });
 
-  it("unfollows a pen name from the following list", async () => {
+  it("links a followed pen name to its profile and unfollows from the following list", async () => {
     const { client, toggleFollow } = makeClient(baseState());
     render(
       <StitchedProvider client={client}>
@@ -267,9 +267,11 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
+    expect(screen.getByRole("link", { name: "moth" }).getAttribute("href")).toBe("/w/moth");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "unfollow moth" }));
+    await user.click(screen.getByRole("button", { name: "following" }));
     expect(toggleFollow).toHaveBeenCalledWith("moth");
+    expect(screen.queryByRole("link", { name: "moth" })).toBeNull();
   });
 
   it("prompts a signed-out visitor to sign in", async () => {

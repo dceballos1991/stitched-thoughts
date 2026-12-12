@@ -11,8 +11,9 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
   Textarea,
+  Toggle,
 } from "@/ui";
-import { SeedHint, SignatureControl, WordCounts, ZeroWordsHint } from "./controls";
+import { SignatureControl, WordCounts, ZeroWordsHint } from "./controls";
 
 /** The fields of the new-thread sheet. All values are controlled by the caller, so a draft survives closing the sheet. */
 export function NewThreadForm({
@@ -24,6 +25,8 @@ export function NewThreadForm({
   text,
   onTextChange,
   seed,
+  useSeed,
+  onUseSeedChange,
   count,
   limit,
   limitReason,
@@ -40,6 +43,8 @@ export function NewThreadForm({
   text: string;
   onTextChange: (text: string) => void;
   seed: string;
+  useSeed: boolean;
+  onUseSeedChange: (useSeed: boolean) => void;
   count: number;
   limit: number;
   limitReason: string | null;
@@ -89,6 +94,16 @@ export function NewThreadForm({
       </Field>
 
       <div className="flex flex-col gap-2">
+        {seed !== "" ? (
+          <div className="flex flex-col items-start gap-2">
+            <Toggle pressed={useSeed} onPressedChange={onUseSeedChange}>
+              use today&apos;s seed
+            </Toggle>
+            {useSeed ? (
+              <p className="font-serif text-title italic text-ink">{seed}</p>
+            ) : null}
+          </div>
+        ) : null}
         <Textarea
           aria-label="Opening stitch"
           placeholder="begin the thread…"
@@ -102,7 +117,6 @@ export function NewThreadForm({
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <SignatureControl value={signature} onChange={onSignatureChange} penName={penName} />
-          <SeedHint seed={seed} />
           <div className="ml-auto">
             <WordCounts count={count} limit={limit} wordsLeft={wordsLeft} />
           </div>

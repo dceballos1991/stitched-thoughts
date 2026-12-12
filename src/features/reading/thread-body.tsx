@@ -13,6 +13,7 @@ import { countWords, threadColors, visibleStitches } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import type { StitchedClient } from "@/data/client";
 import { Button, Popover, PopoverContent, useMediaQuery, useToast } from "@/ui";
+import { FollowButton, PenNameLink } from "@/features/people";
 import { ago, errorToastCopy, wordsLabel, type DisplayStitch } from "./format";
 
 const POEM_FORMS = new Set(["poem", "lyric"]);
@@ -152,11 +153,6 @@ export function ThreadBody({
         const name = bylineName(original);
         const words = countWords(original.text);
         const when = ago(original.createdAt, now).short;
-        const following =
-          me !== null &&
-          original.signature === "named" &&
-          original.penName !== null &&
-          me.following.includes(original.penName);
         const canAct = me !== null && !original.isMine;
 
         const note = (
@@ -195,28 +191,15 @@ export function ThreadBody({
                   {original.isMine ? (
                     <span className="min-w-0 font-mono text-ui text-ink-soft">{name}</span>
                   ) : original.signature === "named" && original.penName !== null ? (
-                    <span className="min-w-0 truncate font-mono text-ui text-thread">
-                      {original.penName}
-                    </span>
+                    <PenNameLink
+                      penName={original.penName}
+                      className="min-w-0 truncate font-mono text-ui text-thread"
+                    />
                   ) : (
                     <span className="min-w-0 font-mono text-ui text-ink-soft">Anonymous</span>
                   )}
                   {canAct && original.signature === "named" && original.penName !== null ? (
-                    <Button
-                      variant="quiet"
-                      size="sm"
-                      aria-pressed={following}
-                      className="shrink-0"
-                      onClick={async () => {
-                        try {
-                          await client.toggleFollow(original.penName as string);
-                        } catch (error) {
-                          fail(error);
-                        }
-                      }}
-                    >
-                      {following ? "Following" : "Follow"}
-                    </Button>
+                    <FollowButton penName={original.penName} />
                   ) : null}
                 </div>
                 <p className="font-mono text-meta text-ink-faint">

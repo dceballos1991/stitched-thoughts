@@ -17,8 +17,19 @@ import {
 import { composeErrorCopy, NO_WORDS_COPY, stitchLimitReason } from "./controls";
 import { NewThreadForm } from "./new-thread-form";
 
-/** The "write" entry point used in the header and the empty feed; opens the new-thread sheet (Dialog desktop, Drawer phone). */
-export function NewThreadButton({ variant = "header" }: { variant?: "header" | "inline" }): React.ReactNode {
+/**
+ * The "write" entry point used in the header and the empty feed; opens the
+ * new-thread sheet (Dialog desktop, Drawer phone). The "seed" variant is the
+ * seed strip's quiet start link; with `startWithSeed` the sheet opens with
+ * "use today's seed" on.
+ */
+export function NewThreadButton({
+  variant = "header",
+  startWithSeed = false,
+}: {
+  variant?: "header" | "inline" | "seed";
+  startWithSeed?: boolean;
+}): React.ReactNode {
   const client = useClient();
   const toast = useToast();
   const router = useRouter();
@@ -30,6 +41,7 @@ export function NewThreadButton({ variant = "header" }: { variant?: "header" | "
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [signatureChoice, setSignatureChoice] = useState<Signature | null>(null);
+  const [useSeedChoice, setUseSeedChoice] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
   const signature: Signature = signatureChoice ?? me?.lastSignature ?? "anonymous";
@@ -44,6 +56,9 @@ export function NewThreadButton({ variant = "header" }: { variant?: "header" | "
   const spoolEmpty = me !== null && left === 0;
 
   function openSheet() {
+    if (startWithSeed) {
+      setUseSeedChoice(true);
+    }
     if (me === null) {
       setSignInOpen(true);
     } else if (spoolEmpty) {
@@ -66,11 +81,12 @@ export function NewThreadButton({ variant = "header" }: { variant?: "header" | "
         title: trimmedTitle === "" ? null : trimmedTitle,
         text: text.trim(),
         signature,
-        useSeed: false,
+        useSeed: useSeedChoice,
       });
       setSheetOpen(false);
       setText("");
       setTitle("");
+      setUseSeedChoice(false);
       toast("thread opened. others can stitch to it now.");
       router.push(`/t/${thread.id}`);
     } catch (error) {
@@ -90,6 +106,8 @@ export function NewThreadButton({ variant = "header" }: { variant?: "header" | "
       text={text}
       onTextChange={setText}
       seed={seed}
+      useSeed={useSeedChoice}
+      onUseSeedChange={setUseSeedChoice}
       count={count}
       limit={limit}
       limitReason={limitReason}
@@ -102,7 +120,11 @@ export function NewThreadButton({ variant = "header" }: { variant?: "header" | "
 
   return (
     <>
-      {variant === "inline" ? (
+      {variant === "seed" ? (
+        <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
+          {seed !== "" ? `start one on ${seed}` : "start one on today’s seed"}
+        </Button>
+      ) : variant === "inline" ? (
         <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
           Start a thread.
         </Button>

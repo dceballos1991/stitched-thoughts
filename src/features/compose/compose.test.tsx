@@ -588,7 +588,10 @@ describe("NewThreadButton", () => {
     expect(document.querySelector('[data-slot="dialog-content"]')).not.toBeNull();
     expect(screen.getByRole("radio", { name: "fragment" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("radio", { name: "anonymous" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText(`today's seed: ${SEED}`)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "use today's seed" }).getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(screen.queryByText(SEED)).toBeNull();
     expect(mediaQueries).toContain("(max-width: 639px), (pointer: coarse)");
   });
 
@@ -647,6 +650,56 @@ describe("NewThreadButton", () => {
     });
     expect(await screen.findByText("thread opened. others can stitch to it now.")).toBeTruthy();
     expect(nav.push).toHaveBeenCalledWith("/t/t-new");
+  });
+
+  it("shows the seed word above the textarea only while the seed toggle is on", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "write" }));
+    await screen.findByPlaceholderText("begin the thread…");
+    expect(screen.queryByText(SEED)).toBeNull();
+
+    const toggle = screen.getByRole("button", { name: "use today's seed" });
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(SEED)).toBeTruthy();
+
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByText(SEED)).toBeNull();
+  });
+
+  it("publishes with the seed when the toggle is on", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    renderWith(client, <NewThreadButton variant="header" />);
+
+    await user.click(screen.getByRole("button", { name: "write" }));
+    await user.click(await screen.findByRole("button", { name: "use today's seed" }));
+    await user.type(screen.getByPlaceholderText("begin the thread…"), "a harbour opening");
+    await user.click(screen.getByRole("button", { name: "open thread" }));
+
+    expect(client.openThread).toHaveBeenCalledWith({
+      form: "fragment",
+      title: null,
+      text: "a harbour opening",
+      signature: "anonymous",
+      useSeed: true,
+    });
+  });
+
+  it("the seed variant opens the sheet with the seed toggle on", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState());
+    renderWith(client, <NewThreadButton variant="seed" startWithSeed />);
+
+    await user.click(screen.getByRole("button", { name: `start one on ${SEED}` }));
+
+    const toggle = await screen.findByRole("button", { name: "use today's seed" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(SEED)).toBeTruthy();
   });
 
   it("sends a null title and the fragment default when neither is chosen", async () => {

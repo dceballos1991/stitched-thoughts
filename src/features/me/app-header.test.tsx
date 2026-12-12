@@ -191,8 +191,26 @@ describe("AppHeader notifications", () => {
     await user.click(screen.getByRole("button", { name: "notifications" }));
 
     expect(client.markNotificationsRead).toHaveBeenCalledTimes(1);
-    const label = await screen.findByText("late_ferry added a stitch to Harbour lights");
-    expect(label.closest("a")?.getAttribute("href")).toBe("/t/t1");
+    const penNameLink = await screen.findByRole("link", { name: "late_ferry", hidden: true });
+    expect(penNameLink.getAttribute("href")).toBe("/w/late_ferry");
+    const threadLink = screen.getByRole("link", { name: "Harbour lights", hidden: true });
+    expect(threadLink.getAttribute("href")).toBe("/t/t1");
+    expect(penNameLink.closest("li")?.textContent).toBe(
+      "late_ferry added a stitch to Harbour lights",
+    );
+  });
+
+  it("links an invited pen name to its profile and names the invitation", async () => {
+    const invited: Notification = { ...unread, id: "n-invited", kind: "invited", penName: "moth" };
+    renderHeader(makeClient(baseState({ notifications: [invited] })));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "notifications" }));
+    const penNameLink = await screen.findByRole("link", { name: "moth", hidden: true });
+    expect(penNameLink.getAttribute("href")).toBe("/w/moth");
+    expect(penNameLink.closest("li")?.textContent).toBe(
+      "moth invited you to add a stitch to Harbour lights",
+    );
+    expect(screen.getByRole("link", { name: "Harbour lights", hidden: true }).getAttribute("href")).toBe("/t/t1");
   });
 
   it("names an anonymous stitcher as someone", async () => {
@@ -200,7 +218,11 @@ describe("AppHeader notifications", () => {
     renderHeader(makeClient(baseState({ notifications: [anonymous] })));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "notifications" }));
-    expect(await screen.findByText("someone added a stitch to Harbour lights")).toBeTruthy();
+    const threadLink = await screen.findByRole("link", { name: "Harbour lights", hidden: true });
+    expect(threadLink.closest("li")?.textContent).toBe(
+      "someone added a stitch to Harbour lights",
+    );
+    expect(screen.queryByRole("link", { name: "someone", hidden: true })).toBeNull();
   });
 
   it("reports a knotted thread with its hands", async () => {
@@ -225,8 +247,9 @@ describe("AppHeader notifications", () => {
     renderHeader(makeClient(baseState({ threads: [makeThread(), knottedThread], notifications: [knotted] })));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "notifications" }));
-    const label = await screen.findByText("Night train was knotted. 2 hands.");
-    expect(label.closest("a")?.getAttribute("href")).toBe("/t/t2");
+    const threadLink = await screen.findByRole("link", { name: "Night train", hidden: true });
+    expect(threadLink.getAttribute("href")).toBe("/t/t2");
+    expect(threadLink.closest("li")?.textContent).toBe("Night train was knotted. 2 hands.");
   });
 
   it("lists notifications newest first, capped at 20, with a short untitled label", async () => {
@@ -258,7 +281,9 @@ describe("AppHeader notifications", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "notifications" }));
 
-    expect(await screen.findByText("someone added a stitch to one two three four five…")).toBeTruthy();
+    expect(
+      await screen.findByRole("link", { name: "one two three four five…", hidden: true }),
+    ).toBeTruthy();
     const items = document.querySelectorAll("li");
     expect(items.length).toBe(20);
     expect(items[0]?.textContent).toBe("someone added a stitch to one two three four five…");

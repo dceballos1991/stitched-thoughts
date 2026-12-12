@@ -1,13 +1,72 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { StitchedClient } from "@/data/client";
+import { StitchedError } from "@/data/errors";
 import { StitchedProvider } from "@/data/provider";
 import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
 import { Toaster } from "@/ui";
 import { Feed } from "./feed";
 import { ThreadView } from "./thread-view";
+
+/*
+ * The people and share packages are built in parallel against stubs; these
+ * doubles exercise this package's usage (props and placement) without
+ * depending on their internals. FollowButton mirrors its contract: hidden
+ * signed out or for me, toggles via the client.
+ */
+vi.mock("@/features/people", async () => {
+  const React = await import("react");
+  const { useClient, useStitched } = await import("@/data/provider");
+  function MockFollowButton({ penName }: { penName: string }) {
+    const client = useClient();
+    const me = useStitched((state) => state.me);
+    if (me === null || me.penName === penName) {
+      return null;
+    }
+    const following = me.following.includes(penName);
+    return React.createElement(
+      "button",
+      {
+        type: "button",
+        "aria-pressed": following,
+        onClick: async () => {
+          try {
+            await client.toggleFollow(penName);
+          } catch {
+            // the double only records the call; failures are the real package's concern
+          }
+        },
+      },
+      following ? "Following" : "Follow",
+    );
+  }
+  return {
+    PenNameLink: ({ penName, className }: { penName: string; className?: string }) =>
+      React.createElement(
+        "a",
+        { href: `/w/${encodeURIComponent(penName)}`, className },
+        penName,
+      ),
+    FollowButton: MockFollowButton,
+  };
+});
+
+vi.mock("@/features/share", async () => {
+  const React = await import("react");
+  return {
+    ShareButton: ({ thread }: { thread: Thread }) =>
+      React.createElement(
+        "button",
+        { type: "button", "aria-label": `share thread ${thread.id}` },
+        "share",
+      ),
+  };
+});
+
+const nav = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push }) }));
 
 const NOW = "2026-12-11T12:00:00.000Z";
 
@@ -94,6 +153,67 @@ const followingThread = makeThread({
   ],
 });
 
+const seedOpeningWords = Array.from({ length: 20 }, (_, i) => `word${i + 1}`).join(" ");
+const seedThread = makeThread({
+  id: "seed-1",
+  seed: "tide",
+  stitches: [
+    makeStitch({ id: "sd1", threadId: "seed-1", text: seedOpeningWords }),
+    makeStitch({ id: "sd2", threadId: "seed-1", hand: "hand-2", text: "A second hand on the seed." }),
+  ],
+});
+
+const inviteThread = makeThread({
+  id: "invite-1",
+  title: "Invite me in",
+  stitches: [
+    makeStitch({
+      id: "i1",
+      threadId: "invite-1",
+      isMine: true,
+      signature: "named",
+      penName: "wren",
+      text: "I opened this thread quietly.",
+    }),
+    makeStitch({
+      id: "i2",
+      threadId: "invite-1",
+      hand: "hand-2",
+      signature: "named",
+      penName: "moth light",
+      text: "A second voice joins.",
+    }),
+    makeStitch({
+      id: "i3",
+      threadId: "invite-1",
+      hand: "hand-3",
+      text: "A third voice, unsigned.",
+    }),
+  ],
+});
+
+const writersThread = makeThread({
+  id: "writers-1",
+  stitches: [
+    makeStitch({
+      id: "w1",
+      threadId: "writers-1",
+      hand: "hand-7",
+      signature: "named",
+      penName: "heron",
+      text: "Heron writes here.",
+    }),
+    makeStitch({
+      id: "w2",
+      threadId: "writers-1",
+      hand: "hand-8",
+      signature: "named",
+      penName: "pale finch",
+      text: "Pale finch writes next.",
+    }),
+  ],
+});
+
 function makeMe(partial: Partial<Me> = {}): Me {
   return {
     id: "me-1",
@@ -135,6 +255,7 @@ function makeFakeClient(initial: ClientState) {
     knot: ReturnType<typeof vi.fn>;
     toggleFollow: ReturnType<typeof vi.fn>;
     toggleKeep: ReturnType<typeof vi.fn>;
+    invite: ReturnType<typeof vi.fn>;
   } = {
     subscribe(listener) {
       listeners.add(listener);
@@ -201,6 +322,12 @@ function renderWith(state: ClientState, ui: ReactNode) {
 
 afterEach(() => {
   cleanup();
+  nav.push.mockClear();
+  try {
+    window.sessionStorage.clear();
+  } catch {
+    // storage unavailable in this environment
+  }
 });
 
 beforeAll(() => {
@@ -214,6 +341,52 @@ beforeAll(() => {
   );
   if (typeof Element.prototype.scrollIntoView !== "function") {
     Element.prototype.scrollIntoView = () => {};
+  }
+  // jsdom has no Popover API, which the sheet components present with. Show and hide by display instead.
+  if (!("showPopover" in HTMLElement.prototype)) {
+    Object.defineProperty(HTMLElement.prototype, "showPopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "block";
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "hidePopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "none";
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "togglePopover", {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        this.style.display = "block";
+        return true;
+      },
+    });
+  }
+  // jsdom has no Web Animations API, which the drawer sheet animates with.
+  if (typeof Element.prototype.animate !== "function") {
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value: () => {
+        const animation = {
+          currentTime: 0,
+          startTime: 0,
+          onfinish: null as null | (() => void),
+          oncancel: null as null | (() => void),
+          finished: Promise.resolve(),
+          pause() {},
+          play() {},
+          cancel() {},
+          finish() {},
+          commitStyles() {},
+        };
+        queueMicrotask(() => {
+          animation.onfinish?.();
+        });
+        return animation;
+      },
+    });
   }
 });
 
@@ -272,6 +445,76 @@ describe("Feed tabs", () => {
     expect(
       screen.getByText("Follow a pen name from any stitch to see their threads here."),
     ).toBeTruthy();
+  });
+});
+
+describe("the seed strip", () => {
+  it("shows today's seed, its explanation, and compact seed rows on the Open tab", () => {
+    renderWith(makeState({ threads: [seedThread, openThread] }), <Feed />);
+
+    expect(screen.getByText("today's seed")).toBeTruthy();
+    expect(screen.getByText("tide")).toBeTruthy();
+    expect(screen.getByText("a word to start from, if you want one")).toBeTruthy();
+
+    const row = screen.getByRole("link", { name: /word1 word2/ });
+    expect(row.getAttribute("href")).toBe("/t/seed-1");
+    expect(row.textContent).toContain("word12…");
+    expect(row.textContent).toContain("2 hands");
+    expect(row.textContent).not.toContain("word13");
+  });
+
+  it("starts a thread on the seed with the toggle on, and publishes with useSeed", async () => {
+    const user = userEvent.setup();
+    const client = renderWith(makeState({ threads: [seedThread] }), <Feed />);
+
+    await user.click(screen.getByRole("button", { name: "start one on tide" }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const toggle = within(dialog).getByRole("button", { name: "use today's seed", hidden: true });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(within(dialog).getByText("tide")).toBeTruthy();
+
+    await user.type(within(dialog).getByPlaceholderText("begin the thread…"), "from the tide");
+    await user.click(within(dialog).getByRole("button", { name: "open thread", hidden: true }));
+
+    expect(client.openThread).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "from the tide", useSeed: true }),
+    );
+    expect(nav.push).toHaveBeenCalledWith("/t/open-1");
+  });
+
+  it("collapses to the seed word and remembers it for the session", async () => {
+    const user = userEvent.setup();
+    const state = makeState({ threads: [seedThread, openThread] });
+    renderWith(state, <Feed />);
+
+    expect(screen.getByRole("link", { name: /word1 word2/ })).toBeTruthy();
+    const hide = screen.getByRole("button", { name: "hide" });
+    expect(hide.getAttribute("aria-expanded")).toBe("true");
+    await user.click(hide);
+
+    expect(screen.queryByRole("link", { name: /word1 word2/ })).toBeNull();
+    expect(screen.queryByText("a word to start from, if you want one")).toBeNull();
+    expect(screen.queryByRole("button", { name: "start one on tide" })).toBeNull();
+    expect(screen.getByText("tide")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "show" }).getAttribute("aria-expanded")).toBe("false");
+
+    cleanup();
+    renderWith(state, <Feed />);
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /word1 word2/ })).toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: "show" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "show" }));
+    expect(await screen.findByRole("link", { name: /word1 word2/ })).toBeTruthy();
+  });
+
+  it("shows the seed word in a seed thread's card meta, and not otherwise", () => {
+    renderWith(makeState(), <ThreadView thread={seedThread} variant="card" />);
+    expect(screen.getByText("seed · tide")).toBeTruthy();
+    cleanup();
+    renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
+    expect(screen.queryByText("seed · tide")).toBeNull();
   });
 });
 
@@ -379,6 +622,27 @@ describe("the reveal", () => {
     const anon = screen.getByRole("button", { name: "stitch 2 of 2 by you, as anonymous" });
     fireEvent.focusIn(anon);
     expect(screen.getByText("you, as anonymous")).toBeTruthy();
+  });
+
+  it("links a named byline to its profile and leaves an anonymous byline plain", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    fireEvent.focusIn(knot);
+    const link = screen.getByRole("link", { name: "moth light" });
+    expect(link.getAttribute("href")).toBe("/w/moth%20light");
+
+    const anonKnot = screen.getByRole("button", { name: "stitch 1 of 3 by Anonymous" });
+    fireEvent.focusIn(anonKnot);
+    expect(screen.getByText("Anonymous")).toBeTruthy();
+  });
+
+  it("hides the follow control signed out", () => {
+    renderWith(makeState({ me: null }), <ThreadView thread={openThread} variant="full" />);
+    const knot = screen.getByRole("button", { name: "stitch 2 of 3 by moth light" });
+    fireEvent.focusIn(knot);
+    expect(screen.queryByRole("button", { name: "Follow" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Following" })).toBeNull();
   });
 
   it("hides a blocked hand's stitches, renumbers the rest, and says so quietly", () => {
@@ -534,6 +798,104 @@ describe("the reveal", () => {
 
     const paragraph = document.querySelector("[data-stitch-text] p");
     expect(paragraph?.className).toContain("whitespace-pre-line");
+  });
+});
+
+describe("inviting a writer", () => {
+  function renderInviteThread(me: Me | null) {
+    return renderWith(
+      makeState({
+        me,
+        threads: [inviteThread, writersThread],
+      }),
+      <ThreadView thread={inviteThread} variant="full" />,
+    );
+  }
+
+  it("lists followed writers first, labelled, filters, and invites with a quiet toast", async () => {
+    const user = userEvent.setup();
+    const client = renderInviteThread(makeMe({ following: ["moth light", "heron"] }));
+
+    await user.click(screen.getByRole("button", { name: "invite a writer" }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    expect(within(dialog).getByText("invite someone to continue")).toBeTruthy();
+
+    const candidates = within(dialog).getAllByRole("button", {
+      name: /^(heron|moth light|pale finch)$/,
+      hidden: true,
+    });
+    expect(candidates.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "heron",
+      "moth light",
+      "pale finch",
+    ]);
+    expect((candidates[0] as HTMLElement).textContent).toContain("following");
+    expect((candidates[2] as HTMLElement).textContent).not.toContain("following");
+
+    const filter = within(dialog).getByPlaceholderText("filter pen names");
+    await user.type(filter, "FIN");
+    expect(within(dialog).getByRole("button", { name: "pale finch", hidden: true })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "heron", hidden: true })).toBeNull();
+    await user.clear(filter);
+
+    await user.click(within(dialog).getByRole("button", { name: "heron", hidden: true }));
+    expect(client.invite).toHaveBeenCalledWith({ threadId: "invite-1", penName: "heron" });
+    expect(await screen.findByText("invited heron.")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("invite someone to continue")).toBeNull(),
+    );
+  });
+
+  it("maps invite errors to quiet copy, never the client message, and stays open", async () => {
+    const user = userEvent.setup();
+    const client = renderInviteThread(makeMe({ following: ["moth light", "heron"] }));
+    client.invite.mockRejectedValueOnce(
+      new StitchedError("not-allowed", "raw invite prose"),
+    );
+
+    await user.click(screen.getByRole("button", { name: "invite a writer" }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    await user.click(within(dialog).getByRole("button", { name: "heron", hidden: true }));
+
+    expect(await screen.findByText("that isn't allowed here.")).toBeTruthy();
+    expect(screen.queryByText("raw invite prose")).toBeNull();
+    expect(screen.getByText("invite someone to continue")).toBeTruthy();
+  });
+
+  it("is hidden for non-participants, signed-out readers, and knotted threads", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    expect(screen.queryByRole("button", { name: "invite a writer" })).toBeNull();
+    cleanup();
+
+    renderInviteThread(null);
+    expect(screen.queryByRole("button", { name: "invite a writer" })).toBeNull();
+    cleanup();
+
+    renderWith(
+      makeState({ threads: [inviteThread, writersThread] }),
+      <ThreadView
+        thread={{ ...inviteThread, knottedAt: hoursAgo(1) }}
+        variant="full"
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "invite a writer" })).toBeNull();
+  });
+});
+
+describe("share placement", () => {
+  it("puts share in a knotted card's meta row, not an open card's", () => {
+    renderWith(makeState(), <ThreadView thread={knottedThread} variant="card" />);
+    expect(screen.getByRole("button", { name: "share thread knotted-1" })).toBeTruthy();
+    cleanup();
+
+    renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
+    expect(screen.queryByRole("button", { name: "share thread open-1" })).toBeNull();
+  });
+
+  it("puts share next to keep in the full thread footer", () => {
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    expect(screen.getByRole("button", { name: "share thread open-1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Keep" })).toBeTruthy();
   });
 });
 
