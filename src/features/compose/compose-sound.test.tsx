@@ -293,6 +293,10 @@ describe("composer typing sounds", () => {
 
 describe("publish sounds", () => {
   it("plays stitch.publish, then day.seal once for the day", async () => {
+    /* The first publish signs named by default (W3), which would open
+       the hand-mark offer over the second write; this test is about
+       the seal, so the offer is already dismissed. */
+    window.localStorage.setItem("st-hand-offer", "dismissed");
     const user = userEvent.setup();
     const client = makeFakeClient(makeState());
     renderComposer(client, makeThread());
@@ -305,7 +309,7 @@ describe("publish sounds", () => {
 
     await user.type(screen.getByPlaceholderText("continue the thread..."), "quiet water");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
-    expect(fake.count("stitch.publish")).toBe(2);
+    await waitFor(() => expect(fake.count("stitch.publish")).toBe(2), { timeout: 2000 });
     await new Promise((resolve) => setTimeout(resolve, 700));
     expect(fake.count("day.seal")).toBe(1);
   });

@@ -441,8 +441,10 @@ describe("the today block (daily line WP1, ruling T1)", () => {
 
     await user.click(screen.getByRole("button", { name: "continue it." }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("today's line.")).toBeTruthy();
-    /* The pinned head typesets quoted, as it stands in the artifact. */
+    /* Wave 2 W8: the head stands inline as the draft's first sentence,
+       with no label over it in the editing surface. */
+    expect(within(dialog).queryByText("today's line.")).toBeNull();
+    expect(dialog.querySelector("[data-daily-line-head-inline]")?.textContent).toContain(LINE_TEXT);
     expect(dialog.textContent).toContain(LINE_TEXT);
   });
 
