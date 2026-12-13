@@ -104,9 +104,25 @@
 }
 
 /* Tall sheets keep a 1rem frame margin instead of bleeding to the
-   top and bottom glass (spacing audit G5). */
+   top and bottom glass (spacing audit G5). The cap also follows the
+   visual viewport the drawer publishes on its host
+   (--visual-viewport-height): 100dvh alone does not shrink when the
+   phone keyboard opens on iOS Safari, so a tall sheet's top would
+   leave the screen; min() keeps the sheet inside the visible area
+   on both iOS (visual viewport shrinks) and Android Chrome (layout
+   viewport and dvh shrink together, so both terms agree). */
 @utility sheet-frame {
-  max-height: calc(100dvh - 2rem);
+  max-height: calc(min(100dvh, var(--visual-viewport-height, 100dvh)) - 2rem);
+}
+
+/* The drawer's keyboard slide (a WAAPI translate on the viewport
+   host, restarted on every visualViewport resize step) makes the
+   sheet lag behind the rising keyboard and then fly to catch up.
+   Suppress it so the sheet rides the keyboard's own animation: the
+   host inset already settles the sheet above the keyboard, once,
+   with no transition of ours on top. */
+[data-slot="drawer-viewport"] {
+  translate: none !important;
 }
 
 /* Bottom placement for the toast region: the safe-area floor, lifted
