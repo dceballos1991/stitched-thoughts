@@ -160,7 +160,11 @@ export function ResponsiveDialogContent({ children, ...props }: ResponsiveDialog
       <>
         <DrawerBackdrop />
         <DrawerContent {...props} initialFocus={props.initialFocus ?? FIRST_CONTROL_SELECTOR}>
-          <DrawerHandle tabIndex={-1} aria-label="resize sheet" />
+          {/* Fixed handle row (audit G3): full-height sheets keep a
+              visible drag pill instead of collapsing it to nothing. */}
+          <div className="flex h-6 items-start justify-center">
+            <DrawerHandle tabIndex={-1} aria-label="resize sheet" />
+          </div>
           {children}
         </DrawerContent>
       </>

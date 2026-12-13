@@ -688,7 +688,7 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
             <span className="font-serif italic text-ink-faint">draw here</span>
           </div>
         ) : null}
-        <div className="absolute right-3 bottom-3 flex items-center gap-2">
+        <div className="absolute right-4 bottom-4 flex items-center gap-3">
           <span
             aria-hidden="true"
             className="pointer-events-none font-mono text-micro text-ink-faint"
@@ -719,13 +719,15 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
         ) : null}
       </div>
 
-      <div aria-live="polite" className="flex min-h-6 items-center">
-        {hint ? (
+      {/* The hint row renders only while a hint speaks (audit H1):
+          no permanently reserved empty band under the pad. */}
+      {hint !== "" ? (
+        <div aria-live="polite" className="flex items-center">
           <Text variant="meta" className="text-ink-faint">
             {hint}
           </Text>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-1">
         <div className="flex items-end gap-2">
@@ -750,7 +752,7 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
               aria-describedby={initialsHint !== null ? `${initialsId}-hint` : undefined}
             />
           </div>
-          <Button variant="secondary" size="sm" disabled={currentPoints !== null} onClick={makeFromInitials}>
+          <Button variant="secondary" size="md" disabled={currentPoints !== null} onClick={makeFromInitials}>
             make a mark
           </Button>
         </div>
@@ -761,8 +763,8 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
         ) : null}
       </div>
 
-      {/* UXME-25: quiet actions rest on their own row; the primary
-          save stands right-aligned on the row below it. */}
+      {/* One action row (audit H2): quiet actions left, the primary
+          save right on the same line, never orphaned below. */}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="quiet" size="sm" onClick={onCancel}>
           {cancelLabel}
@@ -773,8 +775,6 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
         <Button variant="quiet" size="sm" disabled={currentPoints === null && done.length === 0} onClick={startOver}>
           start over
         </Button>
-      </div>
-      <div className="flex">
         <Button variant="primary" size="sm" className="ml-auto" disabled={keepDisabled} onClick={keep}>
           use this mark
         </Button>

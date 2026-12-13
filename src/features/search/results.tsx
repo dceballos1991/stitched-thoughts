@@ -82,7 +82,11 @@ export function HighlightedText({
 // Rows are tabIndex -1 (code#6): focus stays in the combobox input and
 // aria-activedescendant names the row; Tab must never land on an option.
 const rowLink =
-  "block min-h-11 rounded-xs px-2 py-2 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash";
+  "block min-h-11 rounded-xs px-3 py-2 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash";
+/* Thread rows carry three lines; py-3 keeps title, snippet and byline
+   from crowding the next row (audit Q3). */
+const threadRowLink =
+  "block min-h-11 rounded-xs px-3 py-3 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash";
 const rowActive = "bg-ink-wash";
 
 type RowProps = {
@@ -198,7 +202,7 @@ function ThreadRowInner({
       href={`/t/${card.id}`}
       onClick={onNavigate}
       onMouseEnter={() => onActivate(rowIndex)}
-      className={active ? `${rowLink} ${rowActive}` : rowLink}
+      className={active ? `${threadRowLink} ${rowActive}` : threadRowLink}
     >
       <span className="block font-serif text-title text-ink">{heading}</span>
       {matchedTag !== null ? (
@@ -207,7 +211,7 @@ function ThreadRowInner({
         </span>
       ) : null}
       {snippet !== null ? (
-        <span className="mt-1 block font-serif text-piece whitespace-pre-line text-ink-soft">
+        <span className="mt-1.5 block font-serif text-piece whitespace-pre-line text-ink-soft">
           <HighlightedText text={snippet.text} ranges={snippet.ranges} />
         </span>
       ) : null}
@@ -306,7 +310,7 @@ export function ResultsGroups({
         key={`see-all-${groupKey}`}
         href={seeAllHref}
         onClick={onNavigate}
-        className="inline-flex min-h-11 items-center px-2 font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+        className="inline-flex min-h-11 items-center px-3 font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
       >
         see all.
       </Link>
@@ -318,10 +322,10 @@ export function ResultsGroups({
       if (writers.length === 0) return null;
       return (
         <section key="writers" role="group" aria-labelledby={`${idPrefix}-writers-label`}>
-          <Text as="h2" variant="micro" id={`${idPrefix}-writers-label`} className="px-2">
+          <Text as="h2" variant="micro" id={`${idPrefix}-writers-label`} className="px-3">
             writers
           </Text>
-          <div className="mt-1 flex flex-col">
+          <div className="mt-2 flex flex-col">
             {writers.map((writer, index) => {
               const rowIndex = bases.writer + index;
               return (
@@ -344,10 +348,10 @@ export function ResultsGroups({
       if (tags.length === 0) return null;
       return (
         <section key="tags" role="group" aria-labelledby={`${idPrefix}-tags-label`}>
-          <Text as="h2" variant="micro" id={`${idPrefix}-tags-label`} className="px-2">
+          <Text as="h2" variant="micro" id={`${idPrefix}-tags-label`} className="px-3">
             tags
           </Text>
-          <div className="mt-1 flex flex-col">
+          <div className="mt-2 flex flex-col">
             {tags.map((tag, index) => {
               const rowIndex = bases.tag + index;
               return (
@@ -369,10 +373,10 @@ export function ResultsGroups({
     if (threads.length === 0) return null;
     return (
       <section key="threads" role="group" aria-labelledby={`${idPrefix}-threads-label`}>
-        <Text as="h2" variant="micro" id={`${idPrefix}-threads-label`} className="px-2">
+        <Text as="h2" variant="micro" id={`${idPrefix}-threads-label`} className="px-3">
           threads
         </Text>
-        <div className="mt-1 flex flex-col">
+        <div className="mt-2 flex flex-col">
           {threads.map((result, index) => {
             const rowIndex = bases.thread + index;
             return (
@@ -448,7 +452,7 @@ export function SearchStartPoints({
   onPick: (query: string) => void;
 }): ReactNode {
   return (
-    <div className="flex flex-col gap-3 px-2">
+    <div className="flex flex-col gap-3 px-3">
       {seed !== "" ? (
         <p className="font-mono text-meta text-ink-faint">
           today&rsquo;s seed.{" "}
@@ -484,5 +488,5 @@ export function SearchStartPoints({
 
 /** Shown when a search, once letters are in, finds nothing. */
 export function NoResultsLine(): ReactNode {
-  return <p className="px-2 font-mono text-ui text-ink-soft">nothing here yet. try fewer letters.</p>;
+  return <p className="px-3 font-mono text-ui text-ink-soft">nothing here yet. try fewer letters.</p>;
 }

@@ -180,7 +180,7 @@ describe("ShareButton", () => {
     const content = document.querySelector('[data-slot="dialog-content"]') as HTMLElement;
     expect(content).not.toBeNull();
     expect(content.className).toContain("overflow-y-auto");
-    expect(content.className).toContain("max-h-dvh");
+    expect(content.className).toContain("sheet-frame");
     const closes = screen.getAllByRole("button", { name: "close", hidden: true });
     expect(closes.length).toBeGreaterThan(0);
     expect(closes.every((close) => content.contains(close))).toBe(true);
