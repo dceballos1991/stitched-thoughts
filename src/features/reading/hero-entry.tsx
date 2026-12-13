@@ -15,14 +15,10 @@
 // publish, keeping the draft). Words typed here autosave as the
 // resting new-thread draft, preserving any title, tags, form or
 // signing already kept aside, exactly as the sheet's own autosave
-// does. Two quiet text actions under the line carry today's givens
-// (they replace the old today block lower on home): "continue
-// today's line." opens the sheet pinned to today's line, and "use
-// the seed: glove." opens it with the seed woven in at the end. On
-// phones the line takes the full column width a step smaller and
-// "open thread" sits right-aligned under its rule. At zero words
-// left the line stills and today's givens stand readable without
-// their doors.
+// does. Today's givens stand in their own sections below this entry
+// (see today-sections.tsx). On phones the line takes the full
+// column width a step smaller and "open thread" sits right-aligned
+// under its rule. At zero words left the line stills.
 import {
   useEffect,
   useId,
@@ -36,13 +32,12 @@ import { ArrowRight } from "lucide-react";
 import { wordsLeftToday } from "@/domain/rules";
 import type { Draft, NewThreadDraft } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
-import { Button, FloatInText, FloatTextarea, cx, useAutoType, useMediaQuery, useToast } from "@/ui";
+import { Button, FloatInText, FloatTextarea, useAutoType, useMediaQuery, useToast } from "@/ui";
 import { NewThreadHeroOpener, type HeroOpenIntent } from "@/features/compose";
 import {
   DRAFT_DISCARD_FAILED_COPY,
   DRAFT_SAVE_DEBOUNCE_MS,
   DRAFT_SAVE_FAILED_COPY,
-  textUsesSeed,
 } from "@/features/compose/controls";
 import { useTypingSound } from "@/features/compose/sound-hooks";
 
@@ -68,82 +63,23 @@ function sampleOpenings(seed: string): string[] {
   return samples;
 }
 
-/**
- * One quiet text action under the line naming a today-given and its
- * action — no box, just the kit's quiet button at a 44px tap height
- * on every width, so the row reads as prose with two doors in it
- * ("continue today's line." · "use the seed: glove."). A filled
- * given (the seed already in the words) stands underlined in ink.
- * The line's own words ride in the aria-label, where screen readers
- * meet the choice whole.
- */
-function HeroChip({
-  ariaLabel,
-  filled = false,
-  onClick,
-  children,
-}: {
-  ariaLabel: string;
-  filled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}): ReactNode {
-  return (
-    <Button
-      type="button"
-      variant="quiet"
-      size="sm"
-      aria-label={ariaLabel}
-      onClick={onClick}
-      /* text-micro one step under the sm button's meta, without the
-         micro tracking (its 0.08em would widen the row back out), so
-         the two actions and their middot hold one row at phone widths. */
-      className={cx(
-        "min-h-11 min-w-0 max-w-full px-0 text-micro tracking-normal",
-        filled ? "text-ink underline decoration-rule-strong underline-offset-4" : "text-ink-soft",
-      )}
-    >
-      {children}
-    </Button>
-  );
-}
-
-/** At zero words left the line stills, as the old prompt did, and
- *  today's givens stay readable under it without their doors. */
-function SpoolSpentNote({
-  lineText,
-  seed,
-}: {
-  lineText: string | null;
-  seed: string;
-}): ReactNode {
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="font-serif text-title italic text-ink-faint">no words left today.</p>
-      {lineText !== null && lineText.trim() !== "" ? (
-        <p className="font-serif text-piece italic text-ink-soft">{lineText}</p>
-      ) : null}
-      {seed !== "" ? (
-        <p className="font-mono text-meta text-ink-faint">
-          today&apos;s seed{" "}
-          <span className="font-serif text-ui italic text-ink-soft">{seed}</span>
-        </p>
-      ) : null}
-    </div>
-  );
+/** At zero words left the line stills, as the old prompt did; today's
+ *  givens stay readable in their sections below. */
+function SpoolSpentNote(): ReactNode {
+  return <p className="font-serif text-title italic text-ink-faint">no words left today.</p>;
 }
 
 /**
  * The hero start-a-thread entry: a borderless writing line. The
  * hairline under it firms on focus, the small quiet button wakes
- * only once words exist, and today's givens ride as chips below.
+ * only once words exist. Today's givens stand in their own
+ * sections below (today-sections.tsx).
  */
 export function HeroEntry(): ReactNode {
   const client = useClient();
   const toast = useToast();
   const me = useStitched((state) => state.me);
   const seed = useStitched((state) => state.seed);
-  const todayLine = useStitched((state) => state.dailyLine ?? null);
   const drafts = useStitched((state) => state.drafts ?? EMPTY_DRAFTS);
   const spoolSpent = me !== null && wordsLeftToday(me) === 0;
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -285,15 +221,12 @@ export function HeroEntry(): ReactNode {
         ? ""
         : (samples[0] ?? "begin the thread...");
 
-  const openHero = (kind: "plain" | "line" | "seed"): void => {
+  const openHero = (): void => {
     setSuspended(true);
     openerRef.current?.({
       text: textValue,
-      dailyLineId:
-        kind === "line" && todayLine !== null && todayLine.text.trim() !== ""
-          ? todayLine.id
-          : null,
-      insertSeed: kind === "seed",
+      dailyLineId: null,
+      insertSeed: false,
       liveSession: dirtyRef.current,
     });
   };
@@ -339,7 +272,7 @@ export function HeroEntry(): ReactNode {
               !event.nativeEvent.isComposing
             ) {
               event.preventDefault();
-              openHero("plain");
+              openHero();
             }
           }}
           onFocus={() => {
@@ -367,27 +300,6 @@ export function HeroEntry(): ReactNode {
     </div>
   );
 
-  const hasLine = todayLine !== null && todayLine.text.trim() !== "";
-  const lineChip =
-    hasLine && todayLine !== null ? (
-      <HeroChip
-        ariaLabel={`continue today's line: ${todayLine.text}.`}
-        onClick={() => openHero("line")}
-      >
-        continue today&apos;s line.
-      </HeroChip>
-    ) : null;
-  const seedChip =
-    seed !== "" ? (
-      <HeroChip
-        ariaLabel={`use today's seed, ${seed}.`}
-        filled={textUsesSeed(textValue, seed)}
-        onClick={() => openHero("seed")}
-      >
-        use the seed: {seed}.
-      </HeroChip>
-    ) : null;
-  const hasChips = lineChip !== null || seedChip !== null;
   const srHint = (
     <p id={hintId} className="sr-only">
       write the first words here. press enter to open a new thread sheet with them.
@@ -399,11 +311,11 @@ export function HeroEntry(): ReactNode {
       ref={sectionRef}
       data-hero=""
       aria-label="start a thread"
-      className="mb-10"
+      className="mb-8 sm:mb-10"
     >
       <NewThreadHeroOpener heroOpenRef={openerRef} />
       {spoolSpent ? (
-        <SpoolSpentNote lineText={todayLine?.text ?? null} seed={seed} />
+        <SpoolSpentNote />
       ) : (
         <>
           {/* Below sm the line takes the full column width on its own
@@ -421,7 +333,7 @@ export function HeroEntry(): ReactNode {
                 variant="quiet"
                 size="sm"
                 disabled={!hasWords}
-                onClick={() => openHero("plain")}
+                onClick={() => openHero()}
                 aria-label="open a new thread sheet with these words"
                 className="min-h-11 shrink-0 sm:min-h-0"
               >
@@ -430,26 +342,11 @@ export function HeroEntry(): ReactNode {
               </Button>
             </div>
           </div>
-          {hasChips || hasWords ? (
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-              {lineChip}
-              {lineChip !== null && seedChip !== null ? (
-                /* The middot stands only where the row can hold one
-                   line (xs and up); below that the actions stack on
-                   their own rows and a trailing dot would dangle. */
-                <span aria-hidden="true" className="hidden font-mono text-micro text-ink-faint xs:inline">
-                  ·
-                </span>
-              ) : null}
-              {seedChip}
-              {hasWords ? (
-                <span
-                  aria-hidden="true"
-                  className="ml-auto hidden font-mono text-meta text-ink-faint sm:inline"
-                >
-                  enter to open.
-                </span>
-              ) : null}
+          {hasWords ? (
+            <div className="mt-2 hidden justify-end sm:flex">
+              <span aria-hidden="true" className="font-mono text-meta text-ink-faint">
+                enter to open.
+              </span>
             </div>
           ) : null}
         </>

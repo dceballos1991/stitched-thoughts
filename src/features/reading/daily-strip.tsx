@@ -8,9 +8,9 @@
 // Eligibility is stated per row in a quiet footer; stitching a door
 // refills its slot with the next waiting thread.
 //
-// Wave 2b removed the today block that used to carry this strip (and
-// the seed strip inside it): today's line and seed now ride the home
-// hero entry's chips above the tabs (see hero-entry.tsx).
+// Today's line and seed stand in their own sections above the tabs
+// (see today-sections.tsx); this strip keeps its place at the head
+// of the Open tab.
 import { useMemo } from "react";
 import { canAddStitch, dailyDoors, openBucket } from "@/domain/rules";
 import type { OpenBucket } from "@/domain/rules";

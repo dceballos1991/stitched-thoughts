@@ -903,7 +903,7 @@ describe("AppHeader narrow-width structure", () => {
        least 8px of air from search at 320px with 44px targets (b2). */
     const bar = screen.getByText("Stitched Thoughts").parentElement;
     expect(bar?.className).toContain("pl-2");
-    expect(bar?.className).toContain("xs:pl-10");
+    expect(bar?.className).toContain("xs:pl-8");
     expect(bar?.className).toContain("sm:pl-12");
     expect(bar?.className).toContain("wide:pl-6");
     /* Signed in at 320px the right padding steps down so the account

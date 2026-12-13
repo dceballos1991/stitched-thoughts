@@ -203,7 +203,7 @@ export function ProfilePage(props: {
       ) : (
         <div className="flex flex-col divide-y divide-rule">
           {profile.threads.map((card) => (
-            <div key={card.id} className="py-10 first:pt-4 last:pb-2">
+            <div key={card.id} className="py-10 first:pt-0 last:pb-2">
               <FeedCardView card={card} />
             </div>
           ))}

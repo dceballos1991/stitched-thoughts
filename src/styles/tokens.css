@@ -28,8 +28,8 @@
 
   /* typewriter float (src/ui/motion): a fresh grapheme rises this far,
      over this long, each staggered sibling one step behind the last */
-  --st-float-duration: 460ms;
-  --st-float-rise: 0.34em;
+  --st-float-duration: 600ms;
+  --st-float-rise: 0.54em;
   --st-float-step: 26ms;
   --st-float-blur: 1.5px;
 

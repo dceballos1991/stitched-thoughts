@@ -14,7 +14,7 @@ export default function NotFound() {
   return (
     <>
       <AppHeader />
-      <main className="mx-auto max-w-column px-6 pb-24 pt-10">
+      <main className="mx-auto max-w-column pl-8 pr-4 pb-16 pt-10 sm:pl-12 wide:pl-6">
         <h1 className="font-serif text-display text-ink">this isn&apos;t here.</h1>
         <p className="mt-6">
           <Link

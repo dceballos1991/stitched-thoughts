@@ -313,41 +313,11 @@ describe("hero writing and the sheet", () => {
     expect((opening as HTMLTextAreaElement).value).toBe("words from an earlier visit");
   });
 
-  it("the line chip opens the sheet pinned to today's line over the hero words", async () => {
-    const user = userEvent.setup();
-    renderHero(makeState({ me: null }));
-    const box = heroTextarea();
-    await user.type(box, "already past the pier");
-    await user.click(screen.getByRole("button", { name: /continue today's line/i }));
-    const opening = await screen.findByLabelText("opening stitch");
-    expect(opening.textContent).toContain("already past the pier");
-    /* Today's line stands as the literal first sentence, inline. */
-    const head = document.querySelector<HTMLElement>("[data-daily-line-head-inline]");
-    expect(head?.textContent).toContain(LINE_TEXT);
-  });
-
-  it("the seed chip opens the sheet with the seed woven in", async () => {
-    const user = userEvent.setup();
-    renderHero(makeState({ me: null }));
-    await user.click(screen.getByRole("button", { name: /use today's seed/i }));
-    const opening = await screen.findByLabelText("opening stitch");
-    expect((opening as HTMLTextAreaElement).value).toContain("glove");
-  });
-
-  it("the givens stand as quiet text actions, the line a step smaller on phones", () => {
+  it("today's givens no longer ride the hero as chips; they stand in their sections below", () => {
     renderHero(makeState());
-    const lineChip = screen.getByRole("button", { name: /continue today's line/i });
-    expect(lineChip.textContent).toBe("continue today's line.");
-    /* Quiet text, no box, a 44px tap height at every width. */
-    expect(lineChip.className).toContain("min-h-11");
-    expect(lineChip.className).toContain("text-micro");
-    expect(lineChip.className).toContain("border-transparent");
-    expect(lineChip.className).not.toContain("bg-paper-sunken");
-    const seedChip = screen.getByRole("button", { name: /use today's seed/i });
-    expect(seedChip.textContent).toBe("use the seed: glove.");
-    expect(seedChip.className).toContain("min-h-11");
-    /* One row of prose: a middot stands between the two actions. */
-    expect(document.querySelector("[data-hero]")?.textContent).toContain("·");
+    expect(screen.queryByRole("button", { name: /continue today's line/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /use today's seed/i })).toBeNull();
+    expect(screen.queryByText(/use the seed:/)).toBeNull();
     /* The line steps down below sm (full width, samples in two
        lines) and keeps title size from sm up. */
     const box = heroTextarea();
@@ -355,6 +325,9 @@ describe("hero writing and the sheet", () => {
     expect(box.className).toContain("sm:text-title");
     const openThread = screen.getByRole("button", { name: /open a new thread sheet/i });
     expect(openThread.className).toContain("min-h-11");
+    /* The hero's bottom gap steps in on phones (sp-home F1). */
+    expect(document.querySelector("[data-hero]")?.className).toContain("mb-8");
+    expect(document.querySelector("[data-hero]")?.className).toContain("sm:mb-10");
   });
 
   it("the open-thread button opens the sheet prefilled", async () => {
@@ -367,7 +340,7 @@ describe("hero writing and the sheet", () => {
     expect((opening as HTMLTextAreaElement).value).toBe("she kept the blue cup");
   });
 
-  it("at zero words left the line stills and the chips stand down", () => {
+  it("at zero words left the line stills and the doors stand down", () => {
     renderHero(makeState({ me: makeMe({ wordsUsedToday: 100 }) }));
     expect(screen.getByText("no words left today.")).not.toBeNull();
     expect(document.querySelector("[data-hero] textarea")).toBeNull();
