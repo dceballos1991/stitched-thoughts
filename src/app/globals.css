@@ -120,6 +120,13 @@
 }
 
 /* fades long feed cards into the paper (a colour overlay shows a hard edge on the texture) */
+/* Bottom padding that never sits inside the phone's home-indicator
+   band: the spacing step, or the safe-area inset when that is larger.
+   pb-safe-4 on a sheet = at least 1rem, more on notched phones. */
+@utility pb-safe-* {
+  padding-bottom: max(--spacing(--value(integer)), env(safe-area-inset-bottom));
+}
+
 @utility mask-fade-b {
   mask-image: linear-gradient(to bottom, black 55%, transparent 98%);
 }

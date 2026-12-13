@@ -77,6 +77,9 @@ export const viewport: Viewport = {
     { media: "(prefers-color-scheme: light)", color: "#f5f2ea" },
     { media: "(prefers-color-scheme: dark)", color: "#181612" },
   ],
+  // Lets env(safe-area-inset-*) report the home-indicator band, so
+  // sheets, the stitch dock and toasts can sit clear of it (pb-safe-*).
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
