@@ -848,6 +848,11 @@ function partProgress(order: number, growth: number): number {
   return clamp01((growth - order * 0.72) / Math.max(0.12, 1 - order * 0.72));
 }
 
+/** Growth reveal of one part (0..1) — shared with the GL tessellator. */
+export function partProgressOf(order: number, growth: number): number {
+  return partProgress(order, growth);
+}
+
 type PtPx = { x: number; y: number };
 
 /** Deterministic 0..1 hash for dry-brush breakup (stable across frames). */
@@ -879,6 +884,11 @@ function windOffsetPx(
 function leafProfile(t: number, blade: boolean): number {
   const shaped = blade ? Math.pow(t, 1.35) : Math.pow(t, 0.8);
   return Math.pow(Math.max(0, Math.sin(Math.PI * shaped)), blade ? 0.65 : 0.8);
+}
+
+/** Leaf width profile — shared with the GL tessellator. */
+export function leafProfileOf(t: number, blade: boolean): number {
+  return leafProfile(t, blade);
 }
 
 /**
@@ -1401,6 +1411,37 @@ function grownForPlant(
   return grown;
 }
 
+/** One faint root hair under the soil line (p9), in base-relative px (y down). */
+export type RootSegment = {
+  points: Array<[number, number]>;
+  halfWidth: number;
+  alpha: number;
+};
+
+/** Root polylines for a plant — shared by the 2D brush and the GL tessellator. */
+export function rootSegments(seed: number, rootLen: number, unit: number, growth: number): RootSegment[] {
+  if (rootLen <= 0 || growth <= 0.05) {
+    return [];
+  }
+  const rand = mulberry32((seed ^ 0x9e37) >>> 0);
+  const segments: RootSegment[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const off = (i - 1) * rootLen * 0.24;
+    const len = rootLen * (i === 1 ? 1 : 0.6 + rand() * 0.22);
+    const drift = (rand() - 0.5) * rootLen * 0.55;
+    segments.push({
+      points: [
+        [off, 1],
+        [off + drift * 0.4, len * 0.55],
+        [off + drift, len],
+      ],
+      halfWidth: Math.max(0.3, (i === 1 ? 0.45 : 0.325) * unit),
+      alpha: (i === 1 ? 0.09 : 0.06) * growth,
+    });
+  }
+  return segments;
+}
+
 /** Faint roots under the soil line (p9), very low alpha, beneath foot plants. */
 function drawRoots(
   ctx: CanvasRenderingContext2D,
@@ -1412,31 +1453,16 @@ function drawRoots(
   unit: number,
   growth: number,
 ): void {
-  if (rootLen <= 0 || growth <= 0.05) {
-    return;
-  }
-  const rand = mulberry32((seed ^ 0x9e37) >>> 0);
   ctx.lineCap = "round";
-  for (let i = 0; i < 3; i += 1) {
-    const off = (i - 1) * rootLen * 0.24;
-    const len = rootLen * (i === 1 ? 1 : 0.6 + rand() * 0.22);
-    const drift = (rand() - 0.5) * rootLen * 0.55;
-    const mx = x + off + drift * 0.4;
-    const my = yBase + len * 0.55;
-    const ex = x + off + drift;
-    const ey = yBase + len;
-    const alpha = (i === 1 ? 0.09 : 0.06) * growth;
-    withAlpha(ctx, alpha, () => {
+  for (const seg of rootSegments(seed, rootLen, unit, growth)) {
+    withAlpha(ctx, seg.alpha, () => {
       ctx.strokeStyle = palette.ink;
-      ctx.lineWidth = Math.max(0.6, (i === 1 ? 0.9 : 0.65) * unit);
+      ctx.lineWidth = seg.halfWidth * 2;
       ctx.beginPath();
-      ctx.moveTo(x + off, yBase + 1);
-      ctx.lineTo(mx, my);
-      ctx.stroke();
-      ctx.lineWidth = Math.max(0.6, 0.7 * unit);
-      ctx.beginPath();
-      ctx.moveTo(mx, my);
-      ctx.lineTo(ex, ey);
+      seg.points.forEach(([px, py], i) => {
+        if (i === 0) ctx.moveTo(x + px, yBase + py);
+        else ctx.lineTo(x + px, yBase + py);
+      });
       ctx.stroke();
     });
   }
@@ -1450,25 +1476,51 @@ const KIND_SPECIES: Record<string, BorderSpecies> = {
   flower: "flower",
 };
 
-/** Draw one plant at its grown fraction for `now`. `forceOpen` blooms buds (the printed postcard). */
-export function drawPlant(
-  ctx: CanvasRenderingContext2D,
-  palette: GardenPalette,
+/**
+ * Where one plant stands at `now`: its grown geometry resolved for the
+ * gutter it landed in, the drawing origin, rest size, squash, ink and
+ * height fade. Shared by the 2D brush (`drawPlant`) and the GL
+ * tessellator, so both renderers place every plant identically.
+ * Returns null while the plant has not sprouted yet. Stones and
+ * pebbles have no placement (they draw through the legacy brush).
+ */
+export type PlantPlacement = {
+  grown: GrownBorderPlant;
+  /** drawing origin in sheet px (the plant base after any ground raise) */
+  x: number;
+  y: number;
+  /** soil-line base before the ground-band growth rise (gust field input) */
+  baseY: number;
+  /** rest drawing pixels per grown unit (before the growth overshoot) */
+  unitPx: number;
+  squashX: number;
+  inkScale: number;
+  /** bud opening 0..1 for flower/herb species */
+  open: number;
+  stretchY: number;
+  fadeTop: number;
+  tilt: number;
+  atFoot: boolean;
+  rootLen: number;
+  /** full rest height in px (grown.height * unitPx * stretchY) */
+  fullH: number;
+  growth: number;
+  matureBucket: number;
+  mature: boolean;
+  hasWord: boolean;
+  /** geom.unit at placement time (export scale; 1 on the live sheet) */
+  unit: number;
+};
+
+export function placePlant(
   plant: Plant,
   geom: GardenGeom,
   now: number,
   forceOpen: boolean,
-  look: GardenLookId | GardenLook = DEFAULT_LOOK_ID,
-): void {
-  const lookObj = lookById(look);
-  const lookId = lookIdOf(look);
-  if (plant.kind === "stone" || plant.kind === "pebbles") {
-    drawLegacyPlant(ctx, palette, plant, geom, now, forceOpen);
-    return;
-  }
+): PlantPlacement | null {
   const growth = growthOf(plant, now);
   if (growth <= 0.01) {
-    return;
+    return null;
   }
   const tall = geom.tall === true;
   const unit = geom.unit;
@@ -1716,6 +1768,95 @@ export function drawPlant(
         ? 0.6
         : 0.7
     : 0;
+  return {
+    grown,
+    x: drawX,
+    y,
+    baseY,
+    unitPx,
+    squashX,
+    inkScale,
+    open,
+    stretchY,
+    fadeTop,
+    tilt,
+    atFoot,
+    rootLen,
+    fullH,
+    growth,
+    matureBucket,
+    mature,
+    hasWord,
+    unit,
+  };
+}
+
+/**
+ * Stem overshoot while growing: the plant stretches a few percent past
+ * its rest size near the end of growth, then settles. 1 at rest.
+ */
+export function plantDisplayScale(plant: Plant, now: number): number {
+  const rawGrowth = rawGrowthOf(plant, now);
+  return rawGrowth >= 1
+    ? 1
+    : 0.3 + 0.7 * Math.max(0.1, easeOutBack(clamp01(rawGrowth * 1.02)));
+}
+
+/** Draw one plant at its grown fraction for `now`. `forceOpen` blooms buds (the printed postcard). */
+export function drawPlant(
+  ctx: CanvasRenderingContext2D,
+  palette: GardenPalette,
+  plant: Plant,
+  geom: GardenGeom,
+  now: number,
+  forceOpen: boolean,
+  look: GardenLookId | GardenLook = DEFAULT_LOOK_ID,
+): void {
+  const lookObj = lookById(look);
+  const lookId = lookIdOf(look);
+  if (plant.kind === "stone" || plant.kind === "pebbles") {
+    drawLegacyPlant(ctx, palette, plant, geom, now, forceOpen);
+    return;
+  }
+  const placed = placePlant(plant, geom, now, forceOpen);
+  if (placed === null) {
+    return;
+  }
+  const {
+    grown,
+    x: drawX,
+    y,
+    unitPx,
+    squashX,
+    inkScale,
+    open,
+    stretchY,
+    fadeTop,
+    tilt,
+    atFoot,
+    rootLen,
+    fullH,
+    growth,
+    matureBucket,
+    hasWord,
+    unit,
+  } = placed;
+  // Always alive (garden-v2): each grown plant breathes from its base
+  // on its own slow phase, amplitude growing with its height, and a
+  // travelling gust bends it further as the front passes. The bitmap
+  // path rotates the cached bitmap about the base; the vector path
+  // adds the same bend through sway plus a height-scaled gust shear.
+  const still = now > 1e12;
+  const swayAmp = 0.005 + Math.min(0.018, fullH * 0.0001);
+  const swayPhase = (plant.seed % 628) / 100;
+  const sway = still
+    ? 0
+    : Math.sin(now * 0.0008 + swayPhase) * swayAmp * Math.min(1, growth * 1.4);
+  const gust = still ? 0 : gustStrengthAt(drawX, placed.baseY, geom.w, geom.h, now);
+  const gustBend = still ? 0 : gust * 0.05 * gustDirection(now);
+  const gustPx = still ? 0 : gust * fullH * 0.16 * gustDirection(now);
+  const displayUnitPx = unitPx * plantDisplayScale(plant, now);
+  const windTime = now > 1e12 ? undefined : now;
   if (growth >= 0.999) {
     const openBucket =
       grown.species !== "flower" && grown.species !== "herb" ? 2 : open < 0.45 ? 0 : open < 0.85 ? 1 : 2;
