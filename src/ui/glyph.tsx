@@ -1,89 +1,49 @@
 import {
   ArrowLeft,
-  ArrowLeftRight,
-  ArrowRight,
-  ArrowUpRight,
-  Check,
   ChevronDown,
-  Copy,
+  CircleUserRound,
   Download,
-  Image,
   Info,
-  Leaf,
-  Link2,
   LogOut,
-  Pause,
-  Pencil,
-  Smartphone,
-  Sprout,
-  Plus,
-  Printer,
   Settings,
   Share2,
-  Undo2,
-  User,
-  X,
+  Sprout,
   type LucideIcon,
 } from "lucide-react";
 import { cx } from "./cx";
 
-/* btn-c (GLYPH-LED): every standalone text action leads with a small
-   purposeful glyph in the mono UI face. The glyph inherits the label's
-   ink tier (currentColor), sizes itself to the label (1.05em in
-   globals.css), and nudges toward its direction on press — see the
-   [data-glyph] rules in globals.css. Inline prose links never carry
-   one; their underline is the affordance. */
+/* Established symbols only (colour-audit icon rule): a glyph appears
+   only where it is the app's established symbol for the action and
+   adds meaning the word alone doesn't carry — the back arrow on back
+   links, share on share actions, download on "save as image", the
+   account menu's five suited icons, and the disclosure chevron on
+   the account trigger (a pen name alone doesn't say "menu"). Text
+   actions otherwise carry no leading glyph: the fine underline is
+   the touch signal. The glyph inherits the label's ink tier
+   (currentColor), sizes itself to the label (1.05em in globals.css),
+   and nudges toward its direction on press — see the [data-glyph]
+   rules in globals.css. */
 export type GlyphName =
-  | "arrow-right"
   | "arrow-left"
-  | "arrow-up-right"
-  | "link"
-  | "copy"
   | "share"
-  | "plus"
-  | "check"
   | "download"
-  | "image"
-  | "printer"
-  | "x"
-  | "undo"
-  | "swap"
   | "chevron-down"
-  | "leaf"
   | "gear"
   | "person"
   | "sprout"
   | "info"
-  | "sign-out"
-  | "pencil"
-  | "pause"
-  | "phone";
+  | "sign-out";
 
 const glyphIcons: Record<GlyphName, LucideIcon> = {
-  "arrow-right": ArrowRight,
   "arrow-left": ArrowLeft,
-  "arrow-up-right": ArrowUpRight,
-  link: Link2,
-  copy: Copy,
   share: Share2,
-  plus: Plus,
-  check: Check,
   download: Download,
-  image: Image,
-  printer: Printer,
-  x: X,
-  undo: Undo2,
-  swap: ArrowLeftRight,
   "chevron-down": ChevronDown,
-  leaf: Leaf,
   gear: Settings,
-  person: User,
+  person: CircleUserRound,
   sprout: Sprout,
   info: Info,
   "sign-out": LogOut,
-  pencil: Pencil,
-  pause: Pause,
-  phone: Smartphone,
 };
 
 export function Glyph({ name, className }: { name: GlyphName; className?: string }) {

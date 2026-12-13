@@ -199,12 +199,13 @@ function SharePrimaryFooter({
       <div className={narrow ? undefined : "flex justify-end"}>
         <Button
           variant="primary"
-          glyph="download"
+
           className={narrow ? "w-full" : undefined}
           disabled={busy}
           aria-busy={busy}
           onClick={onSaveImage}
         >
+          <Glyph name="download" />
           {busy ? "making the image..." : "save as image"}
         </Button>
       </div>
@@ -398,17 +399,30 @@ export function ShareButton({
       {hideTrigger ? null : (
         <ResponsiveDialogTrigger
           render={
-            <IconButton
-              aria-label="share this thread"
-              className={`min-h-11 min-w-11 ${withLabel ? "gap-2 px-3" : ""} ${triggerClassName ?? ""}`}
-            >
-              <Glyph name="share" />
-              {withLabel ? (
-                <span aria-hidden="true" className="font-mono">
-                  share.
-                </span>
-              ) : null}
-            </IconButton>
+            withLabel ? (
+              /* Labelled share is a role-3 text action at meta size:
+                 ink, fine rule at rest. The share glyph stays (the
+                 colour-audit icon rule protects it on the header
+                 "share." and on "share this thread."). The thread-end
+                 repeat is the role-2 secondary button instead. */
+              <Button
+                type="button"
+                variant="quiet"
+                size="sm"
+                className={triggerClassName ?? undefined}
+                aria-label="share this thread"
+              >
+                <Glyph name="share" />
+                share.
+              </Button>
+            ) : (
+              <IconButton
+                aria-label="share this thread"
+                className={`min-h-11 min-w-11 ${triggerClassName ?? ""}`}
+              >
+                <Glyph name="share" />
+              </IconButton>
+            )
           }
         />
       )}
@@ -418,7 +432,7 @@ export function ShareButton({
         <div className="flex items-center justify-between gap-4">
           <ResponsiveDialogTitle>share</ResponsiveDialogTitle>
           <div className="flex items-center justify-end">
-            <ResponsiveDialogClose variant="muted" glyph="x" className="min-h-11">
+            <ResponsiveDialogClose variant="quiet" className="min-h-11">
               close
             </ResponsiveDialogClose>
           </div>
@@ -465,7 +479,7 @@ export function ShareButton({
           <Button
             variant="quiet"
             size="md"
-            glyph="link"
+
             className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
             onClick={handleCopyLink}
@@ -476,7 +490,7 @@ export function ShareButton({
             <Button
               variant="quiet"
               size="md"
-              glyph="share"
+
               className="-ml-3 px-3 pointer-coarse:min-h-11"
               disabled={busy}
               onClick={handleNativeShare}
@@ -487,7 +501,7 @@ export function ShareButton({
           <Button
             variant="quiet"
             size="md"
-            glyph="copy"
+
             className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
             onClick={handleCopyText}
@@ -520,11 +534,11 @@ export function ShareButton({
               className="mask-fade-r font-mono text-meta text-ink-soft selection:bg-ink-wash selection:text-ink"
             />
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" glyph="copy" className="justify-start" disabled={busy} onClick={handleCopyInvite}>
+              <Button variant="secondary" className="justify-start" disabled={busy} onClick={handleCopyInvite}>
                 copy invite
               </Button>
               {canNativeShare ? (
-                <Button variant="secondary" glyph="share" className="justify-start" disabled={busy} onClick={handleShareInvite}>
+                <Button variant="secondary" className="justify-start" disabled={busy} onClick={handleShareInvite}>
                   share invite...
                 </Button>
               ) : null}
@@ -663,7 +677,7 @@ export function ShareStitchButton({
             type="button"
             variant="quiet"
             size="sm"
-            glyph="share"
+
             className="-ml-3 px-3 pointer-coarse:min-h-11"
             aria-label={`share this stitch, stitch ${position} of ${total}`}
           >
@@ -685,7 +699,7 @@ export function ShareStitchButton({
         <div className="flex items-center justify-between gap-4">
           <ResponsiveDialogTitle>share this stitch</ResponsiveDialogTitle>
           <div className="flex items-center justify-end">
-            <ResponsiveDialogClose variant="muted" glyph="x" className="min-h-11">
+            <ResponsiveDialogClose variant="quiet" className="min-h-11">
               close
             </ResponsiveDialogClose>
           </div>
@@ -697,7 +711,7 @@ export function ShareStitchButton({
             <Button
               variant="quiet"
               size="md"
-              glyph="share"
+
               className="-ml-3 px-3 pointer-coarse:min-h-11"
               disabled={busy}
               onClick={handleNativeShare}
@@ -708,7 +722,7 @@ export function ShareStitchButton({
           <Button
             variant="quiet"
             size="md"
-            glyph="copy"
+
             className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
             onClick={handleCopyText}

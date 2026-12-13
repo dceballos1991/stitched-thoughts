@@ -32,7 +32,6 @@ export {
   navLinkClassName,
   primaryButtonClassName,
   textActionClassName,
-  textActionRuledClassName,
   type TextProps,
   type TextTag,
   type TextVariant,

@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 // F-06: the root boundary sits outside the (app) layout, so it
 // renders the app header itself (the root layout's providers wrap
 // it) instead of stranding the most lost reader on a bare page.
-// The recovery link is glyph-led at rest, on touch too (btn-c).
+// The recovery link is the role-5 meta door (back-arrow exception).
 export default function NotFound() {
   return (
     <>

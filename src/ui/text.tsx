@@ -22,38 +22,36 @@ const variantClasses: Record<TextVariant, string> = {
 };
 
 /*
- * Role helpers for interactive text (btn-final, the combined system).
+ * Role helpers for interactive text (btn-redo, the underline system).
  * These live here, not in button.tsx, so server components can call
  * them (button.tsx is a client module). Sizing stays with the caller
  * where the row sets it; the helpers carry colour + underline role.
  *
- * The `tx-action` hook class drives the shared hover/press rule in
- * globals.css: underline appears on fine-pointer hover only, thickens
- * on press everywhere. Glyph-led actions carry no rule at rest.
+ * Role 3/4/6 helpers carry the underline via utilities (rule at rest,
+ * thickened on hover/press). Role 5 (meta) carries no rule at rest;
+ * the `tx-action` hook class drives its hover/press rule in
+ * globals.css (fine-pointer hover previews it, press draws it on
+ * every pointer, focus-visible underlines via utilities).
  */
 
-/** Role 3, primary tier: a standalone ink tx-action anchor twin of
- * `quiet`. Glyph-led at the call site via <Glyph>; 44px tall always. */
+/** Role 3: a standalone ink text-action anchor twin of `quiet` —
+ * fine 1px rule-strong underline at rest (generous 8px offset;
+ * meta-size callers pass underline-offset-4), rule to full ink at
+ * 2px on hover/press. No leading glyph; 44px tall always. The glyph
+ * exceptions (colour-audit icon rule) are the back arrow on back
+ * links, the share glyph on share actions, and download on "save as
+ * image" — established symbols whose word alone doesn't carry them. */
 export function textActionClassName(className?: string): string {
   return cx(
-    "tx-action inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-ink transition-colors duration-quick ease-ink active:text-ink",
+    "inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-ink underline decoration-1 decoration-rule-strong underline-offset-8 transition-colors duration-quick ease-ink hover:decoration-ink hover:decoration-2 active:text-ink active:decoration-ink active:decoration-2",
     className,
   );
 }
 
-/** Role 3, glyph-less: the btn-a fine rule at rest (1px rule-strong,
- * offset 4), full ink. For standalone anchors whose verb has no
- * natural glyph. Hover/press thicken to 2px full ink. */
-export function textActionRuledClassName(className?: string): string {
-  return cx(
-    "tx-action inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-ink underline decoration-1 decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink hover:decoration-ink hover:decoration-2 active:text-ink active:decoration-ink active:decoration-2",
-    className,
-  );
-}
-
-/** Role 6, standalone: the muted glyph-led nav door (back links,
- * your-move rows, recovery links, settings doors). Ink-soft at rest,
- * ink + rule on fine-pointer hover, rule on keyboard focus. */
+/** Role 5, standalone: the muted meta door (your-move rows, recovery
+ * links, settings doors, read-all slots). Ink-soft at rest, no rule;
+ * rule on fine-pointer hover and on press (tx-action), ink + rule on
+ * keyboard focus. No leading glyph except the back arrow (above). */
 export function navActionClassName(className?: string): string {
   return cx(
     "tx-action inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-ink-soft transition-colors duration-quick ease-ink hover:text-ink focus-visible:text-ink focus-visible:underline active:text-ink",
@@ -61,9 +59,10 @@ export function navActionClassName(className?: string): string {
   );
 }
 
-/** Role 6, inline: a link inside a meta line (tags, timestamps, meta
- * parts). Ink-soft, never ruled at rest; rule on hover/focus only.
- * Layout (inline-flex, min-height, face, size) stays the caller's. */
+/** Role 5, inline: a link inside a meta line (tags, timestamps, meta
+ * parts, read-all counts). Ink-soft, never ruled at rest; rule on
+ * hover/focus only. Layout (inline-flex, min-height, face, size)
+ * stays the caller's. */
 export function navLinkClassName(className?: string): string {
   return cx(
     "tx-action text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink hover:text-ink focus-visible:text-ink focus-visible:underline active:text-ink",
@@ -71,9 +70,9 @@ export function navLinkClassName(className?: string): string {
   );
 }
 
-/** Role 5: a link inside a sentence of copy. Ink with the fine rule
- * at rest (btn-a), offset 4; hover/press to full ink at 2px. Flows
- * inline like prose — no flex, no minimum height (line-height target). */
+/** Role 4: a link inside a sentence of copy. Ink with the fine rule
+ * at rest, offset 4; hover/press to full ink at 2px. Flows inline
+ * like prose — no flex, no minimum height (line-height target). */
 export function inlineLinkClassName(className?: string): string {
   return cx(
     "text-ink underline decoration-1 decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink hover:decoration-ink hover:decoration-2 active:decoration-ink active:decoration-2",
@@ -81,12 +80,11 @@ export function inlineLinkClassName(className?: string): string {
   );
 }
 
-/** Role 7: the destructive anchor twin (glyph-led; danger for
- * glyph-less anchors is the ruled frame in danger ink — compose with
- * textActionRuledClassName overrides where a site needs it). */
+/** Role 6: the destructive anchor twin — role 3's frame in danger
+ * ink, fine danger rule at rest (offset 8), thickened on press. */
 export function dangerActionClassName(className?: string): string {
   return cx(
-    "tx-action inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-danger transition-colors duration-quick ease-ink active:text-danger",
+    "inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-danger underline decoration-1 decoration-danger underline-offset-8 transition-colors duration-quick ease-ink hover:decoration-2 active:text-danger active:decoration-2",
     className,
   );
 }
@@ -96,7 +94,7 @@ export function dangerActionClassName(className?: string): string {
  * plain function. Keep in step with `primary` in button.tsx. */
 export function primaryButtonClassName(className?: string): string {
   return cx(
-    "inline-flex h-9 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xs border border-ink bg-ink px-4 font-mono text-ui text-paper transition-colors duration-quick ease-ink select-none hover:bg-ink-soft active:border-seal active:bg-seal active:text-seal-ink pointer-coarse:h-11",
+    "inline-flex h-9 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xs border border-ink bg-ink px-4 font-mono text-ui text-paper transition-colors duration-quick ease-ink select-none hover:bg-ink-soft active:border-ink-soft active:bg-ink-soft pointer-coarse:h-11",
     className,
   );
 }

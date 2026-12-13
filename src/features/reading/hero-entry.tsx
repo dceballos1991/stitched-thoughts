@@ -331,7 +331,7 @@ export function HeroEntry(): ReactNode {
                 type="button"
                 variant="quiet"
                 size="sm"
-                glyph="arrow-right"
+
                 disabled={!hasWords}
                 onClick={() => openHero()}
                 aria-label="open a new thread sheet with these words"

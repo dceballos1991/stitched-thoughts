@@ -24,7 +24,6 @@ export default function WriterNotFound() {
           href="/search"
           className={navActionClassName()}
         >
-          <Glyph name="arrow-right" />
           search for a pen name
         </Link>
       </p>

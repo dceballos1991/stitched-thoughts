@@ -830,7 +830,7 @@ function NewThreadEntry({
       dailyLine={pinnedLine}
       footerActions={
         <>
-          <ResponsiveDialogClose variant="muted" glyph="x">cancel</ResponsiveDialogClose>
+          <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
           <WriteFirstGate
             held={heldDraft()}
             onPublishReady={(held) => void publishHeld(held)}
@@ -851,7 +851,7 @@ function NewThreadEntry({
           type="button"
           variant="quiet"
           size="sm"
-          glyph="arrow-right"
+
           aria-haspopup="dialog"
           onClick={openSheet}
         >
@@ -861,16 +861,16 @@ function NewThreadEntry({
         spoolEmpty ? (
           <p className="font-mono text-meta text-ink-soft">no words left today.</p>
         ) : (
-          <Button type="button" variant="quiet" glyph="plus" aria-haspopup="dialog" onClick={openSheet}>
+          <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
             {seed !== "" ? `start a thread on ${seed}` : "start a thread on today's seed"}
           </Button>
         )
       ) : variant === "inline" ? (
-        <Button type="button" variant="quiet" glyph="plus" aria-haspopup="dialog" onClick={openSheet}>
+        <Button type="button" variant="quiet" aria-haspopup="dialog" onClick={openSheet}>
           start a thread
         </Button>
       ) : (
-        <Button type="button" variant="primary" size="sm" glyph="plus" aria-haspopup="dialog" onClick={openSheet}>
+        <Button type="button" variant="primary" size="sm" aria-haspopup="dialog" onClick={openSheet}>
           start a thread
         </Button>
       )}

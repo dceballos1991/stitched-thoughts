@@ -896,7 +896,7 @@ export function Garden() {
 
         weaveKeyRef.current = key;
       };
-      const key = `${layoutVersionRef.current}|${caretLineRef.current}|${palette.ink}|${palette.seal}|${reducedRef.current ? 1 : 0}|${dpr}|${targetW}`;
+      const key = `${layoutVersionRef.current}|${caretLineRef.current}|${palette.ink}|${reducedRef.current ? 1 : 0}|${dpr}|${targetW}`;
       const existing = weaveCanvasRef.current;
       if (existing !== null && weaveKeyRef.current === key) {
         blit(existing);
@@ -2400,7 +2400,7 @@ const GardenHeader = memo(function GardenHeader({
       </div>
       {showChip ? (
         <div>
-          <Button type="button" variant="quiet" size="sm" glyph="plus" onClick={onFirstLine}>
+          <Button type="button" variant="quiet" size="sm" onClick={onFirstLine}>
             a first line.
           </Button>
         </div>
@@ -2440,19 +2440,20 @@ const GardenControls = memo(function GardenControls({
       <div className="flex flex-wrap gap-2">
         <SegmentedControl aria-label="image shape" value={plateFormat} onValueChange={onPlateFormat}>
           <SegmentedControlIndicator />
-          <SegmentedControlItem value="feed" casing="none" className="gap-1.5"><Glyph name="image" />post</SegmentedControlItem>
-          <SegmentedControlItem value="story" casing="none" className="gap-1.5"><Glyph name="phone" />story</SegmentedControlItem>
-          <SegmentedControlItem value="print" casing="none" className="gap-1.5"><Glyph name="printer" />print</SegmentedControlItem>
+          <SegmentedControlItem value="feed" casing="none" className="gap-1.5">post</SegmentedControlItem>
+          <SegmentedControlItem value="story" casing="none" className="gap-1.5">story</SegmentedControlItem>
+          <SegmentedControlItem value="print" casing="none" className="gap-1.5">print</SegmentedControlItem>
         </SegmentedControl>
-        <Button type="button" variant={confirmClear ? "danger" : "muted"} glyph={confirmClear ? "x" : "plus"} onClick={onNewSheet}>
+        <Button type="button" variant={confirmClear ? "danger" : "quiet"} onClick={onNewSheet}>
           {confirmClear ? "clear for certain." : "new sheet"}
         </Button>
         {canShare ? (
-          <Button type="button" variant="secondary" glyph="share" disabled={busy || words === 0} onClick={() => void onShare()}>
+          <Button type="button" variant="secondary" disabled={busy || words === 0} onClick={() => void onShare()}>
             share
           </Button>
         ) : null}
-        <Button type="button" variant="primary" glyph="download" disabled={busy || words === 0} onClick={() => void onSave()}>
+        <Button type="button" variant="primary" disabled={busy || words === 0} onClick={() => void onSave()}>
+          <Glyph name="download" />
           {busy ? "making the image..." : "save as image"}
         </Button>
       </div>

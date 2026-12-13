@@ -378,7 +378,7 @@ function NotificationList({
       </ul>
       {nextCursor !== null ? (
         <div className="flex justify-center">
-          <Button type="button" variant="muted" size="sm" glyph="chevron-down" onClick={() => void loadMore()}>
+          <Button type="button" variant="quiet" size="sm" onClick={() => void loadMore()}>
             more.
           </Button>
         </div>
@@ -393,11 +393,10 @@ function NotificationsButton(): ReactNode {
   const { visible, nextCursor, loadMore, threadsById, unreadCount, hasUnread, me, now } =
     useNotificationData();
   const [open, setOpen] = useState(false);
-  /* One vermilion mark in the header (code#14, UXME-07): while today's
-     seal dot shows beside the spool, the bell's dot goes ink instead of
-     vermilion, so unread stays glanceable on kept days without a
-     second seal-coloured mark. The count stays in the aria-label. */
-  const sealShows = me !== null && keptToday(me, now);
+  /* The unread dot is ink (colour-audit): seal means today/kept only,
+     so vermilion here would claim a kept day. One seal-coloured mark
+     in the header at most — the spool's today dot. The count stays
+     in the aria-label. */
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
@@ -421,7 +420,7 @@ function NotificationsButton(): ReactNode {
             {hasUnread ? (
               <span
                 aria-hidden="true"
-                className={`absolute right-2.5 top-2.5 size-1.5 rounded-full ${sealShows ? "bg-ink" : "bg-seal"}`}
+                className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-ink"
               />
             ) : null}
           </IconButton>
@@ -696,7 +695,7 @@ export function AppHeader(): ReactNode {
             >
               about.
             </Link>
-            <Button variant="quiet" glyph="arrow-right" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
+            <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
               sign in
             </Button>
           </div>

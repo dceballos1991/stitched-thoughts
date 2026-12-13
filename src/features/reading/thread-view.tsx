@@ -223,9 +223,9 @@ export function DailyLineHead({
   );
 }
 
-/* btn-final roles: the card footer read slot is role 6 nav (muted
-   glyph door, "read all N stitches."), add-a-stitch is role 3 ink.
-   Colour + position carry the hierarchy; glyphs kept on both. */
+/* btn-redo roles: the card footer read slot is role 5 meta (muted,
+   unruled at rest, "read all N stitches."), add-a-stitch is role 3
+   ink underlined. Colour + position carry the hierarchy. */
 
 /** A card's title, linked whole (ui1 card hierarchy: title first). */
 export function CardTitle({ threadId, title }: { threadId: string; title: string }) {
@@ -308,9 +308,9 @@ export function CardFooter({
     ...(inReaderLanguages(thread, readLanguages) ? [] : [languageLabel(thread.lang)]),
     ...(thread.dailyLineId !== null ? ["began with today's line."] : []),
   ];
-  /* Every visible footer label ends with its period (feed F17), and
-     both verbs stand in ink above the faint meta (feed F16), glyph-led
-     (btn-c): arrow into the thread, plus to add. The read link's
+  /* Every visible footer label ends with its period (feed F17):
+     read is role-5 meta (muted, unruled), add is role-3 ink
+     underlined, both above the faint meta (feed F16). The read link's
      accessible name keeps its established forms ("read the whole
      thread" with no stop) so existing name-based navigation is
      unchanged. */
@@ -335,7 +335,6 @@ export function CardFooter({
       <div className="flex flex-nowrap items-center justify-between gap-x-5 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
           <IntentLink href={`/t/${thread.id}`} aria-label={readAriaLabel} className={navActionClassName()}>
-            <Glyph name="arrow-right" />
             {readLabel}
           </IntentLink>
           {door ? (
@@ -344,7 +343,6 @@ export function CardFooter({
               aria-label={`add a stitch to ${threadLabel(thread)}`}
               className={textActionClassName()}
             >
-              <Glyph name="plus" />
               add a stitch.
             </IntentLink>
           ) : reason ? (
@@ -686,7 +684,7 @@ function KnotButton({
         </ResponsiveDialogDescription>
         {knottingStrand ? null : <ColophonPreview thread={thread} />}
         <div className="flex items-center justify-end gap-3">
-          <ResponsiveDialogClose variant="muted" glyph="x">not yet</ResponsiveDialogClose>
+          <ResponsiveDialogClose variant="quiet">not yet</ResponsiveDialogClose>
           <Button
             variant="primary"
             onClick={async () => {
@@ -1105,14 +1103,15 @@ function FullThread({ thread }: { thread: Thread }) {
       {showEndShare ? (
         <Button
           type="button"
-          variant="moment"
+          variant="secondary"
           size="sm"
-          glyph="share"
+
           className="justify-start px-3"
           aria-haspopup="dialog"
           aria-expanded={shareOpen}
           onClick={() => setShareOpen(true)}
         >
+          <Glyph name="share" />
           share this thread.
         </Button>
       ) : null}
@@ -1305,9 +1304,10 @@ function FullThread({ thread }: { thread: Thread }) {
 
       {/* The end actions stand under the thread for every pointer:
           the repeated share (when the strand runs past one stitch),
-          then invite and the wall. btn-c: they sit like a colophon —
-          a hairline rule above, share glyph-led in ink, the rest
-          muted beside it. */}
+          then invite and the wall. They sit like a colophon — a
+          hairline rule above; the share is the role-2 secondary
+          outline button, invite and wall underlined text actions
+          beside it. */}
       {hasEndActions ? (
         <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-rule pt-5">{endActions}</div>
       ) : null}
@@ -1370,7 +1370,7 @@ function FullThread({ thread }: { thread: Thread }) {
             {strandTarget !== null ? (
               <p className="mb-3 flex flex-wrap items-center gap-x-3 font-mono text-ui text-ink-soft">
                 starting a strand from this stitch.
-                <Button variant="muted" size="sm" glyph="x" className="-mx-3 px-3" onClick={() => setStrandTarget(null)}>
+                <Button variant="quiet" size="sm" className="-mx-3 px-3" onClick={() => setStrandTarget(null)}>
                   cancel
                 </Button>
               </p>

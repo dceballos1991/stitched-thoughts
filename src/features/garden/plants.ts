@@ -29,7 +29,7 @@ export type Plant = {
   tier: number;
   /** jitter seed so a plant redraws identically every frame */
   seed: number;
-  /** the one restrained accent: a vermilion heart, never more than a few */
+  /** the rare denser part: a darker ink heart, never more than a few */
   accent: boolean;
   /** ms epoch planted; 0 means long grown (restored from storage) */
   bornAt: number;

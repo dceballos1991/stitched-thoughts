@@ -13,7 +13,6 @@ import {
 } from "@ui-sdk/react/dialog";
 import type { ButtonSize, ButtonVariant } from "./button";
 import { buttonClassName } from "./button";
-import { Glyph, type GlyphName } from "./glyph";
 import { cx } from "./cx";
 import { useRegisterOverlayOpen } from "./overlay-open";
 import { useSheetSound } from "./sound/use-sheet-sound";
@@ -27,13 +26,11 @@ export type DialogDescriptionProps = Omit<ComponentProps<typeof SdkDialogDescrip
 export type DialogTriggerProps = Omit<ComponentProps<typeof SdkDialogTrigger>, "className"> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  glyph?: GlyphName;
   className?: string;
 };
 export type DialogCloseProps = Omit<ComponentProps<typeof SdkDialogClose>, "className"> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  glyph?: GlyphName;
   className?: string;
 };
 
@@ -56,24 +53,15 @@ export function Dialog(props: DialogProps) {
   return <SdkDialog {...props} onOpenChange={onOpenChange as DialogProps["onOpenChange"]} />;
 }
 
-export function DialogTrigger({ variant = "secondary", size = "md", glyph, className, render, children, ...props }: DialogTriggerProps) {
+export function DialogTrigger({ variant = "secondary", size = "md", className, render, children, ...props }: DialogTriggerProps) {
   /* A render element owns its styling; never stack button classes on it (code#4). */
-  const content =
-    glyph !== undefined && !render && typeof children !== "function" ? (
-      <>
-        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
-        {children}
-      </>
-    ) : (
-      children
-    );
   return (
     <SdkDialogTrigger
       {...props}
       render={render}
-      className={render ? className : buttonClassName(variant, size, className, glyph !== undefined)}
+      className={render ? className : buttonClassName(variant, size, className)}
     >
-      {content}
+      {children}
     </SdkDialogTrigger>
   );
 }
@@ -116,23 +104,14 @@ export function DialogDescription({ className, ...props }: DialogDescriptionProp
   );
 }
 
-export function DialogClose({ variant = "secondary", size = "md", glyph, className, render, children, ...props }: DialogCloseProps) {
-  const content =
-    glyph !== undefined && !render && typeof children !== "function" ? (
-      <>
-        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
-        {children}
-      </>
-    ) : (
-      children
-    );
+export function DialogClose({ variant = "secondary", size = "md", className, render, children, ...props }: DialogCloseProps) {
   return (
     <SdkDialogClose
       {...props}
       render={render}
-      className={render ? className : buttonClassName(variant, size, className, glyph !== undefined)}
+      className={render ? className : buttonClassName(variant, size, className)}
     >
-      {content}
+      {children}
     </SdkDialogClose>
   );
 }

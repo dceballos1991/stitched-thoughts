@@ -1034,7 +1034,7 @@ export function StitchComposer({
                 type="button"
                 variant="quiet"
                 size="sm"
-                glyph="plus"
+
                 className={cx("-ml-3 px-3", seedFlash && "bg-ink-wash text-ink")}
                 data-seed-flash={seedFlash ? "" : undefined}
                 onClick={insertSeed}
@@ -1043,7 +1043,7 @@ export function StitchComposer({
               </Button>
             ) : null}
             {text !== "" ? (
-              <Button type="button" variant="muted" size="sm" glyph="x" className="px-0" onClick={clearComposer}>
+              <Button type="button" variant="quiet" size="sm" className="px-0" onClick={clearComposer}>
                 {CLEAR_COPY}
               </Button>
             ) : null}
@@ -1088,9 +1088,9 @@ export function StitchComposer({
           ) : (
             <Button
               type="button"
-              variant="muted"
+              variant="quiet"
               size="sm"
-              glyph="swap"
+
               className="px-0"
               aria-label={`${signingStatement({ signature, penName: me.penName, carriedOver })} change signing.`}
               onClick={() => changeSignature(signature === "named" ? "anonymous" : "named")}

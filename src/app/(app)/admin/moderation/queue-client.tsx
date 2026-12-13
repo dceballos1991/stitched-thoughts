@@ -136,7 +136,7 @@ export function QueueClient({
       <Button
         type="button"
         size="sm"
-        variant="muted"
+        variant="quiet"
         onClick={() =>
           setRevealed((current) => ({ ...current, [stitchId]: true }))
         }
@@ -320,7 +320,7 @@ export function QueueClient({
                     <Button
                       type="button"
                       size="sm"
-                      variant="muted"
+                      variant="quiet"
                       disabled={!canAct}
                       onClick={() => run(row.stitchId, actions.dismissReports)}
                     >
@@ -330,7 +330,7 @@ export function QueueClient({
                       <Button
                         type="button"
                         size="sm"
-                        variant="muted"
+                        variant="quiet"
                         disabled={!canAct}
                         onClick={() => run(row.stitchId, actions.unhideStitch)}
                       >
@@ -341,7 +341,7 @@ export function QueueClient({
                       <Button
                         type="button"
                         size="sm"
-                        variant="muted"
+                        variant="quiet"
                         disabled={busyId === row.stitchId}
                         onClick={() => showReporters(row.stitchId)}
                       >

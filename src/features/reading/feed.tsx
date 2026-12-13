@@ -25,7 +25,6 @@ import type { ClientState, Thread, YourMoveHead } from "@/domain/types";
 import { useClient, useFeedPage, useStitched, type FeedPageHook } from "@/data/provider";
 import {
   Button,
-  Glyph,
   IntentLink,
   ResponsiveDialog,
   ResponsiveDialogClose,
@@ -93,7 +92,7 @@ function SignedOutReadingFooter({
         {`reading in ${readingLanguageNames(readLanguages)}.`}
       </p>
       <ResponsiveDialog open={open} onOpenChange={setOpen}>
-        <ResponsiveDialogTrigger variant="muted" size="sm" glyph="chevron-down" className="min-h-11">
+        <ResponsiveDialogTrigger variant="quiet" size="sm" className="min-h-11">
           change.
         </ResponsiveDialogTrigger>
         <ResponsiveDialogContent>
@@ -101,7 +100,7 @@ function SignedOutReadingFooter({
           <ResponsiveDialogDescription>choose the languages you read.</ResponsiveDialogDescription>
           <ReadLanguagesControl value={readLanguages} onChange={onChange} />
           <div className="flex items-center justify-end">
-            <ResponsiveDialogClose variant="muted" glyph="x">close</ResponsiveDialogClose>
+            <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
           </div>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
@@ -164,7 +163,7 @@ function CardList({
             type="button"
             variant="quiet"
             size="sm"
-            glyph="arrow-right"
+
             onClick={() => {
               void retry();
             }}
@@ -382,7 +381,6 @@ export function Feed(): React.ReactNode {
                       href={{ pathname: `/t/${head.threadId}`, hash: "new" }}
                       className={navActionClassName()}
                     >
-                      <Glyph name="arrow-right" />
                       <span>{`${parts.actor} continued `}</span>
                       <span className="font-serif italic">{`"${parts.label}"`}</span>
                       {!parts.truncated ? <span>.</span> : null}
@@ -404,7 +402,6 @@ export function Feed(): React.ReactNode {
                     href={{ pathname: `/t/${thread.id}`, hash: "new" }}
                     className={navActionClassName()}
                   >
-                    <Glyph name="arrow-right" />
                     <span>{`${parts.actor} continued `}</span>
                     <span className="font-serif italic">{`"${parts.label}"`}</span>
                     {!parts.truncated ? <span>.</span> : null}
@@ -445,7 +442,7 @@ export function Feed(): React.ReactNode {
                       ? `${restingLabel}: ${STRANDED_DRAFT_COPY}`
                       : STRANDED_DRAFT_COPY}
                   </p>
-                  <Button type="button" variant="muted" size="sm" glyph="x" onClick={discardStranded}>
+                  <Button type="button" variant="quiet" size="sm" onClick={discardStranded}>
                     clear.
                   </Button>
                 </div>
@@ -454,7 +451,6 @@ export function Feed(): React.ReactNode {
                   href={`/t/${(restingDraft as Extract<typeof restingDraft, { kind: "stitch" }>).threadId}`}
                   className={navActionClassName()}
                 >
-                  <Glyph name="arrow-right" />
                   {`your draft is in ${restingLabel}.`}
                 </IntentLink>
               )}

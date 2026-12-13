@@ -136,8 +136,8 @@ export function WallSheet({
     return (
       <Button
         type="button"
-        variant="muted"
-        glyph="arrow-right"
+        variant="quiet"
+
         className="min-h-11 justify-start px-0"
         aria-haspopup="dialog"
         aria-expanded={false}
@@ -150,7 +150,7 @@ export function WallSheet({
 
   return (
     <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
-      <ResponsiveDialogTrigger variant="muted" glyph="arrow-right" className="min-h-11 justify-start px-0">
+      <ResponsiveDialogTrigger variant="quiet" className="min-h-11 justify-start px-0">
         {WALL_DOOR_COPY}
       </ResponsiveDialogTrigger>
       <ResponsiveDialogContent>
@@ -188,7 +188,7 @@ export function WallSheet({
                 </IntentLink>
                 <Button
                   type="button"
-                  variant="muted"
+                  variant="quiet"
                   size="sm"
                   aria-label="report this line"
                   className="shrink-0 px-0 pointer-coarse:min-h-11"
@@ -202,7 +202,7 @@ export function WallSheet({
           </ul>
         )}
         <div className="flex items-center justify-end">
-          <ResponsiveDialogClose variant="muted" glyph="x">close</ResponsiveDialogClose>
+          <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
         </div>
       </ResponsiveDialogContent>
     </ResponsiveDialog>

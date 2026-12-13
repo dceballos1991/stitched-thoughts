@@ -8,8 +8,8 @@
 // F-06/F-07: the boundary renders the app header (it sits inside
 // the root layout's providers) and wires Next's `reset` as a
 // "try again" button, so a transient failure retries in place
-// instead of abandoning the page. The home link is glyph-led
-// at rest (btn-c).
+// instead of abandoning the page. The home link is the role-5
+// meta door with the back-arrow glyph exception (btn-redo).
 //
 // Root-layout failure is global-error.tsx's job (seo-c Q3,
 // landed by the integrator).
@@ -30,7 +30,7 @@ export default function RootError({
         <h1 className="font-serif text-display text-ink">something went wrong.</h1>
         <div className="mt-6 flex flex-wrap items-center gap-3">
           {reset !== undefined ? (
-            <Button type="button" variant="secondary" glyph="arrow-right" onClick={reset}>
+            <Button type="button" variant="secondary" onClick={reset}>
               try again in a moment.
             </Button>
           ) : null}

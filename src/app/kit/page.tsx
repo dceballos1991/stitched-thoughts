@@ -84,7 +84,9 @@ import {
   TooltipArrow,
   TooltipContent,
   TooltipTrigger,
+  Glyph,
   inlineLinkClassName,
+  navActionClassName,
   navLinkClassName,
   renderBrushOffline,
   renderSoundOffline,
@@ -720,13 +722,13 @@ function Kit() {
 
       <Separator />
 
-      <Section title="Buttons" note="The one text-action system (btn-final): primary fills, secondary outlines. quiet is the ink text action, muted the ink-soft tertiary (close, cancel, undo); both lead with a purposeful glyph that nudges on press, and glyph-less ones take the fine rule. moment is the seal-glyph chip for the thread-end share only. danger is the destructive text action. plain is chrome (meters, account). Inline prose links keep the fine rule; nav and meta links stay unruled until hover or focus.">
+      <Section title="Buttons" note="The underline system (btn-redo): primary fills, secondary outlines. quiet is the ink text action with a fine rule at rest; danger is the same frame in the danger colour. plain is chrome (meters, account). Inline prose links keep the fine rule; meta links stay unruled until hover or focus. Colour never decorates: ink acts, ink-soft is meta, danger destroys, seal never appears on a control.">
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="primary" glyph="plus">add a stitch</Button>
-            <Button variant="secondary" glyph="check">keep</Button>
-            <Button variant="quiet" glyph="arrow-right">read the whole thread.</Button>
-            <Button variant="muted" glyph="x">close</Button>
+            <Button variant="primary">add a stitch</Button>
+            <Button variant="secondary">keep</Button>
+            <Button variant="quiet">read the whole thread.</Button>
+            <Button variant="quiet">close</Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="primary" disabled>
@@ -735,56 +737,65 @@ function Kit() {
             <Button variant="secondary" disabled>
               keep
             </Button>
-            <Button variant="quiet" glyph="arrow-right" disabled>
+            <Button variant="quiet" disabled>
               read the whole thread.
             </Button>
-            <Button variant="muted" glyph="x" disabled>
+            <Button variant="quiet" disabled>
               close
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="primary" size="sm" glyph="plus">
+            <Button variant="primary" size="sm">
               add a stitch
             </Button>
-            <Button variant="secondary" size="sm" glyph="check">
+            <Button variant="secondary" size="sm">
               keep
             </Button>
-            <Button variant="quiet" size="sm" glyph="link">
+            <Button variant="quiet" size="sm">
               copy link
             </Button>
-            <Button variant="muted" size="sm" glyph="chevron-down">
+            <Button variant="quiet" size="sm">
               more.
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="moment" size="sm" glyph="share">
+            <Button variant="secondary" size="sm">
               share this thread.
             </Button>
-            <Button variant="danger" size="sm" glyph="x">
+            <Button variant="danger" size="sm">
               clear for certain.
             </Button>
             <Button variant="plain" size="sm">
               plain chrome
             </Button>
-            <Button variant="quiet" size="sm" glyph="copy">
+            <Button variant="quiet" size="sm">
               copy as text
             </Button>
-            <Button variant="quiet" size="sm" glyph="download">
-              save as image
-            </Button>
-            <Button variant="muted" size="sm" glyph="undo">
+            <Button variant="quiet" size="sm">
               undo stroke
             </Button>
-            <Button variant="muted" size="sm" glyph="arrow-left">
-              back to all threads
+            <Button variant="quiet" size="sm">
+              continue it.
             </Button>
           </div>
           <Text variant="meta">
             a prose link sits <Link href="/kit" className={inlineLinkClassName()}>inside a sentence</Link> and keeps its
-            underline; standalone actions are glyph-led with no rule at rest, and glyph-less ones take the
-            fine rule. every text action is 44px tall on touch and the glyph nudges
-            toward its direction while pressed.
+            underline. standalone text actions carry the same fine rule with no glyph; meta links stay
+            muted and unruled until hover or focus. every standalone action is 44px tall on touch. the
+            thread-end share above is the plain secondary outline button.
           </Text>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+            <Link href="/kit" className={navActionClassName()}>
+              <Glyph name="arrow-left" />
+              back to all threads
+            </Link>
+            <Link href="/kit" className={navActionClassName()}>
+              read all 42 stitches.
+            </Link>
+            <Link href="/kit" className={navLinkClassName("font-mono text-meta")}>
+              a meta tag
+            </Link>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <IconButton variant="primary" aria-label="add a stitch">
               <Plus className="size-4" aria-hidden="true" />
@@ -1085,8 +1096,8 @@ function Kit() {
                 The last stitch ends mid-sentence, on purpose, and the thread rests there.
               </Text>
               <div className="flex flex-wrap items-center justify-end gap-3">
-                <DialogClose variant="muted" glyph="arrow-left">keep writing</DialogClose>
-                <DialogClose variant="primary" glyph="check">knot it</DialogClose>
+                <DialogClose variant="quiet">keep writing</DialogClose>
+                <DialogClose variant="primary">knot it</DialogClose>
               </div>
             </DialogContent>
           </Dialog>
@@ -1100,7 +1111,7 @@ function Kit() {
               <DrawerDescription>Kept threads stay private, under your own list.</DrawerDescription>
               <div className="flex flex-col items-stretch gap-2">
                 <DrawerClose>keep this thread</DrawerClose>
-                <DrawerClose variant="muted">report a stitch</DrawerClose>
+                <DrawerClose variant="quiet">report a stitch</DrawerClose>
                 <DrawerClose variant="danger">block this hand</DrawerClose>
               </div>
             </DrawerContent>
@@ -1117,8 +1128,8 @@ function Kit() {
                 Narrow the window or open this on a phone to see the drawer form.
               </Text>
               <div className="flex flex-wrap items-center justify-end gap-3">
-                <ResponsiveDialogClose variant="muted" glyph="x">close</ResponsiveDialogClose>
-                <ResponsiveDialogClose variant="primary" glyph="arrow-right">open thread</ResponsiveDialogClose>
+                <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
+                <ResponsiveDialogClose variant="primary">open thread</ResponsiveDialogClose>
               </div>
             </ResponsiveDialogContent>
           </ResponsiveDialog>

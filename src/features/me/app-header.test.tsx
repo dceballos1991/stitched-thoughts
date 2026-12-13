@@ -246,17 +246,19 @@ describe("AppHeader notifications", () => {
     read: false,
   };
 
-  it("shows the seal dot only while a notification is unread", async () => {
+  it("shows the ink unread dot only while a notification is unread (seal means today only)", async () => {
     const client = makeClient(baseState({ notifications: [unread] }));
-    const { container } = renderHeader(client);
-    const dot = container.querySelector(".bg-seal");
+    renderHeader(client);
+    const bell = screen.getByRole("button", { name: /notifications/ });
+    const dot = bell.querySelector(".bg-ink");
     expect(dot).toBeTruthy();
     expect(dot?.className).toContain("size-1.5");
     expect(dot?.className).toContain("rounded-full");
+    expect(bell.querySelector(".bg-seal")).toBeNull();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /notifications/ }));
-    await waitFor(() => expect(container.querySelector(".bg-seal")).toBeNull());
+    await user.click(bell);
+    await waitFor(() => expect(bell.querySelector(".bg-ink")).toBeNull());
   });
 
   it("marks all notifications read when the popover opens and links the whole row to the new stitch", async () => {
@@ -787,6 +789,16 @@ describe("AppHeader account", () => {
     expect((await screen.findByText("word garden")).closest("a")?.getAttribute("href")).toBe("/garden");
     expect((await screen.findByText("settings")).closest("a")?.getAttribute("href")).toBe("/settings");
     expect((await screen.findByText("about")).closest("a")?.getAttribute("href")).toBe("/about");
+    /* Colour-audit icon rule: each menu label carries its own suited
+       symbol — person, sprout, gear, info, sign-out; never two alike. */
+    const glyphFor = (label: string) =>
+      screen
+        .getByText(label)
+        .closest("a, button, [role='menuitem']")
+        ?.querySelector("[data-glyph]")
+        ?.getAttribute("data-glyph");
+    const menuGlyphs = ["your page", "word garden", "settings", "about", "sign out"].map(glyphFor);
+    expect(menuGlyphs).toEqual(["person", "sprout", "gear", "info", "sign-out"]);
     /* Nothing else competes: no section jumps remain. */
     expect(screen.queryByText("kept days")).toBeNull();
     expect(screen.queryByText("your hand")).toBeNull();
