@@ -2,7 +2,7 @@
 // garden re-drawn in the margins with every bud in bloom, and a quiet
 // footer line. Colours and fonts are read from the live page tokens so
 // the print matches the sheet around it.
-import { drawPlant, type GardenGeom, type GardenPalette } from "./draw";
+import { drawPlant, plantBase, type GardenGeom, type GardenPalette } from "./draw";
 import { drawWeavePlan, type WeaveLine, type WeaveWord } from "./grow/weave";
 import { mulberry32, type Plant } from "./plants";
 
@@ -91,6 +91,8 @@ export type GardenPngInput = {
   timerLabel: string;
   /** weave layers print too, unless turned off (default on) */
   weave?: boolean;
+  /** tendril climbers print too, unless turned off (default on) */
+  tendrils?: boolean;
 };
 
 /** Render the postcard canvas. Buds print in bloom: the press of the garden. */
@@ -182,6 +184,18 @@ export function renderGardenCanvas(input: GardenPngInput): HTMLCanvasElement {
   const firstBaseline = HEADER_BASELINE + 78;
   ctx.font = `400 ${bodyPx}px ${serifFamily}`;
 
+  const geom: GardenGeom = {
+    w: width,
+    h: height,
+    textLeft: TEXT_X,
+    textRight: TEXT_X + TEXT_WIDTH,
+    textTop: firstBaseline - lineHeight * 0.72,
+    textBottom: firstBaseline + Math.max(0, lines.length - 1) * lineHeight + lineHeight * 0.3,
+    lh: lineHeight,
+    unit: width / 1152,
+    topPad: HEADER_BASELINE + 30,
+  };
+
   // weave layers under the writing (watermark, leading tendrils and
   // gap sprouts planned from the same wrapped lines), so glyphs
   // always paint over any ink that strays onto them
@@ -218,9 +232,17 @@ export function renderGardenCanvas(input: GardenPngInput): HTMLCanvasElement {
         textRight: TEXT_X + TEXT_WIDTH,
         lh: lineHeight,
         unit: width / 1152,
+        sheetLeft: 0,
+        sheetRight: width,
+        marginBases: plants.flatMap((plant) => {
+          if (plant.side !== "left" && plant.side !== "right") return [];
+          if (plant.kind === "stone" || plant.kind === "pebbles") return [];
+          const base = plantBase(plant, geom);
+          return [{ x: base.x, y: base.y, side: plant.side }];
+        }),
       },
       null,
-      { instant: true },
+      { instant: true, tendrils: input.tendrils !== false },
     );
   }
 
@@ -232,17 +254,6 @@ export function renderGardenCanvas(input: GardenPngInput): HTMLCanvasElement {
 
   // the garden, in bloom; foot plants keep to the corners so the
   // footer line stays clear to read
-  const geom: GardenGeom = {
-    w: width,
-    h: height,
-    textLeft: TEXT_X,
-    textRight: TEXT_X + TEXT_WIDTH,
-    textTop: firstBaseline - lineHeight * 0.72,
-    textBottom: firstBaseline + Math.max(0, lines.length - 1) * lineHeight + lineHeight * 0.3,
-    lh: lineHeight,
-    unit: width / 1152,
-    topPad: HEADER_BASELINE + 30,
-  };
   for (const plant of plants) {
     if (
       (plant.side === "bottom" || plant.side === "ground") &&

@@ -19,6 +19,7 @@ import { useTypingSound } from "@/features/compose/sound-hooks";
 import {
   drawDriftSeeds,
   drawPlant,
+  plantBase,
   plantIsAnimating,
   type DriftSeed,
   type GardenGeom,
@@ -120,6 +121,11 @@ export function Garden() {
   const weaveOffRef = useRef(
     typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("weave") === "off",
+  );
+  // ?tendrils=off turns only the climber layer off (comparison views)
+  const tendrilsOffRef = useRef(
+    typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("tendrils") === "off",
   );
   const layoutCacheRef = useRef<{
     text: string;
@@ -261,7 +267,15 @@ export function Garden() {
         const next = lines[i + 1];
         line.paragraphLast = next === undefined || next.blank;
       });
-      const layout: WeaveLayout = { lines, textLeft, textRight, lh, unit: 1 };
+      const layout: WeaveLayout = {
+        lines,
+        textLeft,
+        textRight,
+        lh,
+        unit: 1,
+        sheetLeft: 0,
+        sheetRight: sheetRect.width,
+      };
       layoutCacheRef.current = { text: value, width: sheetRect.width, left: textLeft, lh, layout };
       return layout;
     },
@@ -334,8 +348,17 @@ export function Garden() {
         geom.lh,
       );
       if (layout !== null) {
+        // Tendril stems foot on the real margin plants' bases, so the
+        // climber reads as growing out of the border beside its line.
+        layout.marginBases = plantsRef.current.flatMap((plant) => {
+          if (plant.side !== "left" && plant.side !== "right") return [];
+          if (plant.kind === "stone" || plant.kind === "pebbles") return [];
+          const base = plantBase(plant, geom);
+          return [{ x: base.x, y: base.y, side: plant.side }];
+        });
         drawWeavePlan(ctx, palette, layout, caretLineRef.current, {
           instant: reducedRef.current,
+          tendrils: !tendrilsOffRef.current,
         });
       }
     }
@@ -1016,6 +1039,7 @@ export function Garden() {
       wordCount: currentText.trim() === "" ? 0 : currentText.trim().split(/\s+/).length,
       timerLabel: formatGardenTimer(gardenTimerElapsed(timerRef.current, Date.now())),
       weave: !weaveOffRef.current,
+      tendrils: !tendrilsOffRef.current,
     });
     blobRef.current = blob;
     blobPlantsRef.current = plantsRef.current.length;

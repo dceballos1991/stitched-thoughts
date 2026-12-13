@@ -6,8 +6,13 @@
 //   behind  tall thin forms rising from just under their anchor line
 //           up behind the column like a watermark (~1 per 120 words,
 //           never two within sight of each other),
-//   tendril a hair-thin runner from a margin into the leading above
-//           a line, ending in a leaf or tiny bud (~1 per 70 words),
+//   tendril a pea-like climber: the stem grows continuously out of a
+//           margin plant's base (or a small sprig where the margin is
+//           bare), climbs the gutter, then arches into the leading
+//           above its line — leaves all the way, ending in a curl, a
+//           bud or a tiny flower (~1 per 70 words). A rarer form
+//           climbs the gutter and reaches diagonally into the empty
+//           trailing space at a paragraph's last line instead.
 //   sprout  a tiny 2-leaf sprout in a paragraph gap, at the end of a
 //           short last line, or (rarest) in a double space.
 // Nothing here knows about the DOM: builders measure, the planner
@@ -34,6 +39,16 @@ export type WeaveLayout = {
   lh: number;
   /** drawing pixels per css pixel (export scale; 1 on the live sheet) */
   unit: number;
+  /** sheet edges in drawing pixels, when the builder knows them */
+  sheetLeft?: number;
+  sheetRight?: number;
+  /**
+   * Bases of the real margin plants (side plants only), in drawing
+   * pixels. Tendril stems grow out of these bases so the climber is
+   * visibly continuous with a margin plant; builders that cannot
+   * supply them get sprig-footed tendrils instead.
+   */
+  marginBases?: Array<{ x: number; y: number; side: "left" | "right" }>;
 };
 
 export type BehindForm = "reeds" | "fountain" | "branch";
@@ -57,10 +72,19 @@ export type WeavePlant =
       index: number;
       anchorLine: number;
       side: "left" | "right";
-      x0: number;
-      y: number;
-      length: number;
-      bud: boolean;
+      /** arch into the leading, or climb into a line-end trailing gap */
+      variant: "arch" | "line-end";
+      /** stem foot: a real margin plant's base, or a sprig in the gutter */
+      originX: number;
+      originY: number;
+      fromMarginPlant: boolean;
+      tipX: number;
+      tipY: number;
+      /** arch: inward reach from the column edge; line-end: gap reach */
+      inward: number;
+      /** line-end only: last word's right edge; nothing crosses it */
+      gapLeftX: number;
+      tipKind: "curl" | "bud" | "flower";
       seed: number;
     }
   | {
@@ -99,11 +123,73 @@ function clamp01(v: number): number {
  * spacing strides below already keep behind plants a whole screen
  * apart, so two are never in view at once.
  */
-/* Leading tendrils are parked (Opus review, 2026-12-13): drawn as thin
-   runners in the leading they read as underlines or editing marks under
-   the words. The geometry stays tested; the live sheet and the postcard
-   plan without them until a redesign lands. */
-export const WEAVE_TENDRILS_ENABLED = false;
+/* Leading tendrils were parked (Opus review, 2026-12-13) because thin
+   runners lying in the leading read as underlines. The redesign grows
+   each one out of a margin plant's base: a leafy stem climbs the
+   gutter (mostly vertical, never a baseline-parallel run), then arches
+   a short way into the leading and ends in a curl, bud or tiny flower.
+   The inward arch stays inside the measured leading band and the
+   line-end form inside the measured trailing gap, so no painted point
+   ever crosses a glyph box. */
+export const WEAVE_TENDRILS_ENABLED = true;
+
+/**
+ * Leading band inside the column, as fractions of lh from the line
+ * top: below the descenders of the line above (baseline 0.72 lh,
+ * descenders to ~0.88 lh, i.e. -0.12) and above the ascenders of the
+ * line below (accents from ~0.18 lh). The same band the parked
+ * runners used.
+ */
+export const TENDRIL_BAND_TOP = -0.08;
+export const TENDRIL_BAND_BOT = 0.15;
+
+/**
+ * Where a tendril stem is footed: the nearest real margin plant base
+ * beside the anchor line (or the line below it, so the stem always
+ * climbs up), unused by an earlier tendril in this plan; otherwise a
+ * sprig point in the gutter at the anchor line's own height.
+ */
+function pickTendrilOrigin(
+  layout: WeaveLayout,
+  side: "left" | "right",
+  lineTop: number,
+  rng: () => number,
+  used: Set<string>,
+): { x: number; y: number; fromMarginPlant: boolean } {
+  const { lh, unit: u, textLeft, textRight } = layout;
+  const targetX = side === "left" ? textLeft - 11 * u : textRight + 11 * u;
+  const targetY = lineTop + lh * 0.95;
+  let best: { x: number; y: number } | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const base of layout.marginBases ?? []) {
+    if (base.side !== side) continue;
+    if (base.y < lineTop + lh * 0.45 || base.y > lineTop + lh * 1.85) continue;
+    const key = `${base.x.toFixed(1)},${base.y.toFixed(1)}`;
+    if (used.has(key)) continue;
+    const score = Math.abs(base.y - targetY) + 0.4 * Math.abs(base.x - targetX);
+    if (score < bestScore) {
+      bestScore = score;
+      best = base;
+    }
+  }
+  // A base deep in a wide margin would send the stem on a long
+  // shallow traverse across the gutter; only near-edge bases earn a
+  // climber, the rest of the time a sprig feet it at the edge.
+  const edgeX = side === "left" ? textLeft : textRight;
+  if (best !== null && Math.abs(best.x - edgeX) <= 48 * u) {
+    used.add(`${best.x.toFixed(1)},${best.y.toFixed(1)}`);
+    return { x: best.x, y: best.y, fromMarginPlant: true };
+  }
+  let x =
+    side === "left"
+      ? Math.max(6.5 * u, textLeft - (9 + rng() * 4) * u)
+      : textRight + (9 + rng() * 4) * u;
+  if (layout.sheetRight !== undefined && side === "right") {
+    x = Math.min(x, layout.sheetRight - 5 * u);
+  }
+  if (side === "left") x = Math.min(x, textLeft - 4 * u);
+  return { x, y: lineTop + lh * (0.72 + rng() * 0.35), fromMarginPlant: false };
+}
 
 export function planWeave(
   layout: WeaveLayout,
@@ -167,28 +253,76 @@ export function planWeave(
     });
   }
 
-  // 2. Into the text: a tendril in the leading above the word's line,
-  // ~1 per 70 words, spaced at least 62 words apart.
+  // 2. Into the text: a climber footed on a margin plant beside the
+  // word's line, climbing the gutter and arching into the leading
+  // above it (or reaching into a line-end trailing gap), ~1 per 70
+  // words, spaced at least 62 words apart. Same caps as the parked
+  // runners; the shape is what changes.
   let lastTendril = -1000;
+  const usedOrigins = new Set<string>();
   for (const { box, line } of tendrils ? words : []) {
     if (line < 1 || box.index - lastTendril < 62) continue;
     if (hash01(box.word, box.index, "tendril") >= 0.5) continue;
-    lastTendril = box.index;
     const seed = plantSeed(box.word, box.index, "tendril");
     const rng = mulberry32(seed);
     const side: "left" | "right" = rng() < 0.5 ? "left" : "right";
-    const lineTop = (lines[line] as WeaveLine).top;
+    const lineObj = lines[line] as WeaveLine;
+    const lineTop = lineObj.top;
+    const origin = pickTendrilOrigin(layout, side, lineTop, rng, usedOrigins);
+    // The line-end form needs measured empty trailing space on a
+    // paragraph-last line (right side only: line starts have none).
+    let variant: Extract<WeavePlant, { layer: "tendril" }>["variant"] = "arch";
+    let gapLeftX = side === "left" ? textLeft : textRight;
+    let inward = Math.min(colW * 0.09, (20 + rng() * 10) * unit);
+    let tipX = side === "left" ? textLeft + inward : textRight - inward;
+    // the arch rises all the way into its tip, pea-tendril fashion,
+    // using nearly the whole leading band over a short reach so no
+    // run of it lies anywhere near parallel to the baseline
+    let tipY = lineTop - lh * (0.055 + rng() * 0.02);
+    if (side === "right" && lineObj.paragraphLast && lineObj.words.length > 0) {
+      const lastWord = lineObj.words[lineObj.words.length - 1] as WeaveWord;
+      const trailing = textRight - lastWord.x1;
+      if (trailing >= Math.max(34 * unit, lh * 1.1) && rng() < 0.7) {
+        const reach = Math.min(trailing - 8 * unit, (16 + rng() * 20) * unit + trailing * 0.15);
+        if (reach >= 12 * unit) {
+          variant = "line-end";
+          gapLeftX = lastWord.x1;
+          inward = reach;
+          tipX = textRight - reach;
+          tipY = lineTop + lh * (0.4 + rng() * 0.18);
+        }
+      }
+    }
+    if (inward < 12 * unit) continue;
+    lastTendril = box.index;
+    const tipRoll = rng();
+    const tipKind: Extract<WeavePlant, { layer: "tendril" }>["tipKind"] =
+      variant === "line-end"
+        ? tipRoll < 0.3
+          ? "curl"
+          : tipRoll < 0.55
+            ? "bud"
+            : "flower"
+        : tipRoll < 0.4
+          ? "curl"
+          : tipRoll < 0.75
+            ? "bud"
+            : "flower";
     plants.push({
       layer: "tendril",
       word: box.word,
       index: box.index,
       anchorLine: line,
       side,
-      x0: side === "left" ? textLeft - 8 * unit : textRight + 8 * unit,
-      // centre of the safe leading band (see drawTendril)
-      y: lineTop + lh * 0.03,
-      length: Math.min(colW * 0.3, (44 + rng() * 58) * unit),
-      bud: rng() < 0.45,
+      variant,
+      originX: origin.x,
+      originY: origin.y,
+      fromMarginPlant: origin.fromMarginPlant,
+      tipX,
+      tipY,
+      inward,
+      gapLeftX,
+      tipKind,
       seed,
     });
   }
@@ -312,12 +446,34 @@ export function weaveGrowth(
     const baseLine = Math.floor((plant.baseY - firstTop) / layout.lh);
     anchor = Math.max(anchor, baseLine);
   }
+  if (plant.layer === "tendril") {
+    // the stem foot's line guards too: the climb starts there
+    const originLine = Math.floor((plant.originY - firstTop) / layout.lh);
+    anchor = Math.max(anchor, originLine);
+  }
   const d = caretLine - anchor;
   if (d >= 0 && d < 3) return 0;
   let growth = instant ? 1 : d >= 3 ? clamp01((d - 2) / 4) : 1;
   if (anchor > caretLine && plant.layer !== "tendril") {
     const cap = clamp01((plant.baseY - zoneBottomY) / Math.max(1, plant.height));
     growth = Math.min(growth, cap);
+  }
+  if (anchor > caretLine && plant.layer === "tendril") {
+    // cap the reveal at the arc length that stays below the zone foot
+    const geom = tendrilGeometry(plant, layout);
+    let allowed = 0;
+    for (let i = 1; i < geom.pts.length; i += 1) {
+      const [px, py] = geom.pts[i] as [number, number];
+      const [qx, qy] = geom.pts[i - 1] as [number, number];
+      const seg = Math.hypot(px - qx, py - qy);
+      if (py < zoneBottomY) {
+        const f = seg > 0 ? clamp01((qy - zoneBottomY) / (qy - py)) : 0;
+        allowed += seg * f;
+        break;
+      }
+      allowed += seg;
+    }
+    growth = Math.min(growth, geom.total > 0 ? allowed / geom.total : 1);
   }
   return growth;
 }
@@ -478,12 +634,322 @@ function drawBehind(
   }
 }
 
+export type TendrilLeafSpec = {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  wid: number;
+  curve: number;
+  /** arc-length fraction where the leaf springs from the stem */
+  at: number;
+  zone: "gutter" | "band" | "gap";
+};
+
+export type TendrilGeometry = {
+  /** stem spine from the margin foot to the tip, drawing pixels */
+  pts: Array<[number, number]>;
+  leaves: TendrilLeafSpec[];
+  curlPts: Array<[number, number]> | null;
+  budCentre: [number, number] | null;
+  budAngle: number;
+  flowerCentre: [number, number] | null;
+  flowerPetals: Array<{ tx: number; ty: number; wid: number; curve: number }> | null;
+  total: number;
+  tangent: number;
+};
+
+/** Uniform Catmull-Rom sampling through control points (camera-less). */
+function catmullRom(
+  controls: Array<[number, number]>,
+  samplesPerSeg: number,
+): Array<[number, number]> {
+  const first = controls[0] as [number, number];
+  const last = controls[controls.length - 1] as [number, number];
+  const ext = [first, ...controls, last];
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < controls.length - 1; i += 1) {
+    const p0 = ext[i] as [number, number];
+    const p1 = ext[i + 1] as [number, number];
+    const p2 = ext[i + 2] as [number, number];
+    const p3 = ext[i + 3] as [number, number];
+    for (let j = 0; j < samplesPerSeg; j += 1) {
+      const t = j / samplesPerSeg;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      out.push([
+        0.5 *
+          (2 * p1[0] +
+            (-p0[0] + p2[0]) * t +
+            (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
+            (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+        0.5 *
+          (2 * p1[1] +
+            (-p0[1] + p2[1]) * t +
+            (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
+            (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+      ]);
+    }
+  }
+  out.push(last);
+  return out;
+}
+
 /**
- * A tendril in the leading: the safe band between two lines is only
- * ~0.22 lh tall (descenders above, ascenders below), so the runner
- * waves within ±0.035 lh of its centre line and leaves reach at most
- * ±0.055 lh vertically — every painted point stays inside the band
- * the planner measured, never across a glyph.
+ * The climber's painted geometry, pure from the plant + layout (the
+ * drawer and the tests share it). The stem climbs the gutter from its
+ * margin foot, then arches into the leading band — or, for line-end
+ * plants, diagonally into the trailing gap. Every sampled point is
+ * clamped back into measured free space: gutter points stay outside
+ * the column, arch points inside the column stay in the leading
+ * band, line-end points never cross the last word's right edge.
+ * Leaves follow the same zones (full leaves in the gutter and gap,
+ * band-clamped leaves on the arch).
+ */
+export function tendrilGeometry(
+  plant: Extract<WeavePlant, { layer: "tendril" }>,
+  layout: WeaveLayout,
+): TendrilGeometry {
+  const u = layout.unit;
+  const lh = layout.lh;
+  const lineTop = layout.lines[plant.anchorLine]?.top ?? plant.tipY;
+  const bandTopY = lineTop + TENDRIL_BAND_TOP * lh;
+  const bandBotY = lineTop + TENDRIL_BAND_BOT * lh;
+  const dir = plant.side === "left" ? 1 : -1;
+  const edgeX = plant.side === "left" ? layout.textLeft : layout.textRight;
+  const sheetL = layout.sheetLeft ?? 0;
+  const sheetR =
+    layout.sheetRight ?? (plant.side === "right" ? layout.textRight + 48 * u : layout.textRight + 600 * u);
+  const rng = mulberry32((plant.seed ^ 0x9e3779b9) >>> 0);
+  const shoulderY =
+    plant.variant === "arch"
+      ? lineTop + lh * (0.12 + rng() * 0.02)
+      : lineTop + lh * (0.05 + rng() * 0.03);
+  const climbH = Math.max(lh * 0.3, plant.originY - shoulderY);
+  const c0: [number, number] = [plant.originX, plant.originY];
+  // the climb leans slightly outward, clear of the host plant's own
+  // foliage (which paints over the stem foot), so the leafy stem
+  // silhouettes against the paper beside its plant
+  const c1: [number, number] = [
+    plant.originX - dir * (2 + rng() * 3.5) * u,
+    plant.originY - climbH * (0.45 + rng() * 0.1),
+  ];
+  const c2: [number, number] = [edgeX - dir * (1.5 + rng() * 1.5) * u, shoulderY];
+  const c4: [number, number] = [plant.tipX, plant.tipY];
+  const c3: [number, number] =
+    plant.variant === "arch"
+      ? [edgeX + dir * plant.inward * (0.48 + rng() * 0.06), lineTop - lh * (0.028 + rng() * 0.014)]
+      : [
+          (plant.tipX + edgeX) / 2 + (rng() - 0.5) * 6 * u,
+          lineTop + lh * (0.26 + rng() * 0.06),
+        ];
+  // a bend between the climb and the shoulder, so the stem curves
+  // over like a reaching shoot instead of running level across the
+  // gutter: steep beside the foot, easing down to the shoulder
+  const c1b: [number, number] = [
+    (c1[0] + c2[0]) / 2 + dir * (rng() - 0.5) * 4 * u,
+    c2[1] + climbH * (0.16 + rng() * 0.08),
+  ];
+  let pts = catmullRom([c0, c1, c1b, c2, c3, c4], 8);
+  pts = pts.map(([x, y]) => {
+    let nx = Math.min(sheetR - 1 * u, Math.max(sheetL + 1 * u, x));
+    let ny = y;
+    if (plant.variant === "arch") {
+      if (ny < bandTopY || ny > bandBotY) {
+        nx = dir > 0 ? Math.min(nx, layout.textLeft - 1.5 * u) : Math.max(nx, layout.textRight + 1.5 * u);
+      }
+      if (nx > layout.textLeft - 1.5 * u && nx < layout.textRight + 1.5 * u) {
+        ny = Math.min(bandBotY, Math.max(bandTopY, ny));
+      }
+    } else if (nx < layout.textRight + 2 * u) {
+      nx = Math.max(nx, plant.gapLeftX + 2 * u);
+    }
+    return [nx, ny] as [number, number];
+  });
+  pts[0] = c0;
+  pts[pts.length - 1] = c4;
+  const cum: number[] = [0];
+  for (let i = 1; i < pts.length; i += 1) {
+    const [x, y] = pts[i] as [number, number];
+    const [qx, qy] = pts[i - 1] as [number, number];
+    cum.push((cum[i - 1] as number) + Math.hypot(x - qx, y - qy));
+  }
+  const total = cum[cum.length - 1] as number;
+  const leaves: TendrilLeafSpec[] = [];
+  const firstTop = layout.lines[0]?.top ?? lineTop;
+  const clampGutterX = (x: number): number =>
+    dir > 0 ? Math.min(x, layout.textLeft - 2 * u) : Math.max(x, layout.textRight + 2 * u);
+  const clampSheetX = (x: number): number => Math.min(sheetR - 1.5 * u, Math.max(sheetL + 1.5 * u, x));
+  if (!plant.fromMarginPlant) {
+    // a small sprig at the foot, so the stem never starts from nowhere
+    const sprig: Array<{ dx: number; dy: number; len: number }> = [
+      { dx: -dir * 0.5, dy: -0.85, len: 0.3 },
+      { dx: dir * 0.45, dy: -0.9, len: 0.26 },
+      { dx: dir * 0.08, dy: -1, len: 0.34 },
+    ];
+    for (const s of sprig) {
+      const len = lh * s.len * (0.85 + rng() * 0.3);
+      leaves.push({
+        x: plant.originX,
+        y: plant.originY,
+        tx: clampSheetX(clampGutterX(plant.originX + s.dx * len)),
+        ty: Math.max(firstTop - lh * 0.15, plant.originY + s.dy * len),
+        wid: Math.max(0.9, len * 0.34),
+        curve: s.dx * len * 0.14,
+        at: 0.01,
+        zone: "gutter",
+      });
+    }
+  }
+  let gutterOutward = true;
+  let bandUp = true;
+  let gapUp = true;
+  let nextGutter = lh * 0.22;
+  let nextBand = Number.POSITIVE_INFINITY;
+  let nextGap = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < pts.length; i += 1) {
+    const [x, y] = pts[i] as [number, number];
+    const s = cum[i] as number;
+    const inGutter = dir > 0 ? x < layout.textLeft - 2 * u : x > layout.textRight + 2 * u;
+    if (inGutter) {
+      if (s >= nextGutter && i < pts.length - 2) {
+        const len = lh * (0.32 + rng() * 0.12);
+        let tx = x + (gutterOutward ? -dir * len * 0.38 : dir * len * 0.38);
+        tx = gutterOutward ? clampSheetX(tx) : clampGutterX(tx);
+        if (!gutterOutward && Math.abs(tx - x) < 2.5 * u) {
+          tx = clampSheetX(x - dir * len * 0.38);
+        }
+        leaves.push({
+          x,
+          y,
+          tx,
+          ty: Math.max(firstTop - lh * 0.15, y - len * 0.95),
+          wid: Math.max(0.9, len * 0.48),
+          curve: (gutterOutward ? -dir : dir) * len * 0.14,
+          at: total > 0 ? s / total : 0,
+          zone: "gutter",
+        });
+        gutterOutward = !gutterOutward;
+        nextGutter = s + lh * (0.24 + rng() * 0.12);
+      }
+      continue;
+    }
+    if (plant.variant === "arch") {
+      if (!Number.isFinite(nextBand)) nextBand = s + 5 * u;
+      if (s >= nextBand && i < pts.length - 1) {
+        // forward-swept ivy leaves overlapping the arch, alternating
+        // up and down but never against the band's near edge
+        const len = lh * (0.34 + rng() * 0.1);
+        const roomUp = y - bandTopY;
+        const roomDown = bandBotY - y;
+        const wantUp = bandUp ? roomUp >= 2 * u : roomDown < 2 * u;
+        const room = wantUp ? roomUp : roomDown;
+        const dy = Math.min(len * 0.42, room * 0.92);
+        if (dy >= 1 * u) {
+          leaves.push({
+            x,
+            y,
+            tx: x + dir * len * 0.85,
+            ty: y + (wantUp ? -1 : 1) * dy,
+            wid: Math.max(0.9, len * 0.62),
+            curve: (wantUp ? -dir : dir) * len * 0.1,
+            at: total > 0 ? s / total : 0,
+            zone: "band",
+          });
+        }
+        bandUp = !bandUp;
+        nextBand = s + (12 + rng() * 4) * u;
+      }
+    } else {
+      if (!Number.isFinite(nextGap)) nextGap = s + 4 * u;
+      if (s >= nextGap && i < pts.length - 1) {
+        const len = lh * (0.3 + rng() * 0.1);
+        const room = x - (plant.gapLeftX + 2 * u);
+        if (room >= 3 * u) {
+          const tx = Math.max(plant.gapLeftX + 2 * u, x - len * 0.5);
+          const ty = Math.min(
+            lineTop + lh * 0.88,
+            Math.max(lineTop + lh * 0.04, y + (gapUp ? -1 : 1) * len * 0.8),
+          );
+          leaves.push({
+            x,
+            y,
+            tx,
+            ty,
+            wid: Math.max(0.9, len * 0.48),
+            curve: (gapUp ? 1 : -1) * len * 0.12,
+            at: total > 0 ? s / total : 0,
+            zone: "gap",
+          });
+        }
+        gapUp = !gapUp;
+        nextGap = s + (9 + rng() * 4) * u;
+      }
+    }
+  }
+  const [tipX, tipY] = c4;
+  const [prevX, prevY] = pts[pts.length - 2] as [number, number];
+  const tangent = Math.atan2(tipY - prevY, tipX - prevX);
+  const tanX = Math.cos(tangent);
+  const tanY = Math.sin(tangent);
+  let curlPts: Array<[number, number]> | null = null;
+  let budCentre: [number, number] | null = null;
+  let flowerCentre: [number, number] | null = null;
+  let flowerPetals: TendrilGeometry["flowerPetals"] = null;
+  if (plant.tipKind === "curl") {
+    const r0 = lh * (plant.variant === "arch" ? 0.08 : 0.105);
+    const turn = rng() < 0.5 ? -1 : 1;
+    const perpX = Math.sin(tangent);
+    const perpY = -Math.cos(tangent);
+    const centre: [number, number] = [
+      tipX + tanX * r0 * 0.55 + perpX * r0 * 0.45,
+      tipY + tanY * r0 * 0.55 + perpY * r0 * 0.45,
+    ];
+    const startAng = Math.atan2(tipY - centre[1], tipX - centre[0]);
+    curlPts = [];
+    for (let k = 0; k <= 10; k += 1) {
+      const ang = startAng + turn * k * 0.62;
+      const rr = r0 * (1 - k * 0.075);
+      const cx = centre[0] + Math.cos(ang) * rr;
+      let cy = centre[1] + Math.sin(ang) * rr;
+      if (plant.variant === "arch") cy = Math.min(bandBotY, Math.max(bandTopY, cy));
+      curlPts.push([cx, cy]);
+    }
+    curlPts[0] = c4;
+  } else if (plant.tipKind === "bud") {
+    budCentre = [tipX + tanX * 2.6 * u, tipY + tanY * 2.6 * u];
+    if (plant.variant === "arch") {
+      budCentre[1] = Math.min(bandBotY - 1 * u, Math.max(bandTopY + 1 * u, budCentre[1]));
+    }
+  } else {
+    flowerCentre = [tipX + tanX * 1.6 * u, tipY + tanY * 1.6 * u];
+    flowerPetals = [];
+    for (const off of [-0.95, -0.33, 0.33, 0.95]) {
+      const len = lh * 0.16 * (0.9 + rng() * 0.2);
+      const ang = tangent + off;
+      let tx = (flowerCentre[0] as number) + Math.cos(ang) * len;
+      let ty = (flowerCentre[1] as number) + Math.sin(ang) * len;
+      if (plant.variant === "arch") {
+        ty = Math.min(bandBotY, Math.max(bandTopY, ty));
+        tx = dir > 0 ? Math.max(tx, flowerCentre[0]) : Math.min(tx, flowerCentre[0]);
+      }
+      flowerPetals.push({
+        tx,
+        ty: ty as number,
+        wid: Math.max(0.8, lh * 0.07),
+        curve: off * len * 0.12,
+      });
+    }
+  }
+  return { pts, leaves, curlPts, budCentre, budAngle: tangent, flowerCentre, flowerPetals, total, tangent };
+}
+/**
+ * Paint a climber: a tapered ink stem (ink pooling at the foot,
+ * thinning to the tip, like the margin plants' brush stems) revealed
+ * along its arc, washed leaves with midribs springing from it as the
+ * growth front passes, joint dots where leaves attach, and the tip
+ * ornament (curl, bud or tiny flower) last. All geometry comes from
+ * tendrilGeometry, so nothing here can stray across a glyph.
  */
 function drawTendril(
   ctx: CanvasRenderingContext2D,
@@ -493,64 +959,129 @@ function drawTendril(
   p: number,
 ): void {
   if (p <= 0.02) return;
-  const { x0, y, length, side, bud, seed } = plant;
+  const geom = tendrilGeometry(plant, layout);
   const u = layout.unit;
-  const lh = layout.lh;
-  const dir = side === "left" ? 1 : -1;
-  const rng = mulberry32(seed);
-  const phase = rng() * Math.PI * 2;
-  const arc = (rng() - 0.5) * lh * 0.07;
-  const step = 11 * u;
-  const steps = Math.max(2, Math.round(length / step));
-  const grownSteps = Math.max(1, Math.floor(steps * p));
-  const pts: Array<[number, number]> = [];
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i / steps;
-    const wave = Math.sin(t * 11 + phase) * lh * 0.05 * (0.35 + 0.65 * t);
-    const bow = Math.sin(t * Math.PI) * arc;
-    pts.push([x0 + dir * length * t, y + wave + bow]);
-  }
+  const { pts, total } = geom;
+  if (total <= 0 || pts.length < 2) return;
   ctx.lineCap = "round";
-  withAlpha(ctx, 0.34, () => {
-    ctx.strokeStyle = palette.ink;
-    ctx.lineWidth = Math.max(0.7, 1 * u);
-    ctx.beginPath();
-    ctx.moveTo(pts[0]?.[0] ?? x0, pts[0]?.[1] ?? y);
-    for (let i = 1; i <= grownSteps; i += 1) {
-      ctx.lineTo(pts[i]?.[0] ?? x0, pts[i]?.[1] ?? y);
-    }
-    ctx.stroke();
-  });
-  // leaves lying along the runner like ivy, alternating up and down
-  // inside the band, long enough to read as leaves at reading size
-  const leafAt = [0.24, 0.44, 0.64, 0.82];
-  for (let i = 0; i < leafAt.length; i += 1) {
-    const t = leafAt[i] as number;
-    if (t > p) continue;
-    const idx = Math.min(steps, Math.round(t * steps));
-    const [lx, ly] = pts[idx] as [number, number];
-    const up = i % 2 === 0;
-    const len = lh * (0.24 + rng() * 0.08) * (0.45 + 0.55 * p);
-    const tipX = lx + dir * len * 0.95;
-    const tipY = ly + (up ? -1 : 1) * Math.min(len * 0.3, lh * 0.045);
-    withAlpha(ctx, 0.3, () => {
+  ctx.lineJoin = "round";
+  const target = total * p;
+  let acc = 0;
+  for (let i = 1; i < pts.length; i += 1) {
+    const [ax, ay] = pts[i - 1] as [number, number];
+    const [bx, by] = pts[i] as [number, number];
+    const seg = Math.hypot(bx - ax, by - ay);
+    if (seg <= 0) continue;
+    if (acc >= target) break;
+    const frac = Math.min(1, (target - acc) / seg);
+    const ex = ax + (bx - ax) * frac;
+    const ey = ay + (by - ay) * frac;
+    const t0 = acc / total;
+    const width = Math.max(0.65, (1.15 - 0.5 * t0) * u);
+    withAlpha(ctx, 0.52 - 0.1 * t0, () => {
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    });
+    acc += seg;
+  }
+  for (const leaf of geom.leaves) {
+    if (leaf.at >= p) continue;
+    const local = clamp01((p - leaf.at) / 0.16);
+    const grow = 0.35 + 0.65 * (1 - (1 - local) * (1 - local));
+    const tx = leaf.x + (leaf.tx - leaf.x) * grow;
+    const ty = leaf.y + (leaf.ty - leaf.y) * grow;
+    const wid = leaf.wid * (0.5 + 0.5 * grow);
+    withAlpha(ctx, leaf.zone === "band" ? 0.44 : 0.36, () => {
       ctx.fillStyle = palette.ink;
-      leafShape(ctx, lx, ly, tipX, tipY, Math.max(0.7, lh * 0.045), (up ? -1 : 1) * len * 0.14);
+      leafShape(ctx, leaf.x, leaf.y, tx, ty, wid, leaf.curve * grow);
+    });
+    // tapered midrib along the leaf's curved spine
+    const mdx = tx - leaf.x;
+    const mdy = ty - leaf.y;
+    const mlen = Math.max(1, Math.hypot(mdx, mdy));
+    const ribX = leaf.x + mdx * 0.92;
+    const ribY = leaf.y + mdy * 0.92;
+    const ctrlX = (leaf.x + ribX) / 2 + (-mdy / mlen) * leaf.curve * 0.5 * grow;
+    const ctrlY = (leaf.y + ribY) / 2 + (mdx / mlen) * leaf.curve * 0.5 * grow;
+    withAlpha(ctx, 0.25, () => {
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = Math.max(0.6, 0.7 * u);
+      ctx.beginPath();
+      ctx.moveTo(leaf.x, leaf.y);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, ribX, ribY);
+      ctx.stroke();
+    });
+    withAlpha(ctx, 0.5, () => {
+      ctx.fillStyle = palette.ink;
+      ctx.beginPath();
+      ctx.arc(leaf.x, leaf.y, Math.max(0.7, 0.85 * u), 0, Math.PI * 2);
+      ctx.fill();
     });
   }
-  if (p > 0.75) {
-    const [ex, ey] = pts[grownSteps] as [number, number];
-    if (bud) {
-      withAlpha(ctx, 0.34, () => {
+  if (p > 0.8) {
+    const k = clamp01((p - 0.8) / 0.2);
+    const e = 1 - (1 - k) * (1 - k);
+    if (geom.curlPts !== null) {
+      withAlpha(ctx, 0.5, () => {
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = Math.max(0.65, 0.8 * u);
+        ctx.beginPath();
+        geom.curlPts?.forEach(([cx, cy], i) => {
+          const sx = plant.tipX + (cx - plant.tipX) * e;
+          const sy = plant.tipY + (cy - plant.tipY) * e;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+      });
+    } else if (geom.budCentre !== null) {
+      const cx = plant.tipX + (geom.budCentre[0] - plant.tipX) * e;
+      const cy = plant.tipY + (geom.budCentre[1] - plant.tipY) * e;
+      withAlpha(ctx, 0.52, () => {
         ctx.fillStyle = palette.ink;
         ctx.beginPath();
-        ctx.ellipse(ex + dir * 2.5 * u, ey, Math.max(1.2, 2.8 * u), Math.max(1.4, 2 * u), 0, 0, Math.PI * 2);
+        ctx.ellipse(
+          cx,
+          cy,
+          Math.max(0.9, 2.3 * u * (0.45 + 0.55 * e)),
+          Math.max(1.1, 3.4 * u * (0.45 + 0.55 * e)),
+          geom.budAngle + Math.PI / 2,
+          0,
+          Math.PI * 2,
+        );
         ctx.fill();
       });
-    } else {
-      withAlpha(ctx, 0.28, () => {
+      withAlpha(ctx, 0.4 * e, () => {
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = Math.max(0.6, 0.7 * u);
+        const ax = cx + Math.cos(geom.budAngle) * 2.4 * u * e;
+        const ay = cy + Math.sin(geom.budAngle) * 2.4 * u * e;
+        const bx2 = cx - Math.cos(geom.budAngle) * 1.6 * u * e;
+        const by2 = cy - Math.sin(geom.budAngle) * 1.6 * u * e;
+        ctx.beginPath();
+        ctx.moveTo(bx2, by2);
+        ctx.lineTo(ax, ay);
+        ctx.stroke();
+      });
+    } else if (geom.flowerCentre !== null && geom.flowerPetals !== null) {
+      const [fcx, fcy] = geom.flowerCentre;
+      for (const petal of geom.flowerPetals) {
+        const tx = fcx + (petal.tx - fcx) * e;
+        const ty = fcy + (petal.ty - fcy) * e;
+        withAlpha(ctx, 0.42, () => {
+          ctx.fillStyle = palette.ink;
+          leafShape(ctx, fcx, fcy, tx, ty, petal.wid * (0.5 + 0.5 * e), petal.curve * e);
+        });
+      }
+      withAlpha(ctx, 0.85, () => {
         ctx.fillStyle = palette.ink;
-        leafShape(ctx, ex, ey, ex + dir * lh * 0.3, ey - lh * 0.045, Math.max(0.8, lh * 0.05), -lh * 0.02);
+        ctx.beginPath();
+        ctx.arc(fcx, fcy, Math.max(0.9, 1.25 * u * e), 0, Math.PI * 2);
+        ctx.fill();
       });
     }
   }
@@ -633,9 +1164,9 @@ export function drawWeavePlan(
   palette: GardenPalette,
   layout: WeaveLayout,
   caretLine: number | null,
-  opts: { instant?: boolean } = {},
+  opts: { instant?: boolean; tendrils?: boolean } = {},
 ): void {
-  const plants = planWeave(layout);
+  const plants = planWeave(layout, opts.tendrils === undefined ? {} : { tendrils: opts.tendrils });
   for (const plant of plants) {
     if (plant.layer !== "behind") continue;
     drawBehind(ctx, palette, plant, layout, weaveGrowth(plant, layout, caretLine, opts.instant));
