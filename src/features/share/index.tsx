@@ -464,7 +464,7 @@ export function ShareButton({
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Button
             variant="quiet"
-            size="sm"
+            size="md"
             glyph="link"
             className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
@@ -475,7 +475,7 @@ export function ShareButton({
           {canNativeShare ? (
             <Button
               variant="quiet"
-              size="sm"
+              size="md"
               glyph="share"
               className="-ml-3 px-3 pointer-coarse:min-h-11"
               disabled={busy}
@@ -486,7 +486,7 @@ export function ShareButton({
           ) : null}
           <Button
             variant="quiet"
-            size="sm"
+            size="md"
             glyph="copy"
             className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
@@ -696,7 +696,7 @@ export function ShareStitchButton({
           {canNativeShare ? (
             <Button
               variant="quiet"
-              size="sm"
+              size="md"
               glyph="share"
               className="-ml-3 px-3 pointer-coarse:min-h-11"
               disabled={busy}
@@ -707,7 +707,7 @@ export function ShareStitchButton({
           ) : null}
           <Button
             variant="quiet"
-            size="sm"
+            size="md"
             glyph="copy"
             className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
