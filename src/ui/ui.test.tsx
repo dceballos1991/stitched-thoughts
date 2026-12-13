@@ -21,6 +21,7 @@ import {
   DrawerTitle,
   Field,
   FieldLabel,
+  Glyph,
   IconButton,
   Input,
   Menu,
@@ -129,7 +130,10 @@ describe("Button", () => {
     render(
       <>
         <Button variant="primary">Add a stitch</Button>
-        <Button variant="secondary">share this thread.</Button>
+        <Button variant="secondary">
+          <Glyph name="share" />
+          share this thread.
+        </Button>
         <Button variant="quiet">Report</Button>
         <Button variant="quiet" size="sm">
           copy link.
@@ -148,12 +152,13 @@ describe("Button", () => {
     expect(screen.getByRole("button", { name: "Add a stitch" }).className).toContain("bg-ink");
     expect(screen.getByRole("button", { name: "Add a stitch" }).className).toContain("h-9");
     /* btn-redo role 2: the thread-end share is the plain secondary
-       outline — no fill, no glyph, no seal. */
+       outline — no fill, no seal. The share glyph is the one glyph
+       exception (colour-audit icon rule): established symbol, ink. */
     const share = screen.getByRole("button", { name: "share this thread." });
     expect(share.className.split(" ")).toContain("border-rule-strong");
     expect(share.className.split(" ")).toContain("bg-transparent");
     expect(share.className.split(" ")).not.toContain("underline");
-    expect(share.querySelector("[data-glyph]")).toBeNull();
+    expect(share.querySelector('[data-glyph="share"]')).toBeTruthy();
     expect(share.className).not.toContain("text-seal");
     /* btn-redo role 3: ink text action, fine rule at rest — generous
        8px offset at md, tighter 4px at meta size; disabled drops the

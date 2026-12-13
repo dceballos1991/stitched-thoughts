@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useClient, useStitched } from "@/data/provider";
-import { Glyph, cx, Toggle, useSoundOptional, useToast } from "@/ui";
+import { cx, Toggle, useSoundOptional, useToast } from "@/ui";
 import { errorToastCopy } from "@/features/reading/format";
 
 /**
@@ -54,7 +54,6 @@ export function FollowButton(props: { penName: string }): ReactNode {
         }
       }}
     >
-      <Glyph name={following ? "check" : "plus"} />
       {following ? "following" : "follow"}
     </Toggle>
   );

@@ -938,12 +938,11 @@ export function renderPlateCanvases(input: PlateInput): HTMLCanvasElement[] {
     ctx.stroke();
     ctx.restore();
 
-    // Plants draw in ink only: the colophon seal dot is the sheet's
-    // only colour, so accent flower parts take ink here.
-    const plantPalette: PlatePalette = { ...palette, seal: palette.ink };
+    // Plants draw in ink only (colour-audit): accent parts read by
+    // value, so the live garden and this plate paint the same ink.
     drawMeadow(
       ctx,
-      plantPalette,
+      palette,
       page.sourceText,
       {
         left: Math.round(format.w * 0.06),
@@ -957,7 +956,7 @@ export function renderPlateCanvases(input: PlateInput): HTMLCanvasElement[] {
     const singlePoem = plan.pages.length === 1 && plan.isPoem;
     const maxSides = singlePoem ? 2 : format.id === "story" ? 4 : 6;
     for (const place of sideBorder(page, pageIndex, geom, textBottomLimit, bodyPx, lineHeight, dark, maxSides)) {
-      drawBorderPlant(ctx, plantPalette, place.slot.plant, {
+      drawBorderPlant(ctx, palette, place.slot.plant, {
         x: place.x, y: place.y, unitPx: place.unitPx, growth: 1, open: 1,
         squashX: place.squashX, inkScale: place.inkScale,
       });
@@ -989,8 +988,8 @@ export function renderPlateCanvases(input: PlateInput): HTMLCanvasElement[] {
       ctx.textAlign = "left";
     }
 
-    // Colophon: one centred mono line led by the seal dot, the only
-    // colour on the sheet. Dot and text centre together as one unit.
+    // Colophon: one centred mono line led by an ink dot. The sheet is
+    // monochrome ink on paper; dot and text centre together as one unit.
     const captionLines = captionFor(pageIndex);
     ctx.font = `400 ${monoPx}px ${monoFamily}`;
     const dotD = Math.round(format.w * 0.0045);
@@ -1003,7 +1002,7 @@ export function renderPlateCanvases(input: PlateInput): HTMLCanvasElement[] {
       const startX = Math.round((format.w - totalW) / 2);
       if (withDot) {
         ctx.save();
-        ctx.fillStyle = palette.seal;
+        ctx.fillStyle = palette.ink;
         ctx.beginPath();
         ctx.arc(startX + dotD / 2, baselineY - xHeight / 2, Math.max(1, dotD / 2), 0, Math.PI * 2);
         ctx.fill();

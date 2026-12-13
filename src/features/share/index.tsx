@@ -205,6 +205,7 @@ function SharePrimaryFooter({
           aria-busy={busy}
           onClick={onSaveImage}
         >
+          <Glyph name="download" />
           {busy ? "making the image..." : "save as image"}
         </Button>
       </div>
@@ -400,7 +401,9 @@ export function ShareButton({
           render={
             withLabel ? (
               /* Labelled share is a role-3 text action at meta size:
-                 ink, fine rule at rest, no glyph. The thread-end
+                 ink, fine rule at rest. The share glyph stays (the
+                 colour-audit icon rule protects it on the header
+                 "share." and on "share this thread."). The thread-end
                  repeat is the role-2 secondary button instead. */
               <Button
                 type="button"
@@ -409,6 +412,7 @@ export function ShareButton({
                 className={triggerClassName ?? undefined}
                 aria-label="share this thread"
               >
+                <Glyph name="share" />
                 share.
               </Button>
             ) : (

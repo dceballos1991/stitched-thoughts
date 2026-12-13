@@ -37,9 +37,10 @@ const variantClasses: Record<TextVariant, string> = {
 /** Role 3: a standalone ink text-action anchor twin of `quiet` —
  * fine 1px rule-strong underline at rest (generous 8px offset;
  * meta-size callers pass underline-offset-4), rule to full ink at
- * 2px on hover/press. No leading glyph; 44px tall always. The one
- * glyph exception is the back arrow on back-to-all-threads links,
- * which render <Glyph name="arrow-left"> inside navActionClassName. */
+ * 2px on hover/press. No leading glyph; 44px tall always. The glyph
+ * exceptions (colour-audit icon rule) are the back arrow on back
+ * links, the share glyph on share actions, and download on "save as
+ * image" — established symbols whose word alone doesn't carry them. */
 export function textActionClassName(className?: string): string {
   return cx(
     "inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-ink underline decoration-1 decoration-rule-strong underline-offset-8 transition-colors duration-quick ease-ink hover:decoration-ink hover:decoration-2 active:text-ink active:decoration-ink active:decoration-2",
@@ -93,7 +94,7 @@ export function dangerActionClassName(className?: string): string {
  * plain function. Keep in step with `primary` in button.tsx. */
 export function primaryButtonClassName(className?: string): string {
   return cx(
-    "inline-flex h-9 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xs border border-ink bg-ink px-4 font-mono text-ui text-paper transition-colors duration-quick ease-ink select-none hover:bg-ink-soft active:border-seal active:bg-seal active:text-seal-ink pointer-coarse:h-11",
+    "inline-flex h-9 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xs border border-ink bg-ink px-4 font-mono text-ui text-paper transition-colors duration-quick ease-ink select-none hover:bg-ink-soft active:border-ink-soft active:bg-ink-soft pointer-coarse:h-11",
     className,
   );
 }

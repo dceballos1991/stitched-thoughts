@@ -518,11 +518,12 @@ function footerText(footer: LifecycleFooter, copy: LifecycleCopy): string[] {
 }
 
 // Email-safe mirrors of src/styles/tokens.css (oklch composited to hex
-// over the paper ground): washi paper, sumi ink, one vermilion seal.
+// over the paper ground): washi paper and sumi ink only — the seal
+// means today/kept in the app and never decorates, email included.
 // Light values ride inline styles; the <style> below carries the dark
 // ground truth for clients that honour prefers-color-scheme.
-const C = { paper: "#f5f2ea", raised: "#faf8f2", sunken: "#eee9df", ink: "#25231c", soft: "#5f5d56", faint: "#65635c", rule: "#d8d5cd", ruleStrong: "#838079", seal: "#c2452c" } as const; // tokens-ok
-const D = { paper: "#181612", raised: "#201e19", ink: "#e8e4da", soft: "#b2afa6", faint: "#9d9a92", rule: "#35332e", ruleStrong: "#73716a", seal: "#db6143" } as const; // tokens-ok
+const C = { paper: "#f5f2ea", raised: "#faf8f2", sunken: "#eee9df", ink: "#25231c", soft: "#5f5d56", faint: "#65635c", rule: "#d8d5cd", ruleStrong: "#838079" } as const; // tokens-ok
+const D = { paper: "#181612", raised: "#201e19", ink: "#e8e4da", soft: "#b2afa6", faint: "#9d9a92", rule: "#35332e", ruleStrong: "#73716a" } as const; // tokens-ok
 
 const SERIF =
   "'Iowan Old Style', Georgia, 'Palatino Linotype', Palatino, 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', 'Times New Roman', serif";
@@ -552,7 +553,6 @@ const EMAIL_STYLE = [
   `.st-faint{color:${D.faint} !important;}`,
   `.st-rule{border-color:${D.rule} !important;}`,
   `.st-rule-strong{border-color:${D.ruleStrong} !important;}`,
-  `.st-seal{color:${D.seal} !important;}`,
   `.st-btn-cell{background-color:${D.raised} !important;}`,
   "}",
   "@media only screen and (max-width:620px){",
@@ -575,7 +575,7 @@ function shellHtml(
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.paper}"><tr><td align="center" class="st-outer" bgcolor="${C.paper}" style="background-color:${C.paper};padding:0;">`,
     `<table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" class="st-sheet" bgcolor="${C.raised}" style="width:100%;max-width:560px;background-color:${C.raised};">`,
     `<tr><td class="st-pad" style="padding:40px 40px 0 40px;">`,
-    `<div style="padding-bottom:20px;border-bottom:1px solid ${C.rule};" class="st-rule"><span class="st-seal" style="color:${C.seal};font-size:9px;vertical-align:2px;">●</span> <span class="st-ink" style="${fSerif(19)}color:${C.ink};">stitched thoughts.</span></div>`,
+    `<div style="padding-bottom:20px;border-bottom:1px solid ${C.rule};" class="st-rule"><span class="st-ink" style="color:${C.ink};font-size:9px;vertical-align:2px;">●</span> <span class="st-ink" style="${fSerif(19)}color:${C.ink};">stitched thoughts.</span></div>`,
     `</td></tr>`,
     `<tr><td class="st-pad" style="padding:28px 40px 0 40px;">${blocks.join("\n")}</td></tr>`,
     `<tr><td class="st-pad" style="padding:36px 40px 40px 40px;">`,

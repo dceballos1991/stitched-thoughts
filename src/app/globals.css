@@ -36,7 +36,7 @@
     -webkit-font-smoothing: antialiased;
   }
   ::selection {
-    background: color-mix(in oklch, var(--st-seal) 22%, transparent);
+    background: color-mix(in oklch, var(--st-ink) 14%, transparent);
   }
   :focus-visible {
     outline: 1.5px solid var(--st-ink);
@@ -71,37 +71,19 @@
      press is hover and active at once, so at equal specificity the
      later press rules win. */
   @media (hover: hover) and (pointer: fine) {
-    button:hover [data-glyph="arrow-right"],
-    a:hover [data-glyph="arrow-right"] {
-      transform: translateX(1px);
-    }
     button:hover [data-glyph="arrow-left"],
     a:hover [data-glyph="arrow-left"] {
       transform: translateX(-1px);
-    }
-    button:hover [data-glyph="arrow-up-right"],
-    a:hover [data-glyph="arrow-up-right"] {
-      transform: translate(0.5px, -0.5px);
     }
     button:hover [data-glyph="chevron-down"],
     a:hover [data-glyph="chevron-down"] {
       transform: translateY(1px);
     }
   }
-  button:active [data-glyph="arrow-right"],
-  a:active [data-glyph="arrow-right"],
-  [role="menuitem"]:active [data-glyph="arrow-right"] {
-    transform: translateX(2px);
-  }
   button:active [data-glyph="arrow-left"],
   a:active [data-glyph="arrow-left"],
   [role="menuitem"]:active [data-glyph="arrow-left"] {
     transform: translateX(-2px);
-  }
-  button:active [data-glyph="arrow-up-right"],
-  a:active [data-glyph="arrow-up-right"],
-  [role="menuitem"]:active [data-glyph="arrow-up-right"] {
-    transform: translate(1px, -1px);
   }
   button:active [data-glyph="chevron-down"],
   a:active [data-glyph="chevron-down"],

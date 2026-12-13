@@ -1268,14 +1268,15 @@ describe("share placement", () => {
     const endShare = screen.getByRole("button", { name: "share this thread." });
     /* btn-redo role 2/7: the thread-end share is the plain secondary
        outline button — hairline border flush with the column, no
-       fill, no glyph, no seal; 44px on coarse pointers. */
+       fill, no seal; 44px on coarse pointers. The share glyph stays
+       (colour-audit icon rule protects it here). */
     expect(endShare.className).toContain("pointer-coarse:h-11");
     expect(endShare.className).toContain("border-rule-strong");
     expect(endShare.className.split(" ")).toContain("bg-transparent");
     expect(endShare.className.split(" ")).not.toContain("bg-paper-raised");
     expect(endShare.className).not.toContain("text-seal");
     expect(endShare.className).toContain("px-3");
-    expect(endShare.querySelector("[data-glyph]")).toBeNull();
+    expect(endShare.querySelector('[data-glyph="share"]')).toBeTruthy();
     const lastStitch = screen.getByText("Something answered from further out, patient as stone.");
     expect(lastStitch.compareDocumentPosition(endShare) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(endShare);

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { Glyph, IntentLink, Text, textActionClassName } from "@/ui";
+import { IntentLink, Text, textActionClassName } from "@/ui";
 import { NewThreadButton } from "@/features/compose";
 
 // About (final copy): one reader, first person, plain sentences.
@@ -129,7 +129,6 @@ export function AboutLetter(): ReactNode {
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
           <NewThreadButton variant="header" />
           <IntentLink href="/garden" className={textActionClassName()}>
-            <Glyph name="leaf" />
             open the word garden
           </IntentLink>
         </div>

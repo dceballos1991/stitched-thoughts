@@ -22,8 +22,8 @@ import { cx } from "./cx";
  * Anchor twins live in text.tsx (server-safe): textActionClassName
  * (role 3), inlineLinkClassName (role 4), navActionClassName /
  * navLinkClassName (role 5 meta), dangerActionClassName (role 6).
- * Seal is never used on a control at rest; the primary press keeps
- * its pre-existing seal fill as press feedback only.
+ * Seal is never used on a control — not at rest, not on press. The
+ * primary press deepens to ink-soft (colour-audit).
  */
 export type ButtonVariant = "primary" | "secondary" | "quiet" | "danger" | "plain";
 export type ButtonSize = "sm" | "md";
@@ -44,7 +44,7 @@ const sizeClasses: Record<ButtonSize, string> = {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "border border-ink bg-ink text-paper hover:bg-ink-soft active:border-seal active:bg-seal active:text-seal-ink data-disabled:border-rule-strong data-disabled:bg-transparent data-disabled:text-ink-faint disabled:border-rule-strong disabled:bg-transparent disabled:text-ink-faint",
+    "border border-ink bg-ink text-paper hover:bg-ink-soft active:border-ink-soft active:bg-ink-soft data-disabled:border-rule-strong data-disabled:bg-transparent data-disabled:text-ink-faint disabled:border-rule-strong disabled:bg-transparent disabled:text-ink-faint",
   secondary:
     "border border-rule-strong bg-transparent text-ink hover:bg-ink-wash active:bg-ink-wash data-disabled:border-rule data-disabled:text-ink-faint disabled:border-rule disabled:text-ink-faint",
   /* Role 3: ink text, fine rule at rest (offset set in buttonClassName),

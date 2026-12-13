@@ -1111,6 +1111,7 @@ function FullThread({ thread }: { thread: Thread }) {
           aria-expanded={shareOpen}
           onClick={() => setShareOpen(true)}
         >
+          <Glyph name="share" />
           share this thread.
         </Button>
       ) : null}

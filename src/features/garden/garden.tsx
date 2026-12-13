@@ -17,6 +17,7 @@ import {
 } from "react";
 import {
   Button,
+  Glyph,
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
@@ -895,7 +896,7 @@ export function Garden() {
 
         weaveKeyRef.current = key;
       };
-      const key = `${layoutVersionRef.current}|${caretLineRef.current}|${palette.ink}|${palette.seal}|${reducedRef.current ? 1 : 0}|${dpr}|${targetW}`;
+      const key = `${layoutVersionRef.current}|${caretLineRef.current}|${palette.ink}|${reducedRef.current ? 1 : 0}|${dpr}|${targetW}`;
       const existing = weaveCanvasRef.current;
       if (existing !== null && weaveKeyRef.current === key) {
         blit(existing);
@@ -2452,6 +2453,7 @@ const GardenControls = memo(function GardenControls({
           </Button>
         ) : null}
         <Button type="button" variant="primary" disabled={busy || words === 0} onClick={() => void onSave()}>
+          <Glyph name="download" />
           {busy ? "making the image..." : "save as image"}
         </Button>
       </div>

@@ -393,11 +393,10 @@ function NotificationsButton(): ReactNode {
   const { visible, nextCursor, loadMore, threadsById, unreadCount, hasUnread, me, now } =
     useNotificationData();
   const [open, setOpen] = useState(false);
-  /* One vermilion mark in the header (code#14, UXME-07): while today's
-     seal dot shows beside the spool, the bell's dot goes ink instead of
-     vermilion, so unread stays glanceable on kept days without a
-     second seal-coloured mark. The count stays in the aria-label. */
-  const sealShows = me !== null && keptToday(me, now);
+  /* The unread dot is ink (colour-audit): seal means today/kept only,
+     so vermilion here would claim a kept day. One seal-coloured mark
+     in the header at most — the spool's today dot. The count stays
+     in the aria-label. */
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
@@ -421,7 +420,7 @@ function NotificationsButton(): ReactNode {
             {hasUnread ? (
               <span
                 aria-hidden="true"
-                className={`absolute right-2.5 top-2.5 size-1.5 rounded-full ${sealShows ? "bg-ink" : "bg-seal"}`}
+                className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-ink"
               />
             ) : null}
           </IconButton>
@@ -598,13 +597,13 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
         <div className="p-1">
           <MenuItem render={<IntentLink href="/me" />}>
             <MenuItemIcon>
-              <Glyph name="arrow-right" />
+              <Glyph name="person" />
             </MenuItemIcon>
             your page
           </MenuItem>
           <MenuItem render={<IntentLink href="/garden" />}>
             <MenuItemIcon>
-              <Glyph name="leaf" />
+              <Glyph name="sprout" />
             </MenuItemIcon>
             word garden
           </MenuItem>
@@ -616,14 +615,14 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
           </MenuItem>
           <MenuItem render={<IntentLink href="/about" />}>
             <MenuItemIcon>
-              <Glyph name="arrow-up-right" />
+              <Glyph name="info" />
             </MenuItemIcon>
             about
           </MenuItem>
           <MenuSeparator />
           <MenuItem value="sign-out">
             <MenuItemIcon>
-              <Glyph name="arrow-up-right" />
+              <Glyph name="sign-out" />
             </MenuItemIcon>
             sign out
           </MenuItem>
