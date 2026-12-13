@@ -593,6 +593,7 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
         <div className="p-1">
           <MenuItem render={<IntentLink href="/me" />}>your page</MenuItem>
           <MenuItem render={<IntentLink href="/garden" />}>word garden</MenuItem>
+          <MenuItem render={<IntentLink href="/about" />}>about</MenuItem>
           <MenuItem render={<IntentLink href="/settings" />}>settings</MenuItem>
           <MenuSeparator />
           <MenuItem value="sign-out">sign out</MenuItem>
@@ -655,6 +656,12 @@ export function AppHeader(): ReactNode {
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
             <SearchEntry />
             <SoundToggle />
+            <Link
+              href="/about"
+              className="hidden min-h-11 items-center px-2 font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline focus-visible:-outline-offset-2 xs:inline-flex"
+            >
+              about.
+            </Link>
             <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
               sign in
             </Button>

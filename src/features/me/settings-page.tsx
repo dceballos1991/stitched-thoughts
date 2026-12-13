@@ -25,6 +25,7 @@ const NAV: { href: string; label: string }[] = [
 ];
 
 const SAFETY_ROWS: { href: string; label: string; gloss: string }[] = [
+  { href: "/about", label: "about.", gloss: "what stitched thoughts is, plate by plate." },
   { href: "/safety", label: "safety.", gloss: "reporting and blocking, in plain words." },
   { href: "/privacy", label: "privacy.", gloss: "what is collected, and what never is." },
   { href: "/terms", label: "terms.", gloss: "the agreement you write by." },

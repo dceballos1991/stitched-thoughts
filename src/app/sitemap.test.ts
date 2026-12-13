@@ -41,6 +41,7 @@ describe("sitemap in http mode", () => {
     const entries = await sitemap();
     const urls = entries.map((entry) => entry.url);
     expect(urls).toContain("https://www.stitchedthoughts.com/");
+    expect(urls).toContain("https://www.stitchedthoughts.com/about");
     expect(urls).toContain("https://www.stitchedthoughts.com/privacy");
     expect(urls).toContain("https://www.stitchedthoughts.com/safety");
     expect(urls).toContain("https://www.stitchedthoughts.com/terms");
