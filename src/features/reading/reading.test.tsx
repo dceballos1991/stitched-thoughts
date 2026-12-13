@@ -430,21 +430,25 @@ describe("Feed tabs", () => {
     expect(screen.queryByText("A finished thing")).toBeNull();
   });
 
-  it("shows a quiet intro above the tabs when signed out", () => {
+  /* Wave 2b: the hero start entry is the first thing on home, signed
+     in or out; the signed-out intro and the mid-column prompt are gone
+     (hero behaviour itself is covered in hero-entry.test.tsx). */
+  it("stands the hero start entry first when signed out", () => {
     renderWith(makeState({ me: null }), <Feed />);
-    expect(screen.getByText("a few words a day.")).toBeTruthy();
-    expect(screen.getByText("continue a stranger’s thread.")).toBeTruthy();
-    expect(screen.getByText("threads can split into strands.")).toBeTruthy();
+    expect(screen.queryByText("a few words a day.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "start a thread..." })).toBeNull();
+    const hero = document.querySelector<HTMLElement>("[data-hero]");
+    expect(hero).not.toBeNull();
+    expect(screen.getByRole("textbox", { name: "start a thread" })).toBeTruthy();
+    const tab = screen.getByRole("tab", { name: "open" });
+    expect(hero !== null && (hero.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
   });
 
-  it("shows the start-a-thread prompt at the top of the Open tab", () => {
+  it("stands the hero start entry first when signed in", () => {
     renderWith(makeState(), <Feed />);
-    expect(screen.getByRole("button", { name: "start a thread..." })).toBeTruthy();
-  });
-
-  it("shows the start-a-thread prompt signed out too (it opens sign-in)", () => {
-    renderWith(makeState({ me: null }), <Feed />);
-    expect(screen.getByRole("button", { name: "start a thread..." })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "start a thread..." })).toBeNull();
+    expect(document.querySelector("[data-hero]")).not.toBeNull();
+    expect(screen.getByRole("textbox", { name: "start a thread" })).toBeTruthy();
   });
 
   it("hides the Following tab when signed out", () => {
@@ -479,117 +483,6 @@ describe("Feed tabs", () => {
       await screen.findByText(/follow a pen name from a stitch note to see their threads here\./),
     ).toBeTruthy();
     expect(screen.getByRole("link", { name: "search writers." }).getAttribute("href")).toBe("/search");
-  });
-});
-
-describe("the seed strip", () => {
-  it("shows today's seed, its explanation, and compact seed rows on the Open tab", async () => {
-    const user = userEvent.setup();
-    renderWith(makeState({ threads: [seedThread, openThread] }), <Feed />);
-
-    expect(screen.getByText("today's seed")).toBeTruthy();
-    expect(screen.getByText("tide")).toBeTruthy();
-    expect(screen.getByText("a word to start from, if you want one.")).toBeTruthy();
-    /* R1: seed rows rest behind "more ways in." until opened. */
-    expect(seedRows()).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "more ways in." }));
-
-    const row = seedRows()[0];
-    expect(row.getAttribute("href")).toBe("/t/seed-1");
-    expect(row.textContent).toContain("word12...");
-    expect(row.textContent).toContain("2 hands");
-    expect(row.textContent).not.toContain("word13");
-  });
-
-  it("aligns the seed start door to the text edge and keeps the seed word a 44px touch target", async () => {
-    const user = userEvent.setup();
-    renderWith(
-      makeState({ threads: [seedThread], seedGloss: "white frost on grass" }),
-      <Feed />,
-    );
-    await user.click(screen.getByRole("button", { name: "more ways in." }));
-    const door = screen.getByRole("button", { name: "start a thread on tide" });
-    expect(door.parentElement?.className).toContain("-ml-4");
-    const seedWord = screen.getByRole("button", { name: "the seed tide, show its meaning" });
-    expect(seedWord.className).toContain("pointer-coarse:min-h-11");
-  });
-
-  it("starts a thread on the seed with the word inserted, and publishes with useSeed", async () => {
-    const user = userEvent.setup();
-    const client = renderWith(makeState({ threads: [seedThread] }), <Feed />);
-
-    await user.click(screen.getByRole("button", { name: "more ways in." }));
-    await user.click(screen.getByRole("button", { name: "start a thread on tide" }));
-    const dialog = await screen.findByRole("dialog", { hidden: true });
-    expect(within(dialog).getByRole("button", { name: "use seed", hidden: true })).toBeTruthy();
-    const box = within(dialog).getByPlaceholderText("begin the thread...") as HTMLTextAreaElement;
-    expect(box.value).toBe("tide");
-    box.setSelectionRange(box.value.length, box.value.length);
-
-    await user.type(box, " from the shore");
-    await user.click(within(dialog).getByRole("button", { name: "open thread", hidden: true }));
-
-    expect(client.openThread).toHaveBeenCalledWith(
-      expect.objectContaining({ text: "tide from the shore", useSeed: true }),
-    );
-    expect(nav.push).toHaveBeenCalledWith("/t/open-1");
-  });
-
-  it("hides the seed door at zero words left, but keeps the strip itself", () => {
-    renderWith(
-      makeState({ me: makeMe({ wordsUsedToday: 100 }), threads: [seedThread] }),
-      <Feed />,
-    );
-    expect(screen.getByText("today's seed")).toBeTruthy();
-    expect(screen.getByText("tide")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "start a thread on tide" })).toBeNull();
-  });
-
-  it("collapses to the seed word and remembers it for the session", async () => {
-    const user = userEvent.setup();
-    const state = makeState({ threads: [seedThread, openThread] });
-    renderWith(state, <Feed />);
-
-    await user.click(screen.getByRole("button", { name: "more ways in." }));
-    await waitFor(() => expect(seedRows()).toHaveLength(1));
-    const hide = screen.getByRole("button", { name: "hide today's seed" });
-    expect(hide.getAttribute("aria-expanded")).toBe("true");
-    await user.click(hide);
-
-    expect(seedRows()).toHaveLength(0);
-    expect(screen.queryByText("a word to start from, if you want one.")).toBeNull();
-    expect(screen.queryByRole("button", { name: "start a thread on tide" })).toBeNull();
-    expect(screen.getByText("tide")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "show today's seed" }).getAttribute("aria-expanded")).toBe("false");
-
-    cleanup();
-    renderWith(state, <Feed />);
-    await waitFor(() =>
-      expect(seedRows()).toHaveLength(0),
-    );
-    expect(screen.getByRole("button", { name: "show today's seed" })).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "show today's seed" }));
-    expect(seedRows()).toHaveLength(1);
-  });
-
-  it("shows the seed word in a seed thread's card footer, and not otherwise", () => {
-    renderWith(makeState(), <ThreadView thread={seedThread} variant="card" />);
-    expect(screen.getByText("seed: tide")).toBeTruthy();
-    cleanup();
-    renderWith(makeState(), <ThreadView thread={openThread} variant="card" />);
-    expect(screen.queryByText("seed: tide")).toBeNull();
-  });
-
-  it("tapping the seed word shows its one-line gloss, and again hides it", async () => {
-    const user = userEvent.setup();
-    renderWith(makeState({ threads: [seedThread], seedGloss: "the rise and fall of the sea" }), <Feed />);
-
-    await user.click(screen.getByRole("button", { name: /the seed tide, show its meaning/ }));
-    expect(await screen.findByText("tide — the rise and fall of the sea.")).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: /the seed tide, hide its meaning/ }));
-    expect(screen.queryByText("tide — the rise and fall of the sea.")).toBeNull();
   });
 });
 
@@ -834,7 +727,7 @@ describe("ThreadView card", () => {
     await waitFor(() => expect(keep.getAttribute("aria-pressed")).toBe("true"));
   });
 
-  it("fills only the bookmark icon when kept, never the button", () => {
+  it("fills the ribbon with ink when kept, never the button", () => {
     renderWith(makeState({ me: makeMe({ keeps: ["open-1"] }) }), <ThreadView thread={openThread} variant="card" />);
 
     const keep = screen.getByRole("button", { name: "kept" });
@@ -842,7 +735,8 @@ describe("ThreadView card", () => {
     expect(keep.className).not.toContain("data-pressed:bg-ink");
     expect(keep.className).not.toContain("data-pressed:border-ink");
     const glyph = keep.querySelector("svg");
-    expect(glyph?.getAttribute("fill")).toBe("currentColor");
+    expect(glyph?.className.baseVal ?? "").toContain("fill-ink");
+    expect(glyph?.className.baseVal ?? "").toContain("h-12");
   });
 
   it("hides keep when signed out", () => {

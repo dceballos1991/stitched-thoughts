@@ -582,3 +582,44 @@ sounds (the fork chooser reuses `nav.tab`).
   New tokens: six cues in `src/styles/sound-tokens.ts` (sheet foley,
   lighter) and `--animate-sound-hint` in `src/styles/tokens.css`.
   Captures: wave-2 `w2-sound` shots (before/after header, variants, menus).
+
+## Hero entry, typewriter float and keep ribbon (wave 2b)
+
+- **Typewriter float** (`src/ui/motion/float-core.ts`, `float-in-text.tsx`,
+  `float-textarea.tsx`, `use-auto-type.ts`, exported from `@/ui`): a shared
+  primitive beside draw-on. A grapheme diff marks freshly inserted characters;
+  `FloatTextarea` paints them rising from just below the line over a transparent
+  native textarea (caret, selection, IME composition, paste and scrolling stay
+  native; settled text is plain nodes), and `FloatInText` does the same over
+  static text fed by `useAutoType`'s type/hold/erase loop. Tokens
+  `--st-float-duration` (460ms), `--st-float-rise`, `--st-float-step`,
+  `--st-float-blur` and the `st-float-in` keyframes live in `tokens.css` /
+  `globals.css` beside draw-on's. Reduced motion never marks. No new sounds.
+- **Hero entry** (`src/features/reading/hero-entry.tsx`, wave-1 hero variant 1):
+  the first thing on home, above the tabs — a borderless serif `text-title`
+  writing line (a `FloatTextarea`, so the writer's own letters float in too)
+  with a hairline that firms on focus and a quiet "open thread" button that
+  wakes once words exist. While idle it types sample openings over itself with
+  the float primitive (`useAutoType` + `FloatInText`, aria-hidden): paused when
+  focused, typed in, off screen, behind the sheet or the tab hidden; under
+  reduced motion one static sample stands as the placeholder. Enter (or the
+  button) opens the ordinary new-thread sheet prefilled via
+  `NewThreadHeroOpener`/`openHeroSheet`, signed in or out (the write-first gate
+  still asks only at publish, keeping the draft); hero words autosave as the
+  resting new-thread draft. Chips under the line — "continue today's line"
+  (pinned head) and "use today's seed" (seed woven in) — replace the removed
+  today block, seed strip and mid-column prompt on home; the doors strip stands
+  alone where the block stood. At zero words left the line stills with today's
+  givens readable and no doors. The sheet composer floats the writer's own
+  typing on both paths: `FloatTextarea` plain, and float spans rewritten into
+  the pinned-head contentEditable (the seed insert itself takes its wash
+  instead of floating). No new tokens beyond the float four, no new sounds.
+- **Keep ribbon** (`KeepRibbon` in `thread-view.tsx`, wave-1 keep variant 2):
+  the private bookmark is a notched ribbon hanging from the top edge at the
+  right — the title line's top right on titled cards and the thread header,
+  the first line's on untitled ones (the title reserves `pr-12` while signed
+  in). Unkept it is a pale outline tab (`h-9 fill-paper-raised text-rule-strong`);
+  kept it fills with ink and hangs lower (`h-12 fill-ink`), over `duration-calm`.
+  Aria-label and tooltip read "keep <thread>." / "kept" as shipped; 44px target;
+  `keep.on`/`keep.off` on toggle. The footer and action-row placements are gone.
+  No new tokens or sounds.

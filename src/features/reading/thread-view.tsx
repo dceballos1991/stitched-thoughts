@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Bookmark } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches, type StitchBlock } from "@/domain/rules";
 import type { HandMark, Me, Stitch, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
@@ -366,13 +366,22 @@ function hasTitle(thread: Thread): boolean {
 }
 
 /**
- * Private bookmark toggle; hidden signed out. Shared by card meta and
- * the full footer. `withLabel` (full thread action row, F11) sets the
- * word beside the glyph to match the text links it stands with, and
- * drops the hover wash so pressed keep is the filled glyph alone,
- * never a grey slab.
+ * Private bookmark ribbon (wave 2b, keep prototype variant 2): a
+ * notched paper ribbon hanging from the top edge at the right, where
+ * a bookmark ribbon slips into a book — at the top right of the
+ * title line on titled cards/threads, of the first line on untitled
+ * ones. Unkept it is a pale outline tab (`fill-paper-raised`,
+ * `text-rule-strong`); kept it fills with ink and hangs a little
+ * lower, so kept threads stay visible as solid tabs while scanning.
+ * Hidden signed out. The parent positions it (its article/header is
+ * relative and reserves the title's right edge by `pr-12` when
+ * signed in) and owns the only placement: cards and the full thread
+ * header carry it, the footers no longer do. The tooltip (`title`)
+ * repeats the aria-label; the toggle sounds the existing
+ * keep.on/keep.off recipes (the wrapper's own toggle sound stands
+ * down via `sound={false}`, as the shipped footer toggle did).
  */
-export function KeepToggle({ thread, withLabel = false }: { thread: Thread; withLabel?: boolean }) {
+export function KeepRibbon({ thread }: { thread: Thread }) {
   const client = useClient();
   const toast = useToast();
   const sound = useSoundOptional();
@@ -381,13 +390,15 @@ export function KeepToggle({ thread, withLabel = false }: { thread: Thread; with
     return null;
   }
   const kept = me.keeps.includes(thread.id);
+  const label = kept ? "kept" : `keep ${threadLabel(thread)}`;
   return (
     <Toggle
       sound={false}
-      aria-label={kept ? "kept" : `keep ${threadLabel(thread)}`}
+      aria-label={label}
+      title={label}
       variant="icon"
       pressed={kept}
-      className={`shrink-0 min-h-11 min-w-11 ${withLabel ? "gap-2 px-3 hover:bg-transparent data-pressed:bg-transparent" : ""}`}
+      className="absolute top-0 right-3 z-10 h-auto min-h-11 min-w-11 items-start justify-center px-0 hover:bg-transparent"
       onPressedChange={async (next) => {
         try {
           await client.toggleKeep(thread.id);
@@ -397,17 +408,16 @@ export function KeepToggle({ thread, withLabel = false }: { thread: Thread; with
         }
       }}
     >
-      <Bookmark
-        className="size-4"
-        fill={kept ? "currentColor" : "none"}
-        strokeWidth={1.25}
+      <svg
         aria-hidden="true"
-      />
-      {withLabel ? (
-        <span aria-hidden="true" className="font-mono text-ui">
-          {kept ? "kept" : "keep"}
-        </span>
-      ) : null}
+        viewBox="0 0 12 40"
+        className={cx(
+          "shrink-0 transition-all duration-calm ease-ink motion-reduce:transition-none",
+          kept ? "h-12 fill-ink text-ink" : "h-9 fill-paper-raised text-rule-strong",
+        )}
+      >
+        <path d="M1 1h10v38L6 32 1 39Z" stroke="currentColor" strokeWidth="1.25" />
+      </svg>
     </Toggle>
   );
 }
@@ -603,11 +613,17 @@ function CardThread({ thread }: { thread: Thread }) {
   const totalStitches = visible.length;
 
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
-     footer row (meta left, actions right), then the faint tags row. */
+     footer row (meta left, actions right), then the faint tags row.
+     The keep ribbon (wave 2b) hangs from the article's top edge at
+     the title line's right (the first line's, when untitled); the
+     title reserves its right edge while signed in. */
   return (
-    <article {...threadLangAttrs(thread)}>
+    <article className="relative" {...threadLangAttrs(thread)}>
+      <KeepRibbon thread={thread} />
       {titled ? (
-        <CardTitle threadId={thread.id} title={thread.title as string} />
+        <div className={me !== null ? "pr-12" : undefined}>
+          <CardTitle threadId={thread.id} title={thread.title as string} />
+        </div>
       ) : (
         /* Untitled cards still carry a heading (seo-c, Q10): the
            opening words, visually hidden — mirroring the full
@@ -641,7 +657,6 @@ function CardThread({ thread }: { thread: Thread }) {
         reason={reason}
       >
         {thread.knottedAt !== null ? <ShareButton thread={thread} me={me} withLabel /> : null}
-        <KeepToggle thread={thread} />
       </CardFooter>
     </article>
   );
@@ -1000,7 +1015,6 @@ function FullThread({ thread }: { thread: Thread }) {
   const actionRow = (
     <>
       <ShareButton thread={thread} me={me} withLabel />
-      <KeepToggle thread={thread} withLabel />
       <InviteControl thread={thread} />
       {wallLineId !== null ? <WallSheet lineId={wallLineId} headText={dailyLine?.text ?? null} /> : null}
     </>
@@ -1087,17 +1101,22 @@ function FullThread({ thread }: { thread: Thread }) {
         back to all threads
       </Link>
 
-      <div className="mt-8">
-        {/* The daily-line naming stands beside the head below (F10),
-            not in this line, so it is said once (F9). */}
-        <MetaLine
-          thread={thread}
-          now={now}
-          me={me}
-          readLanguages={readLanguages}
-          showStrandCount
-          showDailyLineOrigin={false}
-        />
+      {/* The keep ribbon (wave 2b) hangs from this header's top edge
+          at the right, over the title line's reserved right edge. */}
+      <div className="relative mt-8">
+        <KeepRibbon thread={thread} />
+        <div className={me !== null ? "pr-12" : undefined}>
+          {/* The daily-line naming stands beside the head below (F10),
+              not in this line, so it is said once (F9). */}
+          <MetaLine
+            thread={thread}
+            now={now}
+            me={me}
+            readLanguages={readLanguages}
+            showStrandCount
+            showDailyLineOrigin={false}
+          />
+        </div>
       </div>
 
       {coarsePointer ? (
@@ -1105,7 +1124,7 @@ function FullThread({ thread }: { thread: Thread }) {
       ) : null}
 
       {titled ? (
-        <h1 className="mt-2 font-serif text-title text-ink">{thread.title}</h1>
+        <h1 className={cx("mt-2 font-serif text-title text-ink", me !== null && "pr-12")}>{thread.title}</h1>
       ) : (
         <h1 className="sr-only">{openingWords(thread)}</h1>
       )}

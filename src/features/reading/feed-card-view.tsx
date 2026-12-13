@@ -25,7 +25,7 @@ import { ShareButton } from "@/features/share";
 import { forkRailFromCard } from "./fork-rail";
 import { ThreadBody } from "./thread-body";
 import { openingWords, threadLangAttrs } from "./format";
-import { CardFooter, CardTitle, Colophon, DailyLineHead, KeepToggle } from "./thread-view";
+import { CardFooter, CardTitle, Colophon, DailyLineHead, KeepRibbon } from "./thread-view";
 
 /** The card as a thread-shaped view model for the shared card pieces. */
 export function threadFromCard(
@@ -130,11 +130,17 @@ export function FeedCardView({ card }: { card: FeedCard }) {
   }));
 
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
-     footer row (meta left, actions right), then the faint tags row. */
+     footer row (meta left, actions right), then the faint tags row.
+     The keep ribbon (wave 2b) hangs from the article's top edge at
+     the title line's right (the first line's, when untitled); the
+     title reserves its right edge while signed in. */
   return (
-    <article data-testid="thread-card" {...threadLangAttrs(card)}>
+    <article data-testid="thread-card" className="relative" {...threadLangAttrs(card)}>
+      <KeepRibbon thread={thread} />
       {titled ? (
-        <CardTitle threadId={card.id} title={card.title as string} />
+        <div className={me !== null ? "pr-12" : undefined}>
+          <CardTitle threadId={card.id} title={card.title as string} />
+        </div>
       ) : (
         /* Untitled cards carry a visually-hidden h2 (seo-c, Q10),
            mirroring CardThread and the full page's sr-only h1. */
@@ -167,7 +173,6 @@ export function FeedCardView({ card }: { card: FeedCard }) {
         handCountOverride={card.handCount}
       >
         {card.knottedAt !== null ? <ShareButton thread={thread} me={me} withLabel /> : null}
-        <KeepToggle thread={thread} />
       </CardFooter>
     </article>
   );

@@ -65,6 +65,25 @@ export {
 export { Textarea, type TextareaProps } from "./textarea";
 
 export {
+  FloatGlyphs,
+  FloatInText,
+  FloatTextarea,
+  advanceFloatMarks,
+  diffFloat,
+  isFloatWhitespace,
+  segmentGraphemes,
+  useAutoType,
+  useFloatMarks,
+  FLOAT_MAX_ANIMATING,
+  FLOAT_MAX_STAGGER,
+  type AutoTypeOptions,
+  type FloatDiff,
+  type FloatMark,
+  type FloatMarks,
+  type FloatTextareaProps,
+} from "./motion/index";
+
+export {
   Tabs,
   TabsIndicator,
   TabsList,

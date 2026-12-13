@@ -12,6 +12,8 @@ import {
   cx,
   Field,
   FieldLabel,
+  FloatTextarea,
+  FLOAT_MAX_STAGGER,
   Input,
   SegmentedControl,
   SegmentedControlIndicator,
@@ -22,8 +24,11 @@ import {
   SelectItemIndicator,
   SelectTrigger,
   SelectValue,
-  Textarea,
   Toggle,
+  isFloatWhitespace,
+  segmentGraphemes,
+  useFloatMarks,
+  useMediaQuery,
 } from "@/ui";
 import { COMMON_LANGUAGES, TagField } from "./tag-field";
 import {
@@ -223,6 +228,20 @@ export function NewThreadForm({
      includes the head, so counts and publishing are unchanged. */
   const editableRef = useRef<HTMLSpanElement | null>(null);
   const pendingCaretRef = useRef<number | null>(null);
+  /* Typewriter float on the writer's own typing (wave 2b): the plain
+     path mirror-paints through FloatTextarea; the pinned-head path is
+     contentEditable (wave 2, W8), so its fresh graphemes are wrapped
+     in float spans in the DOM after each edit instead (below). Both
+     stay off under reduced motion and while composing (the native
+     composition owns the text until it commits). */
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const [composing, setComposing] = useState(false);
+  const floatMarks = useFloatMarks(text, composing || readBack);
+  const lastFloatSigRef = useRef("");
+  /* The seed insert's own text: its graphemes take the seed wash
+     (highlightSeedInEditable) instead of floating, and a rewrite for
+     that exact text would wipe the wash — skip it once. */
+  const suppressFloatTextRef = useRef<string | null>(null);
   const editableForRef = useRef<string | null>(null);
   const [seedFlash, setSeedFlash] = useState(false);
   const seedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -420,6 +439,70 @@ export function NewThreadForm({
     }
   }, [pinnedHead, placeCaretIn, readBack, text]);
 
+  /* Float the pinned path's fresh graphemes: rebuild the editable's
+     nodes with the marked graphemes wrapped in float spans (the same
+     marks FloatTextarea mirror-paints), then put the caret back where
+     the writer left it (cursorRef, tracked on input/select). Runs
+     after the sync effect above, so the spans' text still reads as
+     `text` and the sync never wipes them mid-flight; settled spans
+     rest until the next edit replaces the nodes wholesale. Skipped
+     while composing, in read-back, and under reduced motion (the
+     hook never marks then either). */
+  useEffect(() => {
+    if (pinnedHead === null || readBack || reducedMotion || composing) {
+      return;
+    }
+    if (suppressFloatTextRef.current !== null && suppressFloatTextRef.current === text) {
+      /* Hold the suppression until the marks for this text actually
+         land (the hook settles them a commit later); consuming it on
+         the empty-marks commit would let the next one rewrite. */
+      if (floatMarks.size > 0) {
+        suppressFloatTextRef.current = null;
+        lastFloatSigRef.current = "";
+      }
+      return;
+    }
+    if (floatMarks.size === 0) {
+      lastFloatSigRef.current = "";
+      return;
+    }
+    const node = editableRef.current;
+    if (node === null) {
+      return;
+    }
+    const sig = `${text.length}|${[...floatMarks.entries()].map(([i, m]) => `${i}:${m.id}`).join(",")}`;
+    if (sig === lastFloatSigRef.current) {
+      return;
+    }
+    lastFloatSigRef.current = sig;
+    const frag = document.createDocumentFragment();
+    let settled = "";
+    const flush = () => {
+      if (settled !== "") {
+        frag.appendChild(document.createTextNode(settled));
+        settled = "";
+      }
+    };
+    segmentGraphemes(text).forEach((grapheme, index) => {
+      const mark = floatMarks.get(index);
+      if (mark !== undefined && !isFloatWhitespace(grapheme)) {
+        flush();
+        const span = document.createElement("span");
+        span.setAttribute("data-float-char", "");
+        span.setAttribute("data-float-i", String(Math.min(mark.order, FLOAT_MAX_STAGGER)));
+        span.textContent = grapheme;
+        frag.appendChild(span);
+      } else {
+        settled += grapheme;
+      }
+    });
+    flush();
+    node.replaceChildren(frag);
+    if (document.activeElement === node) {
+      placeCaretIn(node, Math.min(cursorRef.current ?? text.length, text.length));
+    }
+  }, [pinnedHead, readBack, reducedMotion, composing, floatMarks, text, placeCaretIn]);
+
   /* "use seed" inserts the word at the caret, deleting nothing — one
      tap, with the inserted word briefly washed (W8). */
   const insertSeed = () => {
@@ -432,6 +515,7 @@ export function NewThreadForm({
         ? (caretOffsetIn(editable) ?? cursorRef.current ?? text.length)
         : (textareaRef.current?.selectionStart ?? cursorRef.current ?? text.length);
     const result = insertSeedAt(text, seed, start);
+    suppressFloatTextRef.current = result.text;
     onTextChange(result.text);
     cursorRef.current = result.cursor;
     pendingCaretRef.current = result.cursor;
@@ -667,6 +751,8 @@ export function NewThreadForm({
                   onInput={handleEditableInput}
                   onKeyDown={handleEditableKeyDown}
                   onPaste={handleEditablePaste}
+                  onCompositionStart={() => setComposing(true)}
+                  onCompositionEnd={() => setComposing(false)}
                   onSelect={trackEditableCaret}
                   onKeyUp={trackEditableCaret}
                   onClick={trackEditableCaret}
@@ -680,7 +766,7 @@ export function NewThreadForm({
             </div>
           ) : (
             <div className="border-b border-rule transition-colors duration-calm ease-ink focus-within:border-ink">
-              <Textarea
+              <FloatTextarea
                 id={textareaId}
                 ref={textareaRef}
                 aria-label="opening stitch"

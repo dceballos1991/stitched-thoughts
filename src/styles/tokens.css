@@ -26,6 +26,13 @@
   --st-danger: oklch(0.5 0.15 28);
   --st-scrim: oklch(0.255 0.012 95 / 0.22);
 
+  /* typewriter float (src/ui/motion): a fresh grapheme rises this far,
+     over this long, each staggered sibling one step behind the last */
+  --st-float-duration: 460ms;
+  --st-float-rise: 0.34em;
+  --st-float-step: 26ms;
+  --st-float-blur: 1.5px;
+
   /* threads: muted natural dyes, one per author in a piece */
   --st-thread-1: oklch(0.44 0.075 255); /* indigo */
   --st-thread-2: oklch(0.54 0.13 33);   /* madder */

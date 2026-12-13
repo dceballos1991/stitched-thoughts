@@ -1,7 +1,8 @@
 "use client";
 
 // The timeline: Open / Knotted / Following, threads separated by space and a
-// hairline. Signed out, a quiet three-line intro sits above the tabs.
+// hairline. The start-a-thread hero entry (wave 2b) is the first thing
+// in the column, above the tabs, signed in or out.
 // Plan 14b: every tab is a paged hook over FeedCard projections
 // (useFeedPage + sentinel loadMore); the whole-corpus snapshot is
 // never read here. Your-move heads come verbatim from the poll
@@ -13,11 +14,11 @@ import { dailyDoors, isFull, languageName, seedFeed, unseenStitches, wordsLeftTo
 import type { ClientState, Thread, YourMoveHead } from "@/domain/types";
 import { useClient, useFeedPage, useStitched, type FeedPageHook } from "@/data/provider";
 import { Button, Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab, useToast } from "@/ui";
-import { NewThreadPrompt } from "@/features/compose";
 import { DRAFT_DISCARD_FAILED_COPY, STRANDED_DRAFT_COPY } from "@/features/compose/controls";
 import { FeedCardView } from "./feed-card-view";
 import { stitchActorName, threadLabel, yourMoveParts } from "./format";
-import { DailyStrip } from "./daily-strip";
+import { DoorsStrip } from "./daily-strip";
+import { HeroEntry } from "./hero-entry";
 
 function EmptyLine({ children }: { children: ReactNode }): ReactNode {
   return <p className="py-6 font-mono text-ui text-ink-soft">{children}</p>;
@@ -258,13 +259,10 @@ export function Feed(): React.ReactNode {
   return (
     <div>
       <h1 className="sr-only">stitched thoughts</h1>
-      {signedOut ? (
-        <div className="mb-10 flex flex-col gap-1">
-          <p className="font-serif text-title text-balance text-ink-soft">a few words a day.</p>
-          <p className="font-serif text-title text-balance text-ink-soft">continue a stranger’s thread.</p>
-          <p className="font-serif text-title text-balance text-ink-soft">threads can split into strands.</p>
-        </div>
-      ) : null}
+      {/* The start-a-thread entry first (wave 2b), above the tabs and
+          above your-move: the signed-out intro it replaces is gone,
+          and today's line/seed ride its chips (see hero-entry.tsx). */}
+      <HeroEntry />
 
       {yourMoveHeads !== undefined ? (
         yourMoveHeads.length > 0 ? (
@@ -362,16 +360,11 @@ export function Feed(): React.ReactNode {
               )}
             </div>
           ) : null}
-          {/* The daily round (ruling T1 order): the one today block, then
-              the doors strip, then the feed with its start prompt. */}
-          <DailyStrip />
-          <div className="mt-4 mb-6">
-            <NewThreadPrompt />
-          </div>
-          {/* DailyStrip carries the seed inside the one today block
-              (ruling T1): with no line from the client it is the seed
-              strip alone, and the doors hide under three. No second
-              SeedStrip stands here. */}
+          {/* The doors strip stands where the today block stood
+              (wave 2b: today's line and seed moved up into the hero
+              entry's chips, and the mid-column prompt with them);
+              under three eligible doors it hides, as before. */}
+          <DoorsStrip />
           <CardList
             freshFirstIds={freshFirstIds}
             page={openPage}
