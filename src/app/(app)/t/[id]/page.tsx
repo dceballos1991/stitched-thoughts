@@ -13,7 +13,7 @@ import {
   threadTwitterImagePath,
 } from "@/features/seo/og-text";
 import { getPublicShareProjection } from "@/lib/reads/share";
-import { ThreadShell } from "@/features/reading/shells";
+import { DelayedThreadShell } from "@/features/reading/shells";
 import { ThreadPage } from "./thread-page";
 import { getThreadOverlay } from "@/lib/reads/overlay";
 import { signedOutViewer } from "@/lib/reads/serialize";
@@ -182,7 +182,9 @@ async function ThreadJsonLdLoader({ params }: { params: Params }) {
 
 export default function ThreadRoute({ params }: { params: Params }) {
   return (
-    <Suspense fallback={<ThreadShell />}>
+    /* Delayed shell (w5-perf): a prefetched navigation commits straight
+       to content; the grey shell stands only past 150 ms of waiting. */
+    <Suspense fallback={<DelayedThreadShell />}>
       <ThreadJsonLdLoader params={params} />
       <ResolvedThread params={params} />
     </Suspense>

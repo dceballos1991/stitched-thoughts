@@ -110,9 +110,15 @@ beforeAll(() => {
 });
 
 describe("ThreadPage readiness", () => {
-  it("stands in the thread shell before the thread loads instead of 404ing a missing thread", () => {
+  it("stands in the thread shell before the thread loads instead of 404ing a missing thread", async () => {
     renderPage(makeState({ ready: false, threads: [] }), "created-this-session");
-    expect(document.querySelector('[data-shell="thread"]')).toBeTruthy();
+    // w5-perf: the shell is delayed 150 ms so a warm arrival never
+    // flashes it; with nothing known it still stands in (no 404, no
+    // loading line) once real waiting has happened.
+    expect(document.querySelector('[data-shell="thread"]')).toBeNull();
+    await waitFor(() => {
+      expect(document.querySelector('[data-shell="thread"]')).toBeTruthy();
+    });
     expect(screen.queryByText("loading.")).toBeNull();
     expect(screen.queryByText(/isn't here/)).toBeNull();
   });
