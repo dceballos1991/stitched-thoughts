@@ -1,9 +1,11 @@
 "use client";
 
-// Dev-only specimen sheet for the p8 planted border: single words at
+// Dev-only specimen sheet for the planted border: single words at
 // phone and desktop sizes, three sentences grown as borders, and one
 // flower opening in six steps. The word is the seed; species names
-// sit quietly under each word so the mapping can be judged.
+// sit quietly under each word so the mapping can be judged. The list
+// carries one of each arrival: light the herb, window and everything
+// the umbels, thunderstorm and grandmother the seed heads.
 import { useEffect, useRef } from "react";
 import { Text } from "@/ui";
 import { drawBorderPlant, type GardenPalette } from "./draw";
@@ -17,7 +19,7 @@ import {
 const SPECIMEN_WORDS = [
   "rain", "ok", "thunderstorm", "a", "quietly", "glove", "ferry", "remember",
   "light", "x", "harbour", "everything", "moss", "why", "grandmother", "tide",
-  "so", "unfinished", "kettle", "i", "lanterns", "salt", "beginning", "?",
+  "so", "unfinished", "kettle", "i", "lanterns", "salt", "beginning", "?", "window", "chair",
 ];
 
 const SENTENCES = [

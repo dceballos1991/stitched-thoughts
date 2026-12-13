@@ -92,6 +92,43 @@ describe("p8 border growth", () => {
   });
 });
 
+describe("final border additions: herb, umbel, seed head", () => {
+  it("grows the L-system herb for ordinary words, deterministically", () => {
+    expect(speciesForWord("light")).toBe("herb");
+    const herb = growBorderPlant("light");
+    expect(herb.species).toBe("herb");
+    expect(herb.parts.some((p) => p.type === "stem")).toBe(true);
+    expect(herb.parts.some((p) => p.type === "leaf")).toBe(true);
+    expect(growBorderPlant("light")).toEqual(herb);
+    const sibling = growBorderPlant("light", { occurrence: 1 });
+    expect(sibling.species).toBe("herb");
+    expect(JSON.stringify(sibling.parts)).not.toBe(JSON.stringify(herb.parts));
+  });
+
+  it("carries umbels on long nouns and rare flower nouns", () => {
+    expect(speciesForWord("everything")).toBe("umbel");
+    expect(speciesForWord("window")).toBe("umbel");
+    for (const word of ["everything", "window"]) {
+      const plant = growBorderPlant(word);
+      expect(plant.species).toBe("umbel");
+      expect(plant.parts.filter((p) => p.type === "dot").length).toBeGreaterThan(10);
+      expect(plant.parts.length).toBeLessThanOrEqual(90);
+      expect(plant.height).toBeGreaterThan(0.7);
+    }
+  });
+
+  it("keeps the phyllotaxis seed head a rare special for the longest words", () => {
+    expect(speciesForWord("thunderstorm")).toBe("seedhead");
+    expect(speciesForWord("grandmother")).toBe("seedhead");
+    const disc = growBorderPlant("thunderstorm");
+    const dots = disc.parts.filter((p) => p.type === "dot");
+    expect(dots.length).toBeGreaterThanOrEqual(40);
+    expect(dots.length).toBeLessThanOrEqual(50);
+    expect(disc.parts.length).toBeLessThanOrEqual(90);
+    expect(growBorderPlant("thunderstorm")).toEqual(disc);
+  });
+});
+
 describe("p8 sentence border", () => {
   it("keeps word order, layers tall back and low front, tightens same-species runs", () => {
     const slots = borderForSentence("the ferry light stayed on long after the gulls came in.");

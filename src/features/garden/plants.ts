@@ -35,9 +35,25 @@ export type Plant = {
   bornAt: number;
   /** ms epoch the bud opened; null while still closed */
   openedAt: number | null;
-  /** the word (with any trailing punctuation) that seeded this plant; the p8 border grows from it */
+  /** the word (with any trailing punctuation) that seeded this plant; the border grows from it */
   word?: string;
+  /** border species the seeding word chose, fixed at planting (phone gutters remap at draw) */
+  species?: BorderSpeciesName;
+  /** how many times this word was planted before: same species, varied detail */
+  occurrence?: number;
 };
+
+export type BorderSpeciesName =
+  | "bush"
+  | "reed"
+  | "grass"
+  | "creeper"
+  | "tree"
+  | "vine"
+  | "flower"
+  | "herb"
+  | "umbel"
+  | "seedhead";
 
 /** Deterministic small PRNG (mulberry32): same seed, same plant, every visit. */
 export function mulberry32(seed: number): () => number {
@@ -249,7 +265,7 @@ export function starterPlants(now: number): Plant[] {
 export const GARDEN_MAX_PLANTS = 300;
 
 /** The most the phone ground band holds before new growth settles in the margins. */
-export const GARDEN_GROUND_MAX = 16;
+export const GARDEN_GROUND_MAX = 12;
 
 /** Quiet first lines for a blank sheet, offered one at a time by the chip. */
 export const FIRST_LINES: string[] = [
@@ -286,6 +302,10 @@ export function sanitizePlants(raw: unknown): Plant[] {
     }
     const num = (key: string, fallback: number): number =>
       typeof value[key] === "number" && Number.isFinite(value[key] as number) ? (value[key] as number) : fallback;
+    const speciesNames: BorderSpeciesName[] = [
+      "bush", "reed", "grass", "creeper", "tree", "vine", "flower", "herb", "umbel", "seedhead",
+    ];
+    const occurrenceRaw = num("occurrence", -1);
     out.push({
       id: value.id,
       kind: value.kind as PlantKind,
@@ -299,6 +319,10 @@ export function sanitizePlants(raw: unknown): Plant[] {
       bornAt: 0,
       openedAt: value.openedAt === null || typeof value.openedAt === "number" ? 0 : null,
       word: typeof value.word === "string" && value.word.trim() !== "" ? value.word.slice(0, 40) : undefined,
+      species: speciesNames.includes(value.species as BorderSpeciesName)
+        ? (value.species as BorderSpeciesName)
+        : undefined,
+      occurrence: occurrenceRaw >= 0 && occurrenceRaw < 10000 ? Math.round(occurrenceRaw) : undefined,
     });
   }
   return out.slice(0, GARDEN_MAX_PLANTS);

@@ -16,7 +16,15 @@ import {
 } from "react";
 import { Button, Text, Textarea, useSoundOptional, useToast } from "@/ui";
 import { useTypingSound } from "@/features/compose/sound-hooks";
-import { drawPlant, plantIsAnimating, type GardenGeom, type GardenPalette } from "./draw";
+import {
+  drawDriftSeeds,
+  drawPlant,
+  plantIsAnimating,
+  type DriftSeed,
+  type GardenGeom,
+  type GardenPalette,
+} from "./draw";
+import { SMALL_BORDER_SPECIES, speciesForWord, wordFeatures } from "./grow/p8-border";
 import {
   gardenPngFileName,
   readGardenFonts,
@@ -43,6 +51,7 @@ import {
   plantsForParagraphGap,
   plantsForPaste,
   sanitizePlants,
+  seedFromString,
   starterPlants,
   type Plant,
   type PlantSide,
@@ -101,6 +110,8 @@ export function Garden() {
   const blobPlantsRef = useRef(0);
   const timerRef = useRef(newGardenTimer());
   const firstLineIndexRef = useRef(0);
+  const driftRef = useRef<DriftSeed[]>([]);
+  const lastReleaseRef = useRef(new Map<string, number>());
 
   const words = text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
 
@@ -220,6 +231,9 @@ export function Garden() {
       }
       drawPlant(ctx, palette, plant, geom, at, false);
     }
+    if (!reducedRef.current) {
+      drawDriftSeeds(ctx, palette, driftRef.current, plantsRef.current, geom, now);
+    }
   }, []);
 
   /** The phone ground band: ground plants in two shallow rows, small. */
@@ -265,10 +279,61 @@ export function Garden() {
         drawPlant(ctx, palette, plant, geom, at, false);
       }
     }
+    if (!reducedRef.current) {
+      drawDriftSeeds(ctx, palette, driftRef.current, plantsRef.current, geom, now);
+    }
+  }, []);
+
+  /** Landed drift seeds sprout where they settled (small herb or grass). */
+  const landSeeds = useCallback((now: number) => {
+    if (driftRef.current.length === 0) {
+      return;
+    }
+    const landed = driftRef.current.filter((seed) => now >= seed.bornAt + seed.duration);
+    if (landed.length === 0) {
+      return;
+    }
+    driftRef.current = driftRef.current.filter((seed) => now < seed.bornAt + seed.duration);
+    const fresh: Plant[] = [];
+    for (const seed of landed) {
+      if (plantsRef.current.length + fresh.length >= GARDEN_MAX_PLANTS) {
+        break;
+      }
+      const source = seed.source;
+      const clean = source.word !== undefined ? wordFeatures(source.word).clean : "";
+      const occurrence =
+        clean === ""
+          ? 0
+          : [...plantsRef.current, ...fresh].filter(
+              (plant) => plant.word !== undefined && wordFeatures(plant.word).clean === clean,
+            ).length;
+      fresh.push({
+        id: `${seed.id}-sprout`,
+        kind: "grass",
+        side: seed.landSide,
+        line: seed.landLine,
+        frac: source.frac,
+        fracX: seed.landFracX,
+        tier: Math.min(1.3, Math.max(0.6, source.tier * 0.85)),
+        seed: seed.seed >>> 0,
+        accent: false,
+        bornAt: reducedRef.current ? 0 : now,
+        openedAt: null,
+        word: source.word,
+        species: seedFromString(`${source.word ?? "seed"}#drift`) % 5 < 3 ? "herb" : "grass",
+        occurrence,
+      });
+    }
+    if (fresh.length > 0) {
+      plantsRef.current = [...plantsRef.current, ...fresh];
+      blobRef.current = null;
+      setPlants(plantsRef.current);
+    }
   }, []);
 
   const kick = useCallback(() => {
     if (rafRef.current !== null || reducedRef.current) {
+      landSeeds(Date.now());
       drawNow(Date.now());
       drawGroundNow(Date.now());
       return;
@@ -278,6 +343,7 @@ export function Garden() {
     const step = () => {
       rafRef.current = null;
       const now = Date.now();
+      landSeeds(now);
       drawNow(now);
       drawGroundNow(now);
       // finished plants keep breathing with the shared wind field, so
@@ -289,7 +355,62 @@ export function Garden() {
       }
     };
     rafRef.current = requestAnimationFrame(step);
-  }, [drawNow, drawGroundNow]);
+  }, [drawNow, drawGroundNow, landSeeds]);
+
+  /**
+   * After a pause, the nearest mature seed head releases 1-3 seeds on
+   * the wind (restrained: one head per pause, never under reduced
+   * motion, never past the plant cap). They sprout where they land.
+   */
+  const releaseSeeds = useCallback(
+    (caretLine: number) => {
+      if (reducedRef.current) {
+        return;
+      }
+      const now = Date.now();
+      const rand = mulberry32((now ^ Math.floor(Math.random() * 4294967296)) >>> 0);
+      const room = Math.min(6 - driftRef.current.length, GARDEN_MAX_PLANTS - plantsRef.current.length);
+      if (room <= 0) {
+        return;
+      }
+      const mature = plantsRef.current
+        .filter(
+          (plant) =>
+            (plant.bornAt <= 0 || now - plant.bornAt > 1600) &&
+            (plant.kind === "seedhead" || plant.species === "seedhead"),
+        )
+        .sort((a, b) => Math.abs(a.line - caretLine) - Math.abs(b.line - caretLine));
+      for (const candidate of mature.slice(0, 3)) {
+        const last = lastReleaseRef.current.get(candidate.id) ?? 0;
+        if (now - last < 20000) {
+          continue;
+        }
+        const count = Math.min(room, 1 + Math.floor(rand() * 3));
+        lastReleaseRef.current.set(candidate.id, now);
+        for (let i = 0; i < count; i += 1) {
+          const margin = candidate.side === "left" || candidate.side === "right";
+          // On a narrow sheet a foot seed lands in the ground band,
+          // where the writer can see it sprout.
+          const narrowSheet =
+            (sheetRef.current?.clientWidth ?? NARROW_SHEET_CSS_PX + 1) < NARROW_SHEET_CSS_PX;
+          driftRef.current.push({
+            id: `drift-${now.toString(36)}-${i}-${Math.floor(rand() * 1e9).toString(36)}`,
+            bornAt: now + i * 350,
+            duration: 3200 + rand() * 1200,
+            seed: Math.floor(rand() * 4294967296) >>> 0,
+            source: { ...candidate },
+            landSide: narrowSheet && candidate.side === "bottom" ? "ground" : candidate.side,
+            landLine: margin && rand() < 0.4 ? candidate.line + 1 : candidate.line,
+            landFracX: Math.min(0.95, Math.max(0.05, candidate.fracX + (rand() - 0.35) * 0.3)),
+          });
+        }
+        kick();
+        return;
+      }
+    },
+    [kick],
+  );
+
 
   // Load the resting garden once, on the first frame after mount; a first
   // visit gets three quiet starters that grow in.
@@ -453,6 +574,14 @@ export function Garden() {
       // something is always visible while typing.
       const narrow = (sheetRef.current?.clientWidth ?? NARROW_SHEET_CSS_PX + 1) < NARROW_SHEET_CSS_PX;
       const fresh: Plant[] = [];
+      const wordClean = place.word !== undefined ? wordFeatures(place.word).clean : "";
+      const wordSpecies = place.word !== undefined ? speciesForWord(place.word) : undefined;
+      const baseOccurrence =
+        wordClean === ""
+          ? 0
+          : plantsRef.current.filter(
+              (plant) => plant.word !== undefined && wordFeatures(plant.word).clean === wordClean,
+            ).length;
       const groundCount = () =>
         [...plantsRef.current, ...fresh].filter((plant) => plant.side === "ground").length;
       const crowdedOn = (side: PlantSide, window = 1) =>
@@ -525,15 +654,19 @@ export function Garden() {
         } else {
           side = rand() < 0.5 ? "left" : "right";
           if (!light && crowdedOn(side)) {
+            // Breathing room: a crowded line often rests here instead
+            // of zigzagging, so margins stay clusters with gaps.
+            if (rand() < 0.3) {
+              continue;
+            }
             const other: PlantSide = side === "left" ? "right" : "left";
             const otherCrowded = [...plantsRef.current, ...fresh].some(
               (plant) => plant.side === other && Math.abs(plant.line - at.line) <= 1,
             );
-            // Both margins are full at this line: often settle along
-            // the foot, sometimes simply rest, so the foot stays a
-            // border rather than a hedge.
+            // Both margins are full at this line: mostly rest, so the
+            // foot stays a border rather than a hedge.
             if (otherCrowded) {
-              if (rand() >= 0.55) {
+              if (rand() >= 0.28) {
                 continue;
               }
               side = "bottom";
@@ -541,6 +674,18 @@ export function Garden() {
               side = other;
             }
           }
+        }
+        // Phone gutters hold small species only: a tall species from
+        // this word settles in the ground band instead (if it has room).
+        if (
+          narrow &&
+          place.paragraph !== true &&
+          (side === "left" || side === "right") &&
+          wordSpecies !== undefined &&
+          !SMALL_BORDER_SPECIES.includes(wordSpecies) &&
+          groundCount() < GARDEN_GROUND_MAX
+        ) {
+          side = "ground";
         }
         // Phone growth draws on the full vocabulary; the paragraph
         // row already carries its own small varied specs.
@@ -567,6 +712,8 @@ export function Garden() {
           accent: placed.accent,
           // the first plant of a cluster carries the word that seeded it
           word: fresh.length === 0 ? place.word : undefined,
+          species: fresh.length === 0 ? wordSpecies : undefined,
+          occurrence: fresh.length === 0 && place.word !== undefined ? baseOccurrence : undefined,
           bornAt: reducedRef.current ? 0 : now + fresh.length * 90,
           openedAt: placed.kind === "flower" ? 0 : null,
         });
@@ -598,6 +745,8 @@ export function Garden() {
             .sort(byDistance)[0]
         : undefined;
       const buds = groundBud === undefined ? marginBuds : [...marginBuds, groundBud];
+      // The same pause lets a mature seed head release its seeds.
+      releaseSeeds(caretLine);
       if (buds.length === 0) {
         return;
       }
@@ -612,7 +761,7 @@ export function Garden() {
       sound?.play("seed.reveal");
       kick();
     },
-    [kick, sound],
+    [kick, releaseSeeds, sound],
   );
 
   const schedulePauseOpen = useCallback(
@@ -801,6 +950,8 @@ export function Garden() {
     setText("");
     timerRef.current = newGardenTimer();
     setElapsedMs(0);
+    driftRef.current = [];
+    lastReleaseRef.current.clear();
     const fresh = starterPlants(Date.now());
     plantsRef.current = fresh;
     setPlants(fresh);

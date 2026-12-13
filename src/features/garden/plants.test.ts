@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { growthOf, marginHeadLean, openingOf, plantBase, type GardenGeom } from "./draw";
+import {
+  driftSeedPosition,
+  growthOf,
+  marginHeadLean,
+  openingOf,
+  plantBase,
+  type DriftSeed,
+  type GardenGeom,
+} from "./draw";
 import {
   GARDEN_MAX_PLANTS,
   firstLineAt,
@@ -86,6 +94,15 @@ describe("word garden planting rules", () => {
     ]);
     expect(clean).toHaveLength(1);
     expect(clean[0]?.id).toBe("ok");
+    // species and occurrence round-trip; bogus species are dropped, not kept
+    const rich = sanitizePlants([
+      { id: "rich", kind: "grass", side: "left", line: 1, frac: 0.5, fracX: 0.4, tier: 1, seed: 5, accent: false, openedAt: null, word: "thunderstorm", species: "seedhead", occurrence: 3 },
+      { id: "bogus", kind: "grass", side: "left", line: 1, frac: 0.5, fracX: 0.4, tier: 1, seed: 5, accent: false, openedAt: null, species: "treehouse", occurrence: -2 },
+    ]);
+    expect(rich[0]?.species).toBe("seedhead");
+    expect(rich[0]?.occurrence).toBe(3);
+    expect(rich[1]?.species).toBeUndefined();
+    expect(rich[1]?.occurrence).toBeUndefined();
     const huge = sanitizePlants(
       Array.from({ length: 300 }, (_, i) => ({
         id: `p${i}`,
@@ -202,6 +219,35 @@ describe("word garden growth", () => {
     // restored plants (bornAt 0) are already grown, at any instant
     expect(growthOf(makePlant({ bornAt: 0 }), 5)).toBe(1);
     expect(growthOf(makePlant({ bornAt: 0 }), 999999)).toBe(1);
+  });
+
+  it("drifts seeds from head to soil along the wind arc", () => {
+    const seed: DriftSeed = {
+      id: "d1",
+      bornAt: 1000,
+      duration: 2000,
+      seed: 7,
+      source: makePlant({ kind: "seedhead" }),
+      landSide: "left",
+      landLine: 3,
+      landFracX: 0.4,
+    };
+    const from = { x: 20, y: 100 };
+    const to = { x: 60, y: 300 };
+    const start = driftSeedPosition(seed, from, to, 1000);
+    expect(start.p).toBe(0);
+    expect(start.y).toBeLessThanOrEqual(100);
+    const mid = driftSeedPosition(seed, from, to, 2000);
+    expect(mid.p).toBeCloseTo(0.5, 5);
+    // mid-flight the seed rides above the straight line (lifted by the wind arc)
+    expect(mid.y).toBeLessThan(200);
+    const end = driftSeedPosition(seed, from, to, 3000);
+    expect(end.p).toBe(1);
+    expect(end.x).toBeCloseTo(60, 5);
+    expect(end.y).toBeCloseTo(300, 5);
+    const after = driftSeedPosition(seed, from, to, 9999);
+    expect(after.p).toBe(1);
+    expect(after.x).toBeCloseTo(60, 5);
   });
 
   it("opens buds only after their instant, or at once when forced", () => {
