@@ -2,7 +2,7 @@
 // No React, no DOM — the garden component asks these which kind of ink a
 // keystroke earns, then places it along the line. Tuned generous early
 // (the first ten words already reward the writer) and over a long
-// session (the cap below; placement overflows to the foot of the sheet).
+// session (no growth cap: full spots mature the nearest plant instead).
 
 export type PlantKind =
   | "grass"
@@ -275,11 +275,106 @@ export function starterPlants(now: number): Plant[] {
   ];
 }
 
-/** The most a garden keeps: past this, new planting rests until the sheet is cleared. */
-export const GARDEN_MAX_PLANTS = 300;
+/**
+ * Growth duration per plant (garden-v2, ~3–6 s, staged): deterministic
+ * from the plant's own seed, so the same plant unfurls at the same pace
+ * on every visit. Never a fast pop.
+ */
+export function growDurationMs(plant: Pick<Plant, "seed">): number {
+  return 3200 + (plant.seed % 2600);
+}
 
-/** The most the phone ground band holds before new growth settles in the margins. */
-export const GARDEN_GROUND_MAX = 16;
+/** Slow maturation window after growth: a plant keeps filling out for a minute. */
+export const MATURING_MS = 60_000;
+
+function clamp01Plant(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * Maturation 0..1: 0 while still growing, easing to 1 over the minute
+ * after it finishes (more height, fuller leaf buckets). Restored plants
+ * (bornAt 0) read as fully mature.
+ */
+export function maturationOf(plant: Pick<Plant, "bornAt" | "seed">, now: number): number {
+  if (plant.bornAt <= 0) {
+    return 1;
+  }
+  const age = now - plant.bornAt;
+  const done = growDurationMs(plant);
+  if (age <= done) {
+    return 0;
+  }
+  const p = clamp01Plant((age - done) / MATURING_MS);
+  return 1 - Math.pow(1 - p, 3);
+}
+
+/** Maturation in three buckets, so cached bitmaps change shape only now and then. */
+export function maturationBucket(plant: Pick<Plant, "bornAt" | "seed">, now: number): number {
+  const m = maturationOf(plant, now);
+  return m < 0.05 ? 0 : m < 0.55 ? 1 : 2;
+}
+
+/**
+ * Storage sanity bound only (a corrupted store cannot flood the sheet):
+ * thousands of plants deep, far past any writing session. Growth itself
+ * has no cap — the garden matures instead of stopping (see below).
+ */
+export const GARDEN_STORAGE_MAX_PLANTS = 8000;
+
+/**
+ * Phone ground band density where new ground growth matures the band's
+ * existing plants instead of adding another root: the band keeps
+ * evolving (plants grow larger and fuller) rather than refusing growth.
+ * Sixteen roots across a phone band keep air between plants — a fuller
+ * row reads as one smudgy mass, not a border.
+ */
+export const GARDEN_GROUND_DENSE = 16;
+
+/**
+ * Mature the nearest suitable plant to a line/side instead of planting
+ * anew: its tier rises (taller, fuller), and a finished closed bud
+ * opens. Pure: returns a new array, the input is untouched. Used when
+ * the spot a keystroke earned is already full, so the garden never
+ * stops changing however long the session runs.
+ */
+export function matureNearestPlant(
+  plants: Plant[],
+  line: number,
+  side: PlantSide,
+  now: number,
+): { plants: Plant[]; changed: boolean } {
+  const suitable = (plant: Plant): boolean =>
+    plant.kind !== "stone" && plant.kind !== "pebbles";
+  const rank = (plant: Plant): [number, number, number] => [
+    plant.side === side ? 0 : 1,
+    Math.abs(plant.line - line),
+    plant.seed % 9973,
+  ];
+  const candidates = plants
+    .map((plant, index) => ({ plant, index }))
+    .filter(({ plant }) => suitable(plant))
+    .sort((a, b) => {
+      const ra = rank(a.plant);
+      const rb = rank(b.plant);
+      return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2];
+    });
+  const pick = candidates.find(({ plant }) => plant.tier < 1.82) ?? candidates[0];
+  if (pick === undefined) {
+    return { plants, changed: false };
+  }
+  const target = pick.plant;
+  const grown = target.bornAt <= 0 || now - target.bornAt >= growDurationMs(target);
+  const matured: Plant = {
+    ...target,
+    tier: Math.min(1.85, target.tier + 0.1 + (target.seed % 7) * 0.015),
+    openedAt:
+      target.kind === "bud" && target.openedAt === null && grown ? now : target.openedAt,
+  };
+  const next = plants.slice();
+  next[pick.index] = matured;
+  return { plants: next, changed: true };
+}
 
 /** Quiet first lines for a blank sheet, offered one at a time by the chip. */
 export const FIRST_LINES: string[] = [
@@ -327,7 +422,7 @@ export function sanitizePlants(raw: unknown): Plant[] {
       line: Math.max(0, Math.round(num("line", 0))),
       frac: Math.min(1, Math.max(0, num("frac", 0))),
       fracX: Math.min(1, Math.max(0, num("fracX", 0.3))),
-      tier: Math.min(1.6, Math.max(0.6, num("tier", 1))),
+      tier: Math.min(1.9, Math.max(0.6, num("tier", 1))),
       seed: num("seed", 1) >>> 0,
       accent: value.accent === true,
       bornAt: 0,
@@ -339,5 +434,5 @@ export function sanitizePlants(raw: unknown): Plant[] {
       occurrence: occurrenceRaw >= 0 && occurrenceRaw < 10000 ? Math.round(occurrenceRaw) : undefined,
     });
   }
-  return out.slice(0, GARDEN_MAX_PLANTS);
+  return out.slice(0, GARDEN_STORAGE_MAX_PLANTS);
 }

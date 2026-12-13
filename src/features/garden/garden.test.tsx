@@ -117,10 +117,12 @@ describe("word garden", () => {
     const band = screen.getByTestId("garden-ground");
     expect(band).toBeTruthy();
     // the writing surface is the page itself: no sheet chrome anywhere.
-    // The band keeps the page's own paper (no visible container) so foot
-    // ink and passing text stay behind it while it is pinned.
+    // The band has no background of its own (garden-v2): transparent,
+    // with a soft mask fading its top edge so there is no visible box
+    // or harsh cut where the band meets the text above it.
     expect(band.className).not.toContain("border-t");
-    expect(band.className).toContain("bg-texture-paper");
+    expect(band.className).not.toContain("bg-texture-paper");
+    expect(band.className).toContain("garden-ground-fade");
     const sheet = document.querySelector("canvas")?.parentElement;
     expect(sheet?.className).not.toContain("border");
     expect(sheet?.className).not.toContain("bg-paper-raised");

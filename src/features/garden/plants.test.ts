@@ -9,8 +9,10 @@ import {
   type GardenGeom,
 } from "./draw";
 import {
-  GARDEN_MAX_PLANTS,
   firstLineAt,
+  growDurationMs,
+  matureNearestPlant,
+  maturationOf,
   mulberry32,
   narrowClusterSide,
   narrowKind,
@@ -86,7 +88,7 @@ describe("word garden planting rules", () => {
     expect(sanitizePlants(starters.map((plant) => ({ ...plant, bornAt: 0 })))).toHaveLength(3);
   });
 
-  it("drops malformed stored plants and keeps the garden bounded", () => {
+  it("drops malformed stored plants without capping a long session", () => {
     const clean = sanitizePlants([
       null,
       { id: "ok", kind: "grass", side: "left", line: 2, frac: 0.5, fracX: 0.3, tier: 1, seed: 9, accent: false, openedAt: null },
@@ -104,8 +106,10 @@ describe("word garden planting rules", () => {
     expect(rich[0]?.occurrence).toBe(3);
     expect(rich[1]?.species).toBeUndefined();
     expect(rich[1]?.occurrence).toBeUndefined();
+    // garden-v2: no 300-plant growth cap — a long session's plants
+    // all survive storage (the bound is a corruption guard only).
     const huge = sanitizePlants(
-      Array.from({ length: 300 }, (_, i) => ({
+      Array.from({ length: 1200 }, (_, i) => ({
         id: `p${i}`,
         kind: "grass",
         side: "left",
@@ -118,7 +122,41 @@ describe("word garden planting rules", () => {
         openedAt: null,
       })),
     );
-    expect(huge.length).toBeLessThanOrEqual(GARDEN_MAX_PLANTS);
+    expect(huge).toHaveLength(1200);
+  });
+
+  it("grows over 3–6 seconds and matures over the following minute", () => {
+    for (let seed = 0; seed < 200; seed += 1) {
+      const duration = growDurationMs({ seed: seed * 7919 });
+      expect(duration).toBeGreaterThanOrEqual(3000);
+      expect(duration).toBeLessThanOrEqual(6000);
+    }
+    const plant = makePlant({ bornAt: 1000, seed: 42 });
+    const duration = growDurationMs(plant);
+    expect(maturationOf(plant, 1000)).toBe(0);
+    expect(maturationOf(plant, 1000 + duration)).toBe(0);
+    expect(maturationOf(plant, 1000 + duration + 30_000)).toBeGreaterThan(0.5);
+    expect(maturationOf(plant, 1000 + duration + 60_000)).toBe(1);
+    expect(maturationOf(makePlant({ bornAt: 0 }), 5)).toBe(1);
+  });
+
+  it("matures the nearest plant when a spot is full, opening finished buds", () => {
+    const plants = [
+      makePlant({ id: "near", side: "left", line: 5, tier: 1, bornAt: 0 }),
+      makePlant({ id: "far", side: "left", line: 40, tier: 1, bornAt: 0 }),
+    ];
+    const result = matureNearestPlant(plants, 6, "left", 10_000);
+    expect(result.changed).toBe(true);
+    const near = result.plants.find((plant) => plant.id === "near");
+    const far = result.plants.find((plant) => plant.id === "far");
+    expect(near?.tier).toBeGreaterThan(1);
+    expect(far?.tier).toBe(1);
+    // input untouched
+    expect(plants[0]?.tier).toBe(1);
+    const bud = makePlant({ id: "bud", kind: "bud", side: "right", line: 3, bornAt: 0, openedAt: null });
+    const bloomed = matureNearestPlant([bud], 3, "right", 5000);
+    expect(bloomed.plants[0]?.openedAt).toBe(5000);
+    expect(matureNearestPlant([], 0, "left", 0).changed).toBe(false);
   });
 
   it("rewards ordinary early words: three- and four-letter words often sprout", () => {
@@ -223,13 +261,17 @@ describe("word garden planting rules", () => {
 });
 
 describe("word garden growth", () => {
-  it("grows deterministically from the planting instant", () => {
+  it("grows deterministically from the planting instant over seconds, not a pop", () => {
     const plant = makePlant({ bornAt: 1000 });
+    const duration = growDurationMs(plant);
+    expect(duration).toBeGreaterThanOrEqual(3000);
     expect(growthOf(plant, 1000)).toBe(0);
-    expect(growthOf(plant, 1000 + 1150)).toBe(1);
-    const mid = growthOf(plant, 1000 + 575);
-    expect(mid).toBeGreaterThan(0.5);
-    expect(mid).toBeLessThan(1);
+    expect(growthOf(plant, 1000 + duration)).toBe(1);
+    // still visibly growing well past the old 1150ms pop
+    expect(growthOf(plant, 1000 + 1150)).toBeLessThan(0.9);
+    const mid = growthOf(plant, 1000 + Math.floor(duration / 2));
+    expect(mid).toBeGreaterThan(0.3);
+    expect(mid).toBeLessThan(0.7);
     // restored plants (bornAt 0) are already grown, at any instant
     expect(growthOf(makePlant({ bornAt: 0 }), 5)).toBe(1);
     expect(growthOf(makePlant({ bornAt: 0 }), 999999)).toBe(1);
@@ -267,7 +309,8 @@ describe("word garden growth", () => {
   it("opens buds only after their instant, or at once when forced", () => {
     const bud = makePlant({ kind: "bud", openedAt: 5000 });
     expect(openingOf(bud, 5000, false)).toBe(0);
-    expect(openingOf(bud, 5000 + 1700, false)).toBe(1);
+    expect(openingOf(bud, 5000 + 2400, false)).toBe(1);
+    expect(openingOf(bud, 5000 + 1700, false)).toBeLessThan(1);
     expect(openingOf(bud, 5000, true)).toBe(1);
     expect(openingOf(makePlant({ kind: "bud", openedAt: null }), 999999, false)).toBe(0);
     expect(openingOf(makePlant({ kind: "bud", openedAt: 0 }), 5, false)).toBe(1);
@@ -291,6 +334,14 @@ describe("word garden growth", () => {
     const sliverGeom: GardenGeom = { ...geom, textLeft: 10, textRight: 390, w: 400 };
     const fellBack = plantBase(makePlant({ side: "left", line: 0, frac: 0 }), sliverGeom);
     expect(fellBack.y).toBeGreaterThan(500);
+    // the phone's 16px right gutter is such a sliver: right margin
+    // plants fall back to the foot rows and spread there by fracX,
+    // instead of stacking in the gutter (drawPlant foot treatment)
+    const phoneGeom: GardenGeom = { w: 366, h: 600, textLeft: 32, textRight: 350, textTop: 40, lh: 30, unit: 1 };
+    const rightA = plantBase(makePlant({ side: "right", line: 2, fracX: 0.1 }), phoneGeom);
+    const rightB = plantBase(makePlant({ side: "right", line: 2, fracX: 0.8 }), phoneGeom);
+    expect(rightA.y).toBeGreaterThan(500);
+    expect(rightB.x).toBeGreaterThan(rightA.x + 100);
     const row0 = plantBase(makePlant({ side: "bottom", seed: seedFromString("a") * 3 }), geom);
     const seeds = [0, 1, 2].map((row) =>
       plantBase(makePlant({ side: "bottom", seed: row, fracX: 0.5 }), geom),
@@ -321,8 +372,9 @@ describe("word garden growth", () => {
     expect(new Set(bases.map((base) => base.y)).size).toBe(1);
     expect(bases[0]?.y).toBe(80 - 14);
     // off the band (wide sheet, postcard) ground plants keep to the foot
+    // (garden-v2: the taller foot border sits 42px off the sheet foot)
     const wideGeom: GardenGeom = { ...bandGeom, h: 600, ground: false };
-    expect(plantBase(makePlant({ side: "ground", seed: 0, fracX: 0.5 }), wideGeom).y).toBe(600 - 30);
+    expect(plantBase(makePlant({ side: "ground", seed: 0, fracX: 0.5 }), wideGeom).y).toBe(600 - 42);
   });
 
   it("spreads narrow gutter bases and settles heads inside the gutter, never over the text", () => {

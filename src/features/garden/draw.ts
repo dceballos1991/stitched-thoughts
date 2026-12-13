@@ -4,12 +4,27 @@
 // three shallow rows along the foot of the sheet, ground plants in two
 // rows in the phone band, and narrow gutters shrink margin plants to
 // small variants that still grow alongside the lines in view.
-import { mulberry32, seedFromString, type Plant } from "./plants";
+import {
+  growDurationMs,
+  maturationBucket,
+  maturationOf,
+  mulberry32,
+  seedFromString,
+  type Plant,
+} from "./plants";
 import {
   growBorderPlant,
   type BorderSpecies,
   type GrownBorderPlant,
 } from "./grow/p8-border";
+import {
+  planVines,
+  vineGeometry,
+  vineLinesGrown,
+  type VineGeometry,
+  type VinePlant,
+} from "./grow/vines";
+import type { WeaveLayout } from "./grow/weave";
 
 export type GardenPalette = {
   ink: string;
@@ -38,8 +53,7 @@ export type GardenGeom = {
   ground?: boolean;
 };
 
-const GROW_MS = 1150;
-const OPEN_MS = 1700;
+const OPEN_MS = 2400;
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
@@ -49,12 +63,81 @@ function easeOutCubic(p: number): number {
   return 1 - Math.pow(1 - p, 3);
 }
 
-/** Growth 0..1 from the planting instant; restored plants (bornAt 0) are grown. */
-export function growthOf(plant: Plant, now: number): number {
+function easeInOutCubic(p: number): number {
+  return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+}
+
+/** easeOutBack: rises past 1 near the end, then settles (stem tip overshoot). */
+function easeOutBack(p: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  const q = p - 1;
+  return 1 + c3 * q * q * q + c1 * q * q;
+}
+
+/** Raw linear growth 0..1 over the plant's own 3–6 s; restored plants are grown. */
+export function rawGrowthOf(plant: Plant, now: number): number {
   if (plant.bornAt <= 0) {
     return 1;
   }
-  return easeOutCubic(clamp01((now - plant.bornAt) / GROW_MS));
+  return clamp01((now - plant.bornAt) / growDurationMs(plant));
+}
+
+/**
+ * Growth 0..1 from the planting instant, eased in-out so the stages
+ * (seedling, stem, leaves one by one, bud, bloom) spread across the
+ * whole 3–6 s instead of bunching at the start.
+ */
+export function growthOf(plant: Plant, now: number): number {
+  return easeInOutCubic(rawGrowthOf(plant, now));
+}
+
+/* ------------------------------------------------------------------ */
+/* Wind gusts (garden-v2): every so often a gust sweeps across the    */
+/* sheet — left to right, then top to bottom, alternating — bending  */
+/* plants as its front passes them, in sequence. Pure in `now`, so    */
+/* the same gust passes at the same instant on every frame.           */
+/* ------------------------------------------------------------------ */
+
+export const GUST_CYCLE_MS = 11_000;
+export const GUST_SWEEP_MS = 2_800;
+
+/** Gust strength 0..1 at a point: a gaussian front sweeping the sheet. */
+export function gustStrengthAt(
+  x: number,
+  y: number,
+  sheetW: number,
+  sheetH: number,
+  now: number,
+): number {
+  if (!(now > 0) || now > 1e12 || sheetW <= 0 || sheetH <= 0) {
+    return 0;
+  }
+  const cycle = Math.floor(now / GUST_CYCLE_MS);
+  const local = now - cycle * GUST_CYCLE_MS;
+  if (local > GUST_SWEEP_MS) {
+    return 0;
+  }
+  const p = local / GUST_SWEEP_MS;
+  const horizontal = cycle % 2 === 0;
+  const extent = horizontal ? sheetW : sheetH;
+  const front = -0.18 * extent + 1.36 * extent * p;
+  const pos = horizontal ? x : y;
+  const sigma = 0.14 * extent + 30;
+  const d = (pos - front) / sigma;
+  return Math.exp(-0.5 * d * d) * Math.sin(Math.PI * p);
+}
+
+/** Gust bend direction: +1 for left-to-right sweeps, alternating after. */
+export function gustDirection(now: number): number {
+  if (!(now > 0) || now > 1e12) {
+    return 0;
+  }
+  const cycle = Math.floor(now / GUST_CYCLE_MS);
+  if (cycle % 2 === 0) {
+    return 1;
+  }
+  return Math.floor(cycle / 2) % 2 === 0 ? 1 : -1;
 }
 
 /** Bud opening 0..1: closed until openedAt lands, then a slow unfold. */
@@ -85,7 +168,9 @@ function footBase(
 }
 
 function bottomBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
-  return footBase(plant, geom, 3, 13, 30);
+  // garden-v2: the foot border is taller — rows spread further apart
+  // and sit higher off the sheet foot, so tall species read as a border.
+  return footBase(plant, geom, 3, 19, 42);
 }
 
 function groundBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
@@ -241,7 +326,7 @@ function stemTo(
 }
 
 function groundWash(ctx: CanvasRenderingContext2D, palette: GardenPalette, x: number, y: number, radius: number): void {
-  withAlpha(ctx, 0.045, () => {
+  withAlpha(ctx, 0.02, () => {
     ctx.fillStyle = palette.ink;
     ctx.beginPath();
     ctx.ellipse(x, y, radius, radius * 0.22, 0, 0, Math.PI * 2);
@@ -549,10 +634,14 @@ export type BorderDrawOptions = {
   growth?: number;
   open?: number;
   squashX?: number;
+  /** ink budget multiplier: back layers and deep margins rest paler (0.55..1) */
+  inkScale?: number;
   /** radians, rotation about the base */
   sway?: number;
   /** epoch ms for the shared wind bend; undefined/0 turns it off (export, reduced motion) */
   windTime?: number;
+  /** gust bend in drawing px at the tip, scaled by height inside */
+  gustPx?: number;
 };
 
 function partProgress(order: number, growth: number): number {
@@ -575,13 +664,16 @@ function windOffsetPx(
   baseY: number,
   yFrac: number,
   unitPx: number,
+  gustPx = 0,
 ): number {
-  if (windTime === undefined || windTime === 0) {
-    return 0;
-  }
   const f = Math.pow(clamp01(yFrac), 1.6);
+  let offset = gustPx * f;
+  if (windTime === undefined || windTime === 0) {
+    return offset;
+  }
   const phase = windTime * 0.0011 + (baseX + baseY) * 0.012;
-  return (Math.sin(phase) + 0.35 * Math.sin(phase * 2.63 + 1.3)) * unitPx * 0.045 * f;
+  offset += (Math.sin(phase) + 0.35 * Math.sin(phase * 2.63 + 1.3)) * unitPx * 0.045 * f;
+  return offset;
 }
 
 /** Width profile along a leaf spine: ovate (broad near the base) or lanceolate. */
@@ -645,7 +737,7 @@ function drawWashLeaf(
     left.push({ x: p.x - ddy * w, y: p.y + ddx * w });
     right.push({ x: p.x + ddy * w, y: p.y - ddx * w });
   }
-  const fillAlpha = Math.min(0.92, alpha * (small ? 0.55 : 0.38) * (0.45 + 0.55 * e));
+  const fillAlpha = Math.min(0.58, alpha * (small ? 0.44 : 0.36) * (0.45 + 0.55 * e));
   withAlpha(ctx, fillAlpha, () => {
     ctx.fillStyle = palette.ink;
     ctx.beginPath();
@@ -662,11 +754,11 @@ function drawWashLeaf(
   // tapered midrib: two strokes, thinner toward the tip
   const ribHalf = maxHalf * leafProfile(0.4, blade);
   if (ribHalf > 1.6 && e > 0.4) {
-    withAlpha(ctx, Math.min(0.8, alpha * (small ? 0.32 : 0.42) * (0.4 + 0.6 * e)), () => {
+    withAlpha(ctx, Math.min(0.5, alpha * (small ? 0.28 : 0.34) * (0.4 + 0.6 * e)), () => {
       ctx.strokeStyle = palette.ink;
       ctx.lineCap = "round";
       const upto = Math.max(2, Math.floor(spine.length * 0.85));
-      ctx.lineWidth = Math.max(0.7, ribHalf * 0.3);
+      ctx.lineWidth = Math.max(0.6, ribHalf * 0.22);
       ctx.beginPath();
       for (let i = 0; i < upto; i += 1) {
         const p = spine[i] as PtPx;
@@ -749,8 +841,8 @@ function drawBrushStem(
       ta = t0;
     }
     const halfAt = (t: number): number => {
-      const pool = 1 + 0.24 * Math.exp(-t * 5.5);
-      return Math.max(0.55, wUnits * unitPx * 0.5 * (1 - t * 0.55) * pool);
+      const pool = 1 + 0.1 * Math.exp(-t * 5.5);
+      return Math.max(0.4, wUnits * unitPx * 0.5 * (1 - t * 0.55) * pool);
     };
     let wMul = 1;
     let a = alpha;
@@ -779,7 +871,7 @@ function drawBrushStem(
       ctx.closePath();
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(p1.x, p1.y, w1 * 0.6, 0, Math.PI * 2);
+      ctx.arc(p1.x, p1.y, w1 * 0.42, 0, Math.PI * 2);
       ctx.fill();
     });
   }
@@ -796,10 +888,14 @@ function drawGrownVector(
   open: number,
   squashX: number,
   windTime?: number,
+  gustPx = 0,
+  inkScale = 1,
 ): void {
   const det = seedFromString(grown.word) % 997;
   const sx = (u: number, v: number) =>
-    x + u * unitPx * squashX + windOffsetPx(windTime, x, y, grown.height > 0 ? v / grown.height : 0, unitPx);
+    x +
+    u * unitPx * squashX +
+    windOffsetPx(windTime, x, y, grown.height > 0 ? v / grown.height : 0, unitPx, gustPx);
   const sy = (_u: number, v: number) => y - v * unitPx;
   const isFlower = grown.species === "flower" || grown.species === "herb" || grown.species === "creeper";
   const small = unitPx < 42;
@@ -810,7 +906,7 @@ function drawGrownVector(
     }
     switch (part.type) {
       case "wash": {
-        withAlpha(ctx, part.alpha, () => {
+        withAlpha(ctx, part.alpha * inkScale, () => {
           ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.ellipse(sx(part.x, part.y), sy(part.x, part.y), Math.max(1, part.rx * unitPx * squashX), Math.max(0.8, part.ry * unitPx), 0, 0, Math.PI * 2);
@@ -822,7 +918,7 @@ function drawGrownVector(
         // stems lead the growth: the tip arrives well before the leaves
         const stemLp = growth >= 1 ? 1 : clamp01(growth * 1.35 - part.order * 0.25);
         void lp;
-        drawBrushStem(ctx, palette, part.points, part.w, part.alpha, part.order, det, sx, sy, unitPx, stemLp);
+        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp);
         break;
       }
       case "leaf":
@@ -837,7 +933,7 @@ function drawGrownVector(
           sy(part.tip[0], part.tip[1]),
           part.width * unitPx * squashX,
           part.curve * unitPx,
-          part.alpha,
+          part.alpha * inkScale,
           part.type === "blade",
           e,
           small,
@@ -849,11 +945,11 @@ function drawGrownVector(
         const len = part.len * unitPx * (0.5 + 0.55 * open) * lp;
         const pcx = sx(part.cx, part.cy);
         const pcy = sy(part.cx, part.cy);
-        withAlpha(ctx, part.alpha * (0.5 + 0.4 * open) * lp, () => {
+        withAlpha(ctx, part.alpha * (0.5 + 0.4 * open) * lp * inkScale, () => {
           ctx.fillStyle = palette.ink;
           brushPetal(ctx, pcx, pcy, part.angle, len, part.wid * unitPx * (0.5 + 0.5 * open));
         });
-        withAlpha(ctx, 0.2 * open * lp, () => {
+        withAlpha(ctx, 0.2 * open * lp * inkScale, () => {
           ctx.strokeStyle = palette.ink;
           ctx.lineWidth = Math.max(0.7, unitPx * 0.012);
           ctx.beginPath();
@@ -867,7 +963,7 @@ function drawGrownVector(
         if (!isFlower || open >= 0.62) break;
         const r = lp;
         const arrived = growth >= 1 ? 1 : clamp01((growth - 0.52) / 0.22);
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * r) * arrived, () => {
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * r) * arrived * inkScale, () => {
           ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.ellipse(sx(part.cx, part.cy), sy(part.cx, part.cy), Math.max(0.8, part.rx * unitPx * (0.5 + 0.5 * r)), Math.max(1, part.ry * unitPx * r), part.lean, 0, Math.PI * 2);
@@ -876,7 +972,7 @@ function drawGrownVector(
         break;
       }
       case "bell": {
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp), () => {
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp) * inkScale * 0.85, () => {
           ctx.fillStyle = palette.ink;
           const bx = sx(part.cx, part.cy);
           const by = sy(part.cx, part.cy);
@@ -893,7 +989,7 @@ function drawGrownVector(
       }
       case "dot": {
         if (isFlower && part.order >= 0.72 && open < 0.45) break;
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp), () => {
+        withAlpha(ctx, part.alpha * (0.35 + 0.5 * lp) * inkScale, () => {
           ctx.fillStyle = part.seal ? palette.seal : palette.ink;
           ctx.beginPath();
           ctx.arc(sx(part.x, part.y), sy(part.x, part.y), Math.max(0.7, part.r * unitPx), 0, Math.PI * 2);
@@ -921,7 +1017,20 @@ export function drawBorderPlant(
     ctx.rotate(opts.sway);
     ctx.translate(-opts.x, -opts.y);
   }
-  drawGrownVector(ctx, palette, grown, opts.x, opts.y, opts.unitPx, growth, open, squashX, opts.windTime);
+  drawGrownVector(
+    ctx,
+    palette,
+    grown,
+    opts.x,
+    opts.y,
+    opts.unitPx,
+    growth,
+    open,
+    squashX,
+    opts.windTime,
+    opts.gustPx ?? 0,
+    opts.inkScale ?? 1,
+  );
   ctx.restore();
 }
 
@@ -934,11 +1043,13 @@ function bitmapFor(
   unitPx: number,
   squashX: number,
   openBucket: number,
+  inkScale = 1,
 ): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
   const unitBucket = Math.round(unitPx / 4);
   const squashBucket = Math.round(squashX * 20);
-  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|${palette.ink}|${palette.seal}`;
+  const inkBucket = Math.round(inkScale * 20);
+  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|i${inkBucket}|${palette.ink}|${palette.seal}`;
   const hit = bitmapCache.get(key);
   if (hit) return hit;
   const pad = Math.max(6, unitPx * 0.24);
@@ -949,9 +1060,16 @@ function bitmapFor(
   canvas.height = Math.ceil(hPx + pad * 2);
   const cctx = canvas.getContext("2d");
   if (cctx === null) return null;
-  drawGrownVector(cctx, palette, grown, pad + wPx / 2, pad + hPx, unitPx, 1, openBucket === 0 ? 0 : openBucket === 1 ? 0.5 : 1, squashX);
-  if (bitmapCache.size > 260) {
-    bitmapCache.clear();
+  drawGrownVector(cctx, palette, grown, pad + wPx / 2, pad + hPx, unitPx, 1, openBucket === 0 ? 0 : openBucket === 1 ? 0.5 : 1, squashX, undefined, 0, inkScale);
+  if (bitmapCache.size > 520) {
+    // Evict the oldest fifth instead of clearing all: a clear-all hitch
+    // would stall a long session's frame exactly when the cache fills.
+    let evict = 100;
+    for (const key of bitmapCache.keys()) {
+      if (evict <= 0) break;
+      bitmapCache.delete(key);
+      evict -= 1;
+    }
   }
   bitmapCache.set(key, canvas);
   return canvas;
@@ -959,12 +1077,20 @@ function bitmapFor(
 
 const grownCache = new Map<string, GrownBorderPlant>();
 
-/** Grown geometry per plant (word + occurrence + species), cached (p4): 300 plants stay cheap. */
-function grownForPlant(plant: Plant, forceSpecies?: BorderSpecies): GrownBorderPlant {
+/**
+ * Grown geometry per plant (word + occurrence + species + mature
+ * bucket), cached: a long session's plants stay cheap because the
+ * geometry (and below, the bitmap) is built once per bucket.
+ */
+function grownForPlant(
+  plant: Plant,
+  forceSpecies?: BorderSpecies,
+  mature = false,
+): GrownBorderPlant {
   const hasWord = typeof plant.word === "string" && plant.word.trim() !== "";
   const key = hasWord
-    ? `${plant.word as string}#${plant.occurrence ?? 0}#${forceSpecies ?? plant.species ?? ""}`
-    : `${plant.kind}-${plant.seed % 35}-${forceSpecies ?? ""}`;
+    ? `${plant.word as string}#${plant.occurrence ?? 0}#${forceSpecies ?? plant.species ?? ""}#${mature ? 1 : 0}`
+    : `${plant.kind}-${plant.seed % 35}-${forceSpecies ?? ""}#${mature ? 1 : 0}`;
   const hit = grownCache.get(key);
   if (hit !== undefined) {
     return hit;
@@ -973,10 +1099,12 @@ function grownForPlant(plant: Plant, forceSpecies?: BorderSpecies): GrownBorderP
     ? growBorderPlant(plant.word as string, {
         occurrence: plant.occurrence ?? 0,
         forceSpecies: forceSpecies ?? (plant.species as BorderSpecies | undefined),
+        mature,
       })
     : growBorderPlant(`${plant.kind}${plant.seed % 7}`, {
         occurrence: plant.seed % 5,
         forceSpecies: forceSpecies ?? KIND_SPECIES[plant.kind] ?? "grass",
+        mature,
       });
   grownCache.set(key, grown);
   if (grownCache.size > 512) {
@@ -1012,10 +1140,10 @@ function drawRoots(
     const my = yBase + len * 0.55;
     const ex = x + off + drift;
     const ey = yBase + len;
-    const alpha = (i === 1 ? 0.17 : 0.12) * growth;
+    const alpha = (i === 1 ? 0.09 : 0.06) * growth;
     withAlpha(ctx, alpha, () => {
       ctx.strokeStyle = palette.ink;
-      ctx.lineWidth = Math.max(0.7, (i === 1 ? 1.15 : 0.8) * unit);
+      ctx.lineWidth = Math.max(0.6, (i === 1 ? 0.9 : 0.65) * unit);
       ctx.beginPath();
       ctx.moveTo(x + off, yBase + 1);
       ctx.lineTo(mx, my);
@@ -1057,32 +1185,41 @@ export function drawPlant(
   const unit = geom.unit;
   const base = plantBase(plant, geom);
   const hasWord = typeof plant.word === "string" && plant.word.trim() !== "";
-  let grown = grownForPlant(plant);
-  // Phone gutters hold small species only (grass, herb, creeper, small
-  // flowers); tall species belong in the ground band there. A tall
-  // plant already in a narrow margin regrows as a small kind.
+  const matureBucket = maturationBucket(plant, now);
+  const mature = matureBucket >= 1;
+  let grown = grownForPlant(plant, undefined, mature);
   const marginGutter =
     plant.side === "left"
       ? geom.textLeft
       : plant.side === "right"
         ? geom.w - geom.textRight
         : Number.POSITIVE_INFINITY;
-  // A phone gutter (under 44px) holds only legible small forms — herbs,
-  // grass tufts, small umbels and flowers — grown tall enough to read
-  // as plants (see the height boost below). Flat or tall species
-  // regrow as one of these rather than shrinking into a smudge.
+  // A phone gutter (under 44px) holds vertical legible forms — herbs,
+  // grass tufts, vines and creepers climbing the gutter, small umbels
+  // and flowers — grown tall enough to span lines (see the height
+  // boost below). Wide or flat species (bush, tree, reed) regrow as
+  // one of these rather than shrinking into a smudge.
+  // A sliver gutter (under MIN_GUTTER: the phone's 16px right gutter)
+  // sent this margin plant to the foot in plantBase. It draws there as
+  // a foot plant — spread by its own fracX across the border — never
+  // re-centred and squashed into the sliver, which stacked every such
+  // plant into one dark column at the sheet edge.
+  const footFallback =
+    (plant.side === "left" || plant.side === "right") && marginGutter < MIN_GUTTER * unit;
   const narrowGutter =
-    marginGutter < 44 * unit && (plant.side === "left" || plant.side === "right");
+    !footFallback && marginGutter < 44 * unit && (plant.side === "left" || plant.side === "right");
   if (
     narrowGutter &&
     grown.species !== "herb" &&
     grown.species !== "grass" &&
     grown.species !== "flower" &&
-    grown.species !== "umbel"
+    grown.species !== "umbel" &&
+    grown.species !== "vine" &&
+    grown.species !== "creeper"
   ) {
-    const picks: BorderSpecies[] = ["herb", "herb", "grass", "flower", "umbel"];
+    const picks: BorderSpecies[] = ["herb", "herb", "grass", "flower", "umbel", "vine", "creeper"];
     const pick = picks[seedFromString(`${plant.word ?? plant.kind}#${plant.seed}`) % picks.length] as BorderSpecies;
-    grown = grownForPlant(plant, pick);
+    grown = grownForPlant(plant, pick, mature);
   }
   let open = 1;
   if (grown.species === "flower") {
@@ -1098,7 +1235,9 @@ export function drawPlant(
   // Deep margin (fracX toward the sheet edge) is the back of the border:
   // taller there, low at the front near the text so words stay clear.
   let layerScale = 0.78 + plant.fracX * 0.3;
-  if (plant.side === "ground" && geom.ground === true) {
+  if (footFallback) {
+    layerScale = 0.74 + (plant.seed % 3) * 0.1;
+  } else if (plant.side === "ground" && geom.ground === true) {
     // The band is composed like the desktop border: tall at the back,
     // low at the front, all on the one soil line (garden draws the
     // back class first).
@@ -1106,37 +1245,82 @@ export function drawPlant(
   } else if (plant.side === "bottom" || plant.side === "ground") {
     layerScale = 0.74 + (plant.seed % 3) * 0.1;
   }
+  // Ink budget by depth: back rows and deep margins rest paler, so the
+  // border layers recede instead of stacking into one dark mass. Text
+  // stays the darkest thing on the page.
+  let inkScale = 1;
+  if (plant.side === "ground" && geom.ground === true) {
+    inkScale = [0.62, 0.82, 1][plant.seed % 3] as number;
+  } else if (plant.side === "bottom" || plant.side === "ground" || footFallback) {
+    inkScale = [1, 0.8, 0.62][plant.seed % 3] as number;
+  } else {
+    inkScale = 1 - plant.fracX * 0.32;
+    if (narrowGutter) {
+      inkScale *= 0.9;
+    }
+  }
   let zoneScale = 1;
-  if (plant.side === "left") {
+  if (footFallback) {
+    zoneScale = 1;
+  } else if (plant.side === "left") {
     zoneScale = Math.min(1, Math.max(0.36, geom.textLeft / (58 * unit)));
   } else if (plant.side === "right") {
     zoneScale = Math.min(1, Math.max(0.36, (geom.w - geom.textRight) / (58 * unit)));
   } else if (plant.side === "ground" && geom.ground === true) {
-    zoneScale = 0.92;
+    zoneScale = 0.7;
   }
-  let unitPx = 66 * unit * plant.tier * zoneScale * layerScale;
+  // garden-v2 heights: tall species (back layer) stand up to ~6 lines
+  // on a wide margin, mid forms ~3-4 lines, low front forms ~2 lines.
+  // In the phone ground band the tallest forms cap a step lower so
+  // wide bushes do not merge into one dark mass across the band.
+  let layerBasePx = grown.layer === "back" ? 112 : grown.layer === "front" ? 66 : 92;
+  if (plant.side === "ground" && geom.ground === true) {
+    layerBasePx = Math.min(layerBasePx, 78);
+  }
+  let unitPx = layerBasePx * unit * plant.tier * zoneScale * layerScale;
+  // Wide-margin plants step down a touch: at full border size their
+  // canopies span five lines and tangle into the neighbours.
+  if ((plant.side === "left" || plant.side === "right") && !narrowGutter && !footFallback) {
+    unitPx *= 0.85;
+  }
   if (narrowGutter) {
-    // Legible at phone width: 22-36px tall (by tier), whatever squash
-    // the gutter then needs. The top-fit below still shrinks a plant
-    // that would grow through the header band.
-    const targetH = Math.min(36, Math.max(22, 27 + (plant.tier - 1) * 9)) * unit;
+    // Phone margins span lines now (garden-v2): 2-4 lines tall by
+    // tier, whatever squash the narrow gutter then needs. The
+    // top-fit below still shrinks a plant that would grow through
+    // the header band.
+    const targetH =
+      Math.min(104, Math.max(54, 54 + (plant.tier - 0.85) * 40)) * unit;
     unitPx = Math.max(unitPx, targetH / Math.max(0.2, grown.height));
   }
+  // Slow maturation over the following minute: the plant keeps
+  // growing a little taller (and leafier, via the mature geometry).
+  unitPx *= 1 + maturationOf(plant, now) * 0.16;
   // Roots (p9) live under the soil line: on the phone band the plant
   // stands raised by its root length so roots fit inside the band.
   const rootLenPrelim = Math.min(22 * unit, Math.max(8 * unit, grown.height * unitPx * 0.2));
   const baseY = geom.ground === true ? base.y - rootLenPrelim : base.y;
   // fit inside the gutter horizontally by squashing, never over the text
   let squashX = 1;
-  const gutter =
-    plant.side === "left"
+  const gutter = footFallback
+    ? Number.POSITIVE_INFINITY
+    : plant.side === "left"
       ? geom.textLeft
       : plant.side === "right"
         ? geom.w - geom.textRight
         : Number.POSITIVE_INFINITY;
   if (Number.isFinite(gutter)) {
     const want = grown.width * unitPx * 1.25 + 6 * unit;
-    squashX = Math.min(1, Math.max(0.34, (gutter * 0.94) / Math.max(1, want)));
+    squashX = Math.min(
+      1,
+      Math.max(narrowGutter ? 0.2 : 0.34, (gutter * 0.94) / Math.max(1, want)),
+    );
+  }
+  // Foot plants keep a slot's width: wide canopies squash to their
+  // planting slot instead of merging into the neighbours' ink.
+  if (plant.side === "ground" || plant.side === "bottom" || footFallback) {
+    const slotW = (plant.side === "ground" && geom.ground === true ? 58 : 76) * unit;
+    const wantW = grown.width * unitPx;
+    squashX = Math.min(squashX, Math.max(0.3, slotW / Math.max(1, wantW)));
   }
   const estH = grown.height * unitPx * growth;
   // foot plants shrink to fit below the text block
@@ -1179,7 +1363,7 @@ export function drawPlant(
     const wPx = grown.width * unitPx * squashX * 1.1;
     drawX = Math.min(geom.w - wPx / 2, Math.max(wPx / 2, base.x));
   }
-  if (plant.side === "left" || plant.side === "right") {
+  if ((plant.side === "left" || plant.side === "right") && !footFallback) {
     const lo = plant.side === "left" ? 0 : geom.textRight;
     const hi = plant.side === "left" ? geom.textLeft : geom.w;
     const tiltShift = Math.abs(tilt) * fullH * 1.2;
@@ -1188,28 +1372,44 @@ export function drawPlant(
   }
   const y = baseY + (geom.ground === true ? (1 - growth) * 9 * unit : 0);
   const rootLen = Math.min(24 * unit, Math.max(7 * unit, grown.height * unitPx * 0.2));
-  const sway =
-    now > 1e12 || growth < 0.999
-      ? 0
-      : Math.sin(now * 0.0009 + base.x * 0.02 + (seedFromString(grown.word) % 628) / 100) * 0.016;
+  // Always alive (garden-v2): each grown plant breathes from its base
+  // on its own slow phase, amplitude growing with its height, and a
+  // travelling gust bends it further as the front passes. The bitmap
+  // path rotates the cached bitmap about the base; the vector path
+  // adds the same bend through sway plus a height-scaled gust shear.
+  const still = now > 1e12;
+  const swayAmp = 0.005 + Math.min(0.018, fullH * 0.0001);
+  const swayPhase = (plant.seed % 628) / 100;
+  const sway = still
+    ? 0
+    : Math.sin(now * 0.0008 + swayPhase) * swayAmp * Math.min(1, growth * 1.4);
+  const gust = still ? 0 : gustStrengthAt(drawX, baseY, geom.w, geom.h, now);
+  const gustBend = still ? 0 : gust * 0.05 * gustDirection(now);
+  const gustPx = still ? 0 : gust * fullH * 0.16 * gustDirection(now);
+  // Stem overshoot while growing: the whole plant stretches a few
+  // percent past its rest size near the end of growth, then settles.
+  const rawGrowth = rawGrowthOf(plant, now);
+  const displayUnitPx =
+    rawGrowth >= 1 ? unitPx : unitPx * (0.3 + 0.7 * Math.max(0.1, easeOutBack(clamp01(rawGrowth * 1.02))));
   const windTime = now > 1e12 ? undefined : now;
   if (growth >= 0.999) {
     const openBucket =
       grown.species !== "flower" && grown.species !== "herb" ? 2 : open < 0.45 ? 0 : open < 0.85 ? 1 : 2;
     const bmp = bitmapFor(
       grown,
-      `${hasWord ? `${plant.word as string}#${plant.occurrence ?? 0}` : `${plant.kind}-${plant.seed % 35}`}#${grown.species}`,
+      `${hasWord ? `${plant.word as string}#${plant.occurrence ?? 0}` : `${plant.kind}-${plant.seed % 35}`}#${grown.species}#m${matureBucket}`,
       palette,
-      unitPx,
+      displayUnitPx,
       squashX,
       openBucket,
+      inkScale,
     );
     if (bmp !== null) {
       const pad = Math.max(6, unitPx * 0.24);
       const wPx = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2;
       ctx.save();
       ctx.translate(drawX, y);
-      ctx.rotate(sway + tilt);
+      ctx.rotate(sway + tilt + gustBend);
       ctx.drawImage(bmp, -pad - wPx / 2, -(bmp.height - pad));
       ctx.restore();
       if (atFoot) {
@@ -1218,7 +1418,18 @@ export function drawPlant(
       return;
     }
   }
-  drawBorderPlant(ctx, palette, grown, { x: drawX, y, unitPx, growth, open, squashX, sway: sway + tilt, windTime });
+  drawBorderPlant(ctx, palette, grown, {
+    x: drawX,
+    y,
+    unitPx: displayUnitPx,
+    growth,
+    open,
+    squashX,
+    inkScale,
+    sway: sway + tilt + gustBend,
+    windTime,
+    gustPx,
+  });
   if (atFoot) {
     drawRoots(ctx, palette, drawX, y, rootLen, plant.seed, unit, growth);
   }
@@ -1350,13 +1561,249 @@ function drawLegacyPlant(
 
 /** True while anything is still growing or unfolding at `now`. */
 export function plantIsAnimating(plant: Plant, now: number): boolean {
-  if (plant.bornAt > 0 && now - plant.bornAt < GROW_MS + 60) {
+  if (plant.bornAt > 0 && now - plant.bornAt < growDurationMs(plant) + 60) {
     return true;
   }
   if (plant.openedAt !== null && plant.openedAt > 0 && now - plant.openedAt < OPEN_MS + 60) {
     return true;
   }
   return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* Long climbing vines (garden-v2): planned in grow/vines.ts, painted */
+/* here. Each vine is cached as a bitmap per length bucket (a quarter */
+/* line of climb); when the writer's words extend it past a bucket    */
+/* the bitmap is redrawn once. Per frame a vine costs one rotated     */
+/* drawImage about its root — breathing sway plus the passing gust.   */
+/* ------------------------------------------------------------------ */
+
+const vineBitmapCache = new Map<string, HTMLCanvasElement>();
+
+function paintVineVector(
+  ctx: CanvasRenderingContext2D,
+  palette: GardenPalette,
+  geom: VineGeometry,
+  unit: number,
+  small: boolean,
+  ox: number,
+  oy: number,
+  seed: number,
+): void {
+  const det = seed % 997;
+  const sx = (u: number): number => ox + u;
+  const sy = (_u: number, v: number): number => oy - v;
+  const stem = (
+    pts: Array<[number, number]>,
+    widthPx: number,
+    alpha: number,
+    order: number,
+  ): void => {
+    if (pts.length < 2) return;
+    drawBrushStem(
+      ctx,
+      palette,
+      pts.map((p): [number, number] => [p[0], -p[1]]),
+      widthPx,
+      alpha,
+      order,
+      det,
+      sx,
+      sy,
+      1,
+      1,
+    );
+  };
+  stem(geom.points, Math.max(1.1, 1.7 * unit), 0.5, 0.05);
+  for (const branch of geom.branches) {
+    stem(branch, Math.max(0.8, 1.2 * unit), 0.46, 0.3);
+  }
+  for (const curl of geom.curls) {
+    stem(curl, Math.max(0.7, 0.9 * unit), 0.42, 0.45);
+  }
+  stem(geom.tipCurl, Math.max(0.7, 0.9 * unit), 0.46, 0.85);
+  const leaf = (l: VineGeometry["leaves"][number], alpha: number): void => {
+    drawWashLeaf(
+      ctx,
+      palette,
+      ox + l.bx,
+      oy + l.by,
+      ox + l.tx,
+      oy + l.ty,
+      l.width,
+      l.curve,
+      alpha,
+      false,
+      1,
+      small,
+    );
+  };
+  for (const l of geom.leaves) leaf(l, 0.7);
+  for (const l of geom.branchLeaves) leaf(l, 0.6);
+  for (const bloom of geom.blooms) {
+    const cx = ox + bloom.x;
+    const cy = oy + bloom.y;
+    if (bloom.kind === "bud") {
+      withAlpha(ctx, 0.42, () => {
+        ctx.fillStyle = bloom.accent ? palette.seal : palette.ink;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, bloom.r * 0.62, bloom.r * 0.95, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    } else {
+      for (let i = 0; i < 5; i += 1) {
+        const angle = -Math.PI / 2 + (i * Math.PI * 2) / 5 + (seed % 5) * 0.06;
+        withAlpha(ctx, 0.22, () => {
+          ctx.fillStyle = palette.ink;
+          brushPetal(ctx, cx, cy, angle, bloom.r * 1.7, bloom.r * 0.85);
+        });
+      }
+      withAlpha(ctx, 0.7, () => {
+        ctx.fillStyle = bloom.accent ? palette.seal : palette.ink;
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(1.2, bloom.r * 0.42), 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+  }
+}
+
+function vineBitmapFor(
+  geom: VineGeometry,
+  palette: GardenPalette,
+  unit: number,
+  small: boolean,
+  seed: number,
+): { canvas: HTMLCanvasElement; ox: number; oy: number } | null {
+  if (typeof document === "undefined") return null;
+  const pad = Math.max(6, 7 * unit);
+  const wPx = Math.max(2, geom.bounds.maxDx - geom.bounds.minDx + pad * 2);
+  const hPx = Math.max(2, -geom.bounds.topDy + pad * 2);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(wPx);
+  canvas.height = Math.ceil(hPx);
+  const cctx = canvas.getContext("2d");
+  if (cctx === null) return null;
+  const ox = -geom.bounds.minDx + pad;
+  const oy = -geom.bounds.topDy + pad;
+  paintVineVector(cctx, palette, geom, unit, small, ox, oy, seed);
+  return { canvas, ox, oy };
+}
+
+/**
+ * Vine plans and per-bucket geometry are pure in (layout, margin
+ * bases, length bucket) and stable while idle; memoizing them keeps
+ * the breathing repaint to bitmap blits. The garden's layout cache
+ * returns the same layout object until text or width changes.
+ */
+let vinePlanCache: { layout: WeaveLayout; sig: string; vines: VinePlant[] } | null = null;
+const vineGeomCache = new WeakMap<VinePlant, { layout: WeaveLayout; bucket: number; geom: VineGeometry }>();
+
+function vinePlanMemo(layout: WeaveLayout): VinePlant[] {
+  const sig = (layout.marginBases ?? [])
+    .map((b) => `${b.side}:${Math.round(b.x)},${Math.round(b.y)}`)
+    .join(";");
+  if (vinePlanCache !== null && vinePlanCache.layout === layout && vinePlanCache.sig === sig) {
+    return vinePlanCache.vines;
+  }
+  const vines = planVines(layout);
+  vinePlanCache = { layout, sig, vines };
+  return vines;
+}
+
+/**
+ * Paint every long vine for a layout at the current word count.
+ * `instant` (export) draws each vine at full length, still. Cull
+ * bounds (sheet px) skip vines wholly outside the visible band.
+ */
+export function drawVinePlan(
+  ctx: CanvasRenderingContext2D,
+  palette: GardenPalette,
+  layout: WeaveLayout,
+  totalWords: number,
+  now: number,
+  opts: { instant?: boolean; cullTop?: number; cullBottom?: number } = {},
+): void {
+  const vines = vinePlanMemo(layout);
+  if (vines.length === 0) return;
+  const unit = layout.unit;
+  const sheetW = layout.sheetRight ?? layout.textRight + 200 * unit;
+  const lastLine = layout.lines[layout.lines.length - 1];
+  const sheetH = lastLine !== undefined ? lastLine.top + layout.lh * 2 : layout.lh * 10;
+  const gutterW =
+    vines[0] !== undefined
+      ? Math.max(...vines.map((v) => (v.side === "left" ? layout.textLeft : sheetW - layout.textRight)))
+      : 0;
+  const small = gutterW < 44 * unit;
+  for (const vine of vines) {
+    const grownLines = opts.instant === true ? vine.maxLines : vineLinesGrown(vine, totalWords);
+    const topY = vine.rootY - grownLines * layout.lh;
+    if (opts.cullTop !== undefined && vine.rootY < opts.cullTop - 80) continue;
+    if (opts.cullBottom !== undefined && topY > opts.cullBottom + 80) continue;
+    // Quantize to the cache bucket so a hit's geometry (and root
+    // offset) matches the bitmap it was built from.
+    const quantizedLines = Math.round(grownLines * 3) / 3;
+    const geomBucket = Math.round(quantizedLines * 3);
+    const geomHit = vineGeomCache.get(vine);
+    let geom: VineGeometry;
+    if (geomHit !== undefined && geomHit.layout === layout && geomHit.bucket === geomBucket) {
+      geom = geomHit.geom;
+    } else {
+      geom = vineGeometry(vine, layout, Math.max(0.4, quantizedLines));
+      vineGeomCache.set(vine, { layout, bucket: geomBucket, geom });
+    }
+    const still = opts.instant === true || now > 1e12;
+    const swayAmp = 0.002 + Math.min(0.004, grownLines * layout.lh * 0.000006);
+    const sway = still
+      ? 0
+      : Math.sin(now * 0.0007 + (vine.seed % 628) / 100) * swayAmp +
+        gustStrengthAt(vine.rootX, vine.rootY, sheetW, sheetH, now) *
+          0.02 *
+          gustDirection(now);
+    const bucket = Math.round(grownLines * 3);
+    const key = `${vine.id}|${bucket}|${Math.round(unit * 10)}|${Math.round(vine.rootX)}|${Math.round(vine.rootY)}|${Math.round(layout.textLeft)}|${palette.ink}|${palette.seal}`;
+    let bmp = vineBitmapCache.get(key);
+    if (bmp === undefined) {
+      const made = vineBitmapFor(geom, palette, unit, small, vine.seed);
+      if (made !== null) {
+        bmp = made.canvas;
+        if (vineBitmapCache.size > 240) {
+          let evict = 60;
+          for (const k of vineBitmapCache.keys()) {
+            if (evict <= 0) break;
+            vineBitmapCache.delete(k);
+            evict -= 1;
+          }
+        }
+        vineBitmapCache.set(key, bmp);
+        ctx.save();
+        ctx.translate(vine.rootX, vine.rootY);
+        if (sway !== 0) ctx.rotate(sway);
+        ctx.drawImage(bmp, -made.ox, -made.oy);
+        ctx.restore();
+        continue;
+      }
+    }
+    if (bmp !== undefined) {
+      // The bitmap's root offset is recomputed from the same geometry
+      // bounds the cache was built with (same bucket, same layout).
+      const pad = Math.max(6, 7 * unit);
+      const ox = -geom.bounds.minDx + pad;
+      const oy = -geom.bounds.topDy + pad;
+      ctx.save();
+      ctx.translate(vine.rootX, vine.rootY);
+      if (sway !== 0) ctx.rotate(sway);
+      ctx.drawImage(bmp, -ox, -oy);
+      ctx.restore();
+      continue;
+    }
+    // No DOM bitmaps (tests): paint the vector directly.
+    ctx.save();
+    ctx.translate(vine.rootX, vine.rootY);
+    if (sway !== 0) ctx.rotate(sway);
+    paintVineVector(ctx, palette, geom, unit, small, 0, 0, vine.seed);
+    ctx.restore();
+  }
 }
 
 /* ------------------------------------------------------------------ */

@@ -706,7 +706,26 @@ function catmullRom(
  * Leaves follow the same zones (full leaves in the gutter and gap,
  * band-clamped leaves on the arch).
  */
+const tendrilGeomCache = new WeakMap<
+  Extract<WeavePlant, { layer: "tendril" }>,
+  { layout: WeaveLayout; geom: TendrilGeometry }
+>();
+
+/** Memoized geometry: pure in (plant, layout), repainted every frame live. */
 export function tendrilGeometry(
+  plant: Extract<WeavePlant, { layer: "tendril" }>,
+  layout: WeaveLayout,
+): TendrilGeometry {
+  const hit = tendrilGeomCache.get(plant);
+  if (hit !== undefined && hit.layout === layout) {
+    return hit.geom;
+  }
+  const geom = tendrilGeometryComputed(plant, layout);
+  tendrilGeomCache.set(plant, { layout, geom });
+  return geom;
+}
+
+function tendrilGeometryComputed(
   plant: Extract<WeavePlant, { layer: "tendril" }>,
   layout: WeaveLayout,
 ): TendrilGeometry {
@@ -1159,14 +1178,63 @@ function drawSprout(
  * means no clear zone (export, specimens). Export draws this before
  * the writing itself, so glyphs always win any micro-overlap.
  */
+/**
+ * The plan for a layout depends only on the layout and its margin
+ * bases, both stable while idle — but the live sheet repaints every
+ * frame for breathing, so re-planning 1,500 words sixty times a
+ * second was pure waste. Memoized per layout object; the garden's
+ * layout cache already hands back the same object until the text or
+ * width changes, and a changed margin-base signature re-plans.
+ */
+const weavePlanCache = new WeakMap<WeaveLayout, { sig: string; plants: WeavePlant[] }>();
+
+function marginBaseSig(layout: WeaveLayout): string {
+  return (layout.marginBases ?? [])
+    .map((b) => `${b.side}:${Math.round(b.x)},${Math.round(b.y)}`)
+    .join(";");
+}
+
+export function planWeaveMemo(layout: WeaveLayout, tendrils?: boolean): WeavePlant[] {
+  const sig = `${tendrils === undefined ? "d" : tendrils ? "1" : "0"}|${marginBaseSig(layout)}`;
+  const hit = weavePlanCache.get(layout);
+  if (hit !== undefined && hit.sig === sig) {
+    return hit.plants;
+  }
+  const plants = planWeave(layout, tendrils === undefined ? {} : { tendrils });
+  weavePlanCache.set(layout, { sig, plants });
+  return plants;
+}
+
 export function drawWeavePlan(
   ctx: CanvasRenderingContext2D,
   palette: GardenPalette,
   layout: WeaveLayout,
   caretLine: number | null,
-  opts: { instant?: boolean; tendrils?: boolean } = {},
+  opts: {
+    instant?: boolean;
+    tendrils?: boolean;
+    /** sheet-px visible band; plants wholly outside it are skipped */
+    cullTop?: number;
+    cullBottom?: number;
+  } = {},
 ): void {
-  const plants = planWeave(layout, opts.tendrils === undefined ? {} : { tendrils: opts.tendrils });
+  const planned = planWeaveMemo(layout, opts.tendrils);
+  const plants =
+    opts.cullTop === undefined || opts.cullBottom === undefined
+      ? planned
+      : planned.filter((plant) => {
+          const top = opts.cullTop as number;
+          const bottom = opts.cullBottom as number;
+          if (plant.layer === "behind") {
+            return plant.baseY >= top - 40 && plant.baseY - plant.height <= bottom + 40;
+          }
+          if (plant.layer === "tendril") {
+            const lo = Math.min(plant.originY, plant.tipY) - 40;
+            const hi = Math.max(plant.originY, plant.tipY) + 40;
+            return hi >= top && lo <= bottom;
+          }
+          return plant.baseY >= top - 40 && plant.baseY - plant.height <= bottom + 40;
+        });
   for (const plant of plants) {
     if (plant.layer !== "behind") continue;
     drawBehind(ctx, palette, plant, layout, weaveGrowth(plant, layout, caretLine, opts.instant));

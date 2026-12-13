@@ -2,7 +2,7 @@
 // garden re-drawn in the margins with every bud in bloom, and a quiet
 // footer line. Colours and fonts are read from the live page tokens so
 // the print matches the sheet around it.
-import { drawPlant, plantBase, type GardenGeom, type GardenPalette } from "./draw";
+import { drawPlant, drawVinePlan, plantBase, type GardenGeom, type GardenPalette } from "./draw";
 import { drawWeavePlan, type WeaveLine, type WeaveWord } from "./grow/weave";
 import { mulberry32, type Plant } from "./plants";
 
@@ -93,6 +93,8 @@ export type GardenPngInput = {
   weave?: boolean;
   /** tendril climbers print too, unless turned off (default on) */
   tendrils?: boolean;
+  /** long climbing vines print too, unless turned off (default on) */
+  vines?: boolean;
 };
 
 /** Render the postcard canvas. Buds print in bloom: the press of the garden. */
@@ -223,27 +225,30 @@ export function renderGardenCanvas(input: GardenPngInput): HTMLCanvasElement {
       const next = weaveLines[i + 1];
       line.paragraphLast = next === undefined || next.blank;
     });
-    drawWeavePlan(
-      ctx,
-      palette,
-      {
-        lines: weaveLines,
-        textLeft: TEXT_X,
-        textRight: TEXT_X + TEXT_WIDTH,
-        lh: lineHeight,
-        unit: width / 1152,
-        sheetLeft: 0,
-        sheetRight: width,
-        marginBases: plants.flatMap((plant) => {
-          if (plant.side !== "left" && plant.side !== "right") return [];
-          if (plant.kind === "stone" || plant.kind === "pebbles") return [];
-          const base = plantBase(plant, geom);
-          return [{ x: base.x, y: base.y, side: plant.side }];
-        }),
-      },
-      null,
-      { instant: true, tendrils: input.tendrils !== false },
-    );
+    const weaveLayout = {
+      lines: weaveLines,
+      textLeft: TEXT_X,
+      textRight: TEXT_X + TEXT_WIDTH,
+      lh: lineHeight,
+      unit: width / 1152,
+      sheetLeft: 0,
+      sheetRight: width,
+      marginBases: plants.flatMap((plant) => {
+        if (plant.side !== "left" && plant.side !== "right") return [];
+        if (plant.kind === "stone" || plant.kind === "pebbles") return [];
+        const base = plantBase(plant, geom);
+        return [{ x: base.x, y: base.y, side: plant.side }];
+      }),
+    };
+    drawWeavePlan(ctx, palette, weaveLayout, null, {
+      instant: true,
+      tendrils: input.tendrils !== false,
+    });
+    if (input.vines !== false) {
+      drawVinePlan(ctx, palette, weaveLayout, wordCount, Number.MAX_SAFE_INTEGER, {
+        instant: true,
+      });
+    }
   }
 
   lines.forEach((line, index) => {

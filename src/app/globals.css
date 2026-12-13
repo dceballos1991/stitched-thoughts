@@ -146,9 +146,17 @@
 }
 
 /* The garden's phone ground band sticks to the visible sheet's foot;
-   its lift above the on-screen keyboard is set from visualViewport. */
+   its lift above the on-screen keyboard is set from visualViewport.
+   The band carries no background (garden-v2): the page paper shows
+   straight through, and the soft top mask fades plants in where the
+   band meets the text above, so there is no box edge or harsh cut. */
 .garden-ground-band {
   bottom: var(--garden-ground-lift, 0px);
+}
+
+.garden-ground-fade {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 36%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 36%);
 }
 
 /* Verse lines (poem/lyric stitches): the wrapped continuation of a

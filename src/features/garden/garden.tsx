@@ -19,6 +19,7 @@ import { useTypingSound } from "@/features/compose/sound-hooks";
 import {
   drawDriftSeeds,
   drawPlant,
+  drawVinePlan,
   plantBase,
   plantIsAnimating,
   type DriftSeed,
@@ -41,9 +42,10 @@ import {
 } from "./garden-timer";
 import { GardenClock } from "./garden-clock";
 import {
-  GARDEN_GROUND_MAX,
-  GARDEN_MAX_PLANTS,
+  GARDEN_GROUND_DENSE,
   firstLineAt,
+  growDurationMs,
+  matureNearestPlant,
   mulberry32,
   narrowClusterSide,
   narrowKind,
@@ -127,6 +129,22 @@ export function Garden() {
     typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("tendrils") === "off",
   );
+  // ?vines=off turns only the long-vine layer off (comparison views)
+  const vinesOffRef = useRef(
+    typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("vines") === "off",
+  );
+  // Settled-plant bake (garden-v2): fully grown, fully mature plants
+  // far along in a long session are rendered once into a static canvas
+  // instead of costing a draw per frame; young and maturing plants
+  // always draw live on top. Invalidated by any text or plant change.
+  const bakeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bakeIdsRef = useRef<Set<string>>(new Set());
+  const bakeValidRef = useRef(false);
+  const bakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Animation pauses when the tab is hidden or the sheet is off-screen.
+  const pausedRef = useRef(false);
+  const sheetVisibleRef = useRef(true);
   const layoutCacheRef = useRef<{
     text: string;
     width: number;
@@ -282,6 +300,35 @@ export function Garden() {
     [],
   );
 
+  /** Sheet geometry for the live canvas (and the settled bake). */
+  const sheetGeom = useCallback((sheetRect: DOMRect): GardenGeom => {
+    const area = document.getElementById("garden-write");
+    if (area !== null) {
+      const areaRect = area.getBoundingClientRect();
+      const lineHeight = Number.parseFloat(getComputedStyle(area).lineHeight) || 29.6;
+      return {
+        w: sheetRect.width,
+        h: sheetRect.height,
+        textLeft: areaRect.left - sheetRect.left,
+        textRight: areaRect.right - sheetRect.left,
+        textTop: areaRect.top - sheetRect.top,
+        textBottom: areaRect.bottom - sheetRect.top,
+        lh: lineHeight,
+        unit: 1,
+        topPad: 26,
+      };
+    }
+    return {
+      w: sheetRect.width,
+      h: sheetRect.height,
+      textLeft: sheetRect.width * 0.3,
+      textRight: sheetRect.width * 0.7,
+      textTop: 40,
+      lh: 29.6,
+      unit: 1,
+    };
+  }, []);
+
   const drawNow = useCallback((now: number) => {
     const canvas = canvasRef.current;
     const sheet = sheetRef.current;
@@ -299,6 +346,8 @@ export function Garden() {
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
+      bakeValidRef.current = false;
+      bakeIdsRef.current.clear();
     }
     const ctx = canvas.getContext("2d");
     if (ctx === null) {
@@ -307,39 +356,21 @@ export function Garden() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, sheetRect.width, sheetRect.height);
     const area = document.getElementById("garden-write");
-    let geom: GardenGeom;
-    if (area !== null) {
-      const areaRect = area.getBoundingClientRect();
-      const lineHeight = Number.parseFloat(getComputedStyle(area).lineHeight) || 29.6;
-      geom = {
-        w: sheetRect.width,
-        h: sheetRect.height,
-        textLeft: areaRect.left - sheetRect.left,
-        textRight: areaRect.right - sheetRect.left,
-        textTop: areaRect.top - sheetRect.top,
-        textBottom: areaRect.bottom - sheetRect.top,
-        lh: lineHeight,
-        unit: 1,
-        topPad: 26,
-      };
-    } else {
-      geom = {
-        w: sheetRect.width,
-        h: sheetRect.height,
-        textLeft: sheetRect.width * 0.3,
-        textRight: sheetRect.width * 0.7,
-        textTop: 40,
-        lh: 29.6,
-        unit: 1,
-      };
-    }
+    const geom = sheetGeom(sheetRect);
     const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
+    // Visible band in sheet coordinates (garden-v2 culling): plants
+    // wholly outside it cost nothing this frame. The bake layer still
+    // covers the whole sheet, so scrolling never finds a bare margin.
+    const viewportH = window.visualViewport?.height ?? window.innerHeight;
+    const visibleTop = -sheetRect.top - 350;
+    const visibleBottom = -sheetRect.top + viewportH + 350;
     // Weave layers first, behind everything: watermark plants, then
     // tendrils in the leading and sprouts in measured empty space.
     // The canvas sits under the transparent textarea, so the writing
     // always paints over them.
-    if (!weaveOffRef.current && area !== null) {
-      const layout = measureWeaveLayout(
+    let layout: ReturnType<typeof measureWeaveLayout> = null;
+    if (area !== null) {
+      layout = measureWeaveLayout(
         textRef.current,
         sheetRect,
         geom.textLeft,
@@ -348,25 +379,90 @@ export function Garden() {
         geom.lh,
       );
       if (layout !== null) {
-        // Tendril stems foot on the real margin plants' bases, so the
-        // climber reads as growing out of the border beside its line.
+        // Tendril stems and vine roots foot on the real margin
+        // plants' bases, so the climbers read as growing out of the
+        // border beside their lines.
         layout.marginBases = plantsRef.current.flatMap((plant) => {
           if (plant.side !== "left" && plant.side !== "right") return [];
           if (plant.kind === "stone" || plant.kind === "pebbles") return [];
           const base = plantBase(plant, geom);
           return [{ x: base.x, y: base.y, side: plant.side }];
         });
-        drawWeavePlan(ctx, palette, layout, caretLineRef.current, {
-          instant: reducedRef.current,
-          tendrils: !tendrilsOffRef.current,
-        });
+        if (!weaveOffRef.current) {
+          drawWeavePlan(ctx, palette, layout, caretLineRef.current, {
+            instant: reducedRef.current,
+            tendrils: !tendrilsOffRef.current,
+            cullTop: visibleTop,
+            cullBottom: visibleBottom,
+          });
+        }
       }
+    }
+    // Settled bake under the live plants: one static blit replaces
+    // drawing every fully mature plant on every frame. Only the
+    // visible band blits: a long session's sheet is thousands of
+    // pixels tall, and copying all of it every frame is the frame
+    // budget gone on pixels nobody can see.
+    const bakeCanvas = bakeCanvasRef.current;
+    if (
+      bakeValidRef.current &&
+      bakeCanvas !== null &&
+      bakeCanvas.width === targetW &&
+      bakeCanvas.height === targetH
+    ) {
+      const visTop = Math.max(0, visibleTop);
+      const visBot = Math.min(sheetRect.height, visibleBottom);
+      if (visBot > visTop) {
+        ctx.drawImage(
+          bakeCanvas,
+          0,
+          visTop * dpr,
+          targetW,
+          (visBot - visTop) * dpr,
+          0,
+          visTop,
+          sheetRect.width,
+          visBot - visTop,
+        );
+      }
+    } else if (bakeValidRef.current) {
+      bakeValidRef.current = false;
+      bakeIdsRef.current.clear();
+    }
+    // Long vines climb the gutters behind the margin plants, rooted
+    // on their bases, extending as the word count grows.
+    if (!vinesOffRef.current && layout !== null) {
+      const totalWords =
+        textRef.current.trim() === "" ? 0 : textRef.current.trim().split(/\s+/).length;
+      drawVinePlan(ctx, palette, layout, totalWords, at, {
+        cullTop: visibleTop,
+        cullBottom: visibleBottom,
+      });
     }
     // On a narrow page the ground band canvas draws ground plants; on
     // a wide page (band hidden) they settle along the page foot here.
     const narrow = sheetRect.width < NARROW_SHEET_CSS_PX;
-    for (const plant of plantsRef.current) {
+    const baked = bakeValidRef.current ? bakeIdsRef.current : null;
+    // Foot rows paint back-first (the tall back row under the low
+    // front row); margin plants paint last, over the foot corners.
+    const footRank = (plant: Plant): number => {
+      const sliver =
+        (plant.side === "left" && geom.textLeft < 18) ||
+        (plant.side === "right" && geom.w - geom.textRight < 18);
+      return plant.side === "bottom" || plant.side === "ground" || sliver
+        ? 2 - (plant.seed % 3)
+        : 3;
+    };
+    const ordered = [...plantsRef.current].sort((a, b) => footRank(a) - footRank(b));
+    for (const plant of ordered) {
       if (narrow && plant.side === "ground") {
+        continue;
+      }
+      if (baked !== null && baked.has(plant.id)) {
+        continue;
+      }
+      const base = plantBase(plant, geom);
+      if (base.y < visibleTop - 300 || base.y > visibleBottom + 300) {
         continue;
       }
       drawPlant(ctx, palette, plant, geom, at, false);
@@ -374,7 +470,7 @@ export function Garden() {
     if (!reducedRef.current) {
       drawDriftSeeds(ctx, palette, driftRef.current, plantsRef.current, geom, now);
     }
-  }, [measureWeaveLayout]);
+  }, [measureWeaveLayout, sheetGeom]);
 
   /** The phone ground band: ground plants in two shallow rows, small. */
   const drawGroundNow = useCallback((now: number) => {
@@ -427,6 +523,90 @@ export function Garden() {
     }
   }, []);
 
+  /**
+   * Bake fully settled plants (grown and matured past the minute)
+   * into a static layer, once, after the last change settles. Young
+   * plants keep drawing live (bitmaps, sway, gusts) on top, so the
+   * garden stays alive where the writer is looking while a long
+   * session's settled miles cost one blit.
+   */
+  const bakeSettled = useCallback(() => {
+    bakeTimerRef.current = null;
+    if (typeof document === "undefined" || document.hidden) {
+      return;
+    }
+    const sheet = sheetRef.current;
+    if (sheet === null) {
+      return;
+    }
+    if (paletteRef.current === null) {
+      paletteRef.current = readGardenPalette();
+    }
+    const palette = paletteRef.current;
+    const sheetRect = sheet.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(sheetRect.width * dpr);
+    const targetH = Math.round(sheetRect.height * dpr);
+    // A sheet grown past canvas limits simply stays live-drawn (the
+    // viewport culling still bounds per-frame work).
+    if (targetW <= 0 || targetH <= 0 || targetH > 12000 || targetW > 8000) {
+      return;
+    }
+    if (bakeCanvasRef.current === null) {
+      bakeCanvasRef.current = document.createElement("canvas");
+    }
+    const canvas = bakeCanvasRef.current;
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext("2d");
+    if (ctx === null) {
+      return;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, sheetRect.width, sheetRect.height);
+    const geom = sheetGeom(sheetRect);
+    const now = Date.now();
+    const narrow = sheetRect.width < NARROW_SHEET_CSS_PX;
+    const ids = new Set<string>();
+    const footRank = (plant: Plant): number => {
+      const sliver =
+        (plant.side === "left" && geom.textLeft < 18) ||
+        (plant.side === "right" && geom.w - geom.textRight < 18);
+      return plant.side === "bottom" || plant.side === "ground" || sliver
+        ? 2 - (plant.seed % 3)
+        : 3;
+    };
+    const ordered = [...plantsRef.current].sort((a, b) => footRank(a) - footRank(b));
+    for (const plant of ordered) {
+      if (narrow && plant.side === "ground") {
+        continue;
+      }
+      const settled =
+        plant.bornAt <= 0 || now - plant.bornAt > growDurationMs(plant) + 60_000;
+      if (!settled) {
+        continue;
+      }
+      drawPlant(ctx, palette, plant, geom, Number.MAX_SAFE_INTEGER, false);
+      ids.add(plant.id);
+    }
+    bakeIdsRef.current = ids;
+    bakeValidRef.current = ids.size > 0;
+    drawNow(Date.now());
+    drawGroundNow(Date.now());
+  }, [drawNow, drawGroundNow, sheetGeom]);
+
+  /** Any text or plant change retires the bake; it rebuilds after a pause. */
+  const invalidateBake = useCallback(() => {
+    bakeValidRef.current = false;
+    bakeIdsRef.current.clear();
+    if (bakeTimerRef.current !== null) {
+      clearTimeout(bakeTimerRef.current);
+    }
+    bakeTimerRef.current = setTimeout(bakeSettled, 1400);
+  }, [bakeSettled]);
+
   /** Landed drift seeds sprout where they settled (small herb or grass). */
   const landSeeds = useCallback((now: number) => {
     if (driftRef.current.length === 0) {
@@ -439,9 +619,6 @@ export function Garden() {
     driftRef.current = driftRef.current.filter((seed) => now < seed.bornAt + seed.duration);
     const fresh: Plant[] = [];
     for (const seed of landed) {
-      if (plantsRef.current.length + fresh.length >= GARDEN_MAX_PLANTS) {
-        break;
-      }
       const source = seed.source;
       const clean = source.word !== undefined ? wordFeatures(source.word).clean : "";
       const occurrence =
@@ -470,11 +647,18 @@ export function Garden() {
     if (fresh.length > 0) {
       plantsRef.current = [...plantsRef.current, ...fresh];
       blobRef.current = null;
+      invalidateBake();
       setPlants(plantsRef.current);
     }
-  }, []);
+  }, [invalidateBake]);
 
   const kick = useCallback(() => {
+    // Paused while the tab is hidden or the sheet is off-screen: no
+    // frames are spent on a garden nobody can see. The resume effect
+    // below kicks again when the garden returns to view.
+    if (pausedRef.current) {
+      return;
+    }
     if (rafRef.current !== null || reducedRef.current) {
       landSeeds(Date.now());
       drawNow(Date.now());
@@ -485,25 +669,70 @@ export function Garden() {
     // loop reads the wall clock itself.
     const step = () => {
       rafRef.current = null;
+      if (pausedRef.current) {
+        return;
+      }
       const now = Date.now();
       landSeeds(now);
       drawNow(now);
       drawGroundNow(now);
-      // finished plants keep breathing with the shared wind field, so
-      // the loop rests only under reduced motion
+      // Grown plants keep breathing and gusts keep passing, so the
+      // loop rests only under reduced motion (or while paused above).
       const animating =
         !reducedRef.current || plantsRef.current.some((plant) => plantIsAnimating(plant, now));
-      if (animating) {
+      if (animating && !pausedRef.current) {
         rafRef.current = requestAnimationFrame(step);
       }
     };
     rafRef.current = requestAnimationFrame(step);
   }, [drawNow, drawGroundNow, landSeeds]);
 
+  // Pause the animation loop when the tab hides or the sheet scrolls
+  // wholly off-screen; resume (with a fresh bake scheduled in case
+  // plants settled meanwhile) when it returns.
+  useEffect(() => {
+    const updatePaused = () => {
+      const next = document.hidden || !sheetVisibleRef.current;
+      if (next === pausedRef.current) {
+        return;
+      }
+      pausedRef.current = next;
+      if (next) {
+        if (rafRef.current !== null) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+      } else {
+        invalidateBake();
+        kick();
+      }
+    };
+    const onVisibility = () => updatePaused();
+    document.addEventListener("visibilitychange", onVisibility);
+    const sheet = sheetRef.current;
+    let observer: IntersectionObserver | null = null;
+    if (sheet !== null && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            sheetVisibleRef.current = entry.isIntersecting;
+          }
+          updatePaused();
+        },
+        { threshold: 0 },
+      );
+      observer.observe(sheet);
+    }
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      observer?.disconnect();
+    };
+  }, [invalidateBake, kick]);
+
   /**
    * After a pause, the nearest mature seed head releases 1-3 seeds on
    * the wind (restrained: one head per pause, never under reduced
-   * motion, never past the plant cap). They sprout where they land.
+   * motion). They sprout where they land.
    */
   const releaseSeeds = useCallback(
     (caretLine: number) => {
@@ -512,7 +741,7 @@ export function Garden() {
       }
       const now = Date.now();
       const rand = mulberry32((now ^ Math.floor(Math.random() * 4294967296)) >>> 0);
-      const room = Math.min(6 - driftRef.current.length, GARDEN_MAX_PLANTS - plantsRef.current.length);
+      const room = 6 - driftRef.current.length;
       if (room <= 0) {
         return;
       }
@@ -583,6 +812,7 @@ export function Garden() {
       setReady(true);
       paletteRef.current = readGardenPalette();
       kick();
+      invalidateBake();
       // Late-loading fonts shift measured word boxes; re-measure once.
       if (typeof document.fonts?.ready?.then === "function") {
         document.fonts.ready.then(() => {
@@ -592,7 +822,7 @@ export function Garden() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [kick]);
+  }, [invalidateBake, kick]);
 
   // Keep the ink fitted to the page as it grows and the window moves.
   useEffect(() => {
@@ -602,7 +832,10 @@ export function Garden() {
     }
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => kick());
+      observer = new ResizeObserver(() => {
+        invalidateBake();
+        kick();
+      });
       observer.observe(sheet);
       if (groundBandRef.current !== null) {
         observer.observe(groundBandRef.current);
@@ -611,6 +844,7 @@ export function Garden() {
     let dark: MediaQueryList | null = null;
     const onTheme = () => {
       paletteRef.current = readGardenPalette();
+      invalidateBake();
       kick();
     };
     if (typeof window.matchMedia === "function") {
@@ -621,7 +855,7 @@ export function Garden() {
       observer?.disconnect();
       dark?.removeEventListener("change", onTheme);
     };
-  }, [kick]);
+  }, [invalidateBake, kick]);
 
   useEffect(() => {
     return () => {
@@ -633,6 +867,9 @@ export function Garden() {
       }
       if (clearTimerRef.current !== null) {
         clearTimeout(clearTimerRef.current);
+      }
+      if (bakeTimerRef.current !== null) {
+        clearTimeout(bakeTimerRef.current);
       }
     };
   }, []);
@@ -725,7 +962,7 @@ export function Garden() {
       at: CaretLine,
       place: { bottom?: boolean; paragraph?: boolean; word?: string } = {},
     ) => {
-      if (specs.length === 0 || plantsRef.current.length >= GARDEN_MAX_PLANTS) {
+      if (specs.length === 0) {
         return;
       }
       const rand = mulberry32((Date.now() ^ Math.floor(Math.random() * 4294967296)) >>> 0);
@@ -754,10 +991,38 @@ export function Garden() {
             plant.kind !== "stone" &&
             plant.kind !== "pebbles",
         );
-      for (const spec of specs) {
-        if (plantsRef.current.length + fresh.length >= GARDEN_MAX_PLANTS) {
-          break;
+      // Foot roots keep air between them: try a few spots and keep the
+      // one farthest from the row's existing roots. No spot with real
+      // air left means the row matures its nearest plant instead.
+      const spacedFootX = (side: PlantSide, minGap: number): { x: number; ok: boolean } => {
+        const taken = [...plantsRef.current, ...fresh]
+          .filter((plant) => plant.side === side)
+          .map((plant) => plant.fracX);
+        let best = side === "ground" ? 0.06 : 0.03;
+        let bestScore = -1;
+        for (let i = 0; i < 10; i += 1) {
+          const c =
+            side === "ground"
+              ? Math.min(0.94, Math.max(0.06, rand()))
+              : Math.min(0.97, Math.max(0.03, rand()));
+          const s = taken.length === 0 ? 1 : Math.min(...taken.map((t) => Math.abs(t - c)));
+          if (s > bestScore) {
+            bestScore = s;
+            best = c;
+          }
         }
+        return { x: best, ok: bestScore >= minGap };
+      };
+      // No growth cap (garden-v2): when the earned spot is full, the
+      // typing matures the nearest plant instead of resting — the
+      // garden keeps visibly evolving however long the session runs.
+      const matureEvents: Array<{ line: number; side: PlantSide }> = [];
+      const rest = (side: PlantSide): void => {
+        if (matureEvents.length < 3) {
+          matureEvents.push({ line: at.line, side });
+        }
+      };
+      for (const spec of specs) {
         let side: PlantSide;
         const light = spec.kind === "bud" || spec.kind === "seedhead" || place.paragraph === true;
         if (place.paragraph === true) {
@@ -771,28 +1036,21 @@ export function Garden() {
             side = rand() < 0.5 ? "left" : "right";
           }
         } else if (place.bottom === true) {
-          side =
-            narrow && groundCount() >= GARDEN_GROUND_MAX
-              ? rand() < 0.5
-                ? "left"
-                : "right"
-              : narrow
-                ? "ground"
-                : "bottom";
+          side = narrow ? "ground" : "bottom";
         } else if (narrow) {
           // Alternate ground and margin so early words bloom in both
           // places in view. Margins grow only on cluster lines (see
           // narrowMarginOpen): on breathing lines new growth settles
-          // in the band if it has room, otherwise it rests. The band
-          // holds its share, then margins take over.
+          // in the band; once the band is dense it matures instead
+          // (garden-v2), so breathing lines keep their gaps while the
+          // band keeps growing fuller.
           const marginOpen = narrowMarginOpen(at.line);
-          if (!marginOpen && groundCount() < GARDEN_GROUND_MAX) {
+          if (!marginOpen && groundCount() < GARDEN_GROUND_DENSE) {
             // Breathing lines feed the ground band, so the band fills
             // while the margins keep their gaps.
             side = "ground";
           } else if (!marginOpen) {
-            // Breathing lines rest for every kind once the band is
-            // full, tall stems included, so clusters keep their gaps.
+            rest("ground");
             continue;
           } else {
             // Cluster lines grow on the block's cluster side:
@@ -809,29 +1067,35 @@ export function Garden() {
               (plant) => Math.abs(plant.line - at.line) <= 1,
             ).length;
             if (onThisLine || inWindow >= 2) {
-              if (groundCount() < GARDEN_GROUND_MAX) {
+              if (groundCount() < GARDEN_GROUND_DENSE) {
                 side = "ground";
               } else {
+                rest(side);
                 continue;
               }
             }
           }
         } else {
           side = rand() < 0.5 ? "left" : "right";
-          if (!light && crowdedOn(side)) {
-            // Breathing room: a crowded line often rests here instead
-            // of zigzagging, so margins stay clusters with gaps.
+          // Tall margin plants span several lines: same-side roots keep
+          // four lines clear so canopies layer instead of tangling.
+          if (!light && crowdedOn(side, 4)) {
+            // Breathing room: a crowded line matures its neighbour
+            // here instead of zigzagging, so margins stay clusters
+            // with gaps while the garden keeps evolving.
             if (rand() < 0.3) {
+              rest(side);
               continue;
             }
             const other: PlantSide = side === "left" ? "right" : "left";
             const otherCrowded = [...plantsRef.current, ...fresh].some(
-              (plant) => plant.side === other && Math.abs(plant.line - at.line) <= 1,
+              (plant) => plant.side === other && Math.abs(plant.line - at.line) <= 4,
             );
-            // Both margins are full at this line: mostly rest, so the
-            // foot stays a border rather than a hedge.
+            // Both margins are full at this line: mostly mature, so
+            // the foot stays a border rather than a hedge.
             if (otherCrowded) {
               if (rand() >= 0.28) {
+                rest(side);
                 continue;
               }
               side = "bottom";
@@ -840,9 +1104,45 @@ export function Garden() {
             }
           }
         }
+        // A dense ground band or foot border matures its nearest
+        // plant rather than rooting another in a full row.
+        if (side === "ground" && groundCount() >= GARDEN_GROUND_DENSE) {
+          rest("ground");
+          continue;
+        }
+        if (
+          side === "bottom" &&
+          [...plantsRef.current, ...fresh].filter((plant) => plant.side === "bottom").length >= 36
+        ) {
+          rest("bottom");
+          continue;
+        }
         // Phone growth draws on the full vocabulary; the paragraph
         // row already carries its own small varied specs.
         const placed = narrow && place.paragraph !== true ? narrowKind(spec, rand) : spec;
+        let fracX: number;
+        if (side === "ground" || side === "bottom") {
+          const spaced = spacedFootX(side, side === "ground" ? 0.05 : 0.045);
+          if (!spaced.ok) {
+            rest(side);
+            continue;
+          }
+          fracX = spaced.x;
+        } else if (narrow && side === "right") {
+          // The phone's right gutter is a sliver (16px): plants planted
+          // right draw at the foot. They keep foot spacing there too,
+          // or a long session piles them into a thicket along the rows.
+          const spaced = spacedFootX("right", 0.09);
+          if (!spaced.ok) {
+            rest("right");
+            continue;
+          }
+          fracX = spaced.x;
+        } else if (narrow) {
+          fracX = rand();
+        } else {
+          fracX = 0.08 + rand() * 0.7;
+        }
         fresh.push({
           id: `${now.toString(36)}-${Math.floor(rand() * 4294967296).toString(36)}`,
           kind: placed.kind,
@@ -852,14 +1152,7 @@ export function Garden() {
             narrow && place.paragraph === true
               ? 0.3 + rand() * 0.25
               : Math.min(1, Math.max(0, at.frac * (0.55 + rand() * 0.4))),
-          fracX:
-            side === "ground"
-              ? Math.min(0.94, Math.max(0.06, rand()))
-              : side === "bottom"
-                ? Math.min(0.97, Math.max(0.03, rand()))
-                : narrow
-                  ? rand()
-                  : 0.08 + rand() * 0.7,
+          fracX,
           tier: placed.tier,
           seed: Math.floor(rand() * 4294967296) >>> 0,
           accent: placed.accent,
@@ -871,14 +1164,22 @@ export function Garden() {
           openedAt: placed.kind === "flower" ? 0 : null,
         });
       }
-      if (fresh.length > 0) {
-        plantsRef.current = [...plantsRef.current, ...fresh];
+      let combined = fresh.length > 0 ? [...plantsRef.current, ...fresh] : plantsRef.current;
+      let changed = fresh.length > 0;
+      for (const event of matureEvents) {
+        const result = matureNearestPlant(combined, event.line, event.side, now);
+        combined = result.plants;
+        changed = changed || result.changed;
+      }
+      if (changed) {
+        plantsRef.current = combined;
         blobRef.current = null;
-        setPlants(plantsRef.current);
+        invalidateBake();
+        setPlants(combined);
         kick();
       }
     },
-    [kick],
+    [invalidateBake, kick],
   );
 
   const openBudsNear = useCallback(
@@ -907,6 +1208,7 @@ export function Garden() {
       buds.forEach((bud, index) => {
         bud.openedAt = reducedRef.current ? 0 : now + index * OPEN_STAGGER_MS;
       });
+      invalidateBake();
       setPlants([...plantsRef.current]);
       blobRef.current = null;
       // A gentle sound on growth, only when sound is on (the engine
@@ -914,7 +1216,7 @@ export function Garden() {
       sound?.play("seed.reveal");
       kick();
     },
-    [kick, releaseSeeds, sound],
+    [invalidateBake, kick, releaseSeeds, sound],
   );
 
   const schedulePauseOpen = useCallback(
@@ -933,6 +1235,9 @@ export function Garden() {
       textRef.current = next;
       setText(next);
       blobRef.current = null;
+      // Text growth shifts the sheet below the caret: retire the bake
+      // (it rebuilds after the pause) and draw everything live meanwhile.
+      invalidateBake();
       timerRef.current = gardenTimerActivity(timerRef.current, Date.now());
       setElapsedMs(gardenTimerElapsed(timerRef.current, Date.now()));
       const at = measureCaret(next, caret);
@@ -991,7 +1296,7 @@ export function Garden() {
         }
       }
     },
-    [addPlants, keepCaretAboveBand, measureCaret, schedulePauseOpen],
+    [addPlants, invalidateBake, keepCaretAboveBand, measureCaret, schedulePauseOpen],
   );
 
   const onInput = (event: FormEvent<HTMLTextAreaElement>) => {
@@ -1040,6 +1345,7 @@ export function Garden() {
       timerLabel: formatGardenTimer(gardenTimerElapsed(timerRef.current, Date.now())),
       weave: !weaveOffRef.current,
       tendrils: !tendrilsOffRef.current,
+      vines: !vinesOffRef.current,
     });
     blobRef.current = blob;
     blobPlantsRef.current = plantsRef.current.length;
@@ -1114,6 +1420,7 @@ export function Garden() {
     plantsRef.current = fresh;
     setPlants(fresh);
     blobRef.current = null;
+    invalidateBake();
     sound?.play("sheet.close");
     toast("a fresh sheet.");
     kick();
@@ -1150,7 +1457,7 @@ export function Garden() {
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
-          <div className="relative pl-8 pr-4 pb-24 pt-10 sm:px-16 sm:pb-24">
+          <div className="relative pl-8 pr-4 pb-36 pt-10 sm:px-16 sm:pb-48">
             <div className="relative mx-auto w-full max-w-column">
               <Textarea
                 id="garden-write"
@@ -1179,15 +1486,16 @@ export function Garden() {
           </div>
           {/* Phone ground band: pinned to the foot of the visible page
               while typing, lifted above the keyboard by visualViewport.
-              The content carries bottom padding equal to this band
-              (pb-24 against h-24), so text never hides behind it. Its
-              paper matches the page, so no container shows; it only
-              keeps foot ink and passing text behind the pinned band. */}
+              The content carries bottom padding above this band's
+              height, so text never hides behind it. The band has NO
+              background of its own (garden-v2): it is transparent, and
+              a soft mask fades its top edge, so plants grow out of
+              the page with no box or harsh cut where band meets text. */}
           <div
             ref={groundBandRef}
             data-testid="garden-ground"
             aria-hidden="true"
-            className="garden-ground-band sticky z-10 h-24 bg-texture-paper pb-safe-6 sm:hidden"
+            className="garden-ground-band garden-ground-fade sticky z-10 h-32 pb-safe-6 sm:hidden"
           >
             <div className="relative h-full w-full">
               <canvas
