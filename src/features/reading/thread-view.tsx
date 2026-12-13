@@ -359,11 +359,16 @@ export function CardFooter({
             {part}
           </span>
         ))}
-        {thread.tags.map((tag) => (
-          <span key={tag} className="inline-flex items-center whitespace-nowrap">
-            <span aria-hidden="true" className="mx-2">
-              ·
-            </span>
+      </p>
+      {thread.tags.length > 0 ? (
+        <p className="mt-1 flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
+          {thread.tags.map((tag, tagIndex) => (
+            <span key={tag} className="inline-flex items-center whitespace-nowrap">
+              {tagIndex > 0 ? (
+                <span aria-hidden="true" className="mx-2">
+                  ·
+                </span>
+              ) : null}
             <IntentLink
               href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
               aria-label={`search #${tag}`}
@@ -372,8 +377,9 @@ export function CardFooter({
               {`#${tag}`}
             </IntentLink>
           </span>
-        ))}
-      </p>
+          ))}
+        </p>
+      ) : null}
     </>
   );
 }
@@ -1302,7 +1308,7 @@ function FullThread({ thread }: { thread: Thread }) {
         <IntentLink
           href="/"
           aria-label="back to all threads"
-          className="grid size-11 shrink-0 place-items-center rounded-full text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink"
+          className="-ml-3 grid size-11 shrink-0 place-items-center rounded-full text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink"
         >
           <ArrowLeft className="size-5" strokeWidth={1.25} aria-hidden="true" />
         </IntentLink>
