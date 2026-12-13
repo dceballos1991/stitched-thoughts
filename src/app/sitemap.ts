@@ -45,6 +45,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/privacy`, priority: 0.5 },
     { url: `${base}/safety`, priority: 0.5 },
     { url: `${base}/terms`, priority: 0.5 },
+    { url: `${base}/about`, priority: 0.5 },
     ...threads.map((thread) => ({
       url: `${base}/t/${thread.id}`,
       lastModified: thread.knottedDay,

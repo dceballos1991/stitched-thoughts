@@ -63,12 +63,14 @@ export function ToastDescription({ className, ...props }: ToastDescriptionProps)
   );
 }
 
+/* Toast controls keep a 24px visual box so a one-line toast stays one
+   line tall; the ::after extends the hit area to 44px on touch. */
 export function ToastAction({ className, render, ...props }: ToastActionProps) {
   return (
     <SdkToastAction
       {...props}
       render={render}
-      className={render ? className : buttonClassName("quiet", "sm", cx("shrink-0 px-2", className))}
+      className={render ? className : buttonClassName("quiet", "sm", cx("relative h-6 shrink-0 px-2 pointer-coarse:h-6 after:absolute after:-inset-x-1 after:-inset-y-2.5", className))}
     />
   );
 }
@@ -78,7 +80,7 @@ export function ToastClose({ className, render, ...props }: ToastCloseProps) {
     <SdkToastClose
       {...props}
       render={render}
-      className={render ? className : buttonClassName("quiet", "sm", cx("shrink-0 px-2", className))}
+      className={render ? className : buttonClassName("quiet", "sm", cx("relative h-6 shrink-0 px-2 pointer-coarse:h-6 after:absolute after:-inset-x-1 after:-inset-y-2.5 no-underline", className))}
     />
   );
 }
