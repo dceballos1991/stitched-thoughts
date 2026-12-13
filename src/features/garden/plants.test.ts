@@ -12,6 +12,7 @@ import {
   GARDEN_MAX_PLANTS,
   firstLineAt,
   mulberry32,
+  narrowClusterSide,
   narrowKind,
   narrowMarginOpen,
   plantForNewline,
@@ -187,6 +188,19 @@ describe("word garden planting rules", () => {
     expect(narrowMarginOpen(7)).toBe(narrowMarginOpen(7));
   });
 
+  it("alternates phone cluster sides irregularly, deterministically", () => {
+    const sides = new Set<string>();
+    for (let line = 0; line < 120; line += 1) {
+      const side = narrowClusterSide(line);
+      expect(["left", "right"]).toContain(side);
+      sides.add(side);
+      // one side per block of six lines
+      expect(narrowClusterSide(line)).toBe(narrowClusterSide(line - (line % 6)));
+    }
+    expect(sides.size).toBe(2);
+    expect(narrowClusterSide(7)).toBe(narrowClusterSide(7));
+  });
+
   it("plants a low varied row for a phone paragraph gap", () => {
     const rows = Array.from({ length: 100 }, (_, seed) => plantsForParagraphGap(mulberry32(seed)));
     for (const row of rows) {
@@ -285,7 +299,7 @@ describe("word garden growth", () => {
     expect(row0.y).toBeLessThanOrEqual(600 - 30);
   });
 
-  it("settles ground plants in two rows inside the phone band", () => {
+  it("settles ground plants on one soil line inside the phone band", () => {
     const bandGeom: GardenGeom = {
       w: 366,
       h: 80,
@@ -301,9 +315,11 @@ describe("word garden growth", () => {
     );
     for (const base of bases) {
       expect(base.y).toBeLessThanOrEqual(80 - 8);
-      expect(base.y).toBeGreaterThanOrEqual(80 - 8 - 26);
+      expect(base.y).toBeGreaterThanOrEqual(80 - 30);
     }
-    expect(new Set(bases.map((base) => base.y)).size).toBe(2);
+    // one soil line: every base sits at the same y, depth is in scale
+    expect(new Set(bases.map((base) => base.y)).size).toBe(1);
+    expect(bases[0]?.y).toBe(80 - 14);
     // off the band (wide sheet, postcard) ground plants keep to the foot
     const wideGeom: GardenGeom = { ...bandGeom, h: 600, ground: false };
     expect(plantBase(makePlant({ side: "ground", seed: 0, fracX: 0.5 }), wideGeom).y).toBe(600 - 30);

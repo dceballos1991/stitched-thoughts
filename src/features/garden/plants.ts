@@ -183,6 +183,20 @@ export function narrowMarginOpen(line: number): boolean {
   return offset >= start && offset < start + len;
 }
 
+/**
+ * The side a phone gutter cluster grows on in this block of six lines:
+ * mostly alternating from block to block, with an irregular flip about
+ * a third of the time so clusters do not march left-right-left in step.
+ */
+export function narrowClusterSide(line: number): "left" | "right" {
+  const safe = Math.max(0, Math.floor(line));
+  const block = Math.floor(safe / 6);
+  const rand = mulberry32(((block + 1) * 2654435761) >>> 0);
+  const flip = rand() < 0.3;
+  const baseLeft = block % 2 === 0;
+  return baseLeft !== flip ? "left" : "right";
+}
+
 /** A paragraph gap on a phone sheet: a low row of small growth, sometimes a stone. */
 export function plantsForParagraphGap(rand: () => number): PlantSpec[] {
   const first: PlantKind = rand() < 0.7 ? "sprout" : "grass";
@@ -265,7 +279,7 @@ export function starterPlants(now: number): Plant[] {
 export const GARDEN_MAX_PLANTS = 300;
 
 /** The most the phone ground band holds before new growth settles in the margins. */
-export const GARDEN_GROUND_MAX = 12;
+export const GARDEN_GROUND_MAX = 16;
 
 /** Quiet first lines for a blank sheet, offered one at a time by the chip. */
 export const FIRST_LINES: string[] = [

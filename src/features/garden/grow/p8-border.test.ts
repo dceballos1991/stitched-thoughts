@@ -129,6 +129,32 @@ describe("final border additions: herb, umbel, seed head", () => {
   });
 });
 
+describe("creeper leaves and tiny flowers", () => {
+  it("grows round leaves along wavy runners with tiny five-petal flowers", () => {
+    const creeper = growBorderPlant("ok", { forceSpecies: "creeper" });
+    expect(creeper.species).toBe("creeper");
+    const leaves = creeper.parts.filter((p) => p.type === "leaf");
+    expect(leaves.length).toBeGreaterThanOrEqual(8);
+    // round leaves: width is most of the leaf length, not a sliver
+    for (const leaf of leaves) {
+      if (leaf.type !== "leaf") continue;
+      const len = Math.hypot(leaf.tip[0] - leaf.base[0], leaf.tip[1] - leaf.base[1]);
+      expect(leaf.width).toBeGreaterThanOrEqual(len * 0.45);
+    }
+    expect(creeper.parts.some((p) => p.type === "petal")).toBe(true);
+    expect(creeper.height).toBeGreaterThanOrEqual(0.3);
+    // runners wave smoothly: no node jumps sideways against the run
+    for (const part of creeper.parts) {
+      if (part.type !== "stem" || part.points.length < 4) continue;
+      for (let i = 2; i < part.points.length; i += 1) {
+        const a = part.points[i - 1] as [number, number];
+        const b = part.points[i] as [number, number];
+        expect(Math.abs(b[1] - a[1])).toBeLessThan(0.09);
+      }
+    }
+  });
+});
+
 describe("p8 sentence border", () => {
   it("keeps word order, layers tall back and low front, tightens same-species runs", () => {
     const slots = borderForSentence("the ferry light stayed on long after the gulls came in.");

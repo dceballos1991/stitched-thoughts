@@ -7,8 +7,6 @@
 import { mulberry32, seedFromString, type Plant } from "./plants";
 import {
   growBorderPlant,
-  SMALL_BORDER_SPECIES,
-  type BorderPart,
   type BorderSpecies,
   type GrownBorderPlant,
 } from "./grow/p8-border";
@@ -91,7 +89,10 @@ function bottomBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
 }
 
 function groundBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
-  return footBase(plant, geom, 2, 26, 8);
+  // One soil line for the whole band: every plant sits its roots on the
+  // same ground (drawPlant raises each base by its own root length), so
+  // the band reads as one composed border, not scattered rows.
+  return footBase(plant, geom, 1, 0, 14);
 }
 
 /** A gutter under this width cannot hold even a small plant; the foot takes it. */
@@ -800,7 +801,7 @@ function drawGrownVector(
   const sx = (u: number, v: number) =>
     x + u * unitPx * squashX + windOffsetPx(windTime, x, y, grown.height > 0 ? v / grown.height : 0, unitPx);
   const sy = (_u: number, v: number) => y - v * unitPx;
-  const isFlower = grown.species === "flower" || grown.species === "herb";
+  const isFlower = grown.species === "flower" || grown.species === "herb" || grown.species === "creeper";
   const small = unitPx < 42;
   for (const part of grown.parts) {
     const lp = partProgress(part.order, growth);
@@ -1066,9 +1067,21 @@ export function drawPlant(
       : plant.side === "right"
         ? geom.w - geom.textRight
         : Number.POSITIVE_INFINITY;
-  if (marginGutter < 44 * unit && !SMALL_BORDER_SPECIES.includes(grown.species)) {
-    const picks: BorderSpecies[] = ["grass", "herb", "creeper"];
-    const pick = picks[seedFromString(`${plant.word ?? plant.kind}#${plant.seed}`) % 3] as BorderSpecies;
+  // A phone gutter (under 44px) holds only legible small forms — herbs,
+  // grass tufts, small umbels and flowers — grown tall enough to read
+  // as plants (see the height boost below). Flat or tall species
+  // regrow as one of these rather than shrinking into a smudge.
+  const narrowGutter =
+    marginGutter < 44 * unit && (plant.side === "left" || plant.side === "right");
+  if (
+    narrowGutter &&
+    grown.species !== "herb" &&
+    grown.species !== "grass" &&
+    grown.species !== "flower" &&
+    grown.species !== "umbel"
+  ) {
+    const picks: BorderSpecies[] = ["herb", "herb", "grass", "flower", "umbel"];
+    const pick = picks[seedFromString(`${plant.word ?? plant.kind}#${plant.seed}`) % picks.length] as BorderSpecies;
     grown = grownForPlant(plant, pick);
   }
   let open = 1;
@@ -1085,7 +1098,12 @@ export function drawPlant(
   // Deep margin (fracX toward the sheet edge) is the back of the border:
   // taller there, low at the front near the text so words stay clear.
   let layerScale = 0.78 + plant.fracX * 0.3;
-  if (plant.side === "bottom" || plant.side === "ground") {
+  if (plant.side === "ground" && geom.ground === true) {
+    // The band is composed like the desktop border: tall at the back,
+    // low at the front, all on the one soil line (garden draws the
+    // back class first).
+    layerScale = [1.02, 0.86, 0.7][plant.seed % 3] as number;
+  } else if (plant.side === "bottom" || plant.side === "ground") {
     layerScale = 0.74 + (plant.seed % 3) * 0.1;
   }
   let zoneScale = 1;
@@ -1094,9 +1112,16 @@ export function drawPlant(
   } else if (plant.side === "right") {
     zoneScale = Math.min(1, Math.max(0.36, (geom.w - geom.textRight) / (58 * unit)));
   } else if (plant.side === "ground" && geom.ground === true) {
-    zoneScale = 0.6;
+    zoneScale = 0.92;
   }
   let unitPx = 66 * unit * plant.tier * zoneScale * layerScale;
+  if (narrowGutter) {
+    // Legible at phone width: 22-36px tall (by tier), whatever squash
+    // the gutter then needs. The top-fit below still shrinks a plant
+    // that would grow through the header band.
+    const targetH = Math.min(36, Math.max(22, 27 + (plant.tier - 1) * 9)) * unit;
+    unitPx = Math.max(unitPx, targetH / Math.max(0.2, grown.height));
+  }
   // Roots (p9) live under the soil line: on the phone band the plant
   // stands raised by its root length so roots fit inside the band.
   const rootLenPrelim = Math.min(22 * unit, Math.max(8 * unit, grown.height * unitPx * 0.2));
@@ -1139,6 +1164,14 @@ export function drawPlant(
   if (baseY - fullH < minTop && fullH > 0) {
     unitPx *= Math.min(1, Math.max(0.25, (baseY - minTop) / fullH));
   }
+  // Phone gutter plants lean a touch toward the text, like herbs
+  // reaching for the light over the column edge. The clamp below
+  // widens for the lean so the head stays inside the gutter.
+  let tilt = 0;
+  if (narrowGutter) {
+    const mag = 0.045 + (plant.seed % 5) * 0.008;
+    tilt = plant.side === "left" ? mag : -mag;
+  }
   // centre the plant inside its gutter so canopy never crosses the text
   let drawX = base.x;
   if (geom.ground === true) {
@@ -1149,7 +1182,8 @@ export function drawPlant(
   if (plant.side === "left" || plant.side === "right") {
     const lo = plant.side === "left" ? 0 : geom.textRight;
     const hi = plant.side === "left" ? geom.textLeft : geom.w;
-    const wPx = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2;
+    const tiltShift = Math.abs(tilt) * fullH * 1.2;
+    const wPx = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2 + tiltShift * 2;
     drawX = hi - lo > wPx ? Math.min(hi - wPx / 2, Math.max(lo + wPx / 2, base.x)) : (lo + hi) / 2;
   }
   const y = baseY + (geom.ground === true ? (1 - growth) * 9 * unit : 0);
@@ -1175,7 +1209,7 @@ export function drawPlant(
       const wPx = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2;
       ctx.save();
       ctx.translate(drawX, y);
-      ctx.rotate(sway);
+      ctx.rotate(sway + tilt);
       ctx.drawImage(bmp, -pad - wPx / 2, -(bmp.height - pad));
       ctx.restore();
       if (atFoot) {
@@ -1184,7 +1218,7 @@ export function drawPlant(
       return;
     }
   }
-  drawBorderPlant(ctx, palette, grown, { x: drawX, y, unitPx, growth, open, squashX, sway, windTime });
+  drawBorderPlant(ctx, palette, grown, { x: drawX, y, unitPx, growth, open, squashX, sway: sway + tilt, windTime });
   if (atFoot) {
     drawRoots(ctx, palette, drawX, y, rootLen, plant.seed, unit, growth);
   }

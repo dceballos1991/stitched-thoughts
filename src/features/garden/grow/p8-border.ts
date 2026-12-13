@@ -365,28 +365,67 @@ function growGrass(rng: Rng, parts: BorderPart[]): { height: number; width: numb
   return { height: maxH + 0.05, width: 0.72 };
 }
 
-function growCreeper(rng: Rng, parts: BorderPart[]): { height: number; width: number } {
+function growCreeper(rng: Rng, parts: BorderPart[], accent: boolean): { height: number; width: number } {
   const runners = 3 + Math.floor(rng() * 2);
   let maxX = 0.3;
   for (let rI = 0; rI < runners; rI += 1) {
     const dir = rI % 2 === 0 ? -1 : 1;
     const reach = (0.34 + rng() * 0.22) * (rI === 0 ? 1 : 0.75);
+    // a soft, wavy runner: one smooth wave per runner (fixed phase and
+    // frequency), thinning toward the tip — never a jittery twig
+    const wavePhase = rng() * Math.PI * 2;
+    const waveFreq = 1.5 + rng() * 0.8;
     const pts: Pt[] = [];
-    const nodes = 5;
+    const nodes = 7;
     for (let i = 0; i <= nodes; i += 1) {
       const t = i / nodes;
-      pts.push([dir * reach * t, Math.sin(t * Math.PI * (1.2 + rng() * 0.3)) * 0.035 * t + t * 0.05]);
+      pts.push([
+        dir * reach * t,
+        Math.sin(t * Math.PI * waveFreq + wavePhase) * 0.05 * t + t * t * 0.045,
+      ]);
     }
-    parts.push(stemPart(pts, 0.018, 0.78, 0.08 + rI * 0.06));
-    maxX = Math.max(maxX, Math.abs(reach) + 0.1);
-    const leaves = 3 + Math.floor(rng() * 2);
+    parts.push(stemPart(pts, 0.014, 0.62, 0.08 + rI * 0.06));
+    maxX = Math.max(maxX, reach + 0.24);
+    // small round leaves alternate along the runner, each side catching
+    // the light in turn, so the spray reads leafy rather than bare
+    const leaves = 4 + Math.floor(rng() * 3);
     for (let lI = 0; lI < leaves; lI += 1) {
-      const p = pointOn(pts, 0.25 + (lI / leaves) * 0.7);
-      const out = (rng() - 0.5) * 1.0 + (dir > 0 ? 0.95 : Math.PI - 0.95);
-      const len = 0.13 + rng() * 0.09;
+      const p = pointOn(pts, 0.16 + (lI / Math.max(1, leaves - 1)) * 0.74);
+      const side = lI % 2 === 0 ? -1 : 1;
+      const len = 0.11 + rng() * 0.06;
       parts.push(
-        leafPart(p, [p[0] + Math.cos(out) * len, p[1] + Math.abs(Math.sin(out)) * len * 0.8 + 0.02], 0.066, (rng() - 0.5) * 0.04, 0.6 + rng() * 0.3, 0.3 + lI * 0.1),
+        leafPart(
+          p,
+          [p[0] + side * len * 0.5 + dir * len * (0.15 + rng() * 0.3), p[1] + len * (0.65 + rng() * 0.25)],
+          0.085 + rng() * 0.03,
+          (rng() - 0.5) * 0.03,
+          0.6 + rng() * 0.28,
+          0.3 + lI * 0.08,
+        ),
       );
+    }
+    // one or two tiny five-petal flowers riding above the runner
+    const flowerCount = (rng() < 0.78 ? 1 : 0) + (rng() < 0.3 ? 1 : 0);
+    for (let fI = 0; fI < flowerCount; fI += 1) {
+      const p = pointOn(pts, 0.42 + fI * 0.36 + (rng() - 0.5) * 0.06);
+      const cx = p[0] + dir * 0.03;
+      const cy = p[1] + 0.09 + rng() * 0.03;
+      parts.push(stemPart([p, [cx, cy - 0.03], [cx, cy]], 0.007, 0.6, 0.5 + fI * 0.08));
+      const petals = 5;
+      for (let pI = 0; pI < petals; pI += 1) {
+        const angle = -Math.PI / 2 + (pI * Math.PI * 2) / petals + (rng() - 0.5) * 0.2;
+        const len = 0.045 + rng() * 0.012;
+        parts.push({ type: "petal", cx, cy, angle, len, wid: len * 0.55, alpha: 0.52, order: 0.62 + fI * 0.08 });
+      }
+      parts.push({
+        type: "dot",
+        x: cx,
+        y: cy,
+        r: 0.015,
+        alpha: 0.9,
+        seal: accent && rI === 0 && fI === 0,
+        order: 0.8,
+      });
     }
     // a curling tendril at the runner's end
     const end = pts[pts.length - 1] as Pt;
@@ -399,7 +438,7 @@ function growCreeper(rng: Rng, parts: BorderPart[]): { height: number; width: nu
     parts.push(stemPart(curl, 0.008, 0.65, 0.75));
   }
   parts.push({ type: "wash", x: 0, y: 0.012, rx: maxX, ry: 0.05, alpha: 0.04, order: 0 });
-  return { height: 0.3, width: maxX * 2 };
+  return { height: 0.36, width: maxX * 2 };
 }
 
 function growTree(rng: Rng, parts: BorderPart[], accent: boolean): { height: number; width: number } {
@@ -866,7 +905,7 @@ export function growBorderPlant(rawWord: string, opts: GrowOptions = {}): GrownB
       size = growGrass(rng, parts);
       break;
     case "creeper":
-      size = growCreeper(rng, parts);
+      size = growCreeper(rng, parts, accent);
       break;
     case "tree":
       size = growTree(rng, parts, accent);

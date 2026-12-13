@@ -24,7 +24,8 @@ import {
   type GardenGeom,
   type GardenPalette,
 } from "./draw";
-import { SMALL_BORDER_SPECIES, speciesForWord, wordFeatures } from "./grow/p8-border";
+import { speciesForWord, wordFeatures } from "./grow/p8-border";
+import { drawWeavePlan, type WeaveLayout } from "./grow/weave";
 import {
   gardenPngFileName,
   readGardenFonts,
@@ -43,6 +44,7 @@ import {
   GARDEN_MAX_PLANTS,
   firstLineAt,
   mulberry32,
+  narrowClusterSide,
   narrowKind,
   narrowMarginOpen,
   plantForNewline,
@@ -112,6 +114,21 @@ export function Garden() {
   const firstLineIndexRef = useRef(0);
   const driftRef = useRef<DriftSeed[]>([]);
   const lastReleaseRef = useRef(new Map<string, number>());
+  // Weave layers measure the text from the mirror, cached per text and
+  // width; the caret line guards their clear zone. ?weave=off turns
+  // the layers off (comparison views, and the export with them).
+  const weaveOffRef = useRef(
+    typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("weave") === "off",
+  );
+  const layoutCacheRef = useRef<{
+    text: string;
+    width: number;
+    left: number;
+    lh: number;
+    layout: WeaveLayout;
+  } | null>(null);
+  const caretLineRef = useRef<number | null>(null);
 
   const words = text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
 
@@ -170,6 +187,87 @@ export function Garden() {
     };
   }, [ready, plants, text]);
 
+  /**
+   * Word and line boxes for the weave planner, measured on the mirror
+   * (one span per word, same font and wrap as the textarea). Cached:
+   * the text only changes while typing, and the width only on resize.
+   */
+  const measureWeaveLayout = useCallback(
+    (
+      value: string,
+      sheetRect: DOMRect,
+      textLeft: number,
+      textRight: number,
+      textTop: number,
+      lh: number,
+    ): WeaveLayout | null => {
+      const mirror = mirrorRef.current;
+      if (mirror === null) {
+        return null;
+      }
+      const cache = layoutCacheRef.current;
+      if (
+        cache !== null &&
+        cache.text === value &&
+        cache.width === sheetRect.width &&
+        cache.left === textLeft &&
+        cache.lh === lh
+      ) {
+        return cache.layout;
+      }
+      mirror.textContent = "";
+      const spans: HTMLSpanElement[] = [];
+      for (const segment of value.split(/(\s+)/)) {
+        if (segment === "") {
+          continue;
+        }
+        if (segment.trim() === "") {
+          mirror.appendChild(document.createTextNode(segment));
+        } else {
+          const span = document.createElement("span");
+          span.textContent = segment;
+          mirror.appendChild(span);
+          spans.push(span);
+        }
+      }
+      const mirrorRect = mirror.getBoundingClientRect();
+      const byLine = new Map<number, WeaveLayout["lines"][number]["words"]>();
+      let maxLine = -1;
+      spans.forEach((span, i) => {
+        const rect = span.getBoundingClientRect();
+        const line = Math.max(0, Math.round((rect.top - mirrorRect.top) / lh));
+        const words = byLine.get(line) ?? [];
+        words.push({
+          word: span.textContent ?? "",
+          index: i,
+          x0: rect.left - sheetRect.left,
+          x1: rect.right - sheetRect.left,
+        });
+        byLine.set(line, words);
+        maxLine = Math.max(maxLine, line);
+      });
+      const lines: WeaveLayout["lines"] = [];
+      for (let i = 0; i <= maxLine; i += 1) {
+        const words = byLine.get(i) ?? [];
+        lines.push({
+          index: i,
+          top: textTop + i * lh,
+          words,
+          blank: words.length === 0,
+          paragraphLast: false,
+        });
+      }
+      lines.forEach((line, i) => {
+        const next = lines[i + 1];
+        line.paragraphLast = next === undefined || next.blank;
+      });
+      const layout: WeaveLayout = { lines, textLeft, textRight, lh, unit: 1 };
+      layoutCacheRef.current = { text: value, width: sheetRect.width, left: textLeft, lh, layout };
+      return layout;
+    },
+    [],
+  );
+
   const drawNow = useCallback((now: number) => {
     const canvas = canvasRef.current;
     const sheet = sheetRef.current;
@@ -222,6 +320,25 @@ export function Garden() {
       };
     }
     const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
+    // Weave layers first, behind everything: watermark plants, then
+    // tendrils in the leading and sprouts in measured empty space.
+    // The canvas sits under the transparent textarea, so the writing
+    // always paints over them.
+    if (!weaveOffRef.current && area !== null) {
+      const layout = measureWeaveLayout(
+        textRef.current,
+        sheetRect,
+        geom.textLeft,
+        geom.textRight,
+        geom.textTop ?? 0,
+        geom.lh,
+      );
+      if (layout !== null) {
+        drawWeavePlan(ctx, palette, layout, caretLineRef.current, {
+          instant: reducedRef.current,
+        });
+      }
+    }
     // On a narrow page the ground band canvas draws ground plants; on
     // a wide page (band hidden) they settle along the page foot here.
     const narrow = sheetRect.width < NARROW_SHEET_CSS_PX;
@@ -234,7 +351,7 @@ export function Garden() {
     if (!reducedRef.current) {
       drawDriftSeeds(ctx, palette, driftRef.current, plantsRef.current, geom, now);
     }
-  }, []);
+  }, [measureWeaveLayout]);
 
   /** The phone ground band: ground plants in two shallow rows, small. */
   const drawGroundNow = useCallback((now: number) => {
@@ -274,10 +391,13 @@ export function Garden() {
       ground: true,
     };
     const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
-    for (const plant of plantsRef.current) {
-      if (plant.side === "ground") {
-        drawPlant(ctx, palette, plant, geom, at, false);
-      }
+    // Tall back row first, low front row over it: one composed border
+    // on the band's single soil line (depth class is seed % 3).
+    const groundPlants = plantsRef.current
+      .filter((plant) => plant.side === "ground")
+      .sort((a, b) => (a.seed % 3) - (b.seed % 3));
+    for (const plant of groundPlants) {
+      drawPlant(ctx, palette, plant, geom, at, false);
     }
     if (!reducedRef.current) {
       drawDriftSeeds(ctx, palette, driftRef.current, plantsRef.current, geom, now);
@@ -440,6 +560,13 @@ export function Garden() {
       setReady(true);
       paletteRef.current = readGardenPalette();
       kick();
+      // Late-loading fonts shift measured word boxes; re-measure once.
+      if (typeof document.fonts?.ready?.then === "function") {
+        document.fonts.ready.then(() => {
+          layoutCacheRef.current = null;
+          kick();
+        });
+      }
     });
     return () => cancelAnimationFrame(frame);
   }, [kick]);
@@ -512,6 +639,18 @@ export function Garden() {
       bottom: markerRect.bottom,
     };
   }, []);
+
+  /** Track the caret line for the weave layers' clear zone. */
+  const trackCaret = useCallback(() => {
+    const area = document.getElementById("garden-write") as HTMLTextAreaElement | null;
+    if (area === null) {
+      return;
+    }
+    caretLineRef.current = measureCaret(
+      textRef.current,
+      area.selectionStart ?? textRef.current.length,
+    ).line;
+  }, [measureCaret]);
 
   /** Keep the caret line clear of the pinned ground band while typing. */
   const keepCaretAboveBand = useCallback((caretBottom: number) => {
@@ -623,31 +762,34 @@ export function Garden() {
           // narrowMarginOpen): on breathing lines new growth settles
           // in the band if it has room, otherwise it rests. The band
           // holds its share, then margins take over.
-          const total = plantsRef.current.length + fresh.length;
           const marginOpen = narrowMarginOpen(at.line);
-          if (groundCount() < GARDEN_GROUND_MAX && (total % 2 === 0 || !marginOpen)) {
+          if (!marginOpen && groundCount() < GARDEN_GROUND_MAX) {
+            // Breathing lines feed the ground band, so the band fills
+            // while the margins keep their gaps.
             side = "ground";
           } else if (!marginOpen) {
             // Breathing lines rest for every kind once the band is
             // full, tall stems included, so clusters keep their gaps.
             continue;
           } else {
-            side = rand() < 0.5 ? "left" : "right";
-            if (crowdedOn(side, 2)) {
-              const other: PlantSide = side === "left" ? "right" : "left";
-              if (!crowdedOn(other, 2)) {
-                // Tall plants zigzag across the gutter instead of
-                // stacking into a column on one side.
-                side = other;
+            // Cluster lines grow on the block's cluster side:
+            // 2-3 plants on neighbouring open lines, then breathing
+            // lines. A line already holding a margin plant on that
+            // side rests here instead of stacking on the same spot.
+            side = narrowClusterSide(at.line);
+            const sameSide = [...plantsRef.current, ...fresh].filter(
+              (plant) =>
+                plant.side === side && plant.kind !== "stone" && plant.kind !== "pebbles",
+            );
+            const onThisLine = sameSide.some((plant) => plant.line === at.line);
+            const inWindow = sameSide.filter(
+              (plant) => Math.abs(plant.line - at.line) <= 1,
+            ).length;
+            if (onThisLine || inWindow >= 2) {
+              if (groundCount() < GARDEN_GROUND_MAX) {
+                side = "ground";
               } else {
-                if (groundCount() < GARDEN_GROUND_MAX) {
-                  side = "ground";
-                } else if (rand() < 0.65) {
-                  // Both margins and the band are full at this line:
-                  // mostly rest here. The plant never goes to the page
-                  // foot, where a phone writer would never see it.
-                  continue;
-                }
+                continue;
               }
             }
           }
@@ -674,18 +816,6 @@ export function Garden() {
               side = other;
             }
           }
-        }
-        // Phone gutters hold small species only: a tall species from
-        // this word settles in the ground band instead (if it has room).
-        if (
-          narrow &&
-          place.paragraph !== true &&
-          (side === "left" || side === "right") &&
-          wordSpecies !== undefined &&
-          !SMALL_BORDER_SPECIES.includes(wordSpecies) &&
-          groundCount() < GARDEN_GROUND_MAX
-        ) {
-          side = "ground";
         }
         // Phone growth draws on the full vocabulary; the paragraph
         // row already carries its own small varied specs.
@@ -783,6 +913,7 @@ export function Garden() {
       timerRef.current = gardenTimerActivity(timerRef.current, Date.now());
       setElapsedMs(gardenTimerElapsed(timerRef.current, Date.now()));
       const at = measureCaret(next, caret);
+      caretLineRef.current = at.line;
       keepCaretAboveBand(at.bottom);
       schedulePauseOpen(at.line);
       if (next.length <= prev.length) {
@@ -884,6 +1015,7 @@ export function Garden() {
       at: new Date(),
       wordCount: currentText.trim() === "" ? 0 : currentText.trim().split(/\s+/).length,
       timerLabel: formatGardenTimer(gardenTimerElapsed(timerRef.current, Date.now())),
+      weave: !weaveOffRef.current,
     });
     blobRef.current = blob;
     blobPlantsRef.current = plantsRef.current.length;
@@ -952,6 +1084,8 @@ export function Garden() {
     setElapsedMs(0);
     driftRef.current = [];
     lastReleaseRef.current.clear();
+    caretLineRef.current = null;
+    layoutCacheRef.current = null;
     const fresh = starterPlants(Date.now());
     plantsRef.current = fresh;
     setPlants(fresh);
@@ -1002,6 +1136,9 @@ export function Garden() {
                 readOnly={!ready}
                 placeholder="begin anywhere."
                 onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => typingSound.onKeyDown(event)}
+                onKeyUp={trackCaret}
+                onSelect={trackCaret}
+                onClick={trackCaret}
                 onInput={onInput}
                 onBlur={onBlur}
               />

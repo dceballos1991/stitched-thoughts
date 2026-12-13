@@ -3,6 +3,7 @@
 // footer line. Colours and fonts are read from the live page tokens so
 // the print matches the sheet around it.
 import { drawPlant, type GardenGeom, type GardenPalette } from "./draw";
+import { drawWeavePlan, type WeaveLine, type WeaveWord } from "./grow/weave";
 import { mulberry32, type Plant } from "./plants";
 
 export const GARDEN_PNG_WIDTH = 1600;
@@ -88,6 +89,8 @@ export type GardenPngInput = {
   wordCount: number;
   /** session timer as m:ss, from garden-timer formatGardenTimer */
   timerLabel: string;
+  /** weave layers print too, unless turned off (default on) */
+  weave?: boolean;
 };
 
 /** Render the postcard canvas. Buds print in bloom: the press of the garden. */
@@ -178,6 +181,49 @@ export function renderGardenCanvas(input: GardenPngInput): HTMLCanvasElement {
   // the writing
   const firstBaseline = HEADER_BASELINE + 78;
   ctx.font = `400 ${bodyPx}px ${serifFamily}`;
+
+  // weave layers under the writing (watermark, leading tendrils and
+  // gap sprouts planned from the same wrapped lines), so glyphs
+  // always paint over any ink that strays onto them
+  if (input.weave !== false) {
+    let wordIndex = 0;
+    const weaveLines: WeaveLine[] = lines.map((lineText, i) => {
+      const words: WeaveWord[] = [];
+      const re = /\S+/g;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(lineText)) !== null) {
+        const before = scratch.measureText(lineText.slice(0, match.index)).width;
+        const w = scratch.measureText(match[0]).width;
+        words.push({ word: match[0], index: wordIndex, x0: TEXT_X + before, x1: TEXT_X + before + w });
+        wordIndex += 1;
+      }
+      return {
+        index: i,
+        top: firstBaseline - lineHeight * 0.72 + i * lineHeight,
+        words,
+        blank: words.length === 0,
+        paragraphLast: false,
+      };
+    });
+    weaveLines.forEach((line, i) => {
+      const next = weaveLines[i + 1];
+      line.paragraphLast = next === undefined || next.blank;
+    });
+    drawWeavePlan(
+      ctx,
+      palette,
+      {
+        lines: weaveLines,
+        textLeft: TEXT_X,
+        textRight: TEXT_X + TEXT_WIDTH,
+        lh: lineHeight,
+        unit: width / 1152,
+      },
+      null,
+      { instant: true },
+    );
+  }
+
   lines.forEach((line, index) => {
     if (line !== "") {
       ctx.fillText(line, TEXT_X, firstBaseline + index * lineHeight);
