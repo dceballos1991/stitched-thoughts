@@ -141,6 +141,9 @@
   --container-column: 38rem;
   --container-sheet: 30rem;
 
+  /* Dimmed stale search rows while a revalidation is pending (perf item 4). */
+  --opacity-stale: 0.45;
+
   --ease-ink: cubic-bezier(0.22, 0.61, 0.36, 1);
   --duration-quick: 140ms;
   --duration-calm: 260ms;

@@ -413,6 +413,42 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
   const profileCache = new Map<string, ProfilePage>();
   const inviteCandidateCache = new Map<string, InviteCandidate[]>();
   const publicStatsByPenName = new Map<string, PublicStats>();
+  // Search caches (perf item 2): per-viewer, because results are
+  // reader-filtered server-side (languages, blocks). Exact-query
+  // keys make backspace/overshoot corrections instant; failures
+  // are never cached. Wiped with the other private caches on
+  // identity change (wipeCaches) and whenever the reader's
+  // languages/blocks change under the same identity (applyMe).
+  const SEARCH_CACHE_MAX = 50;
+  const searchCache = new Map<string, SearchResults>();
+  const searchInFlight = new Map<string, Promise<SearchResults>>();
+  const suggestTagsCache = new Map<string, string[]>();
+  const suggestTagsInFlight = new Map<string, Promise<string[]>>();
+
+  function searchCacheKey(query: SearchQuery): string {
+    return `${query.q}|${query.allLanguages === true ? 1 : 0}|${query.scope ?? ""}|${query.limit ?? ""}`;
+  }
+  function putBounded<V>(map: Map<string, V>, key: string, value: V): void {
+    map.delete(key);
+    map.set(key, value);
+    while (map.size > SEARCH_CACHE_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  function wipeSearchCaches(): void {
+    searchCache.clear();
+    searchInFlight.clear();
+    suggestTagsCache.clear();
+    suggestTagsInFlight.clear();
+  }
+  function readerKey(who: Me | null): string {
+    return JSON.stringify([
+      who?.readLanguages ?? [],
+      (who?.blockedHands ?? []).map((entry) => `${entry.threadId}:${entry.hand}`).sort(),
+    ]);
+  }
   // My lifecycle email preferences (plan 21): per-viewer cache,
   // wiped with the other private caches on identity change.
   let emailPreferencesCache: EmailPreferences | null = null;
@@ -504,6 +540,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     profileCache.clear();
     inviteCandidateCache.clear();
     publicStatsByPenName.clear();
+    wipeSearchCaches();
     emailPreferencesCache = null;
     yourMoveHeads = [];
     unreadCount = 0;
@@ -523,6 +560,11 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
   ): Promise<void> {
     const previousId = me?.id ?? null;
     const nextId = nextMe?.id ?? null;
+    // Reader-filtered search results must not survive a change in
+    // what this reader may see (languages/blocks) even under the
+    // same identity (perf item 2); the identity wipe below covers
+    // the account-switch case.
+    if (readerKey(me) !== readerKey(nextMe)) wipeSearchCaches();
     me = nextMe;
     if (nextSentInvites !== undefined) sentInvites = nextSentInvites;
     if (previousId === nextId) {
@@ -927,6 +969,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
         signedOutReadLanguages = [...langs];
         persistSignedOutReadLanguages(signedOutReadLanguages);
         feedCache.clear();
+        wipeSearchCaches();
         notify(["me", "feed"]);
         return;
       }
@@ -943,11 +986,52 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
 
     search: async (query) => {
       if (!(await transportReady())) return { writers: [], tags: [], threads: [] };
-      return guard(() => transport.search(query));
+      const key = searchCacheKey(query);
+      const hit = searchCache.get(key);
+      if (hit !== undefined) {
+        // Refresh recency so live queries stay resident (LRU).
+        searchCache.delete(key);
+        searchCache.set(key, hit);
+        return hit;
+      }
+      const pending = searchInFlight.get(key);
+      if (pending !== undefined) return pending;
+      const promise = guard(() => transport.search(query))
+        .then((found) => {
+          searchInFlight.delete(key);
+          putBounded(searchCache, key, found);
+          return found;
+        })
+        .catch((error: unknown) => {
+          searchInFlight.delete(key);
+          throw error;
+        });
+      searchInFlight.set(key, promise);
+      return promise;
     },
+    cachedSearch: (query) => searchCache.get(searchCacheKey(query)) ?? null,
     suggestTags: async (prefix) => {
       if (!(await transportReady())) return [];
-      return guard(() => transport.suggestTags(prefix));
+      const hit = suggestTagsCache.get(prefix);
+      if (hit !== undefined) {
+        suggestTagsCache.delete(prefix);
+        suggestTagsCache.set(prefix, hit);
+        return hit;
+      }
+      const pending = suggestTagsInFlight.get(prefix);
+      if (pending !== undefined) return pending;
+      const promise = guard(() => transport.suggestTags(prefix))
+        .then((found) => {
+          suggestTagsInFlight.delete(prefix);
+          putBounded(suggestTagsCache, prefix, found);
+          return found;
+        })
+        .catch((error: unknown) => {
+          suggestTagsInFlight.delete(prefix);
+          throw error;
+        });
+      suggestTagsInFlight.set(prefix, promise);
+      return promise;
     },
 
     async fetchFeedPage(kind, cursor, opts) {

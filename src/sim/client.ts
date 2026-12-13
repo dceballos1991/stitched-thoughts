@@ -63,7 +63,7 @@ import {
   type SimModerationState,
   type SimWriteOutcome,
 } from "./moderator";
-import { runSearch, suggestTagsFromThreads } from "./search";
+import { getSearchIndex, runSearch, suggestTagsFromThreads } from "./search";
 import { computePrivateStats } from "./private-stats";
 import { fakeHandMarkFor } from "./fake-marks";
 import { SEED_THREADS, type SeedThread } from "./seed/threads";
@@ -121,6 +121,8 @@ export type SimClient = Omit<StitchedClient, "saveDraft" | "discardDraft"> & {
   getEmailPreferences(): Promise<EmailPreferences>;
   setEmailPreferences(prefs: EmailPreferences): Promise<void>;
   hydrate(): void;
+  /** Pre-build the search index on idle (perf item 5); search rebuilds lazily if a commit lands first. */
+  warmSearchIndex(): void;
   dispose(): void;
   reset(): void;
   setPersistenceHandler(handler: ((notice: SimPersistenceNotice) => void) | null): void;
@@ -1561,6 +1563,12 @@ function isValidState(value: unknown): value is InternalState {
 export function createSimClient(): SimClient {
   let state: InternalState = clone(getServerInternal());
   let snapshot: ClientState = getServerState();
+  // Search projection epoch (perf item 1): bumped by commit/emit and
+  // by moderation settling (which flips stitch visibility in place),
+  // so the cached search projection + fold index rebuild only when
+  // the corpus actually changes — never per keystroke.
+  let searchEpoch = 0;
+  let searchCache: { epoch: number; threads: Thread[] } | null = null;
   let seq = 1;
   let dayOffsetDays = 0;
   let autoActivity = true;
@@ -1634,6 +1642,9 @@ export function createSimClient(): SimClient {
     ) {
       return;
     }
+    // Settling flips stitch visibility in place (below): any cached
+    // search projection/index is stale from here on (perf item 1).
+    searchEpoch += 1;
     settling = true;
     try {
       for (const job of moderation.jobs) {
@@ -2107,12 +2118,24 @@ export function createSimClient(): SimClient {
   function commit(next: InternalState): void {
     state = next;
     snapshot = snap(state);
+    searchEpoch += 1;
     persist();
     for (const listener of [...listeners]) listener();
   }
 
   function emit(): void {
+    searchEpoch += 1;
     for (const listener of [...listeners]) listener();
+  }
+
+  /** The search projection for the current corpus epoch, cached across keystrokes. */
+  function searchProjection(): Thread[] {
+    if (searchCache !== null && searchCache.epoch === searchEpoch) {
+      return searchCache.threads;
+    }
+    const threads = searchThreads(state);
+    searchCache = { epoch: searchEpoch, threads };
+    return threads;
   }
 
   function requireMe(target: InternalState): InternalMe {
@@ -3339,6 +3362,15 @@ export function createSimClient(): SimClient {
       commit(draft);
     },
 
+    warmSearchIndex() {
+      // Idle pre-build (perf item 5): fold/tokenize the projection
+      // now so the first keystroke never pays the build. Search and
+      // suggestTags rebuild lazily on the same epoch if a commit
+      // lands first; the daily-snapshot ranks still refresh per query.
+      ensureDailySnapshot(state);
+      getSearchIndex(searchProjection());
+    },
+
     async search(query) {
       // Over the snapshot projection only: anonymous stitches carry no
       // owner there, so no query can correlate them with a writer
@@ -3351,7 +3383,7 @@ export function createSimClient(): SimClient {
       ensureDailySnapshot(state);
       const ranks = new Map(Object.entries(state.frozenRanks ?? {}));
       return runSearch(
-        searchThreads(state),
+        searchProjection(),
         query,
         {
           readLanguages: state.readLanguages ?? [],
@@ -3573,7 +3605,7 @@ export function createSimClient(): SimClient {
     async suggestTags(prefix) {
       // Scoped to the reader-visible corpus (privacy F17): the
       // session's languages and blocks filter exactly as in search.
-      return suggestTagsFromThreads(searchThreads(state), prefix, {
+      return suggestTagsFromThreads(searchProjection(), prefix, {
         readLanguages: state.readLanguages ?? [],
         blockedHands: state.me?.blockedHands ?? [],
       });

@@ -70,19 +70,7 @@ function normalizeReader(
   return { readLanguages: reader, blocked };
 }
 
-function isBlockedHand(blocked: ReadonlySet<string>, threadId: string, hand: HandId): boolean {
-  return blocked.has(`${threadId}:${hand}`);
-}
-
-/** A thread surfaces nowhere when its opening hand is blocked (as in the feeds). */
-function openingBlocked(thread: Thread, blocked: ReadonlySet<string>): boolean {
-  const opening = thread.stitches[0];
-  return opening !== undefined && isBlockedHand(blocked, thread.id, opening.hand);
-}
-
-function visibleStitches(thread: Thread, blocked: ReadonlySet<string>): Thread["stitches"] {
-  return thread.stitches.filter((stitch) => !isBlockedHand(blocked, thread.id, stitch.hand));
-}
+{}
 
 /**
  * The matching words as a window (match ± a few words) with ranges
@@ -128,22 +116,21 @@ function trigramSet(folded: string): Set<string> {
 
 type FoldedQueryToken = { token: string; grams: Set<string>; isCjk: boolean };
 
-/** Scores folded texts against the folded query tokens, caching trigrams per distinct token. */
-function makeScorer(foldedQueryTokens: string[]): (foldedText: string) => number {
+/**
+ * Scores pre-tokenized folded texts (perf item 1: the tokens and
+ * their trigram sets are built once per corpus snapshot in the
+ * search index, never re-folded or re-tokenized per keystroke)
+ * against the folded query tokens.
+ */
+function makeScorer(
+  foldedQueryTokens: string[],
+  gramsFor: (token: string) => Set<string>,
+): (tokens: readonly string[]) => number {
   const queryTokens: FoldedQueryToken[] = foldedQueryTokens.map((token) => ({
     token,
     grams: trigramSet(token),
     isCjk: token !== "" && CJK_TOKEN_RE.test(token),
   }));
-  const gramCache = new Map<string, Set<string>>();
-  const gramsFor = (token: string): Set<string> => {
-    let grams = gramCache.get(token);
-    if (grams === undefined) {
-      grams = trigramSet(token);
-      gramCache.set(token, grams);
-    }
-    return grams;
-  };
   const tokenScore = (query: FoldedQueryToken, token: string): number => {
     if (token === query.token) return 1;
     if (token.startsWith(query.token)) return PREFIX_SCORE;
@@ -170,14 +157,12 @@ function makeScorer(foldedQueryTokens: string[]): (foldedText: string) => number
     const similarity = shared / (query.grams.size + grams.size - shared);
     return similarity >= FUZZY_MIN_SIMILARITY ? similarity * FUZZY_SCALE : 0;
   };
-  return (foldedText: string): number => {
-    if (queryTokens.length === 0 || foldedText === "") return 0;
-    const tokens = searchTokens(foldedText);
-    if (tokens.length === 0) return 0;
+  return (tokens: readonly string[]): number => {
+    if (queryTokens.length === 0 || tokens.length === 0) return 0;
     let total = 0;
     for (const query of queryTokens) {
       let best = 0;
-      for (const { token } of tokens) {
+      for (const token of tokens) {
         const score = tokenScore(query, token);
         if (score > best) {
           best = score;
@@ -196,6 +181,133 @@ function compareText(a: string, b: string): number {
 
 function copyHandMark(mark: HandMark): HandMark {
   return { ...mark, strokes: mark.strokes.map((stroke) => [...stroke]) };
+}
+
+// ---------------------------------------------------------------------------
+// Pre-folded corpus index (perf item 1): everything the scans below used
+// to re-derive per keystroke — folded token lists per stitch/title/tag/
+// pen name/head, trigram sets per distinct token, the writers map
+// (latest named stitch per pen name as block-filterable candidates)
+// and the tag folds — built once per projection array and memoized on
+// its identity (the sim client reuses one projection per corpus
+// epoch). Reader filtering (blocks, languages) still happens per
+// query over the indexed entries; outputs are identical to the
+// pre-index scans (parity oracle: search.test.ts).
+
+type IndexedStitch = { stitch: Thread["stitches"][number]; tokens: string[] };
+
+type IndexedThread = {
+  thread: Thread;
+  createdAtMs: number;
+  /** `${threadId}:${hand}` of the opening stitch, or null when it has none. */
+  openingKey: string | null;
+  titleTokens: string[] | null;
+  headTokens: string[];
+  tagEntries: { tag: string; tokens: string[] }[];
+  stitches: IndexedStitch[];
+};
+
+type WriterEntry = {
+  tokens: string[];
+  /**
+   * Named stitches in corpus order. The winning hand mark is picked
+   * per query by the original scan rule (a later stitch replaces the
+   * known one when its raw parse is >= the known normalized time),
+   * skipping blocked hands — kept in scan order so ties and invalid
+   * dates resolve exactly as before.
+   */
+  candidates: { key: string; handMark: HandMark | null; rawAt: number; normAt: number }[];
+};
+
+export type SearchIndex = {
+  threads: IndexedThread[];
+  writers: Map<string, WriterEntry>;
+  tags: Map<string, { folded: string; tokens: string[] }>;
+  gramsByToken: Map<string, Set<string>>;
+};
+
+function indexTokens(text: string, gramsByToken: Map<string, Set<string>>): string[] {
+  const tokens = searchTokens(foldForSearch(text)).map((entry) => entry.token);
+  for (const token of tokens) {
+    if (!gramsByToken.has(token)) gramsByToken.set(token, trigramSet(token));
+  }
+  return tokens;
+}
+
+function gramsForOf(index: SearchIndex): (token: string) => Set<string> {
+  return (token: string): Set<string> => {
+    let grams = index.gramsByToken.get(token);
+    if (grams === undefined) {
+      grams = trigramSet(token);
+      index.gramsByToken.set(token, grams);
+    }
+    return grams;
+  };
+}
+
+export function buildSearchIndex(threads: readonly Thread[]): SearchIndex {
+  const gramsByToken = new Map<string, Set<string>>();
+  const writerCandidates = new Map<
+    string,
+    { key: string; rawAt: number; normAt: number; handMark: HandMark | null }[]
+  >();
+  const tags = new Map<string, { folded: string; tokens: string[] }>();
+  const indexedThreads: IndexedThread[] = threads.map((thread) => {
+    const tagEntries = thread.tags.map((tag) => {
+      let entry = tags.get(tag);
+      if (entry === undefined) {
+        entry = { folded: foldForSearch(tag), tokens: indexTokens(tag, gramsByToken) };
+        tags.set(tag, entry);
+      }
+      return { tag, tokens: entry.tokens };
+    });
+    for (const stitch of thread.stitches) {
+      if (stitch.signature !== "named" || stitch.penName === null) continue;
+      const at = Date.parse(stitch.createdAt);
+      const list = writerCandidates.get(stitch.penName) ?? [];
+      list.push({
+        key: `${thread.id}:${stitch.hand}`,
+        rawAt: at,
+        normAt: Number.isFinite(at) ? at : 0,
+        handMark: stitch.handMark ?? null,
+      });
+      writerCandidates.set(stitch.penName, list);
+    }
+    const headText = resolveDailyLine(thread.dailyLineId)?.text ?? "";
+    const opening = thread.stitches[0];
+    return {
+      thread,
+      createdAtMs: Date.parse(thread.createdAt),
+      openingKey: opening !== undefined ? `${thread.id}:${opening.hand}` : null,
+      titleTokens:
+        thread.title !== null && thread.title !== ""
+          ? indexTokens(thread.title, gramsByToken)
+          : null,
+      headTokens: headText === "" ? [] : indexTokens(headText, gramsByToken),
+      tagEntries,
+      stitches: thread.stitches.map((stitch) => ({
+        stitch,
+        tokens: indexTokens(stitch.text, gramsByToken),
+      })),
+    };
+  });
+  const writers = new Map<string, WriterEntry>();
+  for (const [penName, candidates] of writerCandidates) {
+    writers.set(penName, { tokens: indexTokens(penName, gramsByToken), candidates });
+  }
+  return { threads: indexedThreads, writers, tags, gramsByToken };
+}
+
+const indexByProjection = new WeakMap<readonly Thread[], SearchIndex>();
+
+/** The index for one projection array, built on first use and reused after. */
+export function getSearchIndex(threads: readonly Thread[]): SearchIndex {
+  let index = indexByProjection.get(threads);
+  if (index === undefined) {
+    index = buildSearchIndex(threads);
+    indexByProjection.set(threads, index);
+  }
+  return index;
 }
 
 /**
@@ -223,40 +335,34 @@ export function runSearch(
   const empty: SearchResults = { writers: [], tags: [], threads: [] };
   const queryTokens = searchTokens(foldForSearch(parsed.term)).map((entry) => entry.token);
   if (queryTokens.length === 0 || limit === 0) return empty;
-  const scoreText = makeScorer(queryTokens);
+  const index = getSearchIndex(threads);
+  const scoreTokens = makeScorer(queryTokens, gramsForOf(index));
   // Blocks first (F8): a thread opened by a blocked hand never
   // surfaces; inside a surviving thread its blocked stitches take no
   // part in scoring, snippets or bylines.
-  const notOpeningBlocked = threads.filter((thread) => !openingBlocked(thread, blocked));
-  const visible =
-    query.allLanguages === true
-      ? notOpeningBlocked
-      : notOpeningBlocked.filter((thread) => inReaderLanguages(thread, readLanguages));
+  const visible = index.threads.filter(
+    (entry) =>
+      !(entry.openingKey !== null && blocked.has(entry.openingKey)) &&
+      (query.allLanguages === true || inReaderLanguages(entry.thread, readLanguages)),
+  );
 
   const writers: SearchResults["writers"] = [];
   if (scope === "all" || scope === "writers") {
     // Named, visible stitches only: an anonymous stitch has no pen
     // name to find, and a blocked hand's named stitch collects no
-    // writer row through that hand.
-    const byPenName = new Map<string, { handMark: HandMark | null; latestAt: number }>();
-    for (const thread of threads) {
-      for (const stitch of thread.stitches) {
-        if (stitch.signature !== "named" || stitch.penName === null) continue;
-        if (isBlockedHand(blocked, thread.id, stitch.hand)) continue;
-        const at = Date.parse(stitch.createdAt);
-        const known = byPenName.get(stitch.penName);
-        if (known === undefined || at >= known.latestAt) {
-          byPenName.set(stitch.penName, {
-            handMark: stitch.handMark ?? null,
-            latestAt: Number.isFinite(at) ? at : 0,
-          });
-        }
-      }
-    }
+    // writer row through that hand. The index carries every named
+    // stitch per pen name in corpus order; the winner below is the
+    // original scan's pick over the unblocked candidates.
     const scored: { penName: string; handMark: HandMark | null; score: number }[] = [];
-    for (const [penName, entry] of byPenName) {
-      const score = scoreText(foldForSearch(penName));
-      if (score > 0) scored.push({ penName, handMark: entry.handMark, score });
+    for (const [penName, entry] of index.writers) {
+      let winner: (typeof entry.candidates)[number] | undefined;
+      for (const candidate of entry.candidates) {
+        if (blocked.has(candidate.key)) continue;
+        if (winner === undefined || candidate.rawAt >= winner.normAt) winner = candidate;
+      }
+      if (winner === undefined) continue;
+      const score = scoreTokens(entry.tokens);
+      if (score > 0) scored.push({ penName, handMark: winner.handMark, score });
     }
     scored.sort((a, b) => b.score - a.score || compareText(a.penName, b.penName));
     for (const entry of scored.slice(0, limit)) {
@@ -274,12 +380,13 @@ export function runSearch(
     // usage, so tag popularity and per-language composition leak
     // nothing.
     const tagSet = new Set<string>();
-    for (const thread of visible) {
-      for (const tag of thread.tags) tagSet.add(tag);
+    for (const entry of visible) {
+      for (const tagEntry of entry.tagEntries) tagSet.add(tagEntry.tag);
     }
     const scored: { tag: string; score: number }[] = [];
     for (const tag of tagSet) {
-      const score = scoreText(foldForSearch(tag));
+      const indexed = index.tags.get(tag);
+      const score = indexed === undefined ? 0 : scoreTokens(indexed.tokens);
       if (score > 0) scored.push({ tag, score });
     }
     scored.sort((a, b) => b.score - a.score || compareText(a.tag, b.tag));
@@ -295,61 +402,57 @@ export function runSearch(
     // Snippets are built only for the returned page (code#8): scoring
     // every match paid highlightRanges for rows the slice discards.
     type Scored = {
-      thread: Thread;
+      entry: IndexedThread;
       score: number;
-      bestStitch: Thread["stitches"][number] | null;
+      bestStitch: IndexedStitch | null;
       bestStitchScore: number;
       headScore: number;
     };
     const scored: Scored[] = [];
-    for (const thread of visible) {
+    for (const entry of visible) {
+      const { thread } = entry;
       let tagScore = 0;
-      for (const tag of thread.tags) {
-        const score = scoreText(foldForSearch(tag));
+      for (const tagEntry of entry.tagEntries) {
+        const score = scoreTokens(tagEntry.tokens);
         if (score > tagScore) tagScore = score;
       }
       if (scope === "tags") {
         if (tagScore <= 0) continue;
-        scored.push({ thread, score: tagScore, bestStitch: null, bestStitchScore: 0, headScore: 0 });
+        scored.push({ entry, score: tagScore, bestStitch: null, bestStitchScore: 0, headScore: 0 });
         continue;
       }
-      let titleScore = 0;
-      if (thread.title !== null && thread.title !== "") {
-        titleScore = scoreText(foldForSearch(thread.title));
-      }
+      const titleScore = entry.titleTokens === null ? 0 : scoreTokens(entry.titleTokens);
       // The daily-line head is searchable as title-like text (daily line
-      // round, WP0): resolved by id, never stored on the thread. It has
-      // no hand, so a head-only match below carries no byline.
-      const headText = resolveDailyLine(thread.dailyLineId)?.text ?? "";
-      const headScore = headText === "" ? 0 : scoreText(foldForSearch(headText));
+      // round, WP0): resolved by id at index build, never stored on the
+      // thread. It has no hand, so a head-only match carries no byline.
+      const headScore = scoreTokens(entry.headTokens);
       let bestStitchScore = 0;
-      let bestStitch: Thread["stitches"][number] | null = null;
-      for (const stitch of visibleStitches(thread, blocked)) {
-        const score = scoreText(foldForSearch(stitch.text));
+      let bestStitch: IndexedStitch | null = null;
+      for (const indexed of entry.stitches) {
+        if (blocked.has(`${thread.id}:${indexed.stitch.hand}`)) continue;
+        const score = scoreTokens(indexed.tokens);
         if (score > bestStitchScore) {
           bestStitchScore = score;
-          bestStitch = stitch;
+          bestStitch = indexed;
         }
       }
       const score = Math.max(titleScore, tagScore, headScore, bestStitchScore);
       if (score <= 0) continue;
-      scored.push({ thread, score, bestStitch, bestStitchScore, headScore });
+      scored.push({ entry, score, bestStitch, bestStitchScore, headScore });
     }
     const rankBucketOf = (threadId: string): number =>
       Math.floor((ranks?.get(threadId) ?? 0) / RANK_BUCKET_SIZE);
     scored.sort((a, b) => {
       if (a.score !== b.score) return b.score - a.score;
-      const bucketA = rankBucketOf(a.thread.id);
-      const bucketB = rankBucketOf(b.thread.id);
+      const bucketA = rankBucketOf(a.entry.thread.id);
+      const bucketB = rankBucketOf(b.entry.thread.id);
       if (bucketA !== bucketB) return bucketB - bucketA;
-      const timeA = Date.parse(a.thread.createdAt);
-      const timeB = Date.parse(b.thread.createdAt);
-      const createdA = Number.isFinite(timeA) ? timeA : 0;
-      const createdB = Number.isFinite(timeB) ? timeB : 0;
+      const createdA = Number.isFinite(a.entry.createdAtMs) ? a.entry.createdAtMs : 0;
+      const createdB = Number.isFinite(b.entry.createdAtMs) ? b.entry.createdAtMs : 0;
       if (createdA !== createdB) return createdB - createdA;
-      return compareText(a.thread.id, b.thread.id);
+      return compareText(a.entry.thread.id, b.entry.thread.id);
     });
-    for (const entry of scored.slice(0, limit)) {
+    for (const scoredEntry of scored.slice(0, limit)) {
       // V2 projection (D-36): the card over the reader-visible set
       // carries the thread; the matched stitch id rides along only
       // when that stitch was signed named (and, having scored, it is
@@ -357,17 +460,23 @@ export function runSearch(
       // anonymous matches cannot be grouped or traced through it.
       // (Daily line round, WP0) a head that outscored every stitch still
       // matches title-like here: no snippet, no matched stitch id.
-      const matched =
-        entry.bestStitch !== null &&
-        entry.bestStitchScore > 0 &&
-        entry.bestStitchScore >= entry.headScore
-          ? entry.bestStitch
+      const thread = scoredEntry.entry.thread;
+      const matchedStitch =
+        scoredEntry.bestStitch !== null &&
+        scoredEntry.bestStitchScore > 0 &&
+        scoredEntry.bestStitchScore >= scoredEntry.headScore
+          ? scoredEntry.bestStitch.stitch
           : null;
       threadResults.push({
-        card: feedCardForThread(entry.thread, visibleStitches(entry.thread, blocked)),
-        snippet: matched !== null ? windowedSnippet(matched.text, parsed.term) : null,
-        ...(matched !== null && matched.signature === "named"
-          ? { matchedStitchId: matched.id }
+        card: feedCardForThread(
+          thread,
+          scoredEntry.entry.stitches
+            .filter((indexed) => !blocked.has(`${thread.id}:${indexed.stitch.hand}`))
+            .map((indexed) => indexed.stitch),
+        ),
+        snippet: matchedStitch !== null ? windowedSnippet(matchedStitch.text, parsed.term) : null,
+        ...(matchedStitch !== null && matchedStitch.signature === "named"
+          ? { matchedStitchId: matchedStitch.id }
           : {}),
       });
     }
@@ -393,28 +502,30 @@ export function suggestTagsFromThreads(
     reader === undefined
       ? { readLanguages: [] as readonly string[], blocked: new Set<string>() }
       : normalizeReader(reader);
+  const index = getSearchIndex(threads);
   const tagSet = new Set<string>();
-  for (const thread of threads) {
-    if (openingBlocked(thread, blocked)) continue;
-    if (!inReaderLanguages(thread, readLanguages)) continue;
-    for (const tag of thread.tags) tagSet.add(tag);
+  for (const entry of index.threads) {
+    if (entry.openingKey !== null && blocked.has(entry.openingKey)) continue;
+    if (!inReaderLanguages(entry.thread, readLanguages)) continue;
+    for (const tagEntry of entry.tagEntries) tagSet.add(tagEntry.tag);
   }
   const foldedPrefix = foldForSearch(prefix.trim().replace(/^#/, "")).trim();
   const queryTokens = searchTokens(foldedPrefix).map((entry) => entry.token);
-  const scoreText = makeScorer(queryTokens);
+  const scoreTokens = makeScorer(queryTokens, gramsForOf(index));
   type Scored = { tag: string; tier: number; score: number };
   const scored: Scored[] = [];
   for (const tag of tagSet) {
-    const foldedTag = foldForSearch(tag);
+    const indexed = index.tags.get(tag);
+    if (indexed === undefined) continue;
     if (foldedPrefix === "") {
       scored.push({ tag, tier: 1, score: 0 });
       continue;
     }
-    if (foldedTag.startsWith(foldedPrefix)) {
+    if (indexed.folded.startsWith(foldedPrefix)) {
       scored.push({ tag, tier: 0, score: 1 });
       continue;
     }
-    const score = scoreText(foldedTag);
+    const score = scoreTokens(indexed.tokens);
     if (score > 0) scored.push({ tag, tier: 1, score });
   }
   scored.sort(
