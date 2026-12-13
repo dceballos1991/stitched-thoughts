@@ -2,7 +2,8 @@
 
 // The letters preference centre (plan 21 WP-D, D-54): one plain
 // section for /me holding every lifecycle stream behind its own
-// unticked-by-default choice — today's line (cadence and window),
+// choice (unticked by default, except a weekly letter ticked at
+// signup under G1 as amended 2026-12-12) — today's line (cadence and window),
 // the thread-moved digest, invite prompts, the bound month, product
 // notes — plus a month of pause that never withdraws consent. All
 // state rides the client seam (get/setEmailPreferences); the server
@@ -196,9 +197,10 @@ function PreferencesForm({
         letters.
       </Text>
       <Text variant="meta" className="text-ink-soft">
-        letters reach your inbox only where you tick them here. nothing sends
-        by default, and no letter quotes a stitch — the line letter carries
-        today&apos;s line only.
+        letters reach your inbox only where you tick them here. if you left
+        the weekly letter ticked when you joined, it is ticked here too. no
+        letter quotes a stitch — the line letter carries today&apos;s line
+        only.
       </Text>
 
       <div className="flex flex-col gap-3">

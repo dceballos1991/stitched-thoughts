@@ -1,5 +1,5 @@
-import { DEFAULT_EMAIL_PREFERENCES } from "@/domain/rules";
-import type { EmailPreferences } from "@/domain/types";
+import { DEFAULT_EMAIL_PREFERENCES, signupCadence } from "@/domain/rules";
+import type { EmailPreferences, SignupLetters } from "@/domain/types";
 
 // Pure preference helpers for the letters surfaces (plan 21 WP-D).
 // No React, no I/O: the centre and the claim offer share the same
@@ -22,9 +22,32 @@ export function sameEmailPreferences(
   );
 }
 
-/** The all-off default, unticked everywhere (plan 21, G1). */
-export function isDefaultEmailPreferences(prefs: EmailPreferences): boolean {
-  return sameEmailPreferences(prefs, DEFAULT_EMAIL_PREFERENCES);
+/**
+ * The claim-screen boxes at their opening state (G1 amended
+ * 2026-12-12 by founder): the weekly letter pre-checked, the
+ * daily line unticked — the one screen where a stream may be
+ * preselected. The claim submits these with the pen name; the
+ * consent ledger records them as source "signup".
+ */
+export const SIGNUP_DEFAULT_LETTERS: SignupLetters = {
+  weekly: true,
+  daily: false,
+};
+
+/**
+ * The preferences a claim-screen submission records: the chosen
+ * cadence (both boxes ticked is daily; see `signupCadence`) with
+ * no window chosen — the writer picks morning or evening on
+ * their page. Neither box ticked is the all-off default and
+ * records no consent.
+ */
+export function signupEmailPreferences(
+  letters: SignupLetters,
+): EmailPreferences {
+  return {
+    ...DEFAULT_EMAIL_PREFERENCES,
+    lineCadence: signupCadence(letters),
+  };
 }
 
 /** A local calendar date as YYYY-MM-DD in this device's timezone. */
@@ -50,23 +73,10 @@ export function isPausedOn(prefs: EmailPreferences, todayIso: string): boolean {
   return prefs.pausedUntil !== null && prefs.pausedUntil >= todayIso;
 }
 
-/** The line letter needs a writer-chosen window before it can save
- * (G1: no preselected window, and the server refuses to guess). */
+/** The line letter needs a writer-chosen window before the
+ * preference centre can save it (G1: no preselected window, and
+ * the centre refuses to guess). A signup grant arrives windowless
+ * by design; the writer chooses here on their page. */
 export function lineWindowMissing(prefs: EmailPreferences): boolean {
   return prefs.lineCadence !== "off" && prefs.lineWindow === null;
-}
-
-/**
- * What the claim screen may save after a successful claim. A ticked
- * line letter with no chosen window saves as off: the writer left
- * the choice open, and no window is ever guessed for them. Letters
- * never block a claim; this only shapes the optional save.
- */
-export function claimPreferencesToSave(
-  prefs: EmailPreferences,
-): EmailPreferences {
-  if (!lineWindowMissing(prefs)) {
-    return { ...prefs };
-  }
-  return { ...prefs, lineCadence: "off", lineWindow: null };
 }

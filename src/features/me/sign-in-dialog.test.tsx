@@ -68,9 +68,11 @@ function makeClient(initialThreads: ClientState["threads"] = []) {
     now: "2026-12-11T12:00:00",
   });
   const baseSignIn = client.signIn;
-  client.signIn = vi.fn(async (input: { penName: string }) => {
-    await baseSignIn(input);
-  });
+  client.signIn = vi.fn(
+    async (input: { penName: string; letters?: { weekly: boolean; daily: boolean } }) => {
+      await baseSignIn(input);
+    },
+  );
   return client;
 }
 
@@ -105,6 +107,30 @@ describe("SignInDialog", () => {
     expect(
       await screen.findByText("3 to 20 characters. this is how named stitches are signed. you can always write anonymously."),
     ).toBeTruthy();
+  });
+
+  it("sim sign-in submits the letters boxes with the defaults", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    const user = userEvent.setup();
+    renderDialog(client, () => {});
+    await screen.findByLabelText("pen name");
+    expect(
+      (
+        screen.getByRole("checkbox", { name: "a weekly letter.", hidden: true }) as HTMLElement
+      ).getAttribute("aria-checked"),
+    ).toBe("true");
+    typePenName("moth light");
+    await user.click(beginButton());
+    await waitFor(() =>
+      expect(client.signIn).toHaveBeenCalledWith({
+        penName: "moth light",
+        letters: { weekly: true, daily: false },
+      }),
+    );
+    expect(await client.getEmailPreferences?.()).toMatchObject({
+      lineCadence: "weekly",
+    });
   });
 
   it("rejects a pen name shorter than 3 characters, only after blur", async () => {
@@ -188,7 +214,7 @@ describe("SignInDialog", () => {
     expect(beginButton().disabled).toBe(false);
 
     await user.click(beginButton());
-    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "late_ferry" }));
+    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "late_ferry", letters: { weekly: true, daily: false } }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(await screen.findByText("welcome, late_ferry.")).toBeTruthy();
   });
@@ -271,7 +297,7 @@ describe("SignInDialog", () => {
     expect(screen.queryByText("letters, numbers, space, dot, underscore, or hyphen only.")).toBeNull();
     expect(beginButton().disabled).toBe(false);
     await user.click(beginButton());
-    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "ren\u00E9e" }));
+    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "ren\u00E9e", letters: { weekly: true, daily: false } }));
   });
 
   it("uses a drawer on narrow screens", async () => {
@@ -344,10 +370,57 @@ describe("SignInDialog (http mode, plan 14b)", () => {
           penName: "moth light",
           acceptTerms: true,
           ageAttestation: true,
+          // G1 amended 2026-12-12: claim with defaults submits the
+          // pre-checked weekly box.
+          letters: { weekly: true, daily: false },
         }),
       ),
     );
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("unticking weekly at claim submits neither box", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.claimPenName = vi.fn(async () => {});
+    const user = userEvent.setup();
+    renderHttpDialog(client, () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "i already have a link", hidden: true }));
+    const name = await screen.findByLabelText("pen name");
+    fireEvent.change(name, { target: { value: "moth" } });
+    await user.click(screen.getByRole("checkbox", { name: "a weekly letter.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "I am 16 or older.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "accept the terms", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "claim your pen name", hidden: true }));
+
+    await waitFor(() =>
+      expect(client.claimPenName).toHaveBeenCalledWith(
+        expect.objectContaining({ letters: { weekly: false, daily: false } }),
+      ),
+    );
+  });
+
+  it("ticking daily at claim submits both boxes", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.claimPenName = vi.fn(async () => {});
+    const user = userEvent.setup();
+    renderHttpDialog(client, () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "i already have a link", hidden: true }));
+    const name = await screen.findByLabelText("pen name");
+    fireEvent.change(name, { target: { value: "moth" } });
+    await user.click(screen.getByRole("checkbox", { name: "a daily line.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "I am 16 or older.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "accept the terms", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "claim your pen name", hidden: true }));
+
+    await waitFor(() =>
+      expect(client.claimPenName).toHaveBeenCalledWith(
+        expect.objectContaining({ letters: { weekly: true, daily: true } }),
+      ),
+    );
   });
 
   it("claim failures render generic copy with no taken/free oracle", async () => {

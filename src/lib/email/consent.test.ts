@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CONSENT_COPY_VERSION,
   mintUnsubscribeToken,
+  signupConsentMetadata,
   verifyUnsubscribeToken,
 } from "./consent";
 
@@ -49,5 +50,38 @@ describe("lifecycle unsubscribe tokens (plan 21)", () => {
 
   it("freezes the consent copy version the ledger stamps", () => {
     expect(CONSENT_COPY_VERSION).toBe("lifecycle-v1");
+  });
+});
+
+// G1 amended 2026-12-12: signup grants stamp which claim-screen
+// boxes arrived, with the default-checked weekly flag, so EU
+// consent from the pre-checked box can be treated differently
+// later without rewriting history.
+describe("signup consent metadata", () => {
+  it("marks a weekly signup grant as default-checked", () => {
+    expect(signupConsentMetadata({ weekly: true, daily: false })).toEqual({
+      signup: true,
+      defaultCheckedWeekly: true,
+      weekly: true,
+      daily: false,
+    });
+  });
+
+  it("records both boxes when daily was ticked too", () => {
+    expect(signupConsentMetadata({ weekly: true, daily: true })).toEqual({
+      signup: true,
+      defaultCheckedWeekly: true,
+      weekly: true,
+      daily: true,
+    });
+  });
+
+  it("never marks default-checked when weekly was not submitted", () => {
+    expect(signupConsentMetadata({ weekly: false, daily: true })).toEqual({
+      signup: true,
+      defaultCheckedWeekly: false,
+      weekly: false,
+      daily: true,
+    });
   });
 });

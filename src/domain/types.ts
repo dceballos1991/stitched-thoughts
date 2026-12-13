@@ -160,18 +160,38 @@ export type LifecycleStream =
   | "bound-month"
   | "product-notes";
 
-/** Today's Line letter cadence; `weekly` is the ticked default once a writer opts in (G1). */
+/**
+ * Today's Line letter cadence; `weekly` is the ticked default once a
+ * writer opts in (G1). G1 amended 2026-12-12 by founder: at the
+ * pen-name claim screen the weekly letter box is pre-checked (the
+ * one screen where a stream may be preselected); see `SignupLetters`.
+ */
 export type LineCadence = "off" | "weekly" | "daily";
+
+/**
+ * The two letters boxes at pen-name claim (G1 as amended 2026-12-12):
+ * `weekly` starts pre-checked, `daily` unticked. The domain keeps a
+ * single cadence, so both ticked maps to `daily` — daily includes
+ * the weekly letter and never sends twice (`signupCadence` in
+ * rules.ts). Unchecking both records nothing.
+ */
+export type SignupLetters = {
+  weekly: boolean;
+  daily: boolean;
+};
 
 /** The writer's chosen send window in their claimed timezone (D-16); never preselected (G1). */
 export type LifecycleWindow = "morning" | "evening";
 
 /**
  * One writer's lifecycle email preferences (plan 21): every stream
- * defaults off, unticked at claim, never bundled with terms or the
- * 16+ attestation. `pausedUntil` (a local spool day, YYYY-MM-DD)
- * pauses sends without withdrawing consent. The default value lives
- * in rules.ts (`DEFAULT_EMAIL_PREFERENCES`).
+ * defaults off and is never bundled with terms or the 16+
+ * attestation. At claim the weekly letter box alone starts
+ * pre-checked (G1 amended 2026-12-12 by founder; see
+ * `SignupLetters`); every other stream starts unticked.
+ * `pausedUntil` (a local spool day, YYYY-MM-DD) pauses sends
+ * without withdrawing consent. The default value lives in
+ * rules.ts (`DEFAULT_EMAIL_PREFERENCES`).
  */
 export type EmailPreferences = {
   lineCadence: LineCadence;

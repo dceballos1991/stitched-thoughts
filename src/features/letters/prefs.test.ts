@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_EMAIL_PREFERENCES } from "@/domain/rules";
 import type { EmailPreferences } from "@/domain/types";
 import {
-  claimPreferencesToSave,
-  isDefaultEmailPreferences,
+  SIGNUP_DEFAULT_LETTERS,
   isPausedOn,
   lineWindowMissing,
   localDateIso,
   pauseForAMonth,
   sameEmailPreferences,
+  signupEmailPreferences,
 } from "./prefs";
 
 function prefs(patch: Partial<EmailPreferences> = {}): EmailPreferences {
@@ -16,9 +16,7 @@ function prefs(patch: Partial<EmailPreferences> = {}): EmailPreferences {
 }
 
 describe("letters prefs helpers", () => {
-  it("detects the all-off default and field equality", () => {
-    expect(isDefaultEmailPreferences(prefs())).toBe(true);
-    expect(isDefaultEmailPreferences(prefs({ digest: true }))).toBe(false);
+  it("detects field equality", () => {
     expect(sameEmailPreferences(prefs({ invites: true }), prefs({ invites: true }))).toBe(true);
     expect(
       sameEmailPreferences(
@@ -42,18 +40,35 @@ describe("letters prefs helpers", () => {
     expect(isPausedOn(prefs(), "2026-06-10")).toBe(false);
   });
 
-  it("never saves a windowless line tick from the claim offer", () => {
-    const ticked = prefs({ lineCadence: "weekly", digest: true });
-    expect(lineWindowMissing(ticked)).toBe(true);
-    expect(claimPreferencesToSave(ticked)).toEqual(
-      prefs({ lineCadence: "off", digest: true }),
+  it("reads a windowless line tick as missing its window", () => {
+    expect(lineWindowMissing(prefs({ lineCadence: "weekly" }))).toBe(true);
+    expect(
+      lineWindowMissing(prefs({ lineCadence: "daily", lineWindow: "evening" })),
+    ).toBe(false);
+    expect(lineWindowMissing(prefs())).toBe(false);
+  });
+});
+
+describe("signup letters (G1 amended 2026-12-12)", () => {
+  it("opens weekly pre-checked and daily unticked", () => {
+    expect(SIGNUP_DEFAULT_LETTERS).toEqual({ weekly: true, daily: false });
+  });
+
+  it("maps the submitted boxes to the recorded preferences", () => {
+    // Claim with defaults: weekly recorded, windowless.
+    expect(signupEmailPreferences({ weekly: true, daily: false })).toEqual(
+      prefs({ lineCadence: "weekly" }),
     );
-    const chosen = prefs({
-      lineCadence: "daily",
-      lineWindow: "evening",
-      digest: true,
-    });
-    expect(lineWindowMissing(chosen)).toBe(false);
-    expect(claimPreferencesToSave(chosen)).toEqual(chosen);
+    // Both ticked is daily (daily includes the weekly letter).
+    expect(signupEmailPreferences({ weekly: true, daily: true })).toEqual(
+      prefs({ lineCadence: "daily" }),
+    );
+    expect(signupEmailPreferences({ weekly: false, daily: true })).toEqual(
+      prefs({ lineCadence: "daily" }),
+    );
+    // Neither ticked is the all-off default: nothing recorded.
+    expect(signupEmailPreferences({ weekly: false, daily: false })).toEqual(
+      DEFAULT_EMAIL_PREFERENCES,
+    );
   });
 });

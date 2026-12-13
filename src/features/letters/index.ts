@@ -7,11 +7,11 @@ export {
 } from "./letter-preferences";
 export { ClaimLettersOffer } from "./claim-letters-offer";
 export {
-  claimPreferencesToSave,
-  isDefaultEmailPreferences,
+  SIGNUP_DEFAULT_LETTERS,
   isPausedOn,
   lineWindowMissing,
   localDateIso,
   pauseForAMonth,
   sameEmailPreferences,
+  signupEmailPreferences,
 } from "./prefs";

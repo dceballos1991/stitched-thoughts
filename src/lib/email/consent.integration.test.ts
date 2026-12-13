@@ -7,6 +7,7 @@ import {
   grantConsent,
   readConsent,
   setPreferences,
+  signupConsentMetadata,
   withdrawConsent,
 } from "./consent";
 import { emailHmacFor } from "./suppression";
@@ -215,6 +216,62 @@ describeDb("plan 21 consent ledger against local Postgres", () => {
     expect(off.lineWindow).toBeNull();
     expect(await readConsent(deps, userId, "line")).toBe(false);
     expect(await getPreferences(deps, userId)).toEqual(DEFAULT_EMAIL_PREFERENCES);
+  });
+
+  it("signup writes source signup with default-checked metadata, windowless", async () => {
+    const userId = await makeUser();
+    const deps = { sql: app.sql };
+    const letters = { weekly: true, daily: false };
+    const saved = await setPreferences(
+      deps,
+      userId,
+      prefs({ lineCadence: "weekly" }),
+      {
+        source: "signup",
+        locale: "en",
+        emailHmac: hmacFor(userId),
+        metadata: signupConsentMetadata(letters),
+      },
+    );
+    expect(saved.lineCadence).toBe("weekly");
+    expect(saved.lineWindow).toBeNull();
+    expect(await readConsent(deps, userId, "line")).toBe(true);
+    expect(await getPreferences(deps, userId)).toEqual(
+      prefs({ lineCadence: "weekly" }),
+    );
+    const rows = (await app.sql`
+      SELECT source, "window", metadata FROM email_consents
+      WHERE user_id = ${userId} AND stream = 'line'
+    `) as {
+      source: string;
+      window: string | null;
+      metadata: Record<string, unknown> | null;
+    }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.source).toBe("signup");
+    expect(rows[0]?.window).toBeNull();
+    expect(rows[0]?.metadata).toEqual({
+      signup: true,
+      defaultCheckedWeekly: true,
+      weekly: true,
+      daily: false,
+    });
+    // The grant event itself carries the metadata back out.
+    const event = await grantConsent(deps, {
+      userId,
+      emailHmac: hmacFor(userId),
+      stream: "line",
+      source: "signup",
+      locale: "en",
+      metadata: signupConsentMetadata(letters),
+    });
+    expect(event.source).toBe("signup");
+    expect(event.metadata).toEqual({
+      signup: true,
+      defaultCheckedWeekly: true,
+      weekly: true,
+      daily: false,
+    });
   });
 
   it("the ledger refuses DELETE for app_runtime (append-only grant)", async () => {

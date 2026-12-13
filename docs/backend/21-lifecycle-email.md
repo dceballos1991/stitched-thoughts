@@ -42,7 +42,21 @@ G1 adopts the chair's recommendations: text-free at launch with the
 named-quote tier not built now (§7.1B); weekly is the ticked default
 when a writer ticks the line letter, daily is a one-tap upgrade, and
 neither is preselected (§7.2A); the writer chooses morning or evening
-with no preselected window (§7.3A); a knotted thread rides the digest,
+with no preselected window (§7.3A).
+**G1 amended 2026-12-12 by founder: weekly pre-checked at signup.**
+At the pen-name claim screen (and nowhere else) the weekly letter
+box starts pre-checked and the daily line box unticked; submitting
+the pen name records the chosen cadence through the consent ledger
+as source `signup`, stamped with metadata marking the
+default-checked weekly box (`defaultCheckedWeekly`), so EU consent
+from that box can be treated differently later. The boxes are a
+pair over the single-cadence model: ticking daily keeps weekly
+ticked, unticking weekly unticks daily, and both ticked records
+`daily` (daily includes the weekly letter; never two sends).
+Unticking both records nothing. The signup grant carries no window
+(no pickers at claim); the writer chooses morning or evening on
+/me, where the preference centre already refuses windowless saves.
+A knotted thread rides the digest,
 never a standalone mail (§7.4A); at most two capacity-gated return
 touches, day 14 factual and day 30 a downgrade offer, then silence,
 with the day-14 kill switch (§7.5A); SQL cohorts are the measurement
@@ -130,7 +144,12 @@ digest consenters; `invites` consent gates the 48h invite prompt;
 
 ```ts
 export type ConsentSource =
-  | "claim" | "preference-centre" | "unsubscribe-link" | "one-click";
+  | "claim" | "signup" | "preference-centre" | "unsubscribe-link" | "one-click";
+  // "signup" added 2026-12-12 with the G1 amendment above: the
+  // claim-screen boxes, written by the claim action through
+  // setPreferences with metadata { signup, defaultCheckedWeekly,
+  // weekly, daily } on the grant row (email_consents.metadata,
+  // jsonb, null elsewhere).
 export const CONSENT_COPY_VERSION = "lifecycle-v1";
 export type ConsentEvent = {
   stream: LifecycleStream;

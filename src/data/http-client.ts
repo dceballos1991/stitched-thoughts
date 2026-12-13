@@ -25,6 +25,7 @@ import type {
   PublicStats,
   SearchQuery,
   SearchResults,
+  SignupLetters,
   Stitch,
   Thread,
   YourMoveHead,
@@ -230,6 +231,7 @@ export type HttpTransport = {
     acceptTerms: true;
     ageAttestation: true;
     turnstileToken: string;
+    letters?: SignupLetters;
   }): Promise<void>;
   checkPenNameAvailability(penName: string, turnstileToken: string): Promise<{ available: boolean }>;
   requestMagicLink(input: { email: string; turnstileToken: string }): Promise<void>;

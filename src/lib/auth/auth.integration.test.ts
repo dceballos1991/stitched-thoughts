@@ -140,6 +140,7 @@ async function claimFor(
   signedIn: SignedIn,
   penName: string,
   timezone = "Europe/London",
+  letters?: { weekly: boolean; daily: boolean },
 ): Promise<void> {
   await claimActions.claimPenName(
     {
@@ -149,6 +150,7 @@ async function claimFor(
       acceptTerms: true,
       ageAttestation: true,
       turnstileToken: "test-token",
+      ...(letters !== undefined ? { letters } : {}),
     },
     signedIn.headers,
   );
@@ -310,6 +312,83 @@ describeDb("plan 03 auth integration", () => {
       sql,
     );
     expect(required.userId).toBe(signedIn.userId);
+  });
+
+  // G1 amended 2026-12-12: the claim-screen letters boxes ride the
+  // claim and record through the consent ledger as source signup.
+  it("claim with the default weekly box records a signup weekly grant", async () => {
+    const signedIn = await signInFresh(freshEmail("signupweekly"));
+    await claimFor(signedIn, "SignupWeekly", "Europe/London", {
+      weekly: true,
+      daily: false,
+    });
+    const consents = (await sql`
+      select source, "window", metadata from email_consents
+      where user_id = ${signedIn.userId}
+    `) as {
+      source: string;
+      window: string | null;
+      metadata: Record<string, unknown> | null;
+    }[];
+    expect(consents).toHaveLength(1);
+    expect(consents[0]?.source).toBe("signup");
+    expect(consents[0]?.window).toBeNull();
+    expect(consents[0]?.metadata).toEqual({
+      signup: true,
+      defaultCheckedWeekly: true,
+      weekly: true,
+      daily: false,
+    });
+    const prefsRows = (await sql`
+      select line_cadence, line_window from email_preferences
+      where user_id = ${signedIn.userId}
+    `) as { line_cadence: string; line_window: string | null }[];
+    expect(prefsRows).toHaveLength(1);
+    expect(prefsRows[0]?.line_cadence).toBe("weekly");
+    expect(prefsRows[0]?.line_window).toBeNull();
+  });
+
+  it("claim with both boxes unticked records no consent", async () => {
+    const signedIn = await signInFresh(freshEmail("signupnone"));
+    await claimFor(signedIn, "SignupNone", "Europe/London", {
+      weekly: false,
+      daily: false,
+    });
+    const consents = await sql`
+      select id from email_consents where user_id = ${signedIn.userId}
+    `;
+    expect(consents).toHaveLength(0);
+    const prefsRows = await sql`
+      select user_id from email_preferences where user_id = ${signedIn.userId}
+    `;
+    expect(prefsRows).toHaveLength(0);
+  });
+
+  it("claim with daily ticked records the daily cadence", async () => {
+    const signedIn = await signInFresh(freshEmail("signupdaily"));
+    await claimFor(signedIn, "SignupDaily", "Europe/London", {
+      weekly: true,
+      daily: true,
+    });
+    const prefsRows = (await sql`
+      select line_cadence from email_preferences
+      where user_id = ${signedIn.userId}
+    `) as { line_cadence: string }[];
+    expect(prefsRows[0]?.line_cadence).toBe("daily");
+    const consents = (await sql`
+      select source, metadata from email_consents
+      where user_id = ${signedIn.userId}
+    `) as {
+      source: string;
+      metadata: Record<string, unknown> | null;
+    }[];
+    expect(consents).toHaveLength(1);
+    expect(consents[0]?.source).toBe("signup");
+    expect(consents[0]?.metadata).toMatchObject({
+      defaultCheckedWeekly: true,
+      weekly: true,
+      daily: true,
+    });
   });
 
   it("refuses claim without the literal-true attestation and writes no row", async () => {

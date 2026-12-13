@@ -5302,3 +5302,46 @@ Verification (w2-me): `npm run check` exit 0, zero warnings;
 after Playwright captures at 390 and 1280, light and dark, under
 `wave2/w2-me/` (signed-in sim account with one published opening).
 No new tokens.
+
+## email-optin: letters boxes at pen-name claim (2026-12-12)
+
+G1 amended 2026-12-12 by founder: weekly pre-checked at signup.
+The claim screen now shows two light boxes — "a weekly letter."
+(pre-checked) and "a daily line." (unticked) — with the helper
+"words from the desk. change anytime on your page." Link-free, no
+cadence/window pickers, no digest box; the old WP-D claim offer
+(line tick + cadence + window + digest rows) is replaced by
+`ClaimLettersOffer` over `SignupLetters { weekly, daily }`.
+
+Choice recorded (single-cadence model): the boxes are a pair.
+Ticking daily keeps weekly ticked; unticking weekly unticks
+daily. Both ticked records cadence `daily` — daily includes the
+weekly letter, so the pair never sends two line letters and the
+ledger holds one line row. Neither ticked records nothing.
+
+Wiring: the boxes ride `claimPenName` (`letters`) in both modes.
+HTTP: `claim-action.ts` coerces them to literal booleans, maps
+them with `signupCadence`, resolves the grant HMAC through the
+my_email definer before the profile transaction, then — after
+the claim lands — writes through `consent.setPreferences` (the
+single writer for both stores) with source `signup` and metadata
+`{ signup, defaultCheckedWeekly, weekly, daily }` on the grant
+row (`email_consents.metadata`, new nullable jsonb; source CHECK
+gains `signup`). `defaultCheckedWeekly` marks that weekly arrived
+through the pre-checked box, so EU consent from that box can be
+treated differently later without rewriting history. The grant
+is windowless by design: the writer picks morning or evening on
+/me, whose centre already refuses windowless saves (the enqueue
+morning default for a null window is pre-existing send-jobs
+behaviour). Letters never block a claim: no HMAC or a failed
+ledger write skips the grant. The dialog's old post-claim
+`setEmailPreferences` save (which stamped source
+"preference-centre") is removed.
+Sim: the sim dialog shows the same boxes; `signIn`/`claimPenName`
+record the cadence into the writer's in-memory preferences on a
+first claim (a returning sim writer keeps held preferences),
+and /me reflects it through the same centre. The fake test
+client mirrors the mapping. `resolveGrantHmacForWriter` and
+`localeFromAcceptLanguage` moved from preferences/core.ts into
+consent.ts (core re-exports them) so the claim action resolves
+signup HMACs through the same single path.

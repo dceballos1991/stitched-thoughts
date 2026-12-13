@@ -6,7 +6,9 @@
 //  - http: email -> sent -> (03's continue page) -> claim -> done.
 //    The claim step carries the required 16+ attestation ("I am 16
 //    or older.", literal true in claimPenName), the terms checkbox,
-//    a timezone select and the read-languages control; availability
+//    the two letters boxes (weekly pre-checked, G1 amended
+//    2026-12-12), a timezone select and the read-languages control;
+//    availability
 //    and claim failures render generic 04 copy with no taken/free
 //    oracle. Turnstile renders only when a real site key is set;
 //    with no secret configured server-side the token is empty.
@@ -18,12 +20,11 @@ import Link from "next/link";
 import { Check } from "lucide-react";
 import { useClient, useClientMode, useSignInGate, useStitched } from "@/data/provider";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
-import { countGraphemes, DEFAULT_EMAIL_PREFERENCES, normalizePenName, validatePenName } from "@/domain/rules";
-import type { EmailPreferences } from "@/domain/types";
+import { countGraphemes, normalizePenName, validatePenName } from "@/domain/rules";
+import type { SignupLetters } from "@/domain/types";
 import {
   ClaimLettersOffer,
-  claimPreferencesToSave,
-  isDefaultEmailPreferences,
+  SIGNUP_DEFAULT_LETTERS,
 } from "@/features/letters";
 import {
   Button,
@@ -165,6 +166,7 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
   const inputId = useId();
   const errorId = `${inputId}-error`;
   const [name, setName] = useState("");
+  const [letters, setLetters] = useState<SignupLetters>({ ...SIGNUP_DEFAULT_LETTERS });
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -174,6 +176,7 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
 
   const resetForm = useCallback(() => {
     setName("");
+    setLetters({ ...SIGNUP_DEFAULT_LETTERS });
     setTouched(false);
     setAttempted(false);
     setFailed(null);
@@ -217,7 +220,7 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
     setBusy(true);
     setFailed(null);
     void client
-      .signIn({ penName: trimmed })
+      .signIn({ penName: trimmed, letters })
       .then(() => {
         sound?.play("signin");
         closeClaimed();
@@ -259,6 +262,7 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
           3 to 20 characters. this is how named stitches are signed. you can always write anonymously.
         </FieldDescription>
       </Field>
+      <ClaimLettersOffer value={letters} onChange={setLetters} />
       <div className="flex items-center justify-end gap-2">
         <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
         <Button
@@ -426,7 +430,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
   const [readLanguages, setReadLanguages] = useState<string[]>([]);
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [ageAttested, setAgeAttested] = useState(false);
-  const [letters, setLetters] = useState<EmailPreferences>({ ...DEFAULT_EMAIL_PREFERENCES });
+  const [letters, setLetters] = useState<SignupLetters>({ ...SIGNUP_DEFAULT_LETTERS });
   const [busy, setBusy] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const timezones = useMemo(() => timezoneOptions(), []);
@@ -440,7 +444,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
     setClaimError(null);
     setAcceptTerms(false);
     setAgeAttested(false);
-    setLetters({ ...DEFAULT_EMAIL_PREFERENCES });
+    setLetters({ ...SIGNUP_DEFAULT_LETTERS });
     setBusy(false);
   }, []);
   const { open, handleOpenChange, closeClaimed, gateNote } = useSignInOpener(props, resetForm);
@@ -502,14 +506,13 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
         acceptTerms: true,
         ageAttestation: true,
         turnstileToken,
+        // The letters boxes ride the claim itself: the server
+        // records them through the consent ledger as source
+        // "signup" (neither ticked records nothing), and letters
+        // never block the claim.
+        letters,
       })
       .then(() => {
-        // Letters opt-in rides the claim's success path but never
-        // blocks it (WP-D hook): unticked saves nothing.
-        const toSave = claimPreferencesToSave(letters);
-        if (!isDefaultEmailPreferences(toSave)) {
-          void client.setEmailPreferences?.(toSave).catch(() => undefined);
-        }
         // No success sound unless sound is on (D-18): the provider
         // gates play() on the setting, so off stays silent.
         sound?.play("signin");
