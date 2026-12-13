@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
@@ -174,7 +174,7 @@ describe("RecordCalendar", () => {
     overrides: {
       keptDates?: string[];
       fromDate?: string;
-      freezesLeft?: number;
+      restDaysLeft?: number;
       statsByDate?: Map<string, { date: string; words: number; stitches: number; threadsOpened: number }>;
     } = {},
   ) {
@@ -183,13 +183,13 @@ describe("RecordCalendar", () => {
         keptDates={overrides.keptDates ?? keptDates}
         today="2026-12-05"
         fromDate={overrides.fromDate ?? "2026-12-01"}
-        freezesLeft={overrides.freezesLeft ?? 2}
+        restDaysLeft={overrides.restDaysLeft ?? 2}
         statsByDate={overrides.statsByDate}
       />,
     );
   }
 
-  it("draws each state as its own mark under its day number", () => {
+  it("draws each state as its own mark, numbers only on today and the selected day", () => {
     const { container } = renderCalendar();
     const kept = mark(container, "2026-12-01");
     expect(kept.className).toContain("bg-ink");
@@ -212,9 +212,13 @@ describe("RecordCalendar", () => {
     expect(future.className).not.toContain("bg-seal");
     expect(future.className).not.toContain("border");
 
-    // Day numbers sit over the marks.
+    // Day numbers show only on today and the selected day: an
+    // unselected day's number sits invisible over its mark, while
+    // today's (the settled default) stands visible.
     const dayOne = screen.getByRole("button", { name: /december 1, kept/ });
-    expect(dayOne.textContent).toContain("1");
+    expect(dayOne.querySelector('span[aria-hidden="true"]')?.className).toContain("invisible");
+    const todayButton = screen.getByRole("button", { name: /december 5, kept/ });
+    expect(todayButton.querySelector('span[aria-hidden="true"]')?.className).not.toContain("invisible");
   });
 
   it("marks a kept today with the seal", () => {
@@ -226,18 +230,22 @@ describe("RecordCalendar", () => {
   it("gives the grid a text equivalent for every accountable day", () => {
     renderCalendar();
     expect(screen.getByText("december 1, kept")).toBeTruthy();
-    expect(screen.getByText("december 2, bridged")).toBeTruthy();
+    expect(screen.getByText("december 2, rested")).toBeTruthy();
     expect(screen.getByText("december 4, not kept")).toBeTruthy();
     expect(screen.queryByText("december 6, future")).toBeNull();
-    expect(screen.getByText("december 2026: 2 kept, 2 bridged, 1 not kept.")).toBeTruthy();
+    expect(screen.getByText("december 2026: 2 kept, 2 rested, 1 not kept.")).toBeTruthy();
   });
 
-  it("heads the grid with weekday initials and shows the freezes line in the panel area", () => {
+  it("heads the grid with weekday letters and shows the rest line in the panel area", () => {
     renderCalendar();
     expect(screen.getByText("w")).toBeTruthy();
     expect(screen.getByText("f")).toBeTruthy();
     const sheet = screen.getByTestId("record-sheet");
-    expect(within(sheet).getByText("2 freezes left this month.")).toBeTruthy();
+    /* No card container and no month strip: the sheet is bare. */
+    expect(sheet.className).not.toContain("border");
+    expect(sheet.className).not.toContain("bg-paper-raised");
+    expect(screen.queryByText(/touch a month to read it/)).toBeNull();
+    expect(within(sheet).getByText("2 rest days left this month.")).toBeTruthy();
   });
 
   it("leaves days before the account existed blank (R3)", () => {
@@ -251,28 +259,30 @@ describe("RecordCalendar", () => {
     expect(screen.queryByRole("button", { name: /december 1/ })).toBeNull();
   });
 
-  it("stands the vertical legend open, with bridged never frozen", () => {
+  it("stands the vertical legend open, with rested spelled out and no freeze words", () => {
     renderCalendar();
     const legend = screen.getByTestId("record-legend");
     expect(within(legend).getByText("kept.")).toBeTruthy();
     expect(within(legend).getByText("you wrote that day.")).toBeTruthy();
     expect(within(legend).getByText("today, kept.")).toBeTruthy();
     expect(within(legend).getByText("the seal marks today.")).toBeTruthy();
-    expect(within(legend).getByText("bridged.")).toBeTruthy();
-    expect(within(legend).getByText("a freeze covered the day.")).toBeTruthy();
+    expect(within(legend).getByText("rested.")).toBeTruthy();
+    expect(within(legend).getByText("a rest day covered it.")).toBeTruthy();
     expect(within(legend).getByText("not kept.")).toBeTruthy();
     expect(within(legend).getByText("nothing written.")).toBeTruthy();
     expect(within(legend).getByText("still to come.")).toBeTruthy();
     expect(within(legend).getByText("the day is ahead.")).toBeTruthy();
+    expect(within(legend).getByText("two rest days a month, so one missed day never breaks your run.")).toBeTruthy();
     expect(legend.textContent).not.toContain("frozen");
+    expect(legend.textContent).not.toContain("freeze");
     expect(screen.queryByRole("button", { name: "what the marks mean." })).toBeNull();
   });
 
   it("settles the tapped day's private record in the day panel", async () => {
     const statsByDate = new Map([
       ["2026-12-01", { date: "2026-12-01", words: 12, stitches: 2, threadsOpened: 1 }],
-      // Seeded on a bridged day on purpose: the state must lead, so
-      // the panel never reads a bridged day as kept.
+      // Seeded on a rested day on purpose: the state must lead, so
+      // the panel never reads a rested day as kept.
       ["2026-12-02", { date: "2026-12-02", words: 9, stitches: 1, threadsOpened: 1 }],
     ]);
     renderCalendar({ statsByDate });
@@ -282,9 +292,9 @@ describe("RecordCalendar", () => {
     expect(within(panel).getByText("december 1, kept.")).toBeTruthy();
     expect(within(panel).getByText("12 words written · 2 stitches · 1 thread opened.")).toBeTruthy();
 
-    await user.hover(screen.getByRole("button", { name: /december 2, bridged/ }));
-    expect(within(panel).getByText("december 2, bridged.")).toBeTruthy();
-    expect(within(panel).getByText("a freeze covered the day.")).toBeTruthy();
+    await user.hover(screen.getByRole("button", { name: /december 2, rested/ }));
+    expect(within(panel).getByText("december 2, rested.")).toBeTruthy();
+    expect(within(panel).getByText("a rest day covered it.")).toBeTruthy();
     expect(panel.textContent).not.toContain("9 words");
   });
 
@@ -297,7 +307,7 @@ describe("RecordCalendar", () => {
     expect(within(panel).getByText("nothing written that day.")).toBeTruthy();
   });
 
-  it("reads months from the strip and bounds the chevrons at the first kept month", async () => {
+  it("moves months by arrows, swipe and keys, bounded at the first kept month", async () => {
     renderCalendar({
       keptDates: ["2026-11-30", "2026-12-01", "2026-12-05"],
       fromDate: "2026-11-30",
@@ -305,13 +315,27 @@ describe("RecordCalendar", () => {
     const user = userEvent.setup();
     expect(screen.getByRole("button", { name: "previous month." }).hasAttribute("disabled")).toBe(false);
     expect(screen.getByRole("button", { name: "next month." }).hasAttribute("disabled")).toBe(true);
-    await user.click(screen.getByRole("button", { name: "november 2026, 1 kept day." }));
+    await user.click(screen.getByRole("button", { name: "previous month." }));
     expect(screen.getByRole("heading", { name: "november 2026" })).toBeTruthy();
     const panel = screen.getByTestId("day-panel");
     expect(within(panel).getByText("november 30, kept.")).toBeTruthy();
     expect(within(panel).getByText("you wrote that day.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "previous month." }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "next month." }).hasAttribute("disabled")).toBe(false);
+
+    /* Swipe left on the grid turns to the next month. */
+    const track = screen.getByTestId("record-track");
+    fireEvent.pointerDown(track, { pointerId: 1, clientX: 200, button: 0, pointerType: "touch" });
+    fireEvent.pointerMove(track, { pointerId: 1, clientX: 110, pointerType: "touch" });
+    fireEvent.pointerUp(track, { pointerId: 1, clientX: 100, pointerType: "touch" });
+    expect(screen.getByRole("heading", { name: "december 2026" })).toBeTruthy();
+
+    /* Arrow keys turn months while a day holds focus. */
+    await user.click(screen.getByRole("button", { name: /december 1, kept/ }));
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("heading", { name: "november 2026" })).toBeTruthy();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("heading", { name: "december 2026" })).toBeTruthy();
   });
 });
 
@@ -320,16 +344,16 @@ describe("MePage", () => {
     const { client } = makeClient(baseState());
     renderMe(client);
     expect(screen.getByRole("heading", { name: "late_ferry" })).toBeTruthy();
-    expect(screen.getByText("10 kept days since december 2026.")).toBeTruthy();
+    expect(screen.getByText("10 kept days.")).toBeTruthy();
     /* R3: kept-days count only; no streak language anywhere. */
     expect(screen.queryByText(/in a row/)).toBeNull();
-    expect(screen.getByText("2 freezes left this month.")).toBeTruthy();
+    expect(screen.getByText("2 rest days left this month.")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "kept days" })).toBeNull();
     expect(screen.queryByRole("link", { name: "your hand" })).toBeNull();
     expect(screen.queryByRole("link", { name: "languages i read" })).toBeNull();
     /* The legend stands open under the grid. */
     const legend = screen.getByTestId("record-legend");
-    expect(within(legend).getByText("bridged.")).toBeTruthy();
+    expect(within(legend).getByText("rested.")).toBeTruthy();
     /* Zero yearly parts hide: only kept days this year. */
     expect(await screen.findByText("this year: 10 kept days.")).toBeTruthy();
   });
@@ -359,7 +383,7 @@ describe("MePage", () => {
       baseState({ me: makeMe({ keptDates: dec([11]), following: [], keeps: [] }) }),
     );
     renderMe(client);
-    expect(screen.getByText("1 kept day since december 2026.")).toBeTruthy();
+    expect(screen.getByText("1 kept day.")).toBeTruthy();
     expect(await screen.findByText("this year: 1 kept day.")).toBeTruthy();
     expect(screen.queryByText(/in a row/)).toBeNull();
   });
@@ -371,7 +395,7 @@ describe("MePage", () => {
     const { container } = renderMe(client);
     const today = container.querySelector('span[data-date="2026-12-11"]');
     expect(today?.className).toContain("bg-seal");
-    expect(screen.getByText("3 kept days since december 2026.")).toBeTruthy();
+    expect(screen.getByText("3 kept days.")).toBeTruthy();
     expect(await screen.findByText("this year: 3 kept days.")).toBeTruthy();
   });
 
@@ -403,15 +427,14 @@ describe("MePage", () => {
     expect(screen.queryByRole("link", { name: "moth" })).toBeNull();
   });
 
-  it("offers the hand pad from the identity block when no mark is drawn", async () => {
+  it("keeps the top bare when no mark is drawn", () => {
     const { client } = makeClient(baseState());
     renderMe(client);
-    expect(screen.getByText("your hand mark signs your named stitches.")).toBeTruthy();
+    expect(screen.getByText("10 kept days.")).toBeTruthy();
     expect(screen.queryByRole("img", { name: "late_ferry's hand mark" })).toBeNull();
     expect(screen.queryByRole("button", { name: "redraw your hand mark" })).toBeNull();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "draw it." }));
-    expect(await screen.findByText("your hand mark")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "draw it." })).toBeNull();
+    expect(screen.queryByText("your hand mark signs your named stitches.")).toBeNull();
   });
 
   it("shows the drawn hand beside the name and taps through to the pad", async () => {

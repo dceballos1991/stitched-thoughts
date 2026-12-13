@@ -1,11 +1,11 @@
 "use client";
 
 // /me: one calm column. Identity first (pen name, hand mark, one
-// summary line), then the kept-days record sheet, then your writing,
+// short line), then the kept-days record, then your writing,
 // kept threads and following as quiet lists with worded counts.
 // Everything configurable — hand editing, languages, letters,
-// account, safety, sign out — lives on /settings; the hand pad alone
-// opens right here, from the identity block. Data rides owner-only
+// account, safety, sign out — lives on /settings; the hand pad
+// opens right here only to redraw a drawn mark. Data rides owner-only
 // seams: useProfilePage for named threads, fetchThread for keeps,
 // getPrivateStats for the day record, fetchMyAnonymousThreads in
 // parallel but shown only once recent auth allows it. Snapshot-first
@@ -655,17 +655,11 @@ export function MePage(): ReactNode {
   const myCards = myProfile.profile?.threads ?? [];
   const fromDate = me.keptDates.length > 0 ? [...me.keptDates].sort()[0] : today;
 
-  // One-line identity summary.
-  const since =
-    me.keptDates.length > 0
-      ? new Date(Number(fromDate.slice(0, 4)), Number(fromDate.slice(5, 7)) - 1, 1)
-          .toLocaleDateString("en-US", { month: "long", year: "numeric" })
-          .toLowerCase()
-      : null;
+  // One short line under the name.
   const summary =
     kept.total === 0
       ? "no days kept yet."
-      : `${plural(kept.total, "kept day", "kept days")} since ${since}.`;
+      : `${plural(kept.total, "kept day", "kept days")}.`;
 
   // This-year line under the record. Zero parts hide: a fresh year
   // reads as silence, not a row of zeros.
@@ -692,10 +686,10 @@ export function MePage(): ReactNode {
 
   return (
     <div className="flex flex-col gap-10">
-      {/* Identity: name, hand mark, one summary line. The hand pad
-          opens right here; editing beyond redraw lives in /settings. */}
+      {/* Identity, kept bare: the pen name (the hand mark beside
+          it, tap to redraw) and one short line. Drawing a first
+          mark lives in /settings. */}
       <header className="flex flex-col gap-4">
-        <Text variant="micro">your page.</Text>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <Text as="h1" variant="display">
             {me.penName}
@@ -714,24 +708,10 @@ export function MePage(): ReactNode {
         <Text variant="meta" className="text-ink-soft">
           {summary}
         </Text>
-        {me.handMark ? null : (
-          <Text variant="meta" className="text-ink-soft">
-            your hand mark signs your named stitches.{" "}
-            <Button
-              type="button"
-              variant="quiet"
-              size="sm"
-              className="h-auto min-h-0 px-0 py-0 align-baseline font-mono text-meta underline decoration-rule-strong underline-offset-4 hover:text-ink"
-              onClick={() => setHandOpen(true)}
-            >
-              draw it.
-            </Button>
-          </Text>
-        )}
         <HandMarkDialog open={handOpen} onOpenChange={setHandOpen} />
       </header>
 
-      {/* The record: year strip, month, day panel, legend. */}
+      {/* The record: month, day line, legend. */}
       <div className="flex flex-col gap-4">
         {kept.total === 0 ? (
           <div className="flex flex-col items-start gap-2">
@@ -745,7 +725,7 @@ export function MePage(): ReactNode {
           keptDates={me.keptDates}
           today={today}
           fromDate={fromDate}
-          freezesLeft={kept.freezesLeftThisMonth}
+          restDaysLeft={kept.freezesLeftThisMonth}
           statsByDate={statsByDate}
         />
         {yearlyLine !== null ? (
