@@ -1,13 +1,24 @@
 "use client";
 
-// The kept-days record: a year of month keys (jan..dec with kept
-// counts) over one month of numbered days and their marks, with a
-// selected-day panel and a vertical visual key that always stands.
-// Hover, focus or tap settles the day's private record in a sunken
-// panel under the grid. Month states replay the domain freeze walk
-// (chronological, so a past month never changes) stopped at each
-// month's own end. User words say "bridged", never "frozen".
-import { useMemo, useState, type ReactNode } from "react";
+// The kept-days record, minimalist: a month label with quiet
+// arrows over one month of small marks — ink dots for kept days,
+// hollow rings for rest days, faint dashes for days not kept —
+// headed by weekday letters (s m t w t f s) and with no day
+// numbers except today and the selected day. No card, border or
+// background; swipe (or the arrows, or the arrow keys) moves
+// between months, and tap, hover or focus settles the day's
+// quiet line under the grid. Month states replay the domain
+// freeze walk (chronological, so a past month never changes)
+// stopped at each month's own end. User words say "rest day",
+// never "freeze".
+import {
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { FREEZES_PER_MONTH } from "@/domain/rules";
 import type { PrivateDayStats } from "@/data/client";
@@ -16,7 +27,6 @@ import { IconButton, Text, cx } from "@/ui";
 type MonthDay = { date: string; state: "kept" | "bridged" | "missed" | "future" };
 
 const WEEKDAYS = ["s", "m", "t", "w", "t", "f", "s"] as const;
-const MONTH_SHORT = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"] as const;
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -40,10 +50,11 @@ function shiftDay(date: string, delta: number): string {
 
 /**
  * Every day of one month, or null when the month is still ahead.
- * Freezes are allocated with the domain walk (chronological, two
- * per month, only inside a run), stopped at the month's end — so a
- * past month reads exactly as it read when it was current. The
- * current month stops at today; an unkept today is still to come.
+ * Rest days are allocated with the domain walk (chronological,
+ * two per month, only inside a run), stopped at the month's
+ * end — so a past month reads exactly as it read when it was
+ * current. The current month stops at today; an unkept today is
+ * still to come.
  */
 function monthStates(keptDates: readonly string[], year: number, month: number, today: string): MonthDay[] | null {
   const key = monthKeyOf(year, month);
@@ -119,6 +130,7 @@ function monthLabelOf(year: number, month: number): string {
 function stateWord(state: MonthDay["state"]): string {
   if (state === "missed") return "not kept";
   if (state === "future") return "still to come";
+  if (state === "bridged") return "rested";
   return state;
 }
 
@@ -133,7 +145,7 @@ function DayMark({ day, today }: { day: MonthDay; today: string }): ReactNode {
       <span
         data-date={day.date}
         data-state={day.state}
-        className={isTodayKept ? "size-2.5 rounded-full bg-seal" : "size-2.5 rounded-full bg-ink"}
+        className={isTodayKept ? "size-2 rounded-full bg-seal" : "size-2 rounded-full bg-ink"}
       />
     );
   }
@@ -142,41 +154,42 @@ function DayMark({ day, today }: { day: MonthDay; today: string }): ReactNode {
       <span
         data-date={day.date}
         data-state={day.state}
-        className="size-2.5 rounded-full border border-ink bg-transparent"
+        className="size-2 rounded-full border border-ink bg-transparent"
       />
     );
   }
   if (day.state === "missed") {
-    return <span data-date={day.date} data-state={day.state} className="h-px w-2.5 bg-rule-strong" />;
+    return <span data-date={day.date} data-state={day.state} className="h-px w-2 bg-rule-strong" />;
   }
   return <span data-date={day.date} data-state={day.state} className="size-1 rounded-full bg-rule-strong" />;
 }
 
 function LegendSwatch({ state }: { state: "kept" | "today" | "bridged" | "missed" | "future" }): ReactNode {
   if (state === "kept") {
-    return <span aria-hidden="true" className="size-2.5 rounded-full bg-ink" />;
+    return <span aria-hidden="true" className="size-2 rounded-full bg-ink" />;
   }
   if (state === "today") {
-    return <span aria-hidden="true" className="size-2.5 rounded-full bg-seal" />;
+    return <span aria-hidden="true" className="size-2 rounded-full bg-seal" />;
   }
   if (state === "bridged") {
-    return <span aria-hidden="true" className="size-2.5 rounded-full border border-ink bg-transparent" />;
+    return <span aria-hidden="true" className="size-2 rounded-full border border-ink bg-transparent" />;
   }
   if (state === "missed") {
-    return <span aria-hidden="true" className="h-px w-2.5 bg-rule-strong" />;
+    return <span aria-hidden="true" className="h-px w-2 bg-rule-strong" />;
   }
   return <span aria-hidden="true" className="size-1 rounded-full bg-rule-strong" />;
 }
 
 /**
- * The visual key, always visible: each mark drawn at calendar size
- * beside its bold name and one-line meaning, like a graph legend.
+ * The visual key, always visible: each mark drawn at calendar
+ * size beside its bold name and one-line meaning, like a graph
+ * legend, with the rest-day allowance spelled out once.
  */
 export function RecordLegend(): ReactNode {
   const items: { state: "kept" | "today" | "bridged" | "missed" | "future"; label: string; meaning: string }[] = [
     { state: "kept", label: "kept.", meaning: "you wrote that day." },
     { state: "today", label: "today, kept.", meaning: "the seal marks today." },
-    { state: "bridged", label: "bridged.", meaning: "a freeze covered the day." },
+    { state: "bridged", label: "rested.", meaning: "a rest day covered it." },
     { state: "missed", label: "not kept.", meaning: "nothing written." },
     { state: "future", label: "still to come.", meaning: "the day is ahead." },
   ];
@@ -198,6 +211,9 @@ export function RecordLegend(): ReactNode {
           </li>
         ))}
       </ul>
+      <Text variant="meta" className="text-ink-faint">
+        two rest days a month, so one missed day never breaks your run.
+      </Text>
     </div>
   );
 }
@@ -210,8 +226,9 @@ function dayPanelLines(
   viewLabel: string,
   isCurrentMonth: boolean,
 ): { heading: string; meta: string | null } {
-  // The mark's state leads: only a kept day carries a written record,
-  // so a bridged day never reads as kept however the record is seeded.
+  // The mark's state leads: only a kept day carries a written
+  // record, so a rested day never reads as kept however the
+  // record is seeded.
   if (day !== undefined && day.state === "kept" && stats !== undefined) {
     return {
       heading: `${spokenDate(day.date)}, kept.`,
@@ -226,8 +243,8 @@ function dayPanelLines(
   }
   if (day !== undefined && day.state === "bridged") {
     return {
-      heading: `${spokenDate(day.date)}, bridged.`,
-      meta: "a freeze covered the day.",
+      heading: `${spokenDate(day.date)}, rested.`,
+      meta: "a rest day covered it.",
     };
   }
   if (day !== undefined && day.state === "missed") {
@@ -246,13 +263,13 @@ export function RecordCalendar({
   keptDates,
   today,
   fromDate,
-  freezesLeft,
+  restDaysLeft,
   statsByDate,
 }: {
   keptDates: readonly string[];
   today: string;
   fromDate: string;
-  freezesLeft: number;
+  restDaysLeft: number;
   statsByDate?: ReadonlyMap<string, PrivateDayStats>;
 }): ReactNode {
   const keptKey = keptDates.join(",");
@@ -274,22 +291,6 @@ export function RecordCalendar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keptKey, view.year, view.month, today]);
 
-  const yearCounts = useMemo(() => {
-    const list: { month: number; kept: number; selectable: boolean; ahead: boolean }[] = [];
-    for (let m = 1; m <= 12; m += 1) {
-      const key = monthKeyOf(view.year, m);
-      const states = monthStates(keptDates, view.year, m, today);
-      list.push({
-        month: m,
-        kept: states === null ? 0 : states.filter((day) => day.state === "kept").length,
-        selectable: states !== null && key >= fromKey,
-        ahead: states === null,
-      });
-    }
-    return list;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keptKey, view.year, today, fromKey]);
-
   const viewKey = monthKeyOf(view.year, view.month);
   const canPrev = viewKey > fromKey;
   const canNext = viewKey < currentKey;
@@ -304,6 +305,106 @@ export function RecordCalendar({
     }
     setView({ year, month: monthNumber });
     setSelectedDate(null);
+  };
+
+  // Swipe between months: the grid follows the pointer a little
+  // (with resistance past the turn threshold), then snaps back —
+  // or settles into the neighbouring month when the drag passes
+  // the threshold. Capture is taken only once the drag is real,
+  // so a plain tap still selects its day. The transform is
+  // written imperatively (no inline style object): the track
+  // carries the transition classes, the drag overrides them.
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ id: number; startX: number; captured: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const dragThreshold = (): number => {
+    const width = trackRef.current?.clientWidth ?? 0;
+    return width > 0 ? Math.max(40, width * 0.18) : 48;
+  };
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    dragRef.current = { id: event.pointerId, startX: event.clientX, captured: false };
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+    const drag = dragRef.current;
+    const track = trackRef.current;
+    if (drag === null || track === null || event.pointerId !== drag.id) {
+      return;
+    }
+    const dx = event.clientX - drag.startX;
+    if (!drag.captured) {
+      if (Math.abs(dx) < 8) {
+        return;
+      }
+      drag.captured = true;
+      try {
+        track.setPointerCapture(event.pointerId);
+      } catch {
+        /* capture is best-effort; moves still land on the track */
+      }
+    }
+    const threshold = dragThreshold();
+    const magnitude = Math.abs(dx);
+    const follow =
+      magnitude <= threshold
+        ? dx
+        : Math.sign(dx) * (threshold + (magnitude - threshold) * 0.35);
+    track.style.transition = "none";
+    track.style.transform = `translateX(${follow}px)`;
+  };
+
+  const endDrag = (event: PointerEvent<HTMLDivElement>): void => {
+    const drag = dragRef.current;
+    const track = trackRef.current;
+    if (drag === null || event.pointerId !== drag.id) {
+      return;
+    }
+    dragRef.current = null;
+    const dx = event.clientX - drag.startX;
+    if (track !== null) {
+      track.style.transition = "";
+      track.style.transform = "";
+    }
+    if (Math.abs(dx) >= dragThreshold()) {
+      // A completed swipe must not also select the day it
+      // started on; the click that follows is swallowed once.
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+      shiftMonth(dx < 0 ? 1 : -1);
+    }
+  };
+
+  const onSectionKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    const delta =
+      event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    if (delta === 0 || (delta < 0 && !canPrev) || (delta > 0 && !canNext)) {
+      return;
+    }
+    event.preventDefault();
+    shiftMonth(delta);
+    // Turning the month unmounts the focused day; put focus on
+    // the settled day of the new month (today when it has one,
+    // else its last day) so the keys keep turning months.
+    window.setTimeout(() => {
+      const buttons = trackRef.current?.querySelectorAll<HTMLButtonElement>("button[data-date]");
+      if (buttons === undefined || buttons.length === 0) {
+        return;
+      }
+      const settled =
+        [...buttons].find((button) => button.dataset.date === today) ??
+        buttons[buttons.length - 1];
+      settled.focus();
+    }, 0);
   };
 
   const interactive = (day: MonthDay): boolean =>
@@ -337,21 +438,41 @@ export function RecordCalendar({
   );
 
   const spoken = month.filter((day) => day.state !== "future" && day.date >= fromDate);
-  const summary = `${monthLabelOf(view.year, view.month)}: ${spoken.filter((day) => day.state === "kept").length} kept, ${spoken.filter((day) => day.state === "bridged").length} bridged, ${spoken.filter((day) => day.state === "missed").length} not kept.`;
+  const summary = `${monthLabelOf(view.year, view.month)}: ${spoken.filter((day) => day.state === "kept").length} kept, ${spoken.filter((day) => day.state === "bridged").length} rested, ${spoken.filter((day) => day.state === "missed").length} not kept.`;
+
+  const settleDay = (date: string): void => {
+    if (dragRef.current?.captured === true || suppressClickRef.current) {
+      return;
+    }
+    setSelectedDate(date);
+  };
+
+  const dayNumber = (day: MonthDay): ReactNode => {
+    const shown = day.date === today || selected?.date === day.date;
+    return (
+      <span
+        aria-hidden="true"
+        className={cx(
+          "font-mono text-micro leading-none",
+          shown ? (day.date === today ? "text-ink" : "text-ink-soft") : "invisible",
+        )}
+      >
+        {Number(day.date.slice(8, 10))}
+      </span>
+    );
+  };
 
   return (
     <section
       data-testid="record-sheet"
       aria-label="kept days record"
-      className="flex flex-col gap-6 rounded-xs border border-rule bg-paper-raised p-4 shadow-sheet sm:p-6"
+      className="flex flex-col gap-5"
+      onKeyDown={onSectionKeyDown}
     >
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Text variant="micro">kept days.</Text>
-          <Text as="h2" variant="title" className="truncate">
-            {monthLabelOf(view.year, view.month)}
-          </Text>
-        </div>
+      <div className="flex w-full max-w-sm items-center justify-between gap-4">
+        <Text as="h2" variant="title">
+          {monthLabelOf(view.year, view.month)}
+        </Text>
         <div className="flex shrink-0 items-center gap-1">
           <IconButton
             type="button"
@@ -378,44 +499,15 @@ export function RecordCalendar({
         </div>
       </div>
 
-      <div className="flex flex-col gap-2">
-        <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-12" role="group" aria-label={`${view.year}, month by month`}>
-          {yearCounts.map((entry) => {
-            const isView = entry.month === view.month;
-            const label = `${monthLabelOf(view.year, entry.month)}, ${entry.kept} ${entry.kept === 1 ? "kept day" : "kept days"}.`;
-            return (
-              <button
-                key={entry.month}
-                type="button"
-                aria-label={label}
-                aria-pressed={isView}
-                disabled={!entry.selectable}
-                onClick={() => {
-                  setView({ year: view.year, month: entry.month });
-                  setSelectedDate(null);
-                }}
-                className={cx(
-                  "flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xs px-1 py-2 transition-colors duration-calm ease-ink",
-                  isView
-                    ? "bg-ink-wash text-ink"
-                    : "text-ink-soft hover:bg-ink-wash hover:text-ink focus-visible:bg-ink-wash",
-                  !entry.selectable ? "cursor-default text-ink-faint hover:bg-transparent hover:text-ink-faint" : "",
-                )}
-              >
-                <span className="font-mono text-micro uppercase">{MONTH_SHORT[entry.month - 1]}</span>
-                <span className="font-mono text-micro">
-                  {entry.selectable ? entry.kept : entry.ahead ? "·" : ""}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <Text variant="meta" className="text-ink-faint">
-          {`${view.year} so far. touch a month to read it.`}
-        </Text>
-      </div>
-
-      <div className="flex flex-col">
+      <div
+        ref={trackRef}
+        data-testid="record-track"
+        className="w-full max-w-sm touch-pan-y transition-transform duration-calm ease-ink will-change-transform select-none"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+      >
         <div aria-hidden="true" className="grid grid-cols-7">
           {WEEKDAYS.map((day, index) => (
             <span
@@ -432,12 +524,10 @@ export function RecordCalendar({
               if (day === null || day.date < fromDate) {
                 return <span key={day?.date ?? `blank-${dayIndex}`} className="flex h-11 items-center justify-center sm:h-12" />;
               }
-              const dayNumber = Number(day.date.slice(8, 10));
-              const numberClass = day.date === today ? "font-mono text-micro text-ink" : "font-mono text-micro text-ink-faint";
               if (!interactive(day)) {
                 return (
                   <span key={day.date} aria-hidden="true" className="flex h-11 flex-col items-center justify-center gap-1 sm:h-12">
-                    <span className={numberClass}>{dayNumber}</span>
+                    {dayNumber(day)}
                     <DayMark day={day} today={today} />
                   </span>
                 );
@@ -451,15 +541,15 @@ export function RecordCalendar({
                   data-date={day.date}
                   aria-pressed={selected?.date === day.date}
                   aria-label={`${spokenDate(day.date)}, ${stateWord(day.state)}.${lines.meta !== null && stats !== undefined ? ` ${lines.meta}` : ""}`}
-                  onMouseEnter={() => setSelectedDate(day.date)}
-                  onFocus={() => setSelectedDate(day.date)}
-                  onClick={() => setSelectedDate(day.date)}
+                  onMouseEnter={() => settleDay(day.date)}
+                  onFocus={() => settleDay(day.date)}
+                  onClick={() => settleDay(day.date)}
                   className={cx(
                     "flex h-11 w-full flex-col items-center justify-center gap-1 rounded-xs transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash sm:h-12",
                     selected?.date === day.date ? "bg-ink-wash" : "",
                   )}
                 >
-                  <span className={numberClass}>{dayNumber}</span>
+                  {dayNumber(day)}
                   <DayMark day={day} today={today} />
                 </button>
               );
@@ -468,25 +558,17 @@ export function RecordCalendar({
         ))}
       </div>
 
-      <div className="flex flex-col gap-2">
-        <div data-testid="day-panel" aria-live="polite" className="flex flex-col gap-1 rounded-xs bg-paper-sunken px-4 py-3">
-          <Text variant="ui" className="text-ink">
-            {panel.heading}
-          </Text>
-          {panel.meta !== null ? (
-            <Text variant="meta" className="text-ink-soft">
-              {panel.meta}
-            </Text>
-          ) : null}
-        </div>
+      <div data-testid="day-panel" aria-live="polite" className="flex flex-col gap-1">
+        <Text variant="meta" className="text-ink-soft">
+          <span className="text-ink">{panel.heading}</span>
+          {panel.meta !== null ? <span>{` ${panel.meta}`}</span> : null}
+        </Text>
         <Text variant="meta" className="text-ink-faint">
-          {`${freezesLeft} ${freezesLeft === 1 ? "freeze" : "freezes"} left this month.`}
+          {`${restDaysLeft} ${restDaysLeft === 1 ? "rest day" : "rest days"} left this month.`}
         </Text>
       </div>
 
-      <div className="border-t border-rule pt-5">
-        <RecordLegend />
-      </div>
+      <RecordLegend />
 
       <p className="sr-only">{summary}</p>
       <ul aria-label={`${monthLabelOf(view.year, view.month)}, kept days`} className="sr-only">

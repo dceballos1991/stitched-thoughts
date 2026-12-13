@@ -173,6 +173,7 @@ function PreferencesForm({
               type="button"
               variant="quiet"
               size="sm"
+              className="-ml-3"
               onClick={() => setAttempt((n) => n + 1)}
             >
               try again
@@ -208,6 +209,7 @@ function PreferencesForm({
           </Text>
         </div>
         <SegmentedControl
+          className="self-start"
           aria-label="today's line cadence."
           value={draft.lineCadence}
           onValueChange={(next) => {
@@ -233,6 +235,7 @@ function PreferencesForm({
         {draft.lineCadence !== "off" ? (
           <div className="flex flex-col gap-2">
             <SegmentedControl
+              className="self-start"
               aria-label="today's line window."
               value={draft.lineWindow ?? undefined}
               onValueChange={(next) =>
@@ -299,6 +302,7 @@ function PreferencesForm({
               type="button"
               variant="quiet"
               size="sm"
+              className="-ml-3"
               onClick={() => patch({ pausedUntil: null })}
             >
               resume letters
@@ -308,6 +312,7 @@ function PreferencesForm({
               type="button"
               variant="quiet"
               size="sm"
+              className="-ml-3"
               onClick={() => patch({ pausedUntil: pauseForAMonth(new Date()) })}
             >
               pause for a month
