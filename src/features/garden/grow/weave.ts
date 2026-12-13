@@ -42,13 +42,6 @@ export type WeaveLayout = {
   /** sheet edges in drawing pixels, when the builder knows them */
   sheetLeft?: number;
   sheetRight?: number;
-  /**
-   * Bases of the real margin plants (side plants only), in drawing
-   * pixels. Tendril stems grow out of these bases so the climber is
-   * visibly continuous with a margin plant; builders that cannot
-   * supply them get sprig-footed tendrils instead.
-   */
-  marginBases?: Array<{ x: number; y: number; side: "left" | "right" }>;
 };
 
 export type BehindForm = "reeds" | "fountain" | "branch";
@@ -74,7 +67,7 @@ export type WeavePlant =
       side: "left" | "right";
       /** arch into the leading, or climb into a line-end trailing gap */
       variant: "arch" | "line-end";
-      /** stem foot: a real margin plant's base, or a sprig in the gutter */
+      /** stem foot: the tendril's own gutter sprig point, from its seed */
       originX: number;
       originY: number;
       fromMarginPlant: boolean;
@@ -144,42 +137,20 @@ export const TENDRIL_BAND_TOP = -0.08;
 export const TENDRIL_BAND_BOT = 0.15;
 
 /**
- * Where a tendril stem is footed: the nearest real margin plant base
- * beside the anchor line (or the line below it, so the stem always
- * climbs up), unused by an earlier tendril in this plan; otherwise a
- * sprig point in the gutter at the anchor line's own height.
+ * Where a tendril stem is footed: a sprig point in the gutter at the
+ * anchor line's own height, from the tendril's own seeded rng alone.
+ * It deliberately never consults the margin plants: footing a
+ * tendril on the nearest margin base re-rooted the climber sideways
+ * whenever a new margin plant spawned closer (garden-tall stable
+ * roots) — the foot is now a pure function of the tendril itself.
  */
 function pickTendrilOrigin(
   layout: WeaveLayout,
   side: "left" | "right",
   lineTop: number,
   rng: () => number,
-  used: Set<string>,
 ): { x: number; y: number; fromMarginPlant: boolean } {
   const { lh, unit: u, textLeft, textRight } = layout;
-  const targetX = side === "left" ? textLeft - 11 * u : textRight + 11 * u;
-  const targetY = lineTop + lh * 0.95;
-  let best: { x: number; y: number } | null = null;
-  let bestScore = Number.POSITIVE_INFINITY;
-  for (const base of layout.marginBases ?? []) {
-    if (base.side !== side) continue;
-    if (base.y < lineTop + lh * 0.45 || base.y > lineTop + lh * 1.85) continue;
-    const key = `${base.x.toFixed(1)},${base.y.toFixed(1)}`;
-    if (used.has(key)) continue;
-    const score = Math.abs(base.y - targetY) + 0.4 * Math.abs(base.x - targetX);
-    if (score < bestScore) {
-      bestScore = score;
-      best = base;
-    }
-  }
-  // A base deep in a wide margin would send the stem on a long
-  // shallow traverse across the gutter; only near-edge bases earn a
-  // climber, the rest of the time a sprig feet it at the edge.
-  const edgeX = side === "left" ? textLeft : textRight;
-  if (best !== null && Math.abs(best.x - edgeX) <= 48 * u) {
-    used.add(`${best.x.toFixed(1)},${best.y.toFixed(1)}`);
-    return { x: best.x, y: best.y, fromMarginPlant: true };
-  }
   let x =
     side === "left"
       ? Math.max(6.5 * u, textLeft - (9 + rng() * 4) * u)
@@ -253,13 +224,12 @@ export function planWeave(
     });
   }
 
-  // 2. Into the text: a climber footed on a margin plant beside the
-  // word's line, climbing the gutter and arching into the leading
+  // 2. Into the text: a climber footed on its own gutter sprig beside
+  // the word's line, climbing the gutter and arching into the leading
   // above it (or reaching into a line-end trailing gap), ~1 per 70
   // words, spaced at least 62 words apart. Same caps as the parked
   // runners; the shape is what changes.
   let lastTendril = -1000;
-  const usedOrigins = new Set<string>();
   for (const { box, line } of tendrils ? words : []) {
     if (line < 1 || box.index - lastTendril < 62) continue;
     if (hash01(box.word, box.index, "tendril") >= 0.5) continue;
@@ -268,7 +238,7 @@ export function planWeave(
     const side: "left" | "right" = rng() < 0.5 ? "left" : "right";
     const lineObj = lines[line] as WeaveLine;
     const lineTop = lineObj.top;
-    const origin = pickTendrilOrigin(layout, side, lineTop, rng, usedOrigins);
+    const origin = pickTendrilOrigin(layout, side, lineTop, rng);
     // The line-end form needs measured empty trailing space on a
     // paragraph-last line (right side only: line starts have none).
     let variant: Extract<WeavePlant, { layer: "tendril" }>["variant"] = "arch";
@@ -1179,23 +1149,17 @@ function drawSprout(
  * the writing itself, so glyphs always win any micro-overlap.
  */
 /**
- * The plan for a layout depends only on the layout and its margin
- * bases, both stable while idle — but the live sheet repaints every
- * frame for breathing, so re-planning 1,500 words sixty times a
- * second was pure waste. Memoized per layout object; the garden's
- * layout cache already hands back the same object until the text or
- * width changes, and a changed margin-base signature re-plans.
+ * The plan for a layout depends only on the layout itself (every
+ * plant's foot is pure from its own seed since garden-tall), stable
+ * while idle — but the live sheet repaints every frame for
+ * breathing, so re-planning 1,500 words sixty times a second was
+ * pure waste. Memoized per layout object; the garden's layout cache
+ * already hands back the same object until the text or width changes.
  */
 const weavePlanCache = new WeakMap<WeaveLayout, { sig: string; plants: WeavePlant[] }>();
 
-function marginBaseSig(layout: WeaveLayout): string {
-  return (layout.marginBases ?? [])
-    .map((b) => `${b.side}:${Math.round(b.x)},${Math.round(b.y)}`)
-    .join(";");
-}
-
 export function planWeaveMemo(layout: WeaveLayout, tendrils?: boolean): WeavePlant[] {
-  const sig = `${tendrils === undefined ? "d" : tendrils ? "1" : "0"}|${marginBaseSig(layout)}`;
+  const sig = tendrils === undefined ? "d" : tendrils ? "1" : "0";
   const hit = weavePlanCache.get(layout);
   if (hit !== undefined && hit.sig === sig) {
     return hit.plants;

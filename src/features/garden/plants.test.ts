@@ -14,6 +14,7 @@ import {
   matureNearestPlant,
   maturationOf,
   mulberry32,
+  NARROW_MARGIN_BLOCK,
   narrowClusterSide,
   narrowKind,
   narrowMarginOpen,
@@ -125,11 +126,11 @@ describe("word garden planting rules", () => {
     expect(huge).toHaveLength(1200);
   });
 
-  it("grows over 3–6 seconds and matures over the following minute", () => {
+  it("grows over 8–20 seconds and matures over the following minute", () => {
     for (let seed = 0; seed < 200; seed += 1) {
       const duration = growDurationMs({ seed: seed * 7919 });
-      expect(duration).toBeGreaterThanOrEqual(3000);
-      expect(duration).toBeLessThanOrEqual(6000);
+      expect(duration).toBeGreaterThanOrEqual(8000);
+      expect(duration).toBeLessThanOrEqual(20000);
     }
     const plant = makePlant({ bornAt: 1000, seed: 42 });
     const duration = growDurationMs(plant);
@@ -160,23 +161,33 @@ describe("word garden planting rules", () => {
   });
 
   it("rewards ordinary early words: three- and four-letter words often sprout", () => {
+    // garden-tall rates: sparser than garden-v3 (tall plants, fewer roots)
     const sprouts = (length: number) =>
       Array.from({ length: 100 }, (_, seed) => plantForWord(length, mulberry32(seed))).filter(
         (spec) => spec?.kind === "sprout",
       ).length;
-    expect(sprouts(3)).toBeGreaterThan(30);
-    expect(sprouts(4)).toBeGreaterThan(45);
+    expect(sprouts(3)).toBeGreaterThan(18);
+    expect(sprouts(4)).toBeGreaterThan(28);
     expect(plantForWord(2, mulberry32(7))).toBeNull();
+    const grassShare =
+      Array.from({ length: 200 }, (_, seed) => plantForWord(6, mulberry32(seed))).filter(
+        (spec) => spec?.kind === "grass",
+      ).length / 200;
+    expect(grassShare).toBeGreaterThan(0.45);
+    expect(grassShare).toBeLessThan(0.78);
   });
 
   it("gives phone gutters the full vocabulary, grass a minority, red buds rare", () => {
     const counts = new Map<string, number>();
     let buds = 0;
     let accentBuds = 0;
+    let planted = 0;
     for (let seed = 0; seed < 400; seed += 1) {
       const spec = plantForWord(6, mulberry32(seed));
-      expect(spec?.kind).toBe("grass");
-      const out = narrowKind(spec!, mulberry32(seed * 31 + 7));
+      if (spec === null) continue;
+      expect(spec.kind).toBe("grass");
+      planted += 1;
+      const out = narrowKind(spec, mulberry32(seed * 31 + 7));
       counts.set(out.kind, (counts.get(out.kind) ?? 0) + 1);
       if (out.kind === "bud") {
         buds += 1;
@@ -187,7 +198,10 @@ describe("word garden planting rules", () => {
       expect(out.tier).toBeGreaterThanOrEqual(0.6);
       expect(out.tier).toBeLessThanOrEqual(1.6);
     }
-    const share = (kind: string) => (counts.get(kind) ?? 0) / 400;
+    // garden-tall: ordinary words root about three times in five
+    expect(planted / 400).toBeGreaterThan(0.45);
+    expect(planted / 400).toBeLessThan(0.78);
+    const share = (kind: string) => (counts.get(kind) ?? 0) / planted;
     expect(share("grass")).toBeLessThan(0.25);
     expect(share("flower")).toBeGreaterThan(0.08);
     expect(share("bud")).toBeGreaterThan(0.1);
@@ -208,13 +222,14 @@ describe("word garden planting rules", () => {
         open += 1;
       }
     }
-    expect(open).toBeGreaterThan(30);
-    expect(open).toBeLessThan(60);
-    // every block of six lines keeps at least three lines closed
-    for (let block = 0; block < 20; block += 1) {
+    // garden-tall rhythm: one cluster of two or three per ten lines
+    expect(open).toBeGreaterThan(18);
+    expect(open).toBeLessThan(45);
+    // every block keeps most lines closed for the tall canopies
+    for (let block = 0; block < 12; block += 1) {
       let inBlock = 0;
-      for (let offset = 0; offset < 6; offset += 1) {
-        if (narrowMarginOpen(block * 6 + offset)) {
+      for (let offset = 0; offset < NARROW_MARGIN_BLOCK; offset += 1) {
+        if (narrowMarginOpen(block * NARROW_MARGIN_BLOCK + offset)) {
           inBlock += 1;
         }
       }
@@ -232,8 +247,8 @@ describe("word garden planting rules", () => {
       const side = narrowClusterSide(line);
       expect(["left", "right"]).toContain(side);
       sides.add(side);
-      // one side per block of six lines
-      expect(narrowClusterSide(line)).toBe(narrowClusterSide(line - (line % 6)));
+      // one side per block of lines
+      expect(narrowClusterSide(line)).toBe(narrowClusterSide(line - (line % NARROW_MARGIN_BLOCK)));
     }
     expect(sides.size).toBe(2);
     expect(narrowClusterSide(7)).toBe(narrowClusterSide(7));
@@ -264,7 +279,7 @@ describe("word garden growth", () => {
   it("grows deterministically from the planting instant over seconds, not a pop", () => {
     const plant = makePlant({ bornAt: 1000 });
     const duration = growDurationMs(plant);
-    expect(duration).toBeGreaterThanOrEqual(3000);
+    expect(duration).toBeGreaterThanOrEqual(8000);
     expect(growthOf(plant, 1000)).toBe(0);
     expect(growthOf(plant, 1000 + duration)).toBe(1);
     // still visibly growing well past the old 1150ms pop

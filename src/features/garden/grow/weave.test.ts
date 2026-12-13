@@ -25,7 +25,7 @@ const RIGHT = 580;
 function syntheticLayout(
   paragraphs: number,
   linesPer: number,
-  options: { doubleSpace?: boolean; shortLast?: boolean; bases?: boolean } = {},
+  options: { doubleSpace?: boolean; shortLast?: boolean } = {},
 ): WeaveLayout {
   const lines: WeaveLine[] = [];
   let index = 0;
@@ -51,15 +51,6 @@ function syntheticLayout(
     }
     if (p < paragraphs - 1) pushLine([], true, false);
   }
-  // a margin plant beside every line on both sides, unless the test
-  // wants a bare margin (sprig-footed tendrils)
-  const marginBases =
-    options.bases === false
-      ? []
-      : lines.flatMap((line) => [
-          { x: LEFT - 10, y: line.top + LH * 0.9, side: "left" as const },
-          { x: RIGHT + 10, y: line.top + LH * 0.9, side: "right" as const },
-        ]);
   return {
     lines,
     textLeft: LEFT,
@@ -68,7 +59,6 @@ function syntheticLayout(
     unit: 1,
     sheetLeft: 0,
     sheetRight: 640,
-    marginBases,
   };
 }
 
@@ -148,9 +138,10 @@ describe("weave planner densities", () => {
     }
     for (const plant of tendrils) {
       const line = layout.lines[plant.anchorLine] as WeaveLine;
-      // footed on a real margin plant: in the gutter on its own side,
-      // beside the anchor line or the one below, so the stem climbs up
-      expect(plant.fromMarginPlant).toBe(true);
+      // footed on its own gutter sprig (garden-tall: never on a margin
+      // plant, so planting one can never re-root this climber): in the
+      // gutter on its own side, beside the anchor line, stem climbing up
+      expect(plant.fromMarginPlant).toBe(false);
       if (plant.side === "left") {
         expect(plant.originX).toBeLessThan(LEFT - 3);
       } else {
@@ -217,8 +208,8 @@ describe("weave planner densities", () => {
     }
   });
 
-  it("feet tendrils on a gutter sprig when the margin has no plant", () => {
-    const layout = syntheticLayout(12, 7, { bases: false });
+  it("feet every tendril on its own gutter sprig, whatever the margin holds", () => {
+    const layout = syntheticLayout(12, 7);
     const tendrils = byLayer(planWeave(layout), "tendril");
     expect(tendrils.length).toBeGreaterThanOrEqual(3);
     for (const plant of tendrils) {

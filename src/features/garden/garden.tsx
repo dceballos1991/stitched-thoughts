@@ -56,8 +56,10 @@ import {
   newGardenTimer,
 } from "./garden-timer";
 import { GardenClock } from "./garden-clock";
+import { footRootX, marginRootFracX } from "./placement";
 import { GrowthScheduler, growthCapForWidth } from "./scheduler";
 import {
+  GARDEN_BOTTOM_DENSE,
   GARDEN_GROUND_DENSE,
   firstLineAt,
   growDurationMs,
@@ -263,7 +265,6 @@ export function Garden() {
   const wakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const layoutIdleRef = useRef(false);
   const orderedCacheRef = useRef<{ key: string; ordered: Plant[] } | null>(null);
-  const basesCacheRef = useRef<{ key: string; bases: WeaveLayout["marginBases"] } | null>(null);
   const lhCacheRef = useRef<{ width: number; lh: number } | null>(null);
   const weaveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const weaveKeyRef = useRef<string | null>(null);
@@ -1009,23 +1010,9 @@ export function Garden() {
         }
       }
       if (layout !== null) {
-        // Tendril stems and vine roots foot on the real margin
-        // plants' bases, so the climbers read as growing out of the
-        // border beside their lines. Cached per plant-set and sheet.
-        const basesKey = `${plantsVersionRef.current}|${geom.w}|${geom.textLeft}|${geom.textRight}|${geom.lh}`;
-        const basesHit = basesCacheRef.current;
-        if (basesHit === null || basesHit.key !== basesKey) {
-          basesCacheRef.current = {
-            key: basesKey,
-            bases: plantsRef.current.flatMap((plant) => {
-              if (plant.side !== "left" && plant.side !== "right") return [];
-              if (plant.kind === "stone" || plant.kind === "pebbles") return [];
-              const base = plantBase(plant, geom);
-              return [{ x: base.x, y: base.y, side: plant.side }];
-            }),
-          };
-        }
-        layout.marginBases = basesCacheRef.current?.bases;
+        // Tendril and vine feet are pure from their own seeds
+        // (garden-tall): the weave never consults the margin plants,
+        // so planting a margin plant can never re-root a climber.
         if (!weaveOffRef.current) {
           drawWeaveCached(ctx, palette, layout, targetW, targetH, dpr, blitTop, blitBottom);
         }
@@ -1794,28 +1781,14 @@ export function Garden() {
             plant.kind !== "stone" &&
             plant.kind !== "pebbles",
         );
-      // Foot roots keep air between them: try a few spots and keep the
-      // one farthest from the row's existing roots. No spot with real
-      // air left means the row matures its nearest plant instead.
-      const spacedFootX = (side: PlantSide, minGap: number): { x: number; ok: boolean } => {
-        const taken = [...plantsRef.current, ...fresh]
+      // Roots are fixed at planting (placement.ts): a foot plant takes
+      // a free gap on its row or layers behind an existing root; a
+      // margin plant's depth root comes from its own seed. Nothing
+      // here ever revises a root that is already planted.
+      const rowRoots = (side: PlantSide): number[] =>
+        [...plantsRef.current, ...fresh]
           .filter((plant) => plant.side === side)
           .map((plant) => plant.fracX);
-        let best = side === "ground" ? 0.06 : 0.03;
-        let bestScore = -1;
-        for (let i = 0; i < 10; i += 1) {
-          const c =
-            side === "ground"
-              ? Math.min(0.94, Math.max(0.06, rand()))
-              : Math.min(0.97, Math.max(0.03, rand()));
-          const s = taken.length === 0 ? 1 : Math.min(...taken.map((t) => Math.abs(t - c)));
-          if (s > bestScore) {
-            bestScore = s;
-            best = c;
-          }
-        }
-        return { x: best, ok: bestScore >= minGap };
-      };
       // No growth cap (garden-v2): when the earned spot is full, the
       // typing matures the nearest plant instead of resting — the
       // garden keeps visibly evolving however long the session runs.
@@ -1867,7 +1840,7 @@ export function Garden() {
             );
             const onThisLine = sameSide.some((plant) => plant.line === at.line);
             const inWindow = sameSide.filter(
-              (plant) => Math.abs(plant.line - at.line) <= 1,
+              (plant) => Math.abs(plant.line - at.line) <= 3,
             ).length;
             if (onThisLine || inWindow >= 2) {
               if (groundCount() < GARDEN_GROUND_DENSE) {
@@ -1880,9 +1853,9 @@ export function Garden() {
           }
         } else {
           side = rand() < 0.5 ? "left" : "right";
-          // Tall margin plants span several lines: same-side roots keep
-          // four lines clear so canopies layer instead of tangling.
-          if (!light && crowdedOn(side, 4)) {
+          // Tall margin plants span many lines: same-side roots keep
+          // eight lines clear so canopies layer instead of tangling.
+          if (!light && crowdedOn(side, 8)) {
             // Breathing room: a crowded line matures its neighbour
             // here instead of zigzagging, so margins stay clusters
             // with gaps while the garden keeps evolving.
@@ -1892,7 +1865,7 @@ export function Garden() {
             }
             const other: PlantSide = side === "left" ? "right" : "left";
             const otherCrowded = [...plantsRef.current, ...fresh].some(
-              (plant) => plant.side === other && Math.abs(plant.line - at.line) <= 4,
+              (plant) => plant.side === other && Math.abs(plant.line - at.line) <= 8,
             );
             // Both margins are full at this line: mostly mature, so
             // the foot stays a border rather than a hedge.
@@ -1915,7 +1888,8 @@ export function Garden() {
         }
         if (
           side === "bottom" &&
-          [...plantsRef.current, ...fresh].filter((plant) => plant.side === "bottom").length >= 36
+          [...plantsRef.current, ...fresh].filter((plant) => plant.side === "bottom").length >=
+            GARDEN_BOTTOM_DENSE
         ) {
           rest("bottom");
           continue;
@@ -1923,28 +1897,19 @@ export function Garden() {
         // Phone growth draws on the full vocabulary; the paragraph
         // row already carries its own small varied specs.
         const placed = narrow && place.paragraph !== true ? narrowKind(spec, rand) : spec;
+        // The seed is allocated first and the root derives from it
+        // alone (plus the row's existing roots for foot rows), so the
+        // stored root is fixed from this moment on.
+        const seed = Math.floor(rand() * 4294967296) >>> 0;
         let fracX: number;
         if (side === "ground" || side === "bottom") {
-          const spaced = spacedFootX(side, side === "ground" ? 0.05 : 0.045);
-          if (!spaced.ok) {
-            rest(side);
-            continue;
-          }
-          fracX = spaced.x;
+          fracX = footRootX(rowRoots(side), seed, side).x;
         } else if (narrow && side === "right") {
           // The phone's right gutter is a sliver (16px): plants planted
-          // right draw at the foot. They keep foot spacing there too,
-          // or a long session piles them into a thicket along the rows.
-          const spaced = spacedFootX("right", 0.09);
-          if (!spaced.ok) {
-            rest("right");
-            continue;
-          }
-          fracX = spaced.x;
-        } else if (narrow) {
-          fracX = rand();
+          // right draw at the foot, on the right row's own roots.
+          fracX = footRootX(rowRoots("right"), seed, "right").x;
         } else {
-          fracX = 0.08 + rand() * 0.7;
+          fracX = marginRootFracX(seed, side, narrow);
         }
         fresh.push({
           id: `${now.toString(36)}-${Math.floor(rand() * 4294967296).toString(36)}`,
@@ -1957,7 +1922,7 @@ export function Garden() {
               : Math.min(1, Math.max(0, at.frac * (0.55 + rand() * 0.4))),
           fracX,
           tier: placed.tier,
-          seed: Math.floor(rand() * 4294967296) >>> 0,
+          seed,
           accent: placed.accent,
           // the first plant of a cluster carries the word that seeded it
           word: fresh.length === 0 ? place.word : undefined,

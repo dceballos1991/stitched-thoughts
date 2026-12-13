@@ -108,13 +108,15 @@ export function plantForWord(wordLength: number, rand: () => number): PlantSpec 
       : { kind: "grass", tier: 1.05 + rand() * 0.25, accent: false };
   }
   if (wordLength >= 5) {
-    return { kind: "grass", tier: 0.85 + rand() * 0.4, accent: false };
+    // garden-tall: plants stand ~4x taller, so ordinary words root
+    // less often — fewer, taller plants keep the air between them.
+    return rand() < 0.62 ? { kind: "grass", tier: 0.85 + rand() * 0.4, accent: false } : null;
   }
   if (wordLength === 4) {
-    return rand() < 0.65 ? { kind: "sprout", tier: 0.85 + rand() * 0.3, accent: false } : null;
+    return rand() < 0.42 ? { kind: "sprout", tier: 0.85 + rand() * 0.3, accent: false } : null;
   }
   if (wordLength === 3) {
-    return rand() < 0.5 ? { kind: "sprout", tier: 0.85 + rand() * 0.3, accent: false } : null;
+    return rand() < 0.32 ? { kind: "sprout", tier: 0.85 + rand() * 0.3, accent: false } : null;
   }
   return null;
 }
@@ -190,30 +192,33 @@ export function narrowKind(spec: PlantSpec, rand: () => number): PlantSpec {
   return spec;
 }
 
+/** Lines per phone margin rhythm block (garden-tall: taller plants, wider spacing). */
+export const NARROW_MARGIN_BLOCK = 10;
+
 /**
- * Phone margin rhythm: lines fall in blocks of six with one cluster of
- * two or three open lines and at least three breathing lines. Margin
+ * Phone margin rhythm: lines fall in blocks of ten with one cluster of
+ * two or three open lines and at least seven breathing lines. Margin
  * growth is offered only on open lines, so gutters never read as one
  * plant per line. The block seed keeps each cluster's place irregular.
  */
 export function narrowMarginOpen(line: number): boolean {
   const safe = Math.max(0, Math.floor(line));
-  const block = Math.floor(safe / 6);
+  const block = Math.floor(safe / NARROW_MARGIN_BLOCK);
   const rand = mulberry32(((block + 1) * 2654435761) >>> 0);
   const start = 1 + Math.floor(rand() * 3);
-  const len = Math.min(2 + Math.floor(rand() * 2), 6 - start);
-  const offset = safe - block * 6;
+  const len = Math.min(2 + Math.floor(rand() * 2), NARROW_MARGIN_BLOCK - start);
+  const offset = safe - block * NARROW_MARGIN_BLOCK;
   return offset >= start && offset < start + len;
 }
 
 /**
- * The side a phone gutter cluster grows on in this block of six lines:
+ * The side a phone gutter cluster grows on in this block of ten lines:
  * mostly alternating from block to block, with an irregular flip about
  * a third of the time so clusters do not march left-right-left in step.
  */
 export function narrowClusterSide(line: number): "left" | "right" {
   const safe = Math.max(0, Math.floor(line));
-  const block = Math.floor(safe / 6);
+  const block = Math.floor(safe / NARROW_MARGIN_BLOCK);
   const rand = mulberry32(((block + 1) * 2654435761) >>> 0);
   const flip = rand() < 0.3;
   const baseLeft = block % 2 === 0;
@@ -299,12 +304,13 @@ export function starterPlants(now: number): Plant[] {
 }
 
 /**
- * Growth duration per plant (garden-v2, ~3–6 s, staged): deterministic
- * from the plant's own seed, so the same plant unfurls at the same pace
- * on every visit. Never a fast pop.
+ * Growth duration per plant (garden-tall, ~8–20 s, staged): tall
+ * stems rise slowly and organically, leaves and nodes arriving as
+ * grow steps land. Deterministic from the plant's own seed, so the
+ * same plant unfurls at the same pace on every visit. Never a pop.
  */
 export function growDurationMs(plant: Pick<Plant, "seed">): number {
-  return 3200 + (plant.seed % 2600);
+  return 8000 + (plant.seed % 12000);
 }
 
 /** Slow maturation window after growth: a plant keeps filling out for a minute. */
@@ -359,16 +365,18 @@ export function targetOf(plant: Plant): number {
 }
 
 /**
- * One segment's duration: sprouts visibly unfurl over ~0.9–1.2 s;
- * grow steps scale with their delta (~0.6–1.1 s). A plant still
- * takes ~3–5 s to reach full form across its stages. Deterministic.
+ * One segment's duration (garden-tall): a sprout lifts its first
+ * stem over ~2.4–4 s; grow steps scale with their delta on the same
+ * slow clock, so a tall plant takes ~8–20 s to reach full height
+ * across its stages, leaves and nodes arriving along the way.
+ * Deterministic from the plant's own seed.
  */
 export function segmentDurationMs(from: number, to: number, seed: number, sprout: boolean): number {
   if (sprout) {
-    return 850 + (seed % 350);
+    return 2400 + (seed % 1600);
   }
   const delta = Math.max(0, to - from);
-  return Math.round(550 + delta * 1500 + (seed % 220));
+  return Math.round(1500 + delta * 4200 + (seed % 600));
 }
 
 /** Organic stagger between animation starts (slot-frees plus this gap). */
@@ -378,7 +386,7 @@ export function startGapMs(seed: number): number {
 
 /** Quiet delay before a young plant finishes growing on its own. */
 export function autoGrowDelayMs(seed: number): number {
-  return 1300 + (seed % 1700);
+  return 1800 + (seed % 2400);
 }
 
 /** Maturation in three buckets, so cached bitmaps change shape only now and then. */
@@ -398,10 +406,13 @@ export const GARDEN_STORAGE_MAX_PLANTS = 8000;
  * Phone ground band density where new ground growth matures the band's
  * existing plants instead of adding another root: the band keeps
  * evolving (plants grow larger and fuller) rather than refusing growth.
- * Sixteen roots across a phone band keep air between plants — a fuller
- * row reads as one smudgy mass, not a border.
+ * Seven tall roots across a phone band keep air between plants — a
+ * fuller row reads as one smudgy mass, not a border.
  */
-export const GARDEN_GROUND_DENSE = 16;
+export const GARDEN_GROUND_DENSE = 7;
+
+/** Desktop foot border density, the same rule at sheet width. */
+export const GARDEN_BOTTOM_DENSE = 12;
 
 /**
  * Mature the nearest suitable plant to a line/side instead of planting

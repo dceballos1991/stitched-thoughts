@@ -1948,23 +1948,21 @@ function vineBitmapFor(
 }
 
 /**
- * Vine plans and per-bucket geometry are pure in (layout, margin
- * bases, length bucket) and stable while idle; memoizing them keeps
- * the breathing repaint to bitmap blits. The garden's layout cache
- * returns the same layout object until text or width changes.
+ * Vine plans and per-bucket geometry are pure in (layout, length
+ * bucket) — every root is seed-fixed since garden-tall — and stable
+ * while idle; memoizing them keeps the breathing repaint to bitmap
+ * blits. The garden's layout cache returns the same layout object
+ * until text or width changes.
  */
-let vinePlanCache: { layout: WeaveLayout; sig: string; vines: VinePlant[] } | null = null;
+let vinePlanCache: { layout: WeaveLayout; vines: VinePlant[] } | null = null;
 const vineGeomCache = new WeakMap<VinePlant, { layout: WeaveLayout; bucket: number; geom: VineGeometry }>();
 
 function vinePlanMemo(layout: WeaveLayout): VinePlant[] {
-  const sig = (layout.marginBases ?? [])
-    .map((b) => `${b.side}:${Math.round(b.x)},${Math.round(b.y)}`)
-    .join(";");
-  if (vinePlanCache !== null && vinePlanCache.layout === layout && vinePlanCache.sig === sig) {
+  if (vinePlanCache !== null && vinePlanCache.layout === layout) {
     return vinePlanCache.vines;
   }
   const vines = planVines(layout);
-  vinePlanCache = { layout, sig, vines };
+  vinePlanCache = { layout, vines };
   return vines;
 }
 

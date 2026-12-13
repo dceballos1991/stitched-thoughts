@@ -1,6 +1,6 @@
 // Long climbing vines (garden-v2): a first-class species that starts at
-// a margin plant (or the foot gutter where the margin is bare) and
-// climbs the gutter for many lines — 5 to 20+ — curving, branching
+// its own gutter sprig foot and climbs the gutter for many lines —
+// 7 to 25 — curving, branching
 // occasionally, leaves along the runner, curling tendrils, and blooms
 // at intervals. A vine is long-lived: it extends gradually as the
 // writer keeps writing, roughly a line per twenty-six words after its
@@ -23,11 +23,11 @@ export type VinePlant = {
   /** wrapped line the anchor word sits on */
   anchorLine: number;
   side: "left" | "right";
-  /** stem foot: a real margin plant's base, or a gutter sprig point */
+  /** stem foot: the vine's own gutter sprig point, from its seed */
   rootX: number;
   rootY: number;
   fromMarginPlant: boolean;
-  /** full climb, in wrapped lines: 5..20 */
+  /** full climb, in wrapped lines: 7..25 */
   maxLines: number;
   seed: number;
 };
@@ -54,37 +54,20 @@ export function vineGutter(
   return { lo: layout.textRight + 2.5 * u, hi: sheetRight - 6 * u };
 }
 
+/**
+ * A vine's root: a gutter point from the vine's own seeded rng
+ * alone. It deliberately never consults the margin plants: rooting
+ * on the nearest margin base re-rooted the vine sideways whenever a
+ * new margin plant spawned closer (garden-tall stable roots).
+ */
 function pickVineRoot(
   layout: WeaveLayout,
   side: "left" | "right",
   lineTop: number,
   rng: () => number,
-  used: Set<string>,
 ): { x: number; y: number; fromMarginPlant: boolean } {
   const { lh, unit: u, textLeft, textRight } = layout;
   const { lo, hi } = vineGutter(layout, side);
-  const targetY = lineTop + lh * 0.9;
-  let best: { x: number; y: number } | null = null;
-  let bestScore = Number.POSITIVE_INFINITY;
-  for (const base of layout.marginBases ?? []) {
-    if (base.side !== side) continue;
-    if (base.y < lineTop - lh * 0.6 || base.y > lineTop + lh * 1.7) continue;
-    const key = `${side}:${base.x.toFixed(1)},${base.y.toFixed(1)}`;
-    if (used.has(key)) continue;
-    const score = Math.abs(base.y - targetY) + 0.3 * Math.abs(base.x - (lo + hi) / 2);
-    if (score < bestScore) {
-      bestScore = score;
-      best = base;
-    }
-  }
-  if (best !== null) {
-    used.add(`${side}:${best.x.toFixed(1)},${best.y.toFixed(1)}`);
-    return {
-      x: Math.min(hi, Math.max(lo, best.x)),
-      y: best.y,
-      fromMarginPlant: true,
-    };
-  }
   const edge = side === "left" ? textLeft : textRight;
   const inset = (8 + rng() * 5) * u;
   const x =
@@ -105,7 +88,6 @@ export function planVines(layout: WeaveLayout): VinePlant[] {
   const { lines, lh } = layout;
   if (lines.length === 0 || lh <= 0) return [];
   const vines: VinePlant[] = [];
-  const used = new Set<string>();
   let lastIndex = -1000;
   let ordinal = 0;
   for (const line of lines) {
@@ -118,8 +100,8 @@ export function planVines(layout: WeaveLayout): VinePlant[] {
         ordinal === 0 ? "left" : ordinal === 1 ? "right" : rng() < 0.5 ? "left" : "right";
       const { lo, hi } = vineGutter(layout, side);
       if (hi - lo < 7 * layout.unit) continue;
-      const root = pickVineRoot(layout, side, line.top, rng, used);
-      const maxLines = 5 + Math.floor(rng() * 16);
+      const root = pickVineRoot(layout, side, line.top, rng);
+      const maxLines = 7 + Math.floor(rng() * 19);
       lastIndex = box.index;
       ordinal += 1;
       vines.push({

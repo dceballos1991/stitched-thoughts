@@ -59,14 +59,6 @@ function makeLayout(totalWords: number, phone: boolean): WeaveLayout {
     unit: 1,
     sheetLeft: 0,
     sheetRight,
-    marginBases: lines.flatMap((line) =>
-      line.index % 3 === 0
-        ? [
-            { x: textLeft - 12, y: line.top + lh * 0.8, side: "left" as const },
-            { x: textRight + 12, y: line.top + lh * 0.8, side: "right" as const },
-          ]
-        : [],
-    ),
   };
 }
 
@@ -83,8 +75,8 @@ describe("long vines (garden-v2)", () => {
     }
     for (const vine of vines) {
       expect(vine.anchorLine).toBeGreaterThanOrEqual(5);
-      expect(vine.maxLines).toBeGreaterThanOrEqual(5);
-      expect(vine.maxLines).toBeLessThanOrEqual(20);
+      expect(vine.maxLines).toBeGreaterThanOrEqual(7);
+      expect(vine.maxLines).toBeLessThanOrEqual(25);
     }
     // deterministic: same layout, same vines
     expect(planVines(layout).map((v) => v.id)).toEqual(vines.map((v) => v.id));
@@ -144,10 +136,20 @@ describe("long vines (garden-v2)", () => {
     expect(sawCurl).toBe(true);
   });
 
-  it("roots vines on real margin plant bases when one is near", () => {
+  it("roots every vine on its own gutter sprig, never a margin plant", () => {
+    // garden-tall stable roots: a vine's foot is pure from its own
+    // seed, so planting a margin plant nearby can never re-root it.
     const layout = makeLayout(600, false);
     const vines = planVines(layout);
-    expect(vines.some((v) => v.fromMarginPlant)).toBe(true);
+    expect(vines.length).toBeGreaterThan(0);
+    for (const vine of vines) {
+      expect(vine.fromMarginPlant).toBe(false);
+      const { lo, hi } = vineGutter(layout, vine.side);
+      expect(vine.rootX).toBeGreaterThanOrEqual(lo);
+      expect(vine.rootX).toBeLessThanOrEqual(hi);
+    }
+    // and the plan is identical on a re-measure of the same layout
+    expect(planVines(layout)).toEqual(vines);
   });
 });
 
