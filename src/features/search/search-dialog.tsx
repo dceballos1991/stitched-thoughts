@@ -81,7 +81,7 @@ export function SearchDialog({
       <ResponsiveDialogContent className={narrow ? "h-3/4 max-h-dvh" : undefined}>
         <div className="flex items-start justify-between gap-3">
           <ResponsiveDialogTitle>search</ResponsiveDialogTitle>
-          <ResponsiveDialogClose variant="muted" size="sm" glyph="x">
+          <ResponsiveDialogClose variant="quiet" size="sm">
             close
           </ResponsiveDialogClose>
         </div>

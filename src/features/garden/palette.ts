@@ -24,7 +24,6 @@ function probeFamily(className: string): string {
 export function readGardenPalette(): GardenPalette {
   return {
     ink: cssVar("--st-ink") || "black",
-    seal: cssVar("--st-seal") || "red",
     paper: cssVar("--st-paper") || "white",
     rule: cssVar("--st-rule") || "gray",
   };
@@ -49,7 +48,6 @@ export function readPlatePalette(): PlatePalette {
     ink: read("--st-ink", "black"),
     inkFaint: read("--st-ink-faint", "gray"),
     rule: read("--st-rule", "gray"),
-    seal: read("--st-seal", "red"),
   };
   probe.remove();
   return palette;

@@ -25,7 +25,10 @@ describe("press feedback (perf-nav P6)", () => {
       expect(classes).not.toContain("duration-calm");
       expect(classes).toContain("active:");
     }
-    expect(buttonClassName("primary")).toContain("active:bg-seal");
+    /* Colour-audit: the primary press deepens in ink; seal never
+       marks a control, press included. */
+    expect(buttonClassName("primary")).toContain("active:bg-ink-soft");
+    expect(buttonClassName("primary")).not.toContain("seal");
   });
 
   it("a rendered button carries the quick press transition", () => {

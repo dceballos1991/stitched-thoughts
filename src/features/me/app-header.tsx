@@ -378,7 +378,7 @@ function NotificationList({
       </ul>
       {nextCursor !== null ? (
         <div className="flex justify-center">
-          <Button type="button" variant="muted" size="sm" glyph="chevron-down" onClick={() => void loadMore()}>
+          <Button type="button" variant="quiet" size="sm" onClick={() => void loadMore()}>
             more.
           </Button>
         </div>
@@ -393,11 +393,10 @@ function NotificationsButton(): ReactNode {
   const { visible, nextCursor, loadMore, threadsById, unreadCount, hasUnread, me, now } =
     useNotificationData();
   const [open, setOpen] = useState(false);
-  /* One vermilion mark in the header (code#14, UXME-07): while today's
-     seal dot shows beside the spool, the bell's dot goes ink instead of
-     vermilion, so unread stays glanceable on kept days without a
-     second seal-coloured mark. The count stays in the aria-label. */
-  const sealShows = me !== null && keptToday(me, now);
+  /* The unread dot is ink (colour-audit): seal means today/kept only,
+     so vermilion here would claim a kept day. One seal-coloured mark
+     in the header at most — the spool's today dot. The count stays
+     in the aria-label. */
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
@@ -421,7 +420,7 @@ function NotificationsButton(): ReactNode {
             {hasUnread ? (
               <span
                 aria-hidden="true"
-                className={`absolute right-2.5 top-2.5 size-1.5 rounded-full ${sealShows ? "bg-ink" : "bg-seal"}`}
+                className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-ink"
               />
             ) : null}
           </IconButton>
@@ -598,13 +597,13 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
         <div className="p-1">
           <MenuItem render={<IntentLink href="/me" />}>
             <MenuItemIcon>
-              <Glyph name="arrow-right" />
+              <Glyph name="person" />
             </MenuItemIcon>
             your page
           </MenuItem>
           <MenuItem render={<IntentLink href="/garden" />}>
             <MenuItemIcon>
-              <Glyph name="leaf" />
+              <Glyph name="sprout" />
             </MenuItemIcon>
             word garden
           </MenuItem>
@@ -614,10 +613,16 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
             </MenuItemIcon>
             settings
           </MenuItem>
+          <MenuItem render={<IntentLink href="/about" />}>
+            <MenuItemIcon>
+              <Glyph name="info" />
+            </MenuItemIcon>
+            about
+          </MenuItem>
           <MenuSeparator />
           <MenuItem value="sign-out">
             <MenuItemIcon>
-              <Glyph name="arrow-up-right" />
+              <Glyph name="sign-out" />
             </MenuItemIcon>
             sign out
           </MenuItem>
@@ -680,7 +685,17 @@ export function AppHeader(): ReactNode {
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
             <SearchEntry />
             <SoundToggle />
-            <Button variant="quiet" glyph="arrow-right" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
+            {/* Small screens keep the bar to search, sound and sign in;
+                signed-out phone readers reach about from the home
+                footer and settings. From sm up there is room beside
+                sign in for the quiet link. */}
+            <Link
+              href="/about"
+              className="hidden min-h-11 shrink-0 items-center px-2 font-mono text-ui text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline focus-visible:-outline-offset-2 sm:inline-flex"
+            >
+              about.
+            </Link>
+            <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
               sign in
             </Button>
           </div>

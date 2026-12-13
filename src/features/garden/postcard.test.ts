@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./palette", () => ({
-  readGardenPalette: () => ({ ink: "dark-ink", seal: "dark-seal", paper: "dark-paper", rule: "dark-rule" }),
+  readGardenPalette: () => ({ ink: "dark-ink", paper: "dark-paper", rule: "dark-rule" }),
   readInkFaint: () => "dark-faint",
   readPlatePalette: () => ({
     ink: "light-ink",
     inkFaint: "light-faint",
-    seal: "light-seal",
     paper: "light-paper",
     rule: "light-rule",
   }),
@@ -149,7 +148,7 @@ describe("palette for format", () => {
   it("follows the screen theme for post and story in a dark scheme", () => {
     stubScheme(true);
     expect(paletteForFormat("feed")).toEqual({
-      palette: { ink: "dark-ink", seal: "dark-seal", paper: "dark-paper", rule: "dark-rule", inkFaint: "dark-faint" },
+      palette: { ink: "dark-ink", paper: "dark-paper", rule: "dark-rule", inkFaint: "dark-faint" },
       dark: true,
     });
     expect(paletteForFormat("story").dark).toBe(true);
@@ -314,7 +313,7 @@ describe("botanical plate canvas", () => {
     const canvases = renderPlateCanvases({
       text: "the quietest garden grows from ordinary afternoons, written slowly.",
       format: "feed",
-      palette: { ink: "ink", inkFaint: "faint", seal: "seal", paper: "paper", rule: "rule" },
+      palette: { ink: "ink", inkFaint: "faint", paper: "paper", rule: "rule" },
       serifFamily: "serif",
       monoFamily: "monospace",
       at: AT,
@@ -334,7 +333,7 @@ describe("botanical plate canvas", () => {
     const canvases = renderPlateCanvases({
       text: "the quietest garden grows from ordinary afternoons, written slowly.",
       format: "story",
-      palette: { ink: "ink", inkFaint: "faint", seal: "seal", paper: "paper", rule: "rule" },
+      palette: { ink: "ink", inkFaint: "faint", paper: "paper", rule: "rule" },
       serifFamily: "serif",
       monoFamily: "monospace",
       at: AT,

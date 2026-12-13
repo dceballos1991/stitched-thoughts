@@ -1,5 +1,6 @@
 // Sumi ink drawing for the word garden: tapered strokes, washed petals,
-// one vermilion accent. Colours arrive as token values read from the page
+// ink only — the rare accent parts read by value (darker ink), never hue.
+// Colours arrive as token values read from the page
 // at runtime; nothing here hard-codes a hue. Bottom plants settle in
 // three shallow rows along the foot of the sheet, ground plants in two
 // rows in the phone band, and narrow gutters shrink margin plants to
@@ -28,7 +29,6 @@ import type { WeaveLayout } from "./grow/weave";
 
 export type GardenPalette = {
   ink: string;
-  seal: string;
   paper: string;
   rule: string;
 };
@@ -690,10 +690,10 @@ function drawBudFlower(
   const cy = tip.tipY - headR * 0.55;
   if (open < 0.45) {
     // closed bud: one teardrop, tip up, a seam line down its middle;
-    // on a phone the rare accent bud is vermilion even while closed
-    const redBud = plant.accent && phone;
-    withAlpha(ctx, redBud ? 0.52 + open * 0.18 : 0.34 + open * 0.3, () => {
-      ctx.fillStyle = redBud ? palette.seal : palette.ink;
+    // on a phone the rare accent bud draws in darker ink while closed
+    const accentBud = plant.accent && phone;
+    withAlpha(ctx, accentBud ? 0.52 + open * 0.18 : 0.34 + open * 0.3, () => {
+      ctx.fillStyle = palette.ink;
       ctx.beginPath();
       ctx.ellipse(cx, cy, headR * (small ? 0.72 : 0.52), headR * 0.95, lean * 0.004, 0, Math.PI * 2);
       ctx.fill();
@@ -734,8 +734,8 @@ function drawBudFlower(
       ctx.restore();
     });
   }
-  withAlpha(ctx, 0.88, () => {
-    ctx.fillStyle = plant.accent ? palette.seal : palette.ink;
+  withAlpha(ctx, plant.accent ? 0.88 : 0.55, () => {
+    ctx.fillStyle = palette.ink;
     ctx.beginPath();
     ctx.arc(cx, cy, small ? Math.max(2 * unit, headR * 0.26) : headR * 0.2, 0, Math.PI * 2);
     ctx.fill();
@@ -1266,7 +1266,7 @@ function drawGrownVector(
       case "dot": {
         if (isFlower && part.order >= 0.72 && open < 0.45) break;
         withAlpha(ctx, part.alpha * (0.35 + 0.5 * lp) * inkScale * look.dotAlpha * fadeAt(part.y), () => {
-          ctx.fillStyle = part.seal ? palette.seal : palette.ink;
+          ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.arc(sx(part.x, part.y), sy(part.x, part.y), Math.max(0.7, part.r * unitPx), 0, Math.PI * 2);
           ctx.fill();
@@ -1334,7 +1334,7 @@ function bitmapFor(
   const inkBucket = Math.round(inkScale * 20);
   const stretchBucket = Math.round(stretchY * 20);
   const fadeBucket = Math.round(fadeTop * 20);
-  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|i${inkBucket}|${lookId}|${palette.ink}|${palette.seal}|s${stretchBucket}|f${fadeBucket}`;
+  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|i${inkBucket}|${lookId}|${palette.ink}|s${stretchBucket}|f${fadeBucket}`;
   const hit = bitmapCache.get(key);
   if (hit) return hit;
   const pad = Math.max(6, unitPx * 0.24);
@@ -1991,8 +1991,8 @@ function paintVineVector(
     const cx = ox + bloom.x;
     const cy = oy + bloom.y;
     if (bloom.kind === "bud") {
-      withAlpha(ctx, 0.42, () => {
-        ctx.fillStyle = bloom.accent ? palette.seal : palette.ink;
+      withAlpha(ctx, bloom.accent ? 0.58 : 0.42, () => {
+        ctx.fillStyle = palette.ink;
         ctx.beginPath();
         ctx.ellipse(cx, cy, bloom.r * 0.62, bloom.r * 0.95, 0.2, 0, Math.PI * 2);
         ctx.fill();
@@ -2005,8 +2005,8 @@ function paintVineVector(
           brushPetal(ctx, cx, cy, angle, bloom.r * 1.7, bloom.r * 0.85);
         });
       }
-      withAlpha(ctx, 0.7, () => {
-        ctx.fillStyle = bloom.accent ? palette.seal : palette.ink;
+      withAlpha(ctx, bloom.accent ? 0.7 : 0.45, () => {
+        ctx.fillStyle = palette.ink;
         ctx.beginPath();
         ctx.arc(cx, cy, Math.max(1.2, bloom.r * 0.42), 0, Math.PI * 2);
         ctx.fill();
@@ -2119,7 +2119,7 @@ export function drawVinePlan(
           0.02 *
           gustDirection(now);
     const bucket = Math.round(grownLines * 3);
-    const key = `${vine.id}|${bucket}|${Math.round(unit * 10)}|${Math.round(vine.rootX)}|${Math.round(vine.rootY)}|${Math.round(layout.textLeft)}|${lookId}|${palette.ink}|${palette.seal}`;
+    const key = `${vine.id}|${bucket}|${Math.round(unit * 10)}|${Math.round(vine.rootX)}|${Math.round(vine.rootY)}|${Math.round(layout.textLeft)}|${lookId}|${palette.ink}`;
     let bmp = vineBitmapCache.get(key);
     if (bmp === undefined) {
       const made = vineBitmapFor(geom, palette, unit, small, vine.seed, lookObj);

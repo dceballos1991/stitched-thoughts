@@ -53,7 +53,7 @@ export type BorderPart =
   | { type: "petal"; cx: number; cy: number; angle: number; len: number; wid: number; alpha: number; order: number }
   | { type: "bud"; cx: number; cy: number; rx: number; ry: number; lean: number; alpha: number; order: number }
   | { type: "bell"; cx: number; cy: number; r: number; alpha: number; order: number }
-  | { type: "dot"; x: number; y: number; r: number; alpha: number; seal: boolean; order: number }
+  | { type: "dot"; x: number; y: number; r: number; alpha: number; accent: boolean; order: number }
   | { type: "wash"; x: number; y: number; rx: number; ry: number; alpha: number; order: number };
 
 export type GrownBorderPlant = {
@@ -333,7 +333,7 @@ function growBush(rng: Rng, parts: BorderPart[], accent: boolean): { height: num
       y: end[1] + (rng() - 0.5) * 0.04,
       r: 0.015 + rng() * 0.006,
       alpha: 0.8,
-      seal: accent && i === 0,
+      accent: accent && i === 0,
       order: 0.82,
     });
   }
@@ -395,7 +395,7 @@ function growReed(rng: Rng, parts: BorderPart[], foxglove: boolean): { height: n
         const ex = tip[0] + Math.sin(spread) * len;
         const ey = tip[1] + Math.cos(spread) * len;
         parts.push(stemPart([tip, [tip[0] + Math.sin(spread) * len * 0.4, tip[1] + len * 0.5], [ex, ey]], 0.007, 0.42, 0.75));
-        parts.push({ type: "dot", x: ex, y: ey, r: 0.011 + rng() * 0.006, alpha: 0.55, seal: false, order: 0.85 });
+        parts.push({ type: "dot", x: ex, y: ey, r: 0.011 + rng() * 0.006, alpha: 0.55, accent: false, order: 0.85 });
       }
     }
   }
@@ -450,7 +450,7 @@ function growGrass(rng: Rng, parts: BorderPart[]): { height: number; width: numb
           y: p[1] + rng() * 0.015,
           r: 0.011 + rng() * 0.005,
           alpha: 0.65,
-          seal: false,
+          accent: false,
           order: 0.68 + gI * 0.02,
         });
       }
@@ -520,7 +520,7 @@ function growCreeper(rng: Rng, parts: BorderPart[], accent: boolean): { height: 
         y: cy,
         r: 0.015,
         alpha: 0.9,
-        seal: accent && rI === 0 && fI === 0,
+        accent: accent && rI === 0 && fI === 0,
         order: 0.8,
       });
     }
@@ -574,7 +574,7 @@ function growTree(rng: Rng, parts: BorderPart[], accent: boolean): { height: num
       );
     }
     if (rng() < 0.5) {
-      parts.push({ type: "dot", x: tip[0] + (rng() - 0.5) * 0.16, y: tip[1] + (rng() - 0.5) * 0.1, r: 0.013, alpha: 0.55, seal: accent, order: 0.85 });
+      parts.push({ type: "dot", x: tip[0] + (rng() - 0.5) * 0.16, y: tip[1] + (rng() - 0.5) * 0.1, r: 0.013, alpha: 0.55, accent: accent, order: 0.85 });
     }
   }
   parts.push({ type: "wash", x: lean * 0.5, y: 0.015, rx: maxX * 0.8, ry: 0.07, alpha: 0.022, order: 0 });
@@ -619,7 +619,7 @@ function growVine(rng: Rng, parts: BorderPart[], accent: boolean): { height: num
         y: fy,
         r: 0.016,
         alpha: 0.9,
-        seal: accent && i === 1,
+        accent: accent && i === 1,
         order: 0.8,
       });
     }
@@ -678,7 +678,7 @@ function growFlower(rng: Rng, parts: BorderPart[], accent: boolean): { height: n
     const len = 0.12 + rng() * 0.04;
     parts.push({ type: "petal", cx, cy, angle, len, wid: len * 0.42, alpha: 0.26 + rng() * 0.12, order: 0.72 });
   }
-  parts.push({ type: "dot", x: cx, y: cy, r: 0.02, alpha: 0.75, seal: accent, order: 0.9 });
+  parts.push({ type: "dot", x: cx, y: cy, r: 0.02, alpha: 0.75, accent: accent, order: 0.9 });
   parts.push({ type: "wash", x: 0, y: 0.015, rx: 0.15, ry: 0.045, alpha: 0.02, order: 0 });
   return { height: hgt + 0.2, width: 0.56 };
 }
@@ -705,14 +705,14 @@ function umbelHead(
     const florets = 2 + Math.floor(rng() * 2);
     for (let j = 0; j < florets; j += 1) {
       const t = 0.55 + (florets === 1 ? 0.45 : (j / (florets - 1)) * 0.5);
-      const seal = accent && i === Math.floor(rays / 2) && j === florets - 1;
+      const accentDot = accent && i === Math.floor(rays / 2) && j === florets - 1;
       parts.push({
         type: "dot",
         x: cx + Math.sin(a) * len * t + (rng() - 0.5) * 0.035 * scale,
         y: cy + Math.cos(a) * len * t + (rng() - 0.5) * 0.03 * scale,
-        r: (seal ? 0.016 : 0.009 + rng() * 0.006) * scale,
-        alpha: seal ? 0.8 : 0.48,
-        seal,
+        r: (accentDot ? 0.016 : 0.009 + rng() * 0.006) * scale,
+        alpha: accentDot ? 0.8 : 0.48,
+        accent: accentDot,
         order: order + 0.07,
       });
     }
@@ -813,7 +813,7 @@ function growSeedheadDisc(
       y,
       r: dotR * (0.8 + rng() * 0.35),
       alpha: 0.38 - 0.14 * (rr / radius),
-      seal: accent && k === 0,
+      accent: accent && k === 0,
       order,
     });
     if (rr / radius > 0.62 && k % 3 === 0) {
@@ -831,7 +831,7 @@ function growSeedheadDisc(
       );
     }
   }
-  parts.push({ type: "dot", x: cx, y: cy, r: 0.015, alpha: 0.65, seal: accent, order: 0.94 });
+  parts.push({ type: "dot", x: cx, y: cy, r: 0.015, alpha: 0.65, accent: accent, order: 0.94 });
   parts.push({ type: "wash", x: 0, y: 0.015, rx: 0.15, ry: 0.045, alpha: 0.02, order: 0 });
   return { height: cy + radius * 0.82 + 0.05, width: radius * 2 + 0.34 };
 }
@@ -888,7 +888,7 @@ function growHerb(
       y: Y(node.y),
       r: Math.min(0.013, node.r * s * 0.7),
       alpha: 0.38,
-      seal: false,
+      accent: false,
       order: 0.3 + node.birth * 0.3,
     });
   }
@@ -967,7 +967,7 @@ function growHerb(
           order: 0.78,
         });
       }
-      parts.push({ type: "dot", x: cx, y: cy, r: Math.max(0.01, term.size * s * 0.12), alpha: 0.7, seal: accent, order: 0.9 });
+      parts.push({ type: "dot", x: cx, y: cy, r: Math.max(0.01, term.size * s * 0.12), alpha: 0.7, accent: accent, order: 0.9 });
     } else {
       for (const sd of term.seeds) {
         const a = term.angle + sd.angleOff;
@@ -985,7 +985,7 @@ function growHerb(
             0.75,
           ),
         );
-        parts.push({ type: "dot", x: ex, y: ey, r: sd.dotR * s, alpha: 0.55, seal: false, order: 0.85 });
+        parts.push({ type: "dot", x: ex, y: ey, r: sd.dotR * s, alpha: 0.55, accent: false, order: 0.85 });
         for (const extra of sd.extra) {
           parts.push({
             type: "dot",
@@ -993,7 +993,7 @@ function growHerb(
             y: ty + (ey - ty) * extra.t,
             r: sd.dotR * s * extra.r,
             alpha: 0.45,
-            seal: false,
+            accent: false,
             order: 0.82,
           });
         }
@@ -1102,11 +1102,11 @@ function growClover(rng: Rng, parts: BorderPart[], accent: boolean): { height: n
           y: hy + Math.sin(a) * 0.018,
           r: 0.011 + rng() * 0.004,
           alpha: 0.72,
-          seal: accent && rI === 0 && dI === 0,
+          accent: accent && rI === 0 && dI === 0,
           order: 0.72,
         });
       }
-      parts.push({ type: "dot", x: hx, y: hy, r: 0.013, alpha: 0.75, seal: false, order: 0.78 });
+      parts.push({ type: "dot", x: hx, y: hy, r: 0.013, alpha: 0.75, accent: false, order: 0.78 });
     }
   }
   parts.push({ type: "wash", x: 0, y: 0.01, rx: maxX * 0.85, ry: 0.04, alpha: 0.018, order: 0 });
@@ -1171,7 +1171,7 @@ function growOats(rng: Rng, parts: BorderPart[], accent: boolean): { height: num
             y: gp[1] - 0.055 * gr,
             r: 0.01 * gr,
             alpha: 0.7,
-            seal: accent && i === 0 && bI === 0,
+            accent: accent && i === 0 && bI === 0,
             order: 0.8,
           });
         }
@@ -1218,7 +1218,7 @@ function growClock(rng: Rng, parts: BorderPart[], accent: boolean): { height: nu
       y: ey,
       r: 0.009 + rng() * 0.004,
       alpha: 0.8,
-      seal: false,
+      accent: false,
       order: 0.8,
     });
   }
@@ -1231,11 +1231,11 @@ function growClock(rng: Rng, parts: BorderPart[], accent: boolean): { height: nu
       y: cy + Math.sin(a) * rr * 0.86,
       r: 0.012 + rng() * 0.004,
       alpha: 0.6,
-      seal: false,
+      accent: false,
       order: 0.74,
     });
   }
-  parts.push({ type: "dot", x: cx, y: cy, r: 0.018, alpha: 0.85, seal: accent, order: 0.9 });
+  parts.push({ type: "dot", x: cx, y: cy, r: 0.018, alpha: 0.85, accent: accent, order: 0.9 });
   parts.push({ type: "wash", x: 0, y: 0.015, rx: 0.15, ry: 0.045, alpha: 0.02, order: 0 });
   return { height: cy + radius * 0.86 + 0.05, width: radius * 2 + 0.4 };
 }
@@ -1334,7 +1334,7 @@ export function growBorderPlant(rawWord: string, opts: GrowOptions = {}): GrownB
         y: size.height * (0.45 + rng() * 0.4),
         r: 0.011 + rng() * 0.007,
         alpha: 0.5,
-        seal: false,
+        accent: false,
         order: 0.9,
       });
     }

@@ -285,9 +285,11 @@ describe("FeedCardView card hierarchy (ui1)", () => {
     expect(screen.getAllByText(/2 strands\./)).toHaveLength(1);
     // No strands mark rides the read link (ux apply): the card's
     // forking rail signals the split, "read 2 strands." names it.
-    // btn-c: the one svg allowed is the leading arrow glyph itself.
-    expect(read.querySelector('[data-glyph="arrow-right"]')).toBeTruthy();
-    expect(read.querySelectorAll("svg")).toHaveLength(1);
+    // btn-redo role 5 (meta): muted, unruled at rest, no glyph, no svg.
+    expect(read.querySelector("[data-glyph]")).toBeNull();
+    expect(read.querySelectorAll("svg")).toHaveLength(0);
+    expect(read.className.split(" ")).toContain("text-ink-soft");
+    expect(read.className.split(" ")).not.toContain("underline");
   });
 
   it("parts the card's rail into a neutral fork on a split card, and only there", () => {

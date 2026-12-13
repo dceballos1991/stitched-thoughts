@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useClient, useClientMode, useSignInGate, useStitched } from "@/data/provider";
 import { languageName, normalizeReadLanguages } from "@/domain/rules";
-import { Button, Glyph, Text, navActionClassName, useToast } from "@/ui";
+import { Button, Text, navActionClassName, useToast } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { LetterPreferences } from "@/features/letters";
 import { ReadLanguagesControl } from "./languages";
@@ -25,6 +25,7 @@ const NAV: { href: string; label: string }[] = [
 ];
 
 const SAFETY_ROWS: { href: string; label: string; gloss: string }[] = [
+  { href: "/about", label: "about.", gloss: "why this place exists, in a few short paragraphs." },
   { href: "/safety", label: "safety.", gloss: "reporting and blocking, in plain words." },
   { href: "/privacy", label: "privacy.", gloss: "what is collected, and what never is." },
   { href: "/terms", label: "terms.", gloss: "the agreement you write by." },
@@ -111,12 +112,10 @@ export function SettingsPage(): ReactNode {
           className="flex gap-1 overflow-x-auto border-b border-rule pb-3 sm:sticky sm:top-24 sm:w-44 sm:shrink-0 sm:flex-col sm:self-start sm:overflow-visible sm:border-b-0 sm:pb-0"
         >
           <Link href="/me" className={navActionClassName("shrink-0 px-3 text-meta sm:min-h-9 sm:px-2")}>
-            <Glyph name="arrow-right" />
             your page
           </Link>
           {NAV.map((item) => (
             <a key={item.href} href={item.href} className={navActionClassName("shrink-0 px-3 text-meta sm:min-h-9 sm:px-2")}>
-              <Glyph name="arrow-right" />
               {item.label}
             </a>
           ))}
@@ -130,7 +129,7 @@ export function SettingsPage(): ReactNode {
                 <Text variant="meta" className="text-ink-soft">
                   sign in to draw your hand and keep your settings with your pen name.
                 </Text>
-                <Button variant="secondary" size="sm" glyph="arrow-right" onClick={() => void gate.requestSignIn()}>
+                <Button variant="secondary" size="sm" onClick={() => void gate.requestSignIn()}>
                   sign in
                 </Button>
               </div>
@@ -162,9 +161,9 @@ export function SettingsPage(): ReactNode {
               </Text>
               <Button
                 type="button"
-                variant="muted"
+                variant="quiet"
                 size="sm"
-                glyph={showLanguages ? "x" : "chevron-down"}
+
                 className="-ml-3"
                 aria-expanded={showLanguages}
                 onClick={() => setShowLanguages((show) => !show)}
@@ -221,7 +220,7 @@ export function SettingsPage(): ReactNode {
                   <Button
                     type="button"
                     variant="secondary"
-                    glyph="arrow-up-right"
+
                     disabled={signingOut}
                     onClick={() => void signOut()}
                   >
@@ -242,7 +241,6 @@ export function SettingsPage(): ReactNode {
                     className="group flex min-h-11 flex-col justify-center gap-0.5 rounded-xs py-2.5 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash"
                   >
                     <span className="inline-flex items-center gap-1.5 font-mono text-ui text-ink-soft transition-colors duration-quick ease-ink group-hover:text-ink">
-                      <Glyph name="arrow-right" />
                       {row.label}
                     </span>
                     <span className="font-mono text-micro text-ink-faint">{row.gloss}</span>

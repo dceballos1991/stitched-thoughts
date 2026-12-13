@@ -57,7 +57,6 @@
   --st-ink: oklch(0.255 0.012 95);
   --st-ink-faint: oklch(0.255 0.012 95 / 0.69);
   --st-rule: oklch(0.255 0.012 95 / 0.14);
-  --st-seal: oklch(0.56 0.165 33);
 }
 
 @media (prefers-color-scheme: dark) {

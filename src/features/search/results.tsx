@@ -13,7 +13,7 @@ import { memo, type ReactNode } from "react";
 import Link from "next/link";
 import { foldForSearch, parseSearch } from "@/domain/rules";
 import type { SearchResults } from "@/domain/types";
-import { Glyph, Text, inlineLinkClassName, navActionClassName, navLinkClassName } from "@/ui";
+import { Text, inlineLinkClassName, navActionClassName, navLinkClassName } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 
 export type SearchResultKind = "writer" | "tag" | "thread";
@@ -312,7 +312,6 @@ export function ResultsGroups({
         onClick={onNavigate}
         className={navActionClassName("px-3 text-meta")}
       >
-        <Glyph name="arrow-right" />
         see all.
       </Link>
     ) : null;

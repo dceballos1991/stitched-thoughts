@@ -36,7 +36,7 @@
     -webkit-font-smoothing: antialiased;
   }
   ::selection {
-    background: color-mix(in oklch, var(--st-seal) 22%, transparent);
+    background: color-mix(in oklch, var(--st-ink) 14%, transparent);
   }
   :focus-visible {
     outline: 1.5px solid var(--st-ink);
@@ -49,11 +49,13 @@
     color: var(--st-ink);
   }
 
-  /* Glyph-led text actions (src/ui/glyph.tsx): the glyph sizes to its
-     label and nudges toward its own direction while pressed; on fine
-     pointers hover previews half the nudge. Non-directional glyphs
-     settle down 1px. Cascade order below matters: hover preview
-     first, directional press rules last, so a held press wins. */
+  /* Remaining glyphs (src/ui/glyph.tsx): only the established symbols
+     keep one — the back arrow, menu-row icons, disclosure chevrons,
+     toggle state. The glyph sizes to its label and nudges toward its
+     own direction while pressed; on fine pointers hover previews
+     half the nudge. Non-directional glyphs settle down 1px. Cascade
+     order below matters: hover preview first, directional press
+     rules last, so a held press wins. */
   [data-glyph] {
     width: 1.05em;
     height: 1.05em;
@@ -69,37 +71,19 @@
      press is hover and active at once, so at equal specificity the
      later press rules win. */
   @media (hover: hover) and (pointer: fine) {
-    button:hover [data-glyph="arrow-right"],
-    a:hover [data-glyph="arrow-right"] {
-      transform: translateX(1px);
-    }
     button:hover [data-glyph="arrow-left"],
     a:hover [data-glyph="arrow-left"] {
       transform: translateX(-1px);
-    }
-    button:hover [data-glyph="arrow-up-right"],
-    a:hover [data-glyph="arrow-up-right"] {
-      transform: translate(0.5px, -0.5px);
     }
     button:hover [data-glyph="chevron-down"],
     a:hover [data-glyph="chevron-down"] {
       transform: translateY(1px);
     }
   }
-  button:active [data-glyph="arrow-right"],
-  a:active [data-glyph="arrow-right"],
-  [role="menuitem"]:active [data-glyph="arrow-right"] {
-    transform: translateX(2px);
-  }
   button:active [data-glyph="arrow-left"],
   a:active [data-glyph="arrow-left"],
   [role="menuitem"]:active [data-glyph="arrow-left"] {
     transform: translateX(-2px);
-  }
-  button:active [data-glyph="arrow-up-right"],
-  a:active [data-glyph="arrow-up-right"],
-  [role="menuitem"]:active [data-glyph="arrow-up-right"] {
-    transform: translate(1px, -1px);
   }
   button:active [data-glyph="chevron-down"],
   a:active [data-glyph="chevron-down"],
@@ -256,12 +240,12 @@
   }
 }
 
-/* Text-action rule (btn-final): glyph-led role-3/6/7 actions carry no
-   rule at rest. Fine-pointer hover previews the rule; press draws it
-   on every pointer (touch answer alongside the glyph nudge). Ruled
-   actions thicken 1px → 2px instead. Unlayered on purpose: these
-   must beat the utility-layer decoration colours so the rule wears
-   the label's own ink tier (currentColor). */
+/* Meta rule (btn-redo): role-5 meta actions carry no rule at rest.
+   Fine-pointer hover previews the rule; press draws it on every
+   pointer. Role-3/4/6 text actions are already ruled at rest via
+   utilities (hover/press thicken 1px → 2px there). Unlayered on
+   purpose: these must beat the utility-layer decoration colours so
+   the rule wears the label's own ink tier (currentColor). */
 .tx-action:active {
   text-decoration-line: underline;
   text-decoration-thickness: 2px;
