@@ -74,7 +74,7 @@ export function PopoverContent({ variant = "plain", className, ...props }: Popov
     <SdkPopoverContent
       {...props}
       className={cx(
-        "w-72 max-w-(--available-width) rounded-xs border border-rule bg-paper-raised p-4 text-ink shadow-float outline-none transition-all duration-calm ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "w-72 max-w-(--available-width) rounded-xs border border-rule bg-paper-raised p-4 text-ink shadow-float outline-none transition-all duration-overlay ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none",
         variant === "note" ? "border-l-2 border-l-thread" : null,
         className,
       )}

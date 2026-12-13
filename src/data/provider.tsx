@@ -288,6 +288,13 @@ export function useProfilePage(penName: string): ProfilePageHook {
   );
 
   useEffect(() => {
+    // No pen name, no fetch (perf-nav /me waterfall): /me passes ""
+    // while signed out, and the read used to fire a wasted request
+    // for it on every visit. The settled empty profile is derived
+    // in the return below instead.
+    if (penName === "") {
+      return;
+    }
     const seq = (seqRef.current += 1);
     void (async () => {
       await load(undefined, false, seq);
@@ -300,6 +307,9 @@ export function useProfilePage(penName: string): ProfilePageHook {
     await load(state.nextCursor, true, seq);
   }, [load, state.nextCursor, state.status]);
 
+  if (penName === "") {
+    return { status: "ready", profile: null, nextCursor: null, loadMore };
+  }
   const stale = state.key !== `${accountKey}:${penName}`;
   return {
     status: stale ? "loading" : state.status,

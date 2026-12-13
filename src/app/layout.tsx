@@ -12,6 +12,7 @@ import {
   SITE_NAME,
 } from "@/lib/seo/indexing";
 import { SITE_ORIGIN } from "@/features/seo/site";
+import { RootShell } from "@/features/reading/shells";
 import { Providers } from "./providers";
 
 /* preload stays off (perf#1): Shippori generates hundreds of unicode-range
@@ -82,7 +83,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${mono.variable} ${serif.variable}`}>
       <body>
-        <Suspense fallback={null}>
+        <Suspense fallback={<RootShell />}>
           <ModeProviders>{children}</ModeProviders>
         </Suspense>
       </body>

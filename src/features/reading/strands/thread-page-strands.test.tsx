@@ -508,3 +508,27 @@ describe("unsplit thread", () => {
     expect(document.querySelector('[data-seam-ending="open"]')).toBeTruthy();
   });
 });
+
+describe("strand fade on open (perf-nav P3)", () => {
+  it("stands lit on first mount, and only cross-fades on a strand switch", async () => {
+    window.history.pushState(null, "", "/t/loom-1");
+    setParam(null);
+    renderFull(maximalThread());
+    const fade = () => document.querySelector("[data-strand-fade]");
+    expect(fade()?.className).toContain("opacity-100");
+    expect(fade()?.className).not.toContain("opacity-0");
+
+    const ending = document.querySelector('[data-ending="s10"]');
+    if (ending === null) throw new Error("missing ending button");
+    fireEvent.click(ending);
+
+    /* The switch itself replays the cross-fade: the new path starts
+       settled out, then the next frame lights it. */
+    expect(fade()?.className).toContain("opacity-0");
+    await waitFor(() => {
+      expect(fade()?.className).toContain("opacity-100");
+      expect(fade()?.className).not.toContain("opacity-0");
+    });
+    expect(screen.getByText("Winter closed the shed door gently.")).toBeTruthy();
+  });
+});

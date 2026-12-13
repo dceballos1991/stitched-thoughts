@@ -701,4 +701,86 @@ describe("MePage", () => {
     await user.click(within(section).getByRole("checkbox", { name: "french" }));
     expect(setReadLanguages).toHaveBeenCalledWith(["en", "fr"]);
   });
+
+  it("renders the known account before ready, without the shell (perf-nav P2)", () => {
+    const { client } = makeClient(baseState({ ready: false }));
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(screen.getByRole("heading", { name: "late_ferry" })).toBeTruthy();
+    expect(document.querySelector('[data-shell="me"]')).toBeNull();
+  });
+
+  it("stands in the me shell while no account is known yet", () => {
+    const { client } = makeClient(baseState({ ready: false, me: null }));
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <MePage />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(document.querySelector('[data-shell="me"]')).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "your page" })).toBeNull();
+  });
+
+  it("never fetches a profile for the empty pen name while signed out (perf-nav waterfall)", async () => {
+    const { client } = makeClient(baseState({ me: null }));
+    const fetchProfilePage = vi.fn(client.fetchProfilePage.bind(client));
+    client.fetchProfilePage = fetchProfilePage;
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(await screen.findByRole("heading", { name: "your page" })).toBeTruthy();
+    expect(fetchProfilePage).not.toHaveBeenCalled();
+  });
+
+  it("paints kept threads from the snapshot while their fetch is still pending", async () => {
+    const { client } = makeClient(baseState());
+    client.fetchThread = () => new Promise<Thread | null>(() => {});
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
+        </Toaster>
+      </StitchedProvider>,
+    );
+    /* t2 is the kept thread (baseState keeps), already in the store. */
+    expect(await screen.findByText("t2")).toBeTruthy();
+    const keptHeading = screen.getByText("kept threads");
+    const keptSection = keptHeading.closest("section");
+    expect(keptSection?.querySelector('[data-shell="section"]')).toBeNull();
+  });
+
+  it("fetches anonymous threads in parallel with the day record, showing only blanks until it settles", async () => {
+    const fetchMyAnonymousThreads = vi.fn(async () => [makeThread("t3", false)]);
+    const { client } = makeClient(baseState(), {
+      getPrivateStats: () => new Promise(() => {}),
+    });
+    client.fetchMyAnonymousThreads = fetchMyAnonymousThreads;
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <><SignInDialog open={false} onOpenChange={() => {}} /><MePage /></>
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(await screen.findByRole("heading", { name: "late_ferry" })).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(fetchMyAnonymousThreads).toHaveBeenCalled();
+    });
+    /* Stats never settled: no list, no re-auth prompt, just the blank. */
+    expect(screen.queryByText("t3")).toBeNull();
+    expect(screen.queryByText(/sign in again to see your anonymous stitches/)).toBeNull();
+    const anonHeading = screen.getByText("your anonymous stitches — only you see these.");
+    expect(anonHeading.closest("section")?.querySelector('[data-shell="section"]')).toBeTruthy();
+  });
 });

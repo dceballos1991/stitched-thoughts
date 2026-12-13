@@ -12,12 +12,13 @@ import Link from "next/link";
 import { dailyDoors, isFull, languageName, seedFeed, unseenStitches, wordsLeftToday } from "@/domain/rules";
 import type { ClientState, Thread, YourMoveHead } from "@/domain/types";
 import { useClient, useFeedPage, useStitched, type FeedPageHook } from "@/data/provider";
-import { Button, Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab, useToast } from "@/ui";
+import { Button, IntentLink, Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab, useToast } from "@/ui";
 import { NewThreadPrompt } from "@/features/compose";
 import { DRAFT_DISCARD_FAILED_COPY, STRANDED_DRAFT_COPY } from "@/features/compose/controls";
 import { FeedCardView } from "./feed-card-view";
 import { stitchActorName, threadLabel, yourMoveParts } from "./format";
 import { DailyStrip } from "./daily-strip";
+import { FeedShell } from "./shells";
 
 function EmptyLine({ children }: { children: ReactNode }): ReactNode {
   return <p className="py-6 font-mono text-ui text-ink-soft">{children}</p>;
@@ -252,7 +253,7 @@ export function Feed(): React.ReactNode {
   // Until the client is ready the snapshot may be the server one; render
   // nothing rather than flashing signed-out or empty states (flows#1).
   if (!state.ready) {
-    return null;
+    return <FeedShell />;
   }
 
   return (
@@ -274,14 +275,14 @@ export function Feed(): React.ReactNode {
                 const parts = yourMoveParts(head.actorPenName ?? "someone", head.threadLabel);
                 return (
                   <li key={head.threadId}>
-                    <Link
+                    <IntentLink
                       href={{ pathname: `/t/${head.threadId}`, hash: "new" }}
                       className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
                     >
                       <span>{`${parts.actor} continued `}</span>
                       <span className="font-serif italic">{`"${parts.label}"`}</span>
                       {!parts.truncated ? <span>.</span> : null}
-                    </Link>
+                    </IntentLink>
                   </li>
                 );
               })}
@@ -295,14 +296,14 @@ export function Feed(): React.ReactNode {
               const parts = yourMoveParts(stitchActorName(stitch), threadLabel(thread));
               return (
                 <li key={thread.id}>
-                  <Link
+                  <IntentLink
                     href={{ pathname: `/t/${thread.id}`, hash: "new" }}
                     className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
                   >
                     <span>{`${parts.actor} continued `}</span>
                     <span className="font-serif italic">{`"${parts.label}"`}</span>
                     {!parts.truncated ? <span>.</span> : null}
-                  </Link>
+                  </IntentLink>
                 </li>
               );
             })}
@@ -353,12 +354,12 @@ export function Feed(): React.ReactNode {
                   </Button>
                 </div>
               ) : (
-                <Link
+                <IntentLink
                   href={`/t/${(restingDraft as Extract<typeof restingDraft, { kind: "stitch" }>).threadId}`}
                   className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline"
                 >
                   {`your draft is in ${restingLabel}.`}
-                </Link>
+                </IntentLink>
               )}
             </div>
           ) : null}

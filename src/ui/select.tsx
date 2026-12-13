@@ -38,7 +38,7 @@ export function SelectTrigger({ className, ...props }: SelectTriggerProps) {
     <SdkSelectTrigger
       {...props}
       className={cx(
-        "inline-flex h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-xs border border-rule bg-paper-sunken px-3 font-mono text-ui text-ink transition-colors duration-calm ease-ink hover:border-rule-strong focus:border-ink focus:outline-none data-disabled:text-ink-faint",
+        "inline-flex h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-xs border border-rule bg-paper-sunken px-3 font-mono text-ui text-ink transition-colors duration-quick ease-ink hover:border-rule-strong active:border-ink focus:border-ink focus:outline-none data-disabled:text-ink-faint",
         className,
       )}
     />
@@ -59,7 +59,7 @@ export function SelectContent({ className, ...props }: SelectContentProps) {
     <SdkSelectContent
       {...props}
       className={cx(
-        "z-50 max-h-(--available-height) min-w-48 max-w-(--available-width) overflow-y-auto rounded-xs border border-rule bg-paper-raised p-1 text-ink shadow-float outline-none transition-all duration-calm ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "z-50 max-h-(--available-height) min-w-48 max-w-(--available-width) overflow-y-auto rounded-xs border border-rule bg-paper-raised p-1 text-ink shadow-float outline-none transition-all duration-overlay ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />
@@ -71,7 +71,7 @@ export function SelectItem({ className, ...props }: SelectItemProps) {
     <SdkSelectItem
       {...props}
       className={cx(
-        "flex min-h-9 cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-calm ease-ink pointer-coarse:min-h-11 data-highlighted:bg-ink-wash data-selected:bg-ink-wash data-disabled:text-ink-faint data-disabled:opacity-60",
+        "flex min-h-9 cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-quick ease-ink pointer-coarse:min-h-11 active:bg-ink-wash data-highlighted:bg-ink-wash data-selected:bg-ink-wash data-disabled:text-ink-faint data-disabled:opacity-60",
         className,
       )}
     />

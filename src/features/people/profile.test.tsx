@@ -401,4 +401,12 @@ describe("ProfilePage", () => {
     expect(screen.queryByText(/threads? stitched/)).toBeNull();
     expect(screen.queryByText(/kept \d+ times?/)).toBeNull();
   });
+
+  it("stands in the writer shell while the profile page is pending (perf-nav P4)", () => {
+    const { client } = makeClient(makeState({ threads: [makeThread("t1")] }));
+    client.fetchProfilePage = () => new Promise(() => {});
+    renderPage(client, "moth");
+    expect(document.querySelector('[data-shell="writer"]')).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "moth" })).toBeNull();
+  });
 });

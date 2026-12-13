@@ -39,6 +39,12 @@
     outline: 1.5px solid var(--st-ink);
     outline-offset: 3px;
   }
+  /* Press feedback (perf-nav P6): every link answers the press in the
+     same frame, before any navigation commits. Kit buttons carry their
+     own active colours; bare anchors settle to full ink while pressed. */
+  a:active {
+    color: var(--st-ink);
+  }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;

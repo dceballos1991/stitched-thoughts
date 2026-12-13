@@ -590,8 +590,15 @@ export function ThreadDiagram({
     if (drawSoundRef.current || sound === null || sound.setting === "off") {
       return;
     }
-    drawSoundRef.current = true;
-    sound.play("strand.draw");
+    /* Deferred one tick (perf-nav F9): the audio graph builds off
+       the navigation commit, never inside it. */
+    const timer = setTimeout(() => {
+      if (!drawSoundRef.current) {
+        drawSoundRef.current = true;
+        sound.play("strand.draw");
+      }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [grow, sound, strands]);
 
   const pick = (strand: DiagramStrand) => {

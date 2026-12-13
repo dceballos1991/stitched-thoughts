@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { SignInForm } from "@/features/me/sign-in-form";
+import { FormShell } from "@/features/reading/shells";
 import { NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 
 // Sign-in landing (the form is a client island so the Turnstile
@@ -20,7 +21,7 @@ type SignInPageProps = {
 
 export default function SignInPage(props: SignInPageProps) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<section className="mx-auto max-w-md"><FormShell /></section>}>
       <SignInContent {...props} />
     </Suspense>
   );

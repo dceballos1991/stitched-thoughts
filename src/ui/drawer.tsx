@@ -69,7 +69,7 @@ export function DrawerBackdrop({ className, ...props }: DrawerBackdropProps) {
     <SdkDrawerBackdrop
       {...props}
       className={cx(
-        "fixed inset-0 bg-scrim transition-opacity duration-calm ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "fixed inset-0 bg-scrim transition-opacity duration-overlay ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />
@@ -81,7 +81,7 @@ export function DrawerContent({ className, ...props }: DrawerContentProps) {
     <SdkDrawerContent
       {...props}
       className={cx(
-        "relative z-50 mx-auto flex h-fit max-h-dvh w-full max-w-sheet flex-col gap-4 overflow-x-hidden overflow-y-auto rounded-xs border border-rule bg-paper-raised p-6 pt-2 text-ink shadow-float outline-none",
+        "relative z-50 mx-auto flex h-fit max-h-dvh w-full max-w-sheet flex-col gap-4 overflow-x-hidden overflow-y-auto rounded-xs border border-rule bg-paper-raised p-6 pt-2 text-ink shadow-float outline-none transition-opacity duration-overlay ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />

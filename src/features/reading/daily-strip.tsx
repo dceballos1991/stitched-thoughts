@@ -20,11 +20,11 @@
 // doors are eligible. Eligibility is stated per row in a quiet footer;
 // stitching a door refills its slot with the next waiting thread.
 import { useMemo } from "react";
-import Link from "next/link";
 import { canAddStitch, dailyDoors, keptToday, openBucket, wordsLeftToday } from "@/domain/rules";
 import type { OpenBucket } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
+import { IntentLink } from "@/ui";
 import { DailyLineButton } from "@/features/compose";
 import { STITCH_BLOCK_COPY } from "@/features/compose/controls";
 import { MoreWaysIn, SeedStrip } from "./seed-strip";
@@ -148,7 +148,7 @@ function DoorRow({ thread, me }: { thread: Thread; me: Me | null }): React.React
   const opening = thread.stitches[0];
   const lead = opening === undefined ? "" : opening.text.trim().replace(/\s+/gu, " ");
   return (
-    <Link href={href} data-door-row="" className="block min-h-11 py-2">
+    <IntentLink href={href} data-door-row="" className="block min-h-11 py-2 active:text-ink">
       <span className="flex flex-col items-start gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
         <span className="min-w-0 max-w-full truncate font-serif text-ui text-ink sm:text-piece">{lead}</span>
         <span className="shrink-0 whitespace-nowrap font-mono text-meta text-ink-faint">
@@ -158,7 +158,7 @@ function DoorRow({ thread, me }: { thread: Thread; me: Me | null }): React.React
       {footer === null ? null : (
         <span className="mt-1 block font-mono text-meta text-ink-soft">{footer}</span>
       )}
-    </Link>
+    </IntentLink>
   );
 }
 

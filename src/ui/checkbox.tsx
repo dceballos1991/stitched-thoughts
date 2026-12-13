@@ -27,7 +27,7 @@ export function Checkbox({ className, children, ...props }: CheckboxProps) {
     <SdkCheckbox
       {...props}
       className={cx(
-        "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs border border-rule-strong bg-paper-sunken text-paper transition-colors duration-calm ease-ink select-none hover:border-ink data-checked:border-ink data-checked:bg-ink data-disabled:cursor-not-allowed data-disabled:text-ink-faint data-indeterminate:border-ink data-indeterminate:bg-ink",
+        "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs border border-rule-strong bg-paper-sunken text-paper transition-colors duration-quick ease-ink select-none hover:border-ink active:border-ink data-checked:border-ink data-checked:bg-ink data-disabled:cursor-not-allowed data-disabled:text-ink-faint data-indeterminate:border-ink data-indeterminate:bg-ink",
         className,
       )}
     >
