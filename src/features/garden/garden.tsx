@@ -35,9 +35,12 @@ import {
   GARDEN_MAX_PLANTS,
   firstLineAt,
   mulberry32,
+  narrowKind,
+  narrowMarginOpen,
   plantForNewline,
   plantForPunct,
   plantForWord,
+  plantsForParagraphGap,
   plantsForPaste,
   sanitizePlants,
   starterPlants,
@@ -443,11 +446,11 @@ export function Garden() {
       const fresh: Plant[] = [];
       const groundCount = () =>
         [...plantsRef.current, ...fresh].filter((plant) => plant.side === "ground").length;
-      const crowdedOn = (side: PlantSide) =>
+      const crowdedOn = (side: PlantSide, window = 1) =>
         [...plantsRef.current, ...fresh].some(
           (plant) =>
             plant.side === side &&
-            Math.abs(plant.line - at.line) <= 1 &&
+            Math.abs(plant.line - at.line) <= window &&
             plant.kind !== "stone" &&
             plant.kind !== "pebbles",
         );
@@ -458,8 +461,15 @@ export function Garden() {
         let side: PlantSide;
         const light = spec.kind === "bud" || spec.kind === "seedhead" || place.paragraph === true;
         if (place.paragraph === true) {
-          // In the paragraph gap, alongside the gap line itself.
-          side = rand() < 0.5 ? "left" : "right";
+          // In the paragraph gap, alongside the gap line itself. On a
+          // phone the gap row alternates sides so low growth reads
+          // across the whole blank line.
+          if (narrow) {
+            const idx = fresh.length;
+            side = idx === 0 ? "left" : idx === 1 ? "right" : rand() < 0.5 ? "left" : "right";
+          } else {
+            side = rand() < 0.5 ? "left" : "right";
+          }
         } else if (place.bottom === true) {
           side =
             narrow && groundCount() >= GARDEN_GROUND_MAX
@@ -471,15 +481,27 @@ export function Garden() {
                 : "bottom";
         } else if (narrow) {
           // Alternate ground and margin so early words bloom in both
-          // places in view; the band holds a dozen, then margins take over.
+          // places in view. Margins grow only on cluster lines (see
+          // narrowMarginOpen): on breathing lines new growth settles
+          // in the band if it has room, otherwise it rests. The band
+          // holds its share, then margins take over.
           const total = plantsRef.current.length + fresh.length;
-          if (groundCount() < GARDEN_GROUND_MAX && total % 2 === 0) {
+          const marginOpen = narrowMarginOpen(at.line);
+          if (groundCount() < GARDEN_GROUND_MAX && (total % 2 === 0 || !marginOpen)) {
             side = "ground";
+          } else if (!marginOpen) {
+            // Breathing lines rest for every kind once the band is
+            // full, tall stems included, so clusters keep their gaps.
+            continue;
           } else {
             side = rand() < 0.5 ? "left" : "right";
-            if (!light && crowdedOn(side)) {
+            if (crowdedOn(side, 2)) {
               const other: PlantSide = side === "left" ? "right" : "left";
-              if (crowdedOn(other)) {
+              if (!crowdedOn(other, 2)) {
+                // Tall plants zigzag across the gutter instead of
+                // stacking into a column on one side.
+                side = other;
+              } else {
                 if (groundCount() < GARDEN_GROUND_MAX) {
                   side = "ground";
                 } else if (rand() < 0.65) {
@@ -488,8 +510,6 @@ export function Garden() {
                   // foot, where a phone writer would never see it.
                   continue;
                 }
-              } else {
-                side = other;
               }
             }
           }
@@ -513,21 +533,31 @@ export function Garden() {
             }
           }
         }
+        // Phone growth draws on the full vocabulary; the paragraph
+        // row already carries its own small varied specs.
+        const placed = narrow && place.paragraph !== true ? narrowKind(spec, rand) : spec;
         fresh.push({
           id: `${now.toString(36)}-${Math.floor(rand() * 4294967296).toString(36)}`,
-          kind: spec.kind,
+          kind: placed.kind,
           side,
           line: at.line,
-          frac: Math.min(1, Math.max(0, at.frac * (0.55 + rand() * 0.4))),
+          frac:
+            narrow && place.paragraph === true
+              ? 0.3 + rand() * 0.25
+              : Math.min(1, Math.max(0, at.frac * (0.55 + rand() * 0.4))),
           fracX:
-            side === "bottom" || side === "ground"
-              ? Math.min(0.97, Math.max(0.03, rand()))
-              : 0.08 + rand() * 0.7,
-          tier: spec.tier,
+            side === "ground"
+              ? Math.min(0.94, Math.max(0.06, rand()))
+              : side === "bottom"
+                ? Math.min(0.97, Math.max(0.03, rand()))
+                : narrow
+                  ? rand()
+                  : 0.08 + rand() * 0.7,
+          tier: placed.tier,
           seed: Math.floor(rand() * 4294967296) >>> 0,
-          accent: spec.accent,
+          accent: placed.accent,
           bornAt: reducedRef.current ? 0 : now + fresh.length * 90,
-          openedAt: spec.kind === "flower" ? 0 : null,
+          openedAt: placed.kind === "flower" ? 0 : null,
         });
       }
       if (fresh.length > 0) {
@@ -542,10 +572,21 @@ export function Garden() {
 
   const openBudsNear = useCallback(
     (caretLine: number) => {
-      const buds = plantsRef.current
-        .filter((plant) => plant.kind === "bud" && plant.openedAt === null)
-        .sort((a, b) => Math.abs(a.line - caretLine) - Math.abs(b.line - caretLine))
-        .slice(0, 3);
+      const byDistance = (a: Plant, b: Plant) =>
+        Math.abs(a.line - caretLine) - Math.abs(b.line - caretLine);
+      const narrow = (sheetRef.current?.clientWidth ?? NARROW_SHEET_CSS_PX + 1) < NARROW_SHEET_CSS_PX;
+      const marginBuds = plantsRef.current
+        .filter((plant) => plant.kind === "bud" && plant.openedAt === null && plant.side !== "ground")
+        .sort(byDistance)
+        .slice(0, narrow ? 2 : 3);
+      // On a phone the pause also reaches the band: its nearest closed
+      // bud opens, so a bloom appears under the writer's hands.
+      const groundBud = narrow
+        ? plantsRef.current
+            .filter((plant) => plant.kind === "bud" && plant.openedAt === null && plant.side === "ground")
+            .sort(byDistance)[0]
+        : undefined;
+      const buds = groundBud === undefined ? marginBuds : [...marginBuds, groundBud];
       if (buds.length === 0) {
         return;
       }
@@ -603,8 +644,19 @@ export function Garden() {
       const ch = next[caret - 1] ?? "";
       if (ch === "\n") {
         const paragraph = caret >= 2 && next[caret - 2] === "\n";
-        const spec = plantForNewline(paragraph, rand);
-        addPlants([spec], { line: Math.max(0, at.line - 1), frac: 0.85, lh: at.lh, bottom: at.bottom }, { paragraph });
+        const narrowSheet =
+          (sheetRef.current?.clientWidth ?? NARROW_SHEET_CSS_PX + 1) < NARROW_SHEET_CSS_PX;
+        if (paragraph && narrowSheet) {
+          // A low row in the blank line itself, anchored on the gap line.
+          addPlants(
+            plantsForParagraphGap(rand),
+            { line: Math.max(0, at.line - 1), frac: 0.35, lh: at.lh, bottom: at.bottom },
+            { paragraph: true },
+          );
+        } else {
+          const spec = plantForNewline(paragraph, rand);
+          addPlants([spec], { line: Math.max(0, at.line - 1), frac: 0.85, lh: at.lh, bottom: at.bottom }, { paragraph });
+        }
       } else if (ch === " ") {
         const spec = plantForWord(wordBefore(next, caret).length, rand);
         if (spec !== null) {
@@ -772,7 +824,7 @@ export function Garden() {
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 h-full w-full rounded-xs"
           />
-          <div className="relative px-6 pb-20 pt-10 sm:px-16 sm:pb-24">
+          <div className="relative px-6 pb-24 pt-10 sm:px-16 sm:pb-24">
             <div className="relative mx-auto w-full max-w-column">
               <Textarea
                 id="garden-write"
@@ -799,12 +851,12 @@ export function Garden() {
           {/* Phone ground band: pinned to the foot of the visible sheet
               while typing, lifted above the keyboard by visualViewport.
               The sheet content carries bottom padding equal to this band
-              (pb-20 against h-20), so text never hides behind it. */}
+              (pb-24 against h-24), so text never hides behind it. */}
           <div
             ref={groundBandRef}
             data-testid="garden-ground"
             aria-hidden="true"
-            className="garden-ground-band sticky z-10 h-20 rounded-b-xs border-t border-rule bg-texture-paper sm:hidden"
+            className="garden-ground-band sticky z-10 h-24 rounded-b-xs border-t border-rule bg-texture-paper sm:hidden"
           >
             <div className="relative h-full w-full">
               <canvas

@@ -113,6 +113,73 @@ export function plantForNewline(paragraph: boolean, rand: () => number): PlantSp
   return { kind: "grass", tier: 0.9 + rand() * 0.35, accent: false };
 }
 
+/**
+ * Phone gutters use the full vocabulary at small scale: most grass
+ * becomes a sprout, seed head, bud, or open flower, so grass stays the
+ * minority. Accent (the vermilion heart) stays rare, rarer still on a
+ * remapped bud. Wide sheets never call this.
+ */
+export function narrowKind(spec: PlantSpec, rand: () => number): PlantSpec {
+  if (spec.kind === "grass") {
+    const roll = rand();
+    if (roll < 0.3) {
+      return { kind: "sprout", tier: 0.95 + rand() * 0.35, accent: false };
+    }
+    if (roll < 0.54) {
+      return { kind: "seedhead", tier: 0.95 + rand() * 0.35, accent: false };
+    }
+    if (roll < 0.74) {
+      return { kind: "bud", tier: 0.95 + rand() * 0.35, accent: rand() < 0.08 };
+    }
+    if (roll < 0.9) {
+      return { kind: "flower", tier: 0.95 + rand() * 0.35, accent: rand() < 0.12 };
+    }
+    return spec;
+  }
+  if (spec.kind === "sprout") {
+    const roll = rand();
+    if (roll < 0.16) {
+      return { kind: "flower", tier: 0.95 + rand() * 0.35, accent: rand() < 0.12 };
+    }
+    if (roll < 0.28) {
+      return { kind: "bud", tier: 0.95 + rand() * 0.35, accent: rand() < 0.08 };
+    }
+    return spec;
+  }
+  return spec;
+}
+
+/**
+ * Phone margin rhythm: lines fall in blocks of six with one cluster of
+ * two or three open lines and at least three breathing lines. Margin
+ * growth is offered only on open lines, so gutters never read as one
+ * plant per line. The block seed keeps each cluster's place irregular.
+ */
+export function narrowMarginOpen(line: number): boolean {
+  const safe = Math.max(0, Math.floor(line));
+  const block = Math.floor(safe / 6);
+  const rand = mulberry32(((block + 1) * 2654435761) >>> 0);
+  const start = 1 + Math.floor(rand() * 3);
+  const len = Math.min(2 + Math.floor(rand() * 2), 6 - start);
+  const offset = safe - block * 6;
+  return offset >= start && offset < start + len;
+}
+
+/** A paragraph gap on a phone sheet: a low row of small growth, sometimes a stone. */
+export function plantsForParagraphGap(rand: () => number): PlantSpec[] {
+  const first: PlantKind = rand() < 0.7 ? "sprout" : "grass";
+  const midRoll = rand();
+  const mid: PlantKind =
+    midRoll < 0.34 ? "stone" : midRoll < 0.62 ? "pebbles" : midRoll < 0.8 ? "sprout" : "grass";
+  const lastRoll = rand();
+  const last: PlantKind = lastRoll < 0.4 ? "seedhead" : lastRoll < 0.7 ? "sprout" : "grass";
+  return [
+    { kind: first, tier: 0.9 + rand() * 0.3, accent: false },
+    { kind: mid, tier: 0.95 + rand() * 0.35, accent: false },
+    { kind: last, tier: 0.95 + rand() * 0.35, accent: false },
+  ];
+}
+
 /** Paste earns a small cluster, scaled by how much arrived. */
 export function plantsForPaste(addedChars: number, rand: () => number): PlantSpec[] {
   const specs: PlantSpec[] = [
@@ -164,7 +231,7 @@ export function starterPlants(now: number): Plant[] {
       side: "left",
       line: 0,
       frac: 0.4,
-      fracX: 0.35,
+      fracX: 0.95,
       tier: 1,
       seed: seedFromString("garden-first-sprout"),
       accent: false,
@@ -178,7 +245,7 @@ export function starterPlants(now: number): Plant[] {
 export const GARDEN_MAX_PLANTS = 300;
 
 /** The most the phone ground band holds before new growth settles in the margins. */
-export const GARDEN_GROUND_MAX = 12;
+export const GARDEN_GROUND_MAX = 16;
 
 /** Quiet first lines for a blank sheet, offered one at a time by the chip. */
 export const FIRST_LINES: string[] = [

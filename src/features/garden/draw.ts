@@ -84,7 +84,7 @@ function bottomBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
 }
 
 function groundBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
-  return footBase(plant, geom, 2, 22, 6);
+  return footBase(plant, geom, 2, 26, 8);
 }
 
 /** A gutter under this width cannot hold even a small plant; the foot takes it. */
@@ -106,26 +106,76 @@ export function plantBase(plant: Plant, geom: GardenGeom): { x: number; y: numbe
     if (geom.textLeft < MIN_GUTTER * u) {
       return bottomBase(plant, geom);
     }
-    const zone = Math.max(8 * u, geom.textLeft - 16 * u);
-    // In a narrow gutter the plant hugs the sheet edge, clear of the
-    // first letter; wide margins keep their breathing room.
     const narrowGutter = geom.textLeft < 44 * u;
-    const x = Math.max(
-      narrowGutter ? 9 * u : 15 * u,
-      geom.textLeft - (narrowGutter ? 13 * u : 9 * u) - plant.fracX * zone,
-    );
+    if (narrowGutter) {
+      // Bases spread across the gutter instead of filing along the
+      // sheet edge, so margins feel grown rather than ruled.
+      const spread = Math.max(6 * u, geom.textLeft - 13 * u);
+      const x = Math.min(
+        geom.textLeft - 7 * u,
+        Math.max(6 * u, geom.textLeft - 7 * u - plant.fracX * spread),
+      );
+      return { x, y };
+    }
+    const zone = Math.max(8 * u, geom.textLeft - 16 * u);
+    const x = Math.max(15 * u, geom.textLeft - 9 * u - plant.fracX * zone);
     return { x, y };
   }
   if (geom.w - geom.textRight < MIN_GUTTER * u) {
     return bottomBase(plant, geom);
   }
-  const zone = Math.max(8 * u, geom.w - geom.textRight - 16 * u);
   const narrowGutter = geom.w - geom.textRight < 44 * u;
-  const x = Math.min(
-    narrowGutter ? geom.w - 9 * u : geom.w - 15 * u,
-    geom.textRight + (narrowGutter ? 13 * u : 9 * u) + plant.fracX * zone,
-  );
+  if (narrowGutter) {
+    const spread = Math.max(6 * u, geom.w - geom.textRight - 13 * u);
+    const x = Math.max(
+      geom.textRight + 7 * u,
+      Math.min(geom.w - 6 * u, geom.textRight + 7 * u + plant.fracX * spread),
+    );
+    return { x, y };
+  }
+  const zone = Math.max(8 * u, geom.w - geom.textRight - 16 * u);
+  const x = Math.min(geom.w - 15 * u, geom.textRight + 9 * u + plant.fracX * zone);
   return { x, y };
+}
+
+/**
+ * Signed lean (drawing pixels) that settles a narrow-gutter head over
+ * the middle of its gutter: bases near the sheet edge lean in toward
+ * the text, bases near the text lean back, and the head with its spray
+ * or petals always stays inside the gutter, never over a glyph and
+ * never past the sheet edge. Wide margins keep their outward lean.
+ */
+export function marginHeadLean(plant: Plant, geom: GardenGeom, baseX: number, h: number): number {
+  const u = geom.unit;
+  if (plant.side !== "left" && plant.side !== "right") {
+    return 0;
+  }
+  if (
+    plant.kind !== "grass" &&
+    plant.kind !== "seedhead" &&
+    plant.kind !== "bud" &&
+    plant.kind !== "flower"
+  ) {
+    return 0;
+  }
+  const gutterLo = plant.side === "left" ? 0 : geom.textRight;
+  const gutterHi = plant.side === "left" ? geom.textLeft : geom.w;
+  if (gutterHi - gutterLo >= 44 * u) {
+    return 0;
+  }
+  const headHalf = h * 0.4;
+  const center = (gutterLo + gutterHi) / 2;
+  let lean = Math.min(h * 0.38, Math.max(-h * 0.38, center - baseX));
+  const lo = gutterLo + 2 * u + headHalf - baseX;
+  const hi = gutterHi - 2 * u - headHalf - baseX;
+  if (lo <= hi) {
+    lean = Math.min(hi, Math.max(lo, lean));
+  } else {
+    // Head wider than the gutter can hold: centre it and let the
+    // petal cap in the small variants keep the bloom inside.
+    lean = center - baseX;
+  }
+  return lean;
 }
 
 function withAlpha(ctx: CanvasRenderingContext2D, alpha: number, paint: () => void): void {
@@ -199,15 +249,26 @@ function drawGrass(
   h: number,
   rand: () => number,
   unit: number,
+  inward = 0,
+  small = false,
 ): void {
   groundWash(ctx, palette, x, y, h * 0.34);
   ctx.fillStyle = palette.ink;
-  const blades = 5;
+  const blades = small ? 4 : 5;
+  const width = 4.8 * unit * (small ? 0.72 : 1);
   for (let i = 0; i < blades; i += 1) {
     const spread = (i / (blades - 1) - 0.5) * 2;
     const len = h * (0.72 + rand() * 0.42);
     withAlpha(ctx, 0.66 + rand() * 0.26, () => {
-      blade(ctx, x + spread * h * 0.16, y, len, 4.8 * unit, spread * h * 0.34, (rand() - 0.5) * h * 0.22);
+      blade(
+        ctx,
+        x + spread * h * (small ? 0.12 : 0.16),
+        y,
+        len,
+        width,
+        spread * h * (small ? 0.26 : 0.34) + inward,
+        (rand() - 0.5) * h * (small ? 0.16 : 0.22),
+      );
     });
   }
 }
@@ -221,13 +282,18 @@ function drawSprout(
   dir: number,
   rand: () => number,
   unit: number,
+  small = false,
 ): void {
   ctx.fillStyle = palette.ink;
+  // At phone size the leaves narrow and fold in a touch, so a sprout
+  // stays a sprout instead of a chunky crown.
+  const wScale = small ? 0.62 : 1;
+  const fan = small ? 0.42 : 0.5;
   withAlpha(ctx, 0.84, () => {
     // three broad leaves from one ground point: a small fan, tallest in the middle
-    blade(ctx, x - h * 0.14, y, h * 1.02, 5.8 * unit, -h * 0.5, -h * 0.16);
-    blade(ctx, x, y, h * 1.3, 6.2 * unit, dir * h * 0.12, dir * h * 0.05);
-    blade(ctx, x + h * 0.14, y, h * 0.98, 5.4 * unit, h * 0.5, h * 0.16);
+    blade(ctx, x - h * 0.14, y, h * 1.02, 5.8 * unit * wScale, -h * fan, -h * 0.16);
+    blade(ctx, x, y, h * 1.3, 6.2 * unit * wScale, dir * h * 0.12, dir * h * 0.05);
+    blade(ctx, x + h * 0.14, y, h * 0.98, 5.4 * unit * wScale, h * fan, h * 0.16);
   });
 }
 
@@ -240,9 +306,14 @@ function drawSeedhead(
   dir: number,
   rand: () => number,
   unit: number,
+  inward = 0,
+  small = false,
 ): void {
   groundWash(ctx, palette, x, y, h * 0.2);
-  const lean = dir * h * (0.08 + rand() * 0.28) + (rand() - 0.5) * h * 0.1;
+  let lean = dir * h * (0.08 + rand() * 0.28) + (rand() - 0.5) * h * 0.1;
+  if (inward !== 0) {
+    lean = lean * 0.2 + inward * 0.8;
+  }
   ctx.fillStyle = palette.ink;
   let tip = { tipX: x, tipY: y };
   withAlpha(ctx, 0.84, () => {
@@ -253,7 +324,7 @@ function drawSeedhead(
   const ends: Array<{ spread: number; len: number; endX: number; endY: number }> = [];
   for (let i = 0; i < branchlets; i += 1) {
     const spread = (i / (branchlets - 1) - 0.5) * 1.7;
-    const len = h * (0.21 + rand() * 0.09) * (1 - Math.abs(spread) * 0.22);
+    const len = h * ((small ? 0.27 : 0.21) + rand() * 0.09) * (1 - Math.abs(spread) * 0.22);
     ends.push({
       spread,
       len,
@@ -318,9 +389,15 @@ function drawBudFlower(
   open: number,
   rand: () => number,
   unit: number,
+  inward = 0,
+  small = false,
+  phone = false,
 ): void {
   groundWash(ctx, palette, x, y, h * 0.2);
-  const lean = dir * h * (0.08 + rand() * 0.3) + (rand() - 0.5) * h * 0.12;
+  let lean = dir * h * (0.08 + rand() * 0.3) + (rand() - 0.5) * h * 0.12;
+  if (inward !== 0) {
+    lean = lean * 0.2 + inward * 0.8;
+  }
   ctx.fillStyle = palette.ink;
   let tip = { tipX: x, tipY: y };
   withAlpha(ctx, 0.84, () => {
@@ -329,15 +406,17 @@ function drawBudFlower(
   withAlpha(ctx, 0.6, () => {
     blade(ctx, x, y - h * 0.2, h * 0.4, 5 * unit, dir * h * 0.34, h * 0.08);
   });
-  const headR = h * 0.24 * (0.72 + open * 0.4);
+  const headR = h * (small ? 0.3 : 0.24) * (0.72 + open * 0.4);
   const cx = tip.tipX;
   const cy = tip.tipY - headR * 0.55;
   if (open < 0.45) {
-    // closed bud: one teardrop, tip up, a seam line down its middle
-    withAlpha(ctx, 0.34 + open * 0.3, () => {
-      ctx.fillStyle = palette.ink;
+    // closed bud: one teardrop, tip up, a seam line down its middle;
+    // on a phone the rare accent bud is vermilion even while closed
+    const redBud = plant.accent && phone;
+    withAlpha(ctx, redBud ? 0.52 + open * 0.18 : 0.34 + open * 0.3, () => {
+      ctx.fillStyle = redBud ? palette.seal : palette.ink;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, headR * 0.52, headR * 0.95, lean * 0.004, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, headR * (small ? 0.72 : 0.52), headR * 0.95, lean * 0.004, 0, Math.PI * 2);
       ctx.fill();
     });
     withAlpha(ctx, 0.5, () => {
@@ -350,16 +429,20 @@ function drawBudFlower(
     });
     return;
   }
-  // open flower: brush petals from a small heart, none alike
+  // open flower: brush petals from a small heart, none alike; at small
+  // scale the petals hold together, rounder and inkier, so the bloom
+  // still reads in a phone gutter
   const petals = rand() < 0.5 ? 5 : 6;
   for (let i = 0; i < petals; i += 1) {
     const angle = -Math.PI / 2 + (i * Math.PI * 2) / petals + (rand() - 0.5) * 0.3;
-    const petalLen = headR * (1.25 + open * 0.55) * (0.8 + rand() * 0.4);
-    withAlpha(ctx, 0.13 + open * 0.13, () => {
+    const petalLen = small
+      ? headR * (1.02 + rand() * 0.16)
+      : headR * (1.25 + open * 0.55) * (0.8 + rand() * 0.4);
+    withAlpha(ctx, 0.13 + open * 0.13 + (small ? 0.16 : 0), () => {
       ctx.fillStyle = palette.ink;
-      brushPetal(ctx, cx, cy, angle, petalLen, petalLen * 0.42);
+      brushPetal(ctx, cx, cy, angle, petalLen, petalLen * (small ? 0.5 : 0.42));
     });
-    withAlpha(ctx, 0.16 + open * 0.14, () => {
+    withAlpha(ctx, 0.16 + open * 0.14 + (small ? 0.14 : 0), () => {
       ctx.strokeStyle = palette.ink;
       ctx.lineWidth = Math.max(1, 1 * unit);
       ctx.save();
@@ -375,7 +458,7 @@ function drawBudFlower(
   withAlpha(ctx, 0.88, () => {
     ctx.fillStyle = plant.accent ? palette.seal : palette.ink;
     ctx.beginPath();
-    ctx.arc(cx, cy, headR * 0.2, 0, Math.PI * 2);
+    ctx.arc(cx, cy, small ? Math.max(2 * unit, headR * 0.26) : headR * 0.2, 0, Math.PI * 2);
     ctx.fill();
   });
 }
@@ -475,15 +558,21 @@ export function drawPlant(
             ? 96
             : 20;
   // Small variants where the zone is narrow: a phone gutter scales a
-  // margin plant down toward two-fifths, the ground band settles plants
-  // at a little over half size. Wide margins keep full size.
+  // margin plant down toward two-fifths, the ground band settles
+  // plants a little over half size so blooms stay inside the band.
+  // Wide margins keep full size.
   let zoneScale = 1;
   if (plant.side === "left") {
     zoneScale = Math.min(1, Math.max(0.38, geom.textLeft / (56 * unit)));
   } else if (plant.side === "right") {
     zoneScale = Math.min(1, Math.max(0.38, (geom.w - geom.textRight) / (56 * unit)));
   } else if (plant.side === "ground" && geom.ground === true) {
-    zoneScale = 0.55;
+    zoneScale =
+      plant.kind === "seedhead" || plant.kind === "bud" || plant.kind === "flower"
+        ? 0.58
+        : plant.kind === "stone" || plant.kind === "pebbles"
+          ? 0.7
+          : 0.62;
   }
   const estH = heightOf * unit * tier * growth * zoneScale;
   // Foot plants (including margin plants a sliver gutter sent to the
@@ -498,30 +587,59 @@ export function drawPlant(
     const avail = base.y - (geom.textBottom + 6 * unit);
     fit = Math.min(1, Math.max(0.22, avail / estH));
   }
+  if (geom.ground === true && estH > 0) {
+    // Band plants fit their row: tall stems settle, never clipped away.
+    const availGround = base.y - 3 * unit;
+    fit = Math.min(fit, Math.max(0.22, availGround / estH));
+  }
   const grown = estH * fit;
   // Nudge the base down so a tall plant near the top stays inside the sheet.
-  const minTop = geom.topPad ?? 14 * unit;
-  const y = base.y + Math.max(0, minTop - (base.y - grown));
+  // On the ground band a new plant also starts sunk a touch and rises
+  // into place as it grows, so arrivals read as emergence.
+  const minTop = geom.ground === true ? 3 * unit : (geom.topPad ?? 14 * unit);
+  const rise = geom.ground === true ? (1 - growth) * 9 * unit : 0;
+  const y = base.y + Math.max(0, minTop - (base.y - grown)) + rise;
   const x = base.x;
   const scaled = growth * fit * zoneScale;
+  const stemH =
+    plant.kind === "seedhead"
+      ? 76 * unit * tier * scaled
+      : plant.kind === "bud" || plant.kind === "flower"
+        ? 60 * unit * tier * scaled
+        : plant.kind === "grass"
+          ? 46 * unit * tier * scaled
+          : 0;
+  // Small variants are for genuinely small plants in phone contexts;
+  // a band flower at full height keeps the delicate full-size drawing.
+  const narrowMargin =
+    (plant.side === "left" || plant.side === "right") && zoneScale < 0.75;
+  const sproutH = 34 * unit * tier * scaled;
+  const small =
+    (narrowMargin || geom.ground === true) &&
+    ((stemH > 0 && stemH < 34 * unit) || (plant.kind === "sprout" && sproutH < 26 * unit));
+  const headLean = stemH > 0 ? marginHeadLean(plant, geom, x, stemH) : 0;
+  const inward = plant.kind === "grass" ? headLean * 0.85 : headLean;
+  const phoneContext = narrowMargin || geom.ground === true;
+  // Stones stay legible in a narrow gutter instead of shrinking away.
+  const rockScale = narrowMargin ? Math.max(zoneScale, 0.6) : zoneScale;
   switch (plant.kind) {
     case "grass":
-      drawGrass(ctx, palette, x, y, 46 * unit * tier * scaled, rand, unit);
+      drawGrass(ctx, palette, x, y, 46 * unit * tier * scaled, rand, unit, inward, small);
       break;
     case "sprout":
-      drawSprout(ctx, palette, x, y, 34 * unit * tier * scaled, dir, rand, unit);
+      drawSprout(ctx, palette, x, y, 34 * unit * tier * scaled, dir, rand, unit, small);
       break;
     case "seedhead":
-      drawSeedhead(ctx, palette, x, y, 76 * unit * tier * scaled, dir, rand, unit);
+      drawSeedhead(ctx, palette, x, y, 76 * unit * tier * scaled, dir, rand, unit, inward, small);
       break;
     case "bud":
     case "flower": {
       const open = Math.max(openingOf(plant, now, forceOpen), plant.kind === "flower" ? 1 : 0);
-      drawBudFlower(ctx, palette, plant, x, y, 60 * unit * tier * scaled, dir, open, rand, unit);
+      drawBudFlower(ctx, palette, plant, x, y, 60 * unit * tier * scaled, dir, open, rand, unit, inward, small, phoneContext);
       break;
     }
     case "stone": {
-      const size = 13 * unit * tier * (0.4 + growth * 0.6) * fit * zoneScale;
+      const size = 13 * unit * tier * (0.4 + growth * 0.6) * fit * rockScale;
       drawStone(ctx, palette, x, y, size, rand, unit, false);
       if (plant.tier > 1.08) {
         drawStone(ctx, palette, x - size * 0.2, y - size * 0.95, size * 0.62, rand, unit, true);
@@ -529,7 +647,7 @@ export function drawPlant(
       break;
     }
     case "pebbles":
-      drawPebbles(ctx, palette, x, y, 10 * unit * tier * (0.4 + growth * 0.6) * fit * zoneScale, rand, unit);
+      drawPebbles(ctx, palette, x, y, 10 * unit * tier * (0.4 + growth * 0.6) * fit * rockScale, rand, unit);
       break;
   }
 }

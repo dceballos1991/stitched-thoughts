@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { growthOf, openingOf, plantBase, type GardenGeom } from "./draw";
+import { growthOf, marginHeadLean, openingOf, plantBase, type GardenGeom } from "./draw";
 import {
   GARDEN_MAX_PLANTS,
   firstLineAt,
   mulberry32,
+  narrowKind,
+  narrowMarginOpen,
   plantForNewline,
   plantForPunct,
   plantForWord,
+  plantsForParagraphGap,
   plantsForPaste,
   sanitizePlants,
   seedFromString,
@@ -110,6 +113,77 @@ describe("word garden planting rules", () => {
     expect(plantForWord(2, mulberry32(7))).toBeNull();
   });
 
+  it("gives phone gutters the full vocabulary, grass a minority, red buds rare", () => {
+    const counts = new Map<string, number>();
+    let buds = 0;
+    let accentBuds = 0;
+    for (let seed = 0; seed < 400; seed += 1) {
+      const spec = plantForWord(6, mulberry32(seed));
+      expect(spec?.kind).toBe("grass");
+      const out = narrowKind(spec!, mulberry32(seed * 31 + 7));
+      counts.set(out.kind, (counts.get(out.kind) ?? 0) + 1);
+      if (out.kind === "bud") {
+        buds += 1;
+        if (out.accent) {
+          accentBuds += 1;
+        }
+      }
+      expect(out.tier).toBeGreaterThanOrEqual(0.6);
+      expect(out.tier).toBeLessThanOrEqual(1.6);
+    }
+    const share = (kind: string) => (counts.get(kind) ?? 0) / 400;
+    expect(share("grass")).toBeLessThan(0.25);
+    expect(share("flower")).toBeGreaterThan(0.08);
+    expect(share("bud")).toBeGreaterThan(0.1);
+    expect(share("seedhead")).toBeGreaterThan(0.15);
+    expect(share("sprout")).toBeGreaterThan(0.2);
+    expect(buds).toBeGreaterThan(0);
+    expect(accentBuds / buds).toBeLessThan(0.2);
+    // kinds the remap does not touch pass through with their accent intact
+    const kept = narrowKind({ kind: "seedhead", tier: 1.2, accent: true }, mulberry32(3));
+    expect(kept.kind).toBe("seedhead");
+    expect(kept.accent).toBe(true);
+  });
+
+  it("clusters phone margin lines with breathing gaps between", () => {
+    let open = 0;
+    for (let line = 0; line < 120; line += 1) {
+      if (narrowMarginOpen(line)) {
+        open += 1;
+      }
+    }
+    expect(open).toBeGreaterThan(30);
+    expect(open).toBeLessThan(60);
+    // every block of six lines keeps at least three lines closed
+    for (let block = 0; block < 20; block += 1) {
+      let inBlock = 0;
+      for (let offset = 0; offset < 6; offset += 1) {
+        if (narrowMarginOpen(block * 6 + offset)) {
+          inBlock += 1;
+        }
+      }
+      expect(inBlock).toBeLessThanOrEqual(3);
+      expect(inBlock).toBeGreaterThanOrEqual(1);
+    }
+    // clusters exist: some two lines in a row are both open
+    expect(Array.from({ length: 48 }, (_, line) => line).some((line) => narrowMarginOpen(line) && narrowMarginOpen(line + 1))).toBe(true);
+    expect(narrowMarginOpen(7)).toBe(narrowMarginOpen(7));
+  });
+
+  it("plants a low varied row for a phone paragraph gap", () => {
+    const rows = Array.from({ length: 100 }, (_, seed) => plantsForParagraphGap(mulberry32(seed)));
+    for (const row of rows) {
+      expect(row).toHaveLength(3);
+      for (const spec of row) {
+        expect(spec.tier).toBeGreaterThanOrEqual(0.8);
+        expect(spec.tier).toBeLessThanOrEqual(1.35);
+        expect(spec.accent).toBe(false);
+      }
+    }
+    expect(rows.some((row) => row.some((spec) => spec.kind === "stone" || spec.kind === "pebbles"))).toBe(true);
+    expect(rows.some((row) => row.some((spec) => spec.kind === "seedhead"))).toBe(true);
+  });
+
   it("walks the first lines and wraps around", () => {
     expect(firstLineAt(0)).toContain("the light came back");
     expect(firstLineAt(4)).toBe(firstLineAt(0));
@@ -180,12 +254,56 @@ describe("word garden growth", () => {
       plantBase(makePlant({ side: "ground", seed, fracX: 0.5 }), bandGeom),
     );
     for (const base of bases) {
-      expect(base.y).toBeLessThanOrEqual(80 - 6);
-      expect(base.y).toBeGreaterThanOrEqual(80 - 6 - 22);
+      expect(base.y).toBeLessThanOrEqual(80 - 8);
+      expect(base.y).toBeGreaterThanOrEqual(80 - 8 - 26);
     }
     expect(new Set(bases.map((base) => base.y)).size).toBe(2);
     // off the band (wide sheet, postcard) ground plants keep to the foot
     const wideGeom: GardenGeom = { ...bandGeom, h: 600, ground: false };
     expect(plantBase(makePlant({ side: "ground", seed: 0, fracX: 0.5 }), wideGeom).y).toBe(600 - 30);
+  });
+
+  it("spreads narrow gutter bases and settles heads inside the gutter, never over the text", () => {
+    const geom: GardenGeom = { w: 1000, h: 600, textLeft: 300, textRight: 700, textTop: 40, lh: 30, unit: 1 };
+    const narrowGeom: GardenGeom = { ...geom, textLeft: 24, textRight: 342, w: 366 };
+    const nearEdge = plantBase(makePlant({ side: "left", fracX: 0 }), narrowGeom);
+    const farEdge = plantBase(makePlant({ side: "left", fracX: 1 }), narrowGeom);
+    expect(farEdge.x).toBeLessThan(nearEdge.x - 6);
+    for (const base of [nearEdge, farEdge]) {
+      expect(base.x).toBeGreaterThanOrEqual(6);
+      expect(base.x).toBeLessThan(24);
+    }
+    const rightNear = plantBase(makePlant({ side: "right", fracX: 0 }), narrowGeom);
+    const rightFar = plantBase(makePlant({ side: "right", fracX: 1 }), narrowGeom);
+    expect(rightFar.x).toBeGreaterThan(rightNear.x + 6);
+    expect(rightFar.x).toBeLessThanOrEqual(366 - 6);
+
+    // a base at the sheet edge leans in so its head centres in the
+    // gutter; a base near the text leans back the same way
+    const h = 30;
+    const inLean = marginHeadLean(makePlant({ side: "left", kind: "seedhead", seed: 5 }), narrowGeom, 6, h);
+    expect(inLean).toBeGreaterThan(0);
+    expect(6 + inLean).toBeCloseTo(12, 0);
+    const backLean = marginHeadLean(makePlant({ side: "left", kind: "seedhead", seed: 5 }), narrowGeom, 17, h);
+    expect(backLean).toBeLessThan(0);
+    expect(17 + backLean).toBeCloseTo(12, 0);
+    for (let seed = 0; seed < 100; seed += 1) {
+      const plant = makePlant({ side: "left", kind: "seedhead", seed });
+      for (const baseX of [6, 12, 17]) {
+        const lean = marginHeadLean(plant, narrowGeom, baseX, h);
+        const headX = baseX + lean;
+        expect(headX - h * 0.4).toBeGreaterThanOrEqual(-0.001);
+        expect(headX + h * 0.4).toBeLessThanOrEqual(24 + 0.001);
+      }
+      const rightLean = marginHeadLean(makePlant({ side: "right", kind: "flower", seed }), narrowGeom, 360, h);
+      expect(rightLean).toBeLessThan(0);
+      const rightHead = 360 + rightLean;
+      expect(rightHead - h * 0.4).toBeGreaterThanOrEqual(342 - 0.001);
+      expect(rightHead + h * 0.4).toBeLessThanOrEqual(366 + 0.001);
+      // wide margins never centre, and stones never lean at all
+      expect(marginHeadLean(plant, geom, 290, h)).toBe(0);
+      expect(marginHeadLean(makePlant({ side: "left", kind: "stone", seed }), narrowGeom, 6, h)).toBe(0);
+      expect(marginHeadLean(makePlant({ side: "ground", kind: "seedhead", seed }), narrowGeom, 6, h)).toBe(0);
+    }
   });
 });
