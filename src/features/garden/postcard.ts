@@ -3,11 +3,20 @@
 // page serif, the garden grown as a layered meadow at the foot of the
 // sheet and a few quiet plants in the side margins, and one centred
 // mono colophon under a faint ground rule. No frame: paper, margins
-// and grain carry the sheet, like the screen. Border plants are the
-// screen's own brush (drawBorderPlant over growBorderPlant species),
-// fully grown and open, sampled from the words on each page so every
-// page grows its own meadow.
-import { drawBorderPlant } from "./draw";
+// and grain carry the sheet, like the screen. Border plants render
+// through the same garden renderer as the live sheet (garden-gl:
+// WebGL2 geometry to an offscreen surface at plate resolution, the
+// 2D brush as fallback), fully grown and open, sampled from the
+// words on each page so every page grows its own meadow.
+import {
+  drawBorderPlant,
+  lookById,
+  lookIdOf,
+  ROW_CAP_DARK,
+  ROW_CAP_LIGHT,
+  type GardenGeom,
+} from "./draw";
+import { createGardenRenderer, type ScenePlant } from "./gl/renderer";
 import {
   borderForSentence,
   speciesForWord,
@@ -692,15 +701,14 @@ function meadowBorder(
   return null;
 }
 
-function drawMeadow(
-  ctx: CanvasRenderingContext2D,
-  palette: PlatePalette,
+function meadowPlacements(
   pageText: string,
   geom: { left: number; availW: number; groundY: number; targetMaxH: number },
   opts: { frontInk: number; targetPlants: number },
-): void {
+): BorderPlacement[] {
   const border = meadowBorder(pageText, geom.availW, geom.targetMaxH, opts.targetPlants);
-  if (border === null) return;
+  if (border === null) return [];
+  const placements: BorderPlacement[] = [];
   // rows[0] is the back row (paler), rows[1] the front soil row.
   const rowInks = [0.85, opts.frontInk];
   const step = geom.targetMaxH * FOOT_ROW_STEP;
@@ -717,17 +725,97 @@ function drawMeadow(
       // Creeper flower heads pack dense parts; thin their ink so the
       // plant reads as a pale sprig, not a dark tangle.
       const speciesInk = slot.plant.species === "creeper" ? 0.6 : 1;
-      drawBorderPlant(ctx, palette, slot.plant, {
+      placements.push({
+        slot,
         x: offsetX + slot.x * border.unitPx * squashX,
         y: baseY,
         unitPx: border.unitPx,
-        growth: 1,
-        open: 1,
         squashX,
         inkScale: (rowInks[rowIndex] ?? 1) * depthInk * speciesInk,
       });
     }
   });
+  return placements;
+}
+
+/**
+ * Plate plants through the garden renderer (garden-gl): the WebGL2
+ * backend draws the same geometry the live sheet shows, to an
+ * offscreen surface at plate resolution, composited under the text.
+ * The Canvas2D brush is the fallback when WebGL2 is unavailable.
+ */
+function drawPlatePlants(
+  ctx: CanvasRenderingContext2D,
+  palette: PlatePalette,
+  placements: BorderPlacement[],
+  glyphGeom: GardenGeom,
+  w: number,
+  h: number,
+): void {
+  if (placements.length > 0) {
+    try {
+      const off = document.createElement("canvas");
+      const renderer = createGardenRenderer(off, { preserveDrawingBuffer: true });
+      if (renderer.kind === "webgl2") {
+        renderer.resize(w, h, 1);
+        const scene: ScenePlant[] = placements.map((p, i) => ({
+          placement: {
+            grown: p.slot.plant,
+            x: p.x,
+            y: p.y,
+            baseY: p.y,
+            unitPx: p.unitPx,
+            squashX: p.squashX,
+            inkScale: p.inkScale,
+            open: 1,
+            stretchY: 1,
+            fadeTop: 0,
+            tilt: 0,
+            atFoot: false,
+            rootLen: 0,
+            fullH: p.slot.plant.height * p.unitPx,
+            growth: 1,
+            matureBucket: 1,
+            mature: true,
+            hasWord: true,
+            unit: 1,
+          },
+          seed: 7919 * (i + 1),
+        }));
+        const look = lookById();
+        renderer.render(scene, {
+          now: 0,
+          timeMs: 0,
+          motion: false,
+          sheetW: w,
+          sheetH: h,
+          ink: palette.ink,
+          palette,
+          geom: glyphGeom,
+          look,
+          lookId: lookIdOf(look),
+        });
+        ctx.drawImage(off, 0, 0);
+        renderer.destroy();
+        return;
+      }
+      renderer.destroy();
+    } catch {
+      // fall through to the 2D brush
+    }
+  }
+  for (const p of placements) {
+    drawBorderPlant(ctx, palette, p.slot.plant, {
+      x: p.x,
+      y: p.y,
+      unitPx: p.unitPx,
+      growth: 1,
+      open: 1,
+      squashX: p.squashX,
+      inkScale: p.inkScale,
+      glyphGeom,
+    });
+  }
 }
 
 /** Evenly stride-sample slots down to at most `count`, keeping order. */
@@ -940,27 +1028,42 @@ export function renderPlateCanvases(input: PlateInput): HTMLCanvasElement[] {
 
     // Plants draw in ink only (colour-audit): accent parts read by
     // value, so the live garden and this plate paint the same ink.
-    drawMeadow(
-      ctx,
-      palette,
-      page.sourceText,
-      {
-        left: Math.round(format.w * 0.06),
-        availW: Math.round(format.w * 0.88),
-        groundY: geom.groundY,
-        targetMaxH: meadowH,
-      },
-      { frontInk: dark ? 1.15 : 1.1, targetPlants },
-    );
-
+    // The glyph-row cap (garden-gl) rides along for parity with the
+    // live sheet, even though plate plants compose clear of glyphs.
+    let textBottomEst = firstBaseline;
+    page.lines.forEach((line, lineIndex) => {
+      if (line.stanzaGap && lineIndex > 0) {
+        textBottomEst += Math.round(lineHeight * STANZA_GAP);
+      }
+      textBottomEst += lineHeight;
+    });
+    const glyphGeom: GardenGeom = {
+      w: format.w,
+      h: format.h,
+      textLeft: textX,
+      textRight: textX + geom.textW,
+      textTop: firstLineTop,
+      textBottom: textBottomEst + Math.round(bodyPx * 0.3),
+      lh: lineHeight,
+      unit: 1,
+      rowCap: dark ? ROW_CAP_DARK : ROW_CAP_LIGHT,
+    };
     const singlePoem = plan.pages.length === 1 && plan.isPoem;
     const maxSides = singlePoem ? 2 : format.id === "story" ? 4 : 6;
-    for (const place of sideBorder(page, pageIndex, geom, textBottomLimit, bodyPx, lineHeight, dark, maxSides)) {
-      drawBorderPlant(ctx, palette, place.slot.plant, {
-        x: place.x, y: place.y, unitPx: place.unitPx, growth: 1, open: 1,
-        squashX: place.squashX, inkScale: place.inkScale,
-      });
-    }
+    const placements: BorderPlacement[] = [
+      ...meadowPlacements(
+        page.sourceText,
+        {
+          left: Math.round(format.w * 0.06),
+          availW: Math.round(format.w * 0.88),
+          groundY: geom.groundY,
+          targetMaxH: meadowH,
+        },
+        { frontInk: dark ? 1.15 : 1.1, targetPlants },
+      ),
+      ...sideBorder(page, pageIndex, geom, textBottomLimit, bodyPx, lineHeight, dark, maxSides),
+    ];
+    drawPlatePlants(ctx, palette, placements, glyphGeom, format.w, format.h);
 
     ctx.fillStyle = palette.ink;
     ctx.font = `400 ${bodyPx}px ${serifFamily}`;
