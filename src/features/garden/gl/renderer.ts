@@ -63,8 +63,7 @@ export interface GardenRenderer {
 
 export const MAX_GL_PLANTS = 1024;
 
-const VERTEX_SHADER = /* glsl */ `
-#version 300 es
+const VERTEX_SHADER = /* glsl */ `#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aAttach;
@@ -209,8 +208,7 @@ void main() {
 }
 `;
 
-const FRAGMENT_SHADER = /* glsl */ `
-#version 300 es
+const FRAGMENT_SHADER = /* glsl */ `#version 300 es
 precision highp float;
 in float vAlpha;
 in float vAcross;
@@ -228,7 +226,10 @@ void main() {
   float a = vAlpha;
   if (a <= 0.001) discard;
   float w = max(fwidth(vAcross), 1e-4);
-  float cover = clamp((1.0 - abs(vAcross)) / w, 0.0, 1.0);
+  // analytic coverage: (1 - |across|) / fwidth is the px distance to
+  // the shape edge; +0.5 like a rasteriser's pixel-centre coverage, so
+  // hairline stems keep a dark core instead of a triangular ramp
+  float cover = clamp((1.0 - abs(vAcross)) / w + 0.5, 0.0, 1.0);
   a *= cover;
   // ink grain: a whisper of per-pixel variation, like pigment in paper
   a *= 0.94 + 0.06 * hash(floor(vPx * 0.75));
@@ -383,6 +384,8 @@ class WebGlGardenRenderer implements GardenRenderer {
       gl.shaderSource(sh, src);
       gl.compileShader(sh);
       if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        // eslint-disable-next-line no-console
+        console.warn(`[garden-gl] shader compile failed: ${gl.getShaderInfoLog(sh)}`);
         gl.deleteShader(sh);
         return null;
       }
@@ -403,6 +406,8 @@ class WebGlGardenRenderer implements GardenRenderer {
     gl.attachShader(program, fs);
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      // eslint-disable-next-line no-console
+      console.warn(`[garden-gl] program link failed: ${gl.getProgramInfoLog(program)}`);
       this.gl = null;
       return false;
     }
@@ -421,16 +426,25 @@ class WebGlGardenRenderer implements GardenRenderer {
     loc(1, 2, 2);
     loc(2, 4, 4);
     loc(3, 4, 8);
-    loc(4, 1, 12);
+    loc(4, 1, STRIDE);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
     // per-plant uniforms: two vec4 arrays in one block
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.ubo);
     gl.bufferData(gl.UNIFORM_BUFFER, MAX_GL_PLANTS * 32, gl.DYNAMIC_DRAW);
     const blockIndex = gl.getUniformBlockIndex(program, "Plants");
     if (blockIndex >= 0) gl.uniformBlockBinding(program, blockIndex, 0);
-    gl.bindBufferBase(gl.UNIFORM_BUFFER_BINDING, 0, this.ubo);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.ubo);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // Separate alpha blend: with a single SRC_ALPHA factor the alpha
+    // channel itself gets squared (a*a), and faint ink (leaves, washes)
+    // composited over paper nearly vanishes. ONE for the alpha source
+    // keeps source-over alpha while rgb stays premultiplied-correct.
+    gl.blendFuncSeparate(
+      gl.SRC_ALPHA,
+      gl.ONE_MINUS_SRC_ALPHA,
+      gl.ONE,
+      gl.ONE_MINUS_SRC_ALPHA,
+    );
     this.builtSignature = null;
     this.lost = false;
     return true;
@@ -618,6 +632,55 @@ class Canvas2dGardenRenderer implements GardenRenderer {
 }
 
 /**
+ * Prove this browser can compile+link the garden program, on a
+ * throwaway canvas. A canvas's context mode is locked by its first
+ * getContext call, so the visible canvas must never be claimed by a
+ * WebGL2 context that then fails — its 2D fallback would get null.
+ */
+function probeWebGl2(): boolean {
+  try {
+    const probe = document.createElement("canvas");
+    const gl = probe.getContext("webgl2", { antialias: false }) as WebGL2RenderingContext | null;
+    if (gl === null) return false;
+    const compile = (type: number, src: string): WebGLShader | null => {
+      const sh = gl.createShader(type);
+      if (sh === null) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        // eslint-disable-next-line no-console
+        console.warn(`[garden-gl] shader compile failed: ${gl.getShaderInfoLog(sh)}`);
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, VERTEX_SHADER);
+    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
+    let ok = false;
+    if (vs !== null && fs !== null) {
+      const program = gl.createProgram();
+      if (program !== null) {
+        gl.attachShader(program, vs);
+        gl.attachShader(program, fs);
+        gl.linkProgram(program);
+        ok = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
+        if (!ok) {
+          // eslint-disable-next-line no-console
+          console.warn(`[garden-gl] program link failed: ${gl.getProgramInfoLog(program)}`);
+        }
+        gl.deleteProgram(program);
+      }
+    }
+    const ext = gl.getExtension("WEBGL_lose_context");
+    ext?.loseContext();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Create the garden renderer for a canvas: WebGL2 when available, the
  * Canvas2D brush otherwise. `?gl=off` forces the fallback (comparison
  * shots and very old browsers).
@@ -629,7 +692,7 @@ export function createGardenRenderer(
   const forcedOff =
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("gl") === "off";
-  if (!forcedOff && typeof WebGL2RenderingContext !== "undefined") {
+  if (!forcedOff && typeof WebGL2RenderingContext !== "undefined" && probeWebGl2()) {
     try {
       const renderer = new WebGlGardenRenderer(canvas, opts?.preserveDrawingBuffer === true);
       if (renderer.valid) {
