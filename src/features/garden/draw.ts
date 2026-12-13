@@ -1676,8 +1676,11 @@ export function drawPlant(
     drawX = Math.min(geom.w - wPx / 2, Math.max(wPx / 2, base.x));
   }
   if ((plant.side === "left" || plant.side === "right") && !footFallback) {
-    const lo = plant.side === "left" ? 0 : geom.textRight;
-    const hi = plant.side === "left" ? geom.textLeft : geom.w;
+    // tall canopies keep a small clear margin from the glyphs so a
+    // bud chain at the canopy edge never sits on a letterform
+    const edgeClear = tall ? 5 * unit : 0;
+    const lo = plant.side === "left" ? 0 : geom.textRight + edgeClear;
+    const hi = plant.side === "left" ? geom.textLeft - edgeClear : geom.w;
     const tiltShift = Math.abs(tilt) * fullH * 1.2;
     const wPx = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2 + tiltShift * 2;
     drawX = hi - lo > wPx ? Math.min(hi - wPx / 2, Math.max(lo + wPx / 2, base.x)) : (lo + hi) / 2;

@@ -48,10 +48,10 @@ export function vineGutter(
 ): { lo: number; hi: number } {
   const u = layout.unit;
   if (side === "left") {
-    return { lo: Math.max(0, (layout.sheetLeft ?? 0) + 6 * u), hi: layout.textLeft - 2.5 * u };
+    return { lo: Math.max(0, (layout.sheetLeft ?? 0) + 6 * u), hi: layout.textLeft - 9 * u };
   }
   const sheetRight = layout.sheetRight ?? layout.textRight + 200 * u;
-  return { lo: layout.textRight + 2.5 * u, hi: sheetRight - 6 * u };
+  return { lo: layout.textRight + 9 * u, hi: sheetRight - 6 * u };
 }
 
 /**
@@ -69,7 +69,7 @@ function pickVineRoot(
   const { lh, unit: u, textLeft, textRight } = layout;
   const { lo, hi } = vineGutter(layout, side);
   const edge = side === "left" ? textLeft : textRight;
-  const inset = (8 + rng() * 5) * u;
+  const inset = (13 + rng() * 5) * u;
   const x =
     side === "left"
       ? Math.max(lo, edge - inset)
