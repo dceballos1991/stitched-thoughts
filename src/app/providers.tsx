@@ -8,6 +8,7 @@
 // simulator runs exactly as before. The simulator is wired in HERE
 // and nowhere else outside src/sim.
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { StitchedProvider, useStitched } from "@/data/provider";
 import type { ClientMode } from "@/data/client-mode";
@@ -51,8 +52,24 @@ function SoundBridge({ children }: { children: ReactNode }) {
   return <SoundProvider accountId={accountId}>{children}</SoundProvider>;
 }
 
+/* The sim module import, cached (w5-perf): `preloadSimModule` starts
+   the fetch during Providers' first render — while hydration is still
+   running — instead of waiting for the post-hydration effect, so the
+   chunk download overlaps the remaining hydration work. Only the
+   import is cached; each `loadSimClient` still creates a fresh client,
+   so the effect's dispose-on-cancel semantics are unchanged. */
+let simModulePromise: Promise<typeof import("@/sim/client")> | null = null;
+
+function preloadSimModule(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  simModulePromise ??= import("@/sim/client");
+  void simModulePromise.catch(() => undefined);
+}
+
 async function loadSimClient(): Promise<SimClient> {
-  const mod = await import("@/sim/client");
+  const mod = await (simModulePromise ??= import("@/sim/client"));
   return mod.createSimClient();
 }
 
@@ -74,6 +91,14 @@ export function Providers({
   const [client, setClient] = useState<StitchedClient>(httpClient);
   const [simMode, setSimMode] = useState(false);
   const [demoMode, setDemoMode] = useState(DEMO_FLAG);
+  const router = useRouter();
+  /* Start the simulator chunk fetch now (w5-perf), during the first
+     render rather than the post-hydration effect below; http mode
+     never pays for the sim chunk. Idempotent: the import promise is
+     cached at module scope. */
+  if (mode !== "http") {
+    preloadSimModule();
+  }
 
   useEffect(() => {
     if (mode === "http") {
@@ -108,10 +133,33 @@ export function Providers({
       const warmSearch = (): void => {
         if (!cancelled) loaded.warmSearchIndex();
       };
+      // Keep the thread route chunk warm on idle (w5-perf): one
+      // prefetch of the first open snapshot thread pulls the /t/[id]
+      // route code (and payload) into the router cache before any tap,
+      // even before a thread link scrolls into view. IntentLink's
+      // viewport warming covers the rest link by link.
+      const warmThreadRoute = (): void => {
+        if (cancelled) {
+          return;
+        }
+        const threads = loaded.getSnapshot().threads;
+        const first = threads.find((thread) => thread.knottedAt === null) ?? threads[0];
+        if (first !== undefined) {
+          try {
+            // Full kind: the default prefetch would warm only the
+            // shared shell, not this thread's segment (w5-perf).
+            router.prefetch(`/t/${first.id}`, { kind: "full" });
+          } catch {
+            // Router unavailable (isolated mounts): link-level warming stands.
+          }
+        }
+      };
       if (typeof requestIdleCallback === "function") {
         requestIdleCallback(warmSearch, { timeout: 4000 });
+        requestIdleCallback(warmThreadRoute, { timeout: 4000 });
       } else {
         setTimeout(warmSearch, 1200);
+        setTimeout(warmThreadRoute, 1200);
       }
     })();
     return () => {
@@ -121,7 +169,7 @@ export function Providers({
       cancelled = true;
       simClient?.dispose();
     };
-  }, [httpClient, mode, toaster]);
+  }, [httpClient, mode, router, toaster]);
 
   return (
     <StitchedProvider client={client} mode={mode} signupCountry={signupCountry}>

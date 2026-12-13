@@ -1,12 +1,19 @@
+"use client";
+
 /**
  * Layout-stable shells (perf-nav P4): quiet blank space of the right
  * shape where a page's data has not landed yet — never a shimmer, never
  * fake words. Each shell mirrors the loaded frame's rhythm (same rows,
  * same heights from the same tokens) so content settles in without the
- * column jumping. Pure markup: safe on the server (Suspense fallbacks)
- * and in client islands alike. The faint "loading." line survives only
+ * column jumping. The faint "loading." line survives only
  * where the audit keeps it (inside sheets whose fetch is the wait).
+ *
+ * Client module (w5-perf): `DelayedThreadShell` needs a timer. The pure
+ * shells stay markup-only and are imported by server fallbacks as
+ * before; the boundary cost is one small client module.
  */
+
+import { useEffect, useState } from "react";
 
 function Bar({ className }: { className: string }): React.ReactNode {
   return <span className={`block rounded-xs bg-ink-wash ${className}`} />;
@@ -38,6 +45,24 @@ export function ThreadShell(): React.ReactNode {
       </div>
     </div>
   );
+}
+
+/**
+ * The thread shell, delayed (w5-perf): renders nothing for the first
+ * 150 ms of waiting, then stands in the thread shell's place. A warm
+ * navigation (prefetched payload, snapshot thread) replaces the
+ * previous screen with content well inside that window, so the grey
+ * shell never flashes on a fast tap; it appears only when real waiting
+ * has already happened. Used as the /t/[id] Suspense fallback and by
+ * ThreadPage's own not-yet-known branch.
+ */
+export function DelayedThreadShell(): React.ReactNode {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShow(true), 150);
+    return () => clearTimeout(timer);
+  }, []);
+  return show ? <ThreadShell /> : null;
 }
 
 /** The writer profile before its page lands: pen name, stats line, mark row, cards. */
