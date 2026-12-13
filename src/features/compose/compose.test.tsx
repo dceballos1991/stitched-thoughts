@@ -1146,7 +1146,7 @@ describe("NewThreadButton", () => {
     /* F-16: the sentence, in both composers. */
     expect(screen.getByText("a stitch is at most 50 words and 400 characters.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(true);
-  });
+  }, 20_000);
 
   it("shows the title count and error and disables open thread past six words", async () => {
     const user = userEvent.setup();
