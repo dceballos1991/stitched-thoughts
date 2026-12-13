@@ -56,7 +56,16 @@ async function loadSimClient(): Promise<SimClient> {
   return mod.createSimClient();
 }
 
-export function Providers({ mode, children }: { mode: ClientMode; children: ReactNode }) {
+export function Providers({
+  mode,
+  signupCountry = null,
+  children,
+}: {
+  mode: ClientMode;
+  /** W13: server-read `x-vercel-ip-country`, null off-Vercel. */
+  signupCountry?: string | null;
+  children: ReactNode;
+}) {
   const [toaster] = useState<ToasterApi>(() => createToaster());
   // The HTTP client is the instant shell (not ready, nothing fired);
   // it starts only in http mode. In sim mode it is disposed as soon
@@ -103,7 +112,7 @@ export function Providers({ mode, children }: { mode: ClientMode; children: Reac
   }, [httpClient, mode, toaster]);
 
   return (
-    <StitchedProvider client={client} mode={mode}>
+    <StitchedProvider client={client} mode={mode} signupCountry={signupCountry}>
       <SoundBridge>
         <Toaster toaster={toaster}>
           {demoMode ? <DemoBanner /> : null}

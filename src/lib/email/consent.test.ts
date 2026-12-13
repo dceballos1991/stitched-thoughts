@@ -53,35 +53,85 @@ describe("lifecycle unsubscribe tokens (plan 21)", () => {
   });
 });
 
-// G1 amended 2026-12-12: signup grants stamp which claim-screen
-// boxes arrived, with the default-checked weekly flag, so EU
-// consent from the pre-checked box can be treated differently
-// later without rewriting history.
+// G1 amended 2026-12-12, W13 same day: signup grants stamp
+// which claim-screen boxes arrived plus how the weekly default
+// was presented (`defaultChecked` + `regionBasis`, with the
+// country code on the ip basis), so consent from a pre-checked
+// box can be treated differently from consent a writer ticked
+// themselves without rewriting history.
 describe("signup consent metadata", () => {
-  it("marks a weekly signup grant as default-checked", () => {
-    expect(signupConsentMetadata({ weekly: true, daily: false })).toEqual({
+  it("stamps an ip default-checked weekly grant with its country", () => {
+    expect(
+      signupConsentMetadata(
+        { weekly: true, daily: false },
+        { defaultChecked: true, regionBasis: "ip", country: "US" },
+      ),
+    ).toEqual({
       signup: true,
-      defaultCheckedWeekly: true,
+      defaultChecked: true,
+      regionBasis: "ip",
+      country: "US",
       weekly: true,
       daily: false,
     });
   });
 
   it("records both boxes when daily was ticked too", () => {
-    expect(signupConsentMetadata({ weekly: true, daily: true })).toEqual({
+    expect(
+      signupConsentMetadata(
+        { weekly: true, daily: true },
+        { defaultChecked: true, regionBasis: "timezone" },
+      ),
+    ).toEqual({
       signup: true,
-      defaultCheckedWeekly: true,
+      defaultChecked: true,
+      regionBasis: "timezone",
       weekly: true,
       daily: true,
     });
   });
 
-  it("never marks default-checked when weekly was not submitted", () => {
-    expect(signupConsentMetadata({ weekly: false, daily: true })).toEqual({
+  it("reads defaultChecked false when the weekly box started unchecked, even if ticked", () => {
+    // W13: an EU/EEA/UK/CH writer who ticks the box themselves
+    // submits weekly:true over an unchecked default.
+    expect(
+      signupConsentMetadata(
+        { weekly: true, daily: false },
+        { defaultChecked: false, regionBasis: "ip", country: "de" },
+      ),
+    ).toEqual({
       signup: true,
-      defaultCheckedWeekly: false,
+      defaultChecked: false,
+      regionBasis: "ip",
+      country: "DE",
+      weekly: true,
+      daily: false,
+    });
+  });
+
+  it("never marks default-checked when weekly was not submitted", () => {
+    expect(
+      signupConsentMetadata(
+        { weekly: false, daily: true },
+        { defaultChecked: false, regionBasis: "ip", country: "US" },
+      ),
+    ).toEqual({
+      signup: true,
+      defaultChecked: false,
+      regionBasis: "ip",
+      country: "US",
       weekly: false,
       daily: true,
+    });
+  });
+
+  it("stamps the unknown safe default when no region verdict arrives", () => {
+    expect(signupConsentMetadata({ weekly: true, daily: false })).toEqual({
+      signup: true,
+      defaultChecked: false,
+      regionBasis: "unknown",
+      weekly: true,
+      daily: false,
     });
   });
 });

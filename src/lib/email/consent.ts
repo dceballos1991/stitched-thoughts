@@ -15,6 +15,10 @@ import { getDbClientFromEnv } from "@/db/client";
 import { setWriterGuc } from "@/lib/auth/require-writer";
 import { getEnv } from "@/lib/env";
 import { truncateToMinute } from "@/lib/time";
+import {
+  normalizeCountryCode,
+  type ResolvedSignupDefault,
+} from "./signup-region";
 import { emailHmacFor, resolveEmailHmacKey } from "./suppression";
 
 // Lifecycle consent ledger + preferences (plan 21 WP-A, D-54). The
@@ -39,9 +43,11 @@ export type ConsentSource =
 
 /**
  * Free-form grant metadata stamped on the ledger row (jsonb,
- * nullable). Signup grants carry the claim-screen boxes so a
- * default-checked weekly consent can be told apart from one a
- * writer actively ticked later (see `signupConsentMetadata`).
+ * nullable). Signup grants carry the claim-screen boxes plus
+ * how the weekly default was presented (see
+ * `signupConsentMetadata`), so consent that arrived through a
+ * pre-checked box can be told apart from one a writer actively
+ * ticked.
  */
 export type ConsentMetadata = Record<string, unknown>;
 
@@ -60,18 +66,31 @@ export type ConsentEvent = {
 };
 
 /**
- * The metadata a signup grant stamps (G1 amended 2026-12-12):
- * which claim-screen boxes were submitted, with
- * `defaultCheckedWeekly` marking that the weekly letter arrived
- * through the pre-checked box, so EU consent from that box can be
- * treated differently later without rewriting history.
+ * The metadata a signup grant stamps (G1 amended 2026-12-12,
+ * W13 same day): which claim-screen boxes were submitted, plus
+ * `defaultChecked` — whether the weekly box started pre-checked
+ * for this visitor — and its `regionBasis` (the resolution in
+ * `signup-region.ts`: "ip" from the Vercel country header,
+ * "timezone" from the browser fallback, "unknown" when neither
+ * signal existed). `country` rides along on the ip basis only
+ * (normalised code; never a raw IP). An EU/EEA/UK/CH writer who
+ * ticks the box themselves therefore records
+ * `defaultChecked: false` even with `weekly: true`, so their
+ * consent reads as actively given without rewriting history.
+ * Omitting `region` stamps the safe unknown default.
  */
-export function signupConsentMetadata(letters: SignupLetters): ConsentMetadata {
+export function signupConsentMetadata(
+  letters: SignupLetters,
+  region?: ResolvedSignupDefault & { country?: string | null },
+): ConsentMetadata {
   const weekly = letters.weekly === true;
   const daily = letters.daily === true;
+  const country = normalizeCountryCode(region?.country);
   return {
     signup: true,
-    defaultCheckedWeekly: weekly,
+    defaultChecked: region?.defaultChecked === true,
+    regionBasis: region?.regionBasis ?? "unknown",
+    ...(country !== null ? { country } : {}),
     weekly,
     daily,
   };

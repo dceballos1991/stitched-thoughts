@@ -141,7 +141,19 @@ async function claimFor(
   penName: string,
   timezone = "Europe/London",
   letters?: { weekly: boolean; daily: boolean },
+  region?: {
+    defaultChecked: boolean;
+    regionBasis: "ip" | "timezone" | "unknown";
+  },
+  country?: string,
 ): Promise<void> {
+  // W13: `country` rides the request headers exactly as
+  // Vercel's x-vercel-ip-country would; the claim action reads
+  // it there and its verdict overrides the client's region copy.
+  const headers = new Headers(signedIn.headers);
+  if (country !== undefined) {
+    headers.set("x-vercel-ip-country", country);
+  }
   await claimActions.claimPenName(
     {
       penName,
@@ -151,9 +163,17 @@ async function claimFor(
       ageAttestation: true,
       turnstileToken: "test-token",
       ...(letters !== undefined ? { letters } : {}),
+      ...(region !== undefined ? { region } : {}),
     },
-    signedIn.headers,
+    headers,
   );
+}
+
+async function signupMetadataFor(userId: string): Promise<Record<string, unknown> | null> {
+  const rows = (await sql`
+    select metadata from email_consents where user_id = ${userId}
+  `) as { metadata: Record<string, unknown> | null }[];
+  return rows[0]?.metadata ?? null;
 }
 
 async function expectCode(
@@ -314,14 +334,21 @@ describeDb("plan 03 auth integration", () => {
     expect(required.userId).toBe(signedIn.userId);
   });
 
-  // G1 amended 2026-12-12: the claim-screen letters boxes ride the
-  // claim and record through the consent ledger as source signup.
+  // G1 amended 2026-12-12, W13 same day: the claim-screen
+  // letters boxes ride the claim and record through the consent
+  // ledger as source signup, stamped with the region verdict
+  // re-derived server-side from x-vercel-ip-country.
   it("claim with the default weekly box records a signup weekly grant", async () => {
     const signedIn = await signInFresh(freshEmail("signupweekly"));
-    await claimFor(signedIn, "SignupWeekly", "Europe/London", {
-      weekly: true,
-      daily: false,
-    });
+    await claimFor(
+      signedIn,
+      "SignupWeekly",
+      "Europe/London",
+      { weekly: true, daily: false },
+      // A stale client copy: the server header (US) must win.
+      { defaultChecked: false, regionBasis: "unknown" },
+      "US",
+    );
     const consents = (await sql`
       select source, "window", metadata from email_consents
       where user_id = ${signedIn.userId}
@@ -335,7 +362,9 @@ describeDb("plan 03 auth integration", () => {
     expect(consents[0]?.window).toBeNull();
     expect(consents[0]?.metadata).toEqual({
       signup: true,
-      defaultCheckedWeekly: true,
+      defaultChecked: true,
+      regionBasis: "ip",
+      country: "US",
       weekly: true,
       daily: false,
     });
@@ -346,6 +375,49 @@ describeDb("plan 03 auth integration", () => {
     expect(prefsRows).toHaveLength(1);
     expect(prefsRows[0]?.line_cadence).toBe("weekly");
     expect(prefsRows[0]?.line_window).toBeNull();
+  });
+
+  // W13: an EU visitor starts unchecked, so ticking the box is
+  // active consent — the grant stamps defaultChecked:false on
+  // the ip basis even though weekly was submitted.
+  it("EU claim with weekly ticked stamps defaultChecked false on the ip basis", async () => {
+    const signedIn = await signInFresh(freshEmail("signupde"));
+    await claimFor(
+      signedIn,
+      "SignupDe",
+      "Europe/Berlin",
+      { weekly: true, daily: false },
+      { defaultChecked: false, regionBasis: "ip" },
+      "DE",
+    );
+    expect(await signupMetadataFor(signedIn.userId)).toEqual({
+      signup: true,
+      defaultChecked: false,
+      regionBasis: "ip",
+      country: "DE",
+      weekly: true,
+      daily: false,
+    });
+  });
+
+  // W13 fallback: no country header (local), so the client's
+  // timezone verdict stamps as sent.
+  it("headerless claim stamps the client's timezone verdict", async () => {
+    const signedIn = await signInFresh(freshEmail("signuptz"));
+    await claimFor(
+      signedIn,
+      "SignupTz",
+      "America/New_York",
+      { weekly: true, daily: false },
+      { defaultChecked: true, regionBasis: "timezone" },
+    );
+    expect(await signupMetadataFor(signedIn.userId)).toEqual({
+      signup: true,
+      defaultChecked: true,
+      regionBasis: "timezone",
+      weekly: true,
+      daily: false,
+    });
   });
 
   it("claim with both boxes unticked records no consent", async () => {
@@ -384,8 +456,11 @@ describeDb("plan 03 auth integration", () => {
     }[];
     expect(consents).toHaveLength(1);
     expect(consents[0]?.source).toBe("signup");
+    // No country header and no region copy on this claim: the
+    // unknown safe default stamps (W13).
     expect(consents[0]?.metadata).toMatchObject({
-      defaultCheckedWeekly: true,
+      defaultChecked: false,
+      regionBasis: "unknown",
       weekly: true,
       daily: true,
     });

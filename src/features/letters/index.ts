@@ -12,6 +12,7 @@ export {
   lineWindowMissing,
   localDateIso,
   pauseForAMonth,
+  presentedSignupDefault,
   sameEmailPreferences,
   signupEmailPreferences,
 } from "./prefs";

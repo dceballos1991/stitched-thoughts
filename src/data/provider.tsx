@@ -29,19 +29,32 @@ const ClientContext = createContext<StitchedClient | null>(null);
 // isolated component mounts keep the simulator-era behaviour.
 const ModeContext = createContext<ClientMode>("sim");
 
+// The visitor's country from the server-read
+// `x-vercel-ip-country` header (W13): the root layout resolves
+// it inside its existing Suspense'd per-request hole and passes
+// it down here, so the claim dialog can present the weekly
+// default for the right region without a client fetch. Null
+// when no header arrived (sim/local/tests) — the dialog then
+// falls back to the browser timezone.
+const SignupCountryContext = createContext<string | null>(null);
+
 export function StitchedProvider({
   client,
   mode = "sim",
+  signupCountry = null,
   children,
 }: {
   client: StitchedClient;
   mode?: ClientMode;
+  signupCountry?: string | null;
   children: ReactNode;
 }) {
   return (
     <ClientContext value={client}>
       <ModeContext value={mode}>
-        <SignInGateProvider>{children}</SignInGateProvider>
+        <SignupCountryContext value={signupCountry}>
+          <SignInGateProvider>{children}</SignInGateProvider>
+        </SignupCountryContext>
       </ModeContext>
     </ClientContext>
   );
@@ -49,6 +62,11 @@ export function StitchedProvider({
 
 export function useClientMode(): ClientMode {
   return useContext(ModeContext);
+}
+
+/** The server-resolved signup country code, or null when unknown (W13). */
+export function useSignupCountry(): string | null {
+  return useContext(SignupCountryContext);
 }
 
 export function useClient(): StitchedClient {

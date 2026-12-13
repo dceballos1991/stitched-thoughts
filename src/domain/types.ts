@@ -164,16 +164,20 @@ export type LifecycleStream =
  * Today's Line letter cadence; `weekly` is the ticked default once a
  * writer opts in (G1). G1 amended 2026-12-12 by founder: at the
  * pen-name claim screen the weekly letter box is pre-checked (the
- * one screen where a stream may be preselected); see `SignupLetters`.
+ * one screen where a stream may be preselected) — except in the
+ * EU/EEA, UK and Switzerland, where W13 starts it unchecked; see
+ * `SignupLetters`.
  */
 export type LineCadence = "off" | "weekly" | "daily";
 
 /**
- * The two letters boxes at pen-name claim (G1 as amended 2026-12-12):
- * `weekly` starts pre-checked, `daily` unticked. The domain keeps a
- * single cadence, so both ticked maps to `daily` — daily includes
- * the weekly letter and never sends twice (`signupCadence` in
- * rules.ts). Unchecking both records nothing.
+ * The two letters boxes at pen-name claim (G1 as amended 2026-12-12,
+ * W13 same day): `weekly` starts pre-checked except in the
+ * EU/EEA, UK and Switzerland, where it starts unchecked; `daily`
+ * always unticked. The domain keeps a single cadence, so both
+ * ticked maps to `daily` — daily includes the weekly letter and
+ * never sends twice (`signupCadence` in rules.ts). Unchecking
+ * both records nothing.
  */
 export type SignupLetters = {
   weekly: boolean;

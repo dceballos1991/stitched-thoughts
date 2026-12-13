@@ -1,5 +1,9 @@
 import { DEFAULT_EMAIL_PREFERENCES, signupCadence } from "@/domain/rules";
 import type { EmailPreferences, SignupLetters } from "@/domain/types";
+import {
+  resolveSignupWeeklyDefault,
+  type SignupRegionBasis,
+} from "@/lib/email/signup-region";
 
 // Pure preference helpers for the letters surfaces (plan 21 WP-D).
 // No React, no I/O: the centre and the claim offer share the same
@@ -23,16 +27,47 @@ export function sameEmailPreferences(
 }
 
 /**
- * The claim-screen boxes at their opening state (G1 amended
- * 2026-12-12 by founder): the weekly letter pre-checked, the
+ * The claim-screen boxes outside the W13 region (G1 amended
+ * 2026-12-12, W13 same day): the weekly letter pre-checked, the
  * daily line unticked — the one screen where a stream may be
- * preselected. The claim submits these with the pen name; the
- * consent ledger records them as source "signup".
+ * preselected. Inside the EU/EEA, the UK and Switzerland the
+ * weekly box starts unticked instead; the dialog opens through
+ * `presentedSignupDefault`, which resolves the region from the
+ * server country header with the browser timezone as fallback.
+ * The claim submits the boxes with the pen name; the consent
+ * ledger records them as source "signup".
  */
 export const SIGNUP_DEFAULT_LETTERS: SignupLetters = {
   weekly: true,
   daily: false,
 };
+
+/**
+ * The claim-screen opening state as presented to this visitor
+ * (W13): `letters` is the boxes' initial value (weekly per the
+ * region resolution, daily always unticked), and
+ * `defaultChecked` / `regionBasis` say how that weekly default
+ * was decided — the claim sends them so the ledger stamps them
+ * on the signup grant. `country` is the Vercel
+ * `x-vercel-ip-country` value the server passed down (null when
+ * no header arrived, e.g. sim/local); `timeZone` is the browser
+ * zone, the fallback when the country is unknown.
+ */
+export function presentedSignupDefault(
+  country: string | null,
+  timeZone: string | null | undefined,
+): {
+  letters: SignupLetters;
+  defaultChecked: boolean;
+  regionBasis: SignupRegionBasis;
+} {
+  const resolved = resolveSignupWeeklyDefault(country, timeZone);
+  return {
+    letters: { weekly: resolved.defaultChecked, daily: false },
+    defaultChecked: resolved.defaultChecked,
+    regionBasis: resolved.regionBasis,
+  };
+}
 
 /**
  * The preferences a claim-screen submission records: the chosen

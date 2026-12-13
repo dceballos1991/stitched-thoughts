@@ -232,6 +232,10 @@ export type HttpTransport = {
     ageAttestation: true;
     turnstileToken: string;
     letters?: SignupLetters;
+    region?: {
+      defaultChecked: boolean;
+      regionBasis: "ip" | "timezone" | "unknown";
+    };
   }): Promise<void>;
   checkPenNameAvailability(penName: string, turnstileToken: string): Promise<{ available: boolean }>;
   requestMagicLink(input: { email: string; turnstileToken: string }): Promise<void>;

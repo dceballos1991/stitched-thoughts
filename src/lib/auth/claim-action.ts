@@ -17,6 +17,11 @@ import {
   setPreferences,
   signupConsentMetadata,
 } from "@/lib/email/consent";
+import {
+  normalizeCountryCode,
+  prechecksWeeklyLetter,
+  type ResolvedSignupDefault,
+} from "@/lib/email/signup-region";
 import { ipSubject, rateLimitAllow, rateLimitRecord } from "@/lib/rate-limit";
 import { authSql, getClientIp } from "./core";
 import {
@@ -47,12 +52,25 @@ export type ClaimPenNameInput = {
   turnstileToken: string;
   /**
    * The claim-screen letters boxes (G1 amended 2026-12-12):
-   * weekly pre-checked, daily unticked at the dialog. Recorded
-   * through the consent ledger as source "signup" once the pen
-   * name claims; both ticked is daily (which includes the weekly
-   * letter); neither ticked records nothing. Omitted is neither.
+   * weekly pre-checked, daily unticked at the dialog — except
+   * in the EU/EEA, UK and Switzerland, where weekly starts
+   * unticked too (W13). Recorded through the consent ledger as
+   * source "signup" once the pen name claims; both ticked is
+   * daily (which includes the weekly letter); neither ticked
+   * records nothing. Omitted is neither.
    */
   letters?: SignupLetters;
+  /**
+   * How the presented weekly default was decided (W13), as the
+   * dialog resolved it (server country header, else browser
+   * timezone). Stamped on the signup grant's ledger metadata;
+   * this action's own `x-vercel-ip-country` read, when it
+   * resolves, overrides the copy. Omitted stamps unknown.
+   */
+  region?: {
+    defaultChecked: boolean;
+    regionBasis: "ip" | "timezone" | "unknown";
+  };
 };
 
 const LANGUAGE_SET: ReadonlySet<string> = new Set(COMMON_LANGUAGES);
@@ -80,6 +98,39 @@ function assertAttestations(input: {
   if (input.acceptTerms !== true || input.ageAttestation !== true) {
     throw new StitchedError("not-allowed");
   }
+}
+
+/**
+ * The region verdict the signup grant stamps (W13): this
+ * action's own `x-vercel-ip-country` read decides by ip when it
+ * resolves (the server answer is authoritative over the
+ * client's copy, and the normalised country rides along — code
+ * only, never an IP). Without a header (local/tests) the
+ * client's timezone verdict is accepted as sent; an ip claim
+ * without a header cannot be verified and collapses to the
+ * unknown safe default, as does an omitted or malformed region.
+ */
+function signupLedgerRegion(
+  input: ClaimPenNameInput,
+  headers: Headers,
+): ResolvedSignupDefault & { country?: string | null } {
+  const country = normalizeCountryCode(
+    headers.get("x-vercel-ip-country"),
+  );
+  if (country !== null) {
+    return {
+      defaultChecked: prechecksWeeklyLetter(country),
+      regionBasis: "ip",
+      country,
+    };
+  }
+  if (input.region?.regionBasis === "timezone") {
+    return {
+      defaultChecked: input.region.defaultChecked === true,
+      regionBasis: "timezone",
+    };
+  }
+  return { defaultChecked: false, regionBasis: "unknown" };
 }
 
 async function skeletonTaken(skeleton: string): Promise<boolean> {
@@ -189,9 +240,11 @@ export async function claimPenName(
     }
     // The pen name is claimed. Record the letters boxes through
     // the consent ledger (the single writer for both stores) as
-    // source "signup", stamped with which boxes arrived —
-    // including the default-checked weekly flag — so EU consent
-    // from the pre-checked box can be treated differently later.
+    // source "signup", stamped with which boxes arrived plus
+    // the W13 region verdict (`defaultChecked` + `regionBasis`,
+    // re-derived from this request's country header above), so
+    // consent that arrived through a pre-checked box can be
+    // treated differently later.
     // The grant is windowless by design (no window pickers at
     // claim); the writer chooses morning or evening on /me.
     // Letters never block a claim: an unresolvable HMAC or a
@@ -209,7 +262,10 @@ export async function claimPenName(
               resolved.get("accept-language"),
             ),
             emailHmac: signupHmac,
-            metadata: signupConsentMetadata(letters),
+            metadata: signupConsentMetadata(
+              letters,
+              signupLedgerRegion(input, resolved),
+            ),
           },
         );
       } catch {

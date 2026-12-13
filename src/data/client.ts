@@ -79,13 +79,28 @@ export type StitchedClient = {
     turnstileToken: string;
     /**
      * The claim-screen letters boxes (G1 amended 2026-12-12):
-     * weekly starts pre-checked, daily unticked. Submitting the
-     * pen name records the chosen cadence through the consent
-     * ledger as source "signup" (both ticked is daily, which
-     * includes the weekly letter); neither ticked records
-     * nothing. Omitted behaves as neither ticked.
+     * weekly starts pre-checked outside the EU/EEA, UK and
+     * Switzerland and unchecked inside them (W13), daily always
+     * unticked. Submitting the pen name records the chosen
+     * cadence through the consent ledger as source "signup"
+     * (both ticked is daily, which includes the weekly letter);
+     * neither ticked records nothing. Omitted behaves as
+     * neither ticked.
      */
     letters?: SignupLetters;
+    /**
+     * How the presented weekly default was decided (W13): the
+     * opening `defaultChecked` and its `regionBasis` ("ip" from
+     * the server country header, "timezone" from the browser
+     * fallback, "unknown" when neither signal existed). The
+     * server stamps both on the signup grant's ledger metadata;
+     * when its own country header resolves, that answer wins.
+     * Omitted stamps the unknown safe default.
+     */
+    region?: {
+      defaultChecked: boolean;
+      regionBasis: "ip" | "timezone" | "unknown";
+    };
   }): Promise<void>;
   /**
    * Is this pen name claimable right now? Server-side it requires a

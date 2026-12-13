@@ -1,8 +1,10 @@
 "use client";
 
-// The claim-screen letters offer (G1 amended 2026-12-12 by founder):
-// two quiet boxes at pen-name claim — the weekly letter pre-checked,
-// the daily line unticked. Separate from the terms and the 16+
+// The claim-screen letters offer (G1 amended 2026-12-12 by founder,
+// W13 same day): two quiet boxes at pen-name claim — the weekly
+// letter pre-checked except in the EU/EEA, UK and Switzerland,
+// where it starts unchecked, the daily line always unticked.
+// Separate from the terms and the 16+
 // attestation, link-free, and light: no cadence or window pickers
 // here (a signup grant carries no window; the writer chooses one on
 // their page). The pair is interlocked to the single-cadence model:

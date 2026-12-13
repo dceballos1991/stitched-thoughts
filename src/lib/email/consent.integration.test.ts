@@ -222,6 +222,13 @@ describeDb("plan 21 consent ledger against local Postgres", () => {
     const userId = await makeUser();
     const deps = { sql: app.sql };
     const letters = { weekly: true, daily: false };
+    // W13: the presented-default verdict stamps alongside the
+    // boxes (ip basis carries the country code, never an IP).
+    const region = {
+      defaultChecked: true,
+      regionBasis: "ip" as const,
+      country: "US",
+    };
     const saved = await setPreferences(
       deps,
       userId,
@@ -230,7 +237,7 @@ describeDb("plan 21 consent ledger against local Postgres", () => {
         source: "signup",
         locale: "en",
         emailHmac: hmacFor(userId),
-        metadata: signupConsentMetadata(letters),
+        metadata: signupConsentMetadata(letters, region),
       },
     );
     expect(saved.lineCadence).toBe("weekly");
@@ -252,7 +259,9 @@ describeDb("plan 21 consent ledger against local Postgres", () => {
     expect(rows[0]?.window).toBeNull();
     expect(rows[0]?.metadata).toEqual({
       signup: true,
-      defaultCheckedWeekly: true,
+      defaultChecked: true,
+      regionBasis: "ip",
+      country: "US",
       weekly: true,
       daily: false,
     });
@@ -263,12 +272,14 @@ describeDb("plan 21 consent ledger against local Postgres", () => {
       stream: "line",
       source: "signup",
       locale: "en",
-      metadata: signupConsentMetadata(letters),
+      metadata: signupConsentMetadata(letters, region),
     });
     expect(event.source).toBe("signup");
     expect(event.metadata).toEqual({
       signup: true,
-      defaultCheckedWeekly: true,
+      defaultChecked: true,
+      regionBasis: "ip",
+      country: "US",
       weekly: true,
       daily: false,
     });

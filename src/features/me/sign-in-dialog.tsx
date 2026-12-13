@@ -6,8 +6,10 @@
 //  - http: email -> sent -> (03's continue page) -> claim -> done.
 //    The claim step carries the required 16+ attestation ("I am 16
 //    or older.", literal true in claimPenName), the terms checkbox,
-//    the two letters boxes (weekly pre-checked, G1 amended
-//    2026-12-12), a timezone select and the read-languages control;
+//    the two letters boxes (weekly pre-checked except in the
+//    EU/EEA, UK and Switzerland, where it starts unchecked — G1
+//    amended 2026-12-12, W13 same day), a timezone select and the
+//    read-languages control;
 //    availability
 //    and claim failures render generic 04 copy with no taken/free
 //    oracle. Turnstile renders only when a real site key is set;
@@ -18,13 +20,19 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { Check } from "lucide-react";
-import { useClient, useClientMode, useSignInGate, useStitched } from "@/data/provider";
+import {
+  useClient,
+  useClientMode,
+  useSignInGate,
+  useSignupCountry,
+  useStitched,
+} from "@/data/provider";
 import { errorCode, type StitchedErrorCode } from "@/data/errors";
 import { countGraphemes, normalizePenName, validatePenName } from "@/domain/rules";
 import type { SignupLetters } from "@/domain/types";
 import {
   ClaimLettersOffer,
-  SIGNUP_DEFAULT_LETTERS,
+  presentedSignupDefault,
 } from "@/features/letters";
 import {
   Button,
@@ -165,8 +173,14 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
   const sound = useSoundOptional();
   const inputId = useId();
   const errorId = `${inputId}-error`;
+  // W13 opening state: the server country when a header arrived,
+  // else the browser timezone (the usual sim/local path).
+  const signupCountry = useSignupCountry();
+  const [presentedLetters] = useState<SignupLetters>(
+    () => presentedSignupDefault(signupCountry, browserTimezone()).letters,
+  );
   const [name, setName] = useState("");
-  const [letters, setLetters] = useState<SignupLetters>({ ...SIGNUP_DEFAULT_LETTERS });
+  const [letters, setLetters] = useState<SignupLetters>({ ...presentedLetters });
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -176,11 +190,11 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
 
   const resetForm = useCallback(() => {
     setName("");
-    setLetters({ ...SIGNUP_DEFAULT_LETTERS });
+    setLetters({ ...presentedLetters });
     setTouched(false);
     setAttempted(false);
     setFailed(null);
-  }, []);
+  }, [presentedLetters]);
   const { open, handleOpenChange, closeClaimed, gateNote } = useSignInOpener(props, resetForm);
 
   // Pen names already in use, by skeleton in the validator: every named hand
@@ -430,7 +444,15 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
   const [readLanguages, setReadLanguages] = useState<string[]>([]);
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [ageAttested, setAgeAttested] = useState(false);
-  const [letters, setLetters] = useState<SignupLetters>({ ...SIGNUP_DEFAULT_LETTERS });
+  // W13 opening state, decided once at mount: the server country
+  // header when present, else the browser timezone. The region
+  // verdict rides the claim so the ledger can stamp how the
+  // weekly default was presented.
+  const signupCountry = useSignupCountry();
+  const [presentedRegion] = useState(() =>
+    presentedSignupDefault(signupCountry, browserTimezone()),
+  );
+  const [letters, setLetters] = useState<SignupLetters>({ ...presentedRegion.letters });
   const [busy, setBusy] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const timezones = useMemo(() => timezoneOptions(), []);
@@ -444,9 +466,9 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
     setClaimError(null);
     setAcceptTerms(false);
     setAgeAttested(false);
-    setLetters({ ...SIGNUP_DEFAULT_LETTERS });
+    setLetters({ ...presentedRegion.letters });
     setBusy(false);
-  }, []);
+  }, [presentedRegion]);
   const { open, handleOpenChange, closeClaimed, gateNote } = useSignInOpener(props, resetForm);
 
   // Claim-step entry is explicit (the email step's "i already have a
@@ -509,8 +531,15 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
         // The letters boxes ride the claim itself: the server
         // records them through the consent ledger as source
         // "signup" (neither ticked records nothing), and letters
-        // never block the claim.
+        // never block the claim. The region verdict (W13) rides
+        // along so the grant row stamps how the weekly default
+        // was presented; the server's own country header, when
+        // it resolves, is authoritative over this copy.
         letters,
+        region: {
+          defaultChecked: presentedRegion.defaultChecked,
+          regionBasis: presentedRegion.regionBasis,
+        },
       })
       .then(() => {
         // No success sound unless sound is on (D-18): the provider

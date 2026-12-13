@@ -7,6 +7,7 @@ import {
   lineWindowMissing,
   localDateIso,
   pauseForAMonth,
+  presentedSignupDefault,
   sameEmailPreferences,
   signupEmailPreferences,
 } from "./prefs";
@@ -50,8 +51,54 @@ describe("letters prefs helpers", () => {
 });
 
 describe("signup letters (G1 amended 2026-12-12)", () => {
-  it("opens weekly pre-checked and daily unticked", () => {
+  it("opens weekly pre-checked and daily unticked outside the W13 region", () => {
     expect(SIGNUP_DEFAULT_LETTERS).toEqual({ weekly: true, daily: false });
+  });
+
+  // W13: the presented opening state follows the region — a
+  // known country decides by ip, the browser timezone decides
+  // when no header arrived, and neither signal starts unchecked.
+  it("presents the weekly default the region resolves", () => {
+    expect(presentedSignupDefault("DE", "America/New_York")).toEqual({
+      letters: { weekly: false, daily: false },
+      defaultChecked: false,
+      regionBasis: "ip",
+    });
+    expect(presentedSignupDefault("GB", null)).toEqual({
+      letters: { weekly: false, daily: false },
+      defaultChecked: false,
+      regionBasis: "ip",
+    });
+    expect(presentedSignupDefault("US", "Europe/Berlin")).toEqual({
+      letters: { weekly: true, daily: false },
+      defaultChecked: true,
+      regionBasis: "ip",
+    });
+    expect(presentedSignupDefault(null, "Europe/Berlin")).toEqual({
+      letters: { weekly: false, daily: false },
+      defaultChecked: false,
+      regionBasis: "timezone",
+    });
+    expect(presentedSignupDefault(null, "Atlantic/Reykjavik")).toEqual({
+      letters: { weekly: false, daily: false },
+      defaultChecked: false,
+      regionBasis: "timezone",
+    });
+    expect(presentedSignupDefault(null, "America/New_York")).toEqual({
+      letters: { weekly: true, daily: false },
+      defaultChecked: true,
+      regionBasis: "timezone",
+    });
+    expect(presentedSignupDefault(null, null)).toEqual({
+      letters: { weekly: false, daily: false },
+      defaultChecked: false,
+      regionBasis: "unknown",
+    });
+    expect(presentedSignupDefault("XX", undefined)).toEqual({
+      letters: { weekly: false, daily: false },
+      defaultChecked: false,
+      regionBasis: "unknown",
+    });
   });
 
   it("maps the submitted boxes to the recorded preferences", () => {
