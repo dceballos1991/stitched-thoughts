@@ -38,10 +38,10 @@ import {
 } from "./draw";
 import { speciesForWord, wordFeatures } from "./grow/p8-border";
 import { drawWeavePlan, type WeaveLayout } from "./grow/weave";
-import { readGardenFonts, readGardenPalette } from "./export-png";
+import { readGardenFonts, readGardenPalette } from "./palette";
 import {
+  paletteForFormat,
   plateFileName,
-  readPlatePalette,
   renderPlateBlobs,
   type PlateFormatId,
 } from "./postcard";
@@ -1343,10 +1343,12 @@ export function Garden() {
 
   const makePlates = useCallback(async (): Promise<Blob[]> => {
     const { serifFamily, monoFamily } = readGardenFonts();
+    const { palette, dark } = paletteForFormat(plateFormat);
     return renderPlateBlobs({
       text: textRef.current,
       format: plateFormat,
-      palette: readPlatePalette(),
+      palette,
+      dark,
       serifFamily,
       monoFamily,
       at: new Date(),
@@ -1526,7 +1528,7 @@ export function Garden() {
             }}
           >
             <SegmentedControlIndicator />
-            <SegmentedControlItem value="feed" casing="none">plate</SegmentedControlItem>
+            <SegmentedControlItem value="feed" casing="none">post</SegmentedControlItem>
             <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
             <SegmentedControlItem value="print" casing="none">print</SegmentedControlItem>
           </SegmentedControl>

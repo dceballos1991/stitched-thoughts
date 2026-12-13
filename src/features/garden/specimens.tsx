@@ -9,7 +9,7 @@
 import { useEffect, useRef } from "react";
 import { Text } from "@/ui";
 import { drawBorderPlant, type GardenPalette } from "./draw";
-import { readGardenPalette } from "./export-png";
+import { readGardenPalette } from "./palette";
 import {
   borderForSentence,
   growBorderPlant,

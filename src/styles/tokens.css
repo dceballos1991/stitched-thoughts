@@ -47,10 +47,11 @@
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4'%3E%3Cpath fill='%232a2a25' fill-opacity='0.045' d='M1 3h1v1H1V3zm2-2h1v1H3V1z'/%3E%3C/svg%3E");
 }
 
-/* Botanical plate (garden postcard): a printed sheet is always light
-   paper, whatever the screen theme. The postcard renderer probes an
-   element with this class to read the light values below (copied from
-   the light :root block above; keep the two in step). */
+/* Botanical plate (garden postcard): print is always light paper,
+   whatever the screen theme. The postcard renderer probes an element
+   with this class to read the light values below (copied from the
+   light :root block above; keep the two in step). Post and story
+   read the :root values instead, so they follow the screen theme. */
 .garden-plate-paper {
   --st-paper: oklch(0.962 0.011 88);
   --st-ink: oklch(0.255 0.012 95);

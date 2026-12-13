@@ -2,30 +2,20 @@
 
 // Dev-only specimen sheet for the botanical plate postcard: the same
 // three writings (a 60-word poem, a 400-word page, a 1,500-word
-// session) rendered as plates in every shape, plus the previous
-// export for comparison. Palettes: the plate's own light paper by
-// default; ?palette=screen follows the page theme, so a dark-scheme
-// capture shows the night variant. Canvases carry data-sample ids
-// for scripted capture.
+// session) rendered as plates in every shape. Palettes follow the
+// page theme through paletteForFormat, so a dark-scheme capture
+// shows the night variant for post and story. Canvases carry
+// data-sample ids for scripted capture; render timings and chosen
+// body sizes are exposed on window for the capture script.
 import { useEffect, useRef } from "react";
 import { Text } from "@/ui";
-import { readGardenFonts, readGardenPalette, renderGardenCanvas } from "./export-png";
+import { readGardenFonts } from "./palette";
 import {
   PLATE_FORMATS,
-  readPlatePalette,
+  paletteForFormat,
   renderPlateCanvases,
   type PlateFormatId,
-  type PlatePalette,
 } from "./postcard";
-import {
-  mulberry32,
-  plantForNewline,
-  plantForPunct,
-  plantForWord,
-  seedFromString,
-  starterPlants,
-  type Plant,
-} from "./plants";
 
 export const SAMPLE_POEM = `the ferry light stayed on after the gulls came in,
 and the harbour kept one lamp lit for the late boats.
@@ -77,61 +67,10 @@ const SAMPLES: Array<{ id: string; label: string; text: string; at: Date; timer:
 
 const FORMATS: PlateFormatId[] = ["feed", "story", "print"];
 
-/** A plausible grown garden for the old export: the typing rules, seeded. */
-function samplePlants(text: string): Plant[] {
-  const rand = mulberry32(20261213);
-  const plants: Plant[] = starterPlants(0).map((plant) => ({ ...plant, bornAt: 0, openedAt: 0 }));
-  const tokens = text.split(/\s+/u).filter((token) => token !== "");
-  let wordIndex = 0;
-  tokens.forEach((token, i) => {
-    const line = Math.floor(i / 9);
-    const clean = token.replace(/[^\p{L}\p{N}]/gu, "");
-    const spec = plantForWord(clean.length, rand);
-    const punctMatch = /([.!?,;:]|[…—?])$/.exec(token);
-    const punctSpec =
-      punctMatch !== null && punctMatch[1] !== undefined ? plantForPunct(punctMatch[1], rand) : null;
-    const chosen = punctSpec ?? spec;
-    if (chosen !== null && wordIndex % 3 === 0) {
-      plants.push({
-        id: `sample-${i}`,
-        kind: chosen.kind,
-        side: rand() < 0.5 ? "left" : "right",
-        line,
-        frac: rand(),
-        fracX: 0.2 + rand() * 0.6,
-        tier: chosen.tier,
-        seed: seedFromString(`${token}#${i}`),
-        accent: chosen.accent,
-        bornAt: 0,
-        openedAt: chosen.kind === "bud" ? 0 : null,
-        word: token,
-      });
-    }
-    wordIndex += 1;
-    if (token.endsWith(".")) {
-      const nl = plantForNewline(rand() < 0.4, rand);
-      plants.push({
-        id: `sample-nl-${i}`,
-        kind: nl.kind,
-        side: rand() < 0.5 ? "left" : "right",
-        line,
-        frac: rand(),
-        fracX: 0.2 + rand() * 0.6,
-        tier: nl.tier,
-        seed: seedFromString(`nl#${i}`),
-        accent: false,
-        bornAt: 0,
-        openedAt: nl.kind === "bud" ? 0 : null,
-        word: token,
-      });
-    }
-  });
-  return plants.slice(0, 220);
-}
-
 declare global {
   interface Window {
     __plateTimings?: Record<string, number>;
+    __plateInfo?: Record<string, { bodyPx: number; pages: number }>;
   }
 }
 
@@ -143,28 +82,56 @@ export function PostcardSpecimens() {
     if (root === null) return;
     let cancelled = false;
     const draw = async () => {
-      await document.fonts.ready;
-      if (cancelled) return;
       const { serifFamily, monoFamily } = readGardenFonts();
-      const params = new URLSearchParams(window.location.search);
-      const screenPalette = params.get("palette") === "screen";
+      // Load the exact faces the plates set in, as renderPlateBlobs does.
+      for (const format of FORMATS) {
+        const first = PLATE_FORMATS[format].bodySizes[0] as number;
+        try {
+          await document.fonts.load(`400 ${first}px ${serifFamily}`);
+        } catch {
+          // a failed load still renders
+        }
+        try {
+          await document.fonts.load(`italic 400 ${first}px ${serifFamily}`);
+        } catch {
+          // a failed load still renders
+        }
+      }
+      try {
+        await document.fonts.load(`400 32px ${monoFamily}`);
+      } catch {
+        // a failed load still renders
+      }
+      try {
+        await document.fonts.ready;
+      } catch {
+        // a failed load still renders
+      }
+      if (cancelled) return;
       const timings: Record<string, number> = {};
+      const info: Record<string, { bodyPx: number; pages: number }> = {};
       for (const sample of SAMPLES) {
         for (const format of FORMATS) {
           const host = root.querySelector<HTMLDivElement>(`[data-host="${sample.id}-${format}"]`);
           if (host === null) continue;
           host.textContent = "";
+          const { palette, dark } = paletteForFormat(format);
           const started = performance.now();
           const canvases = renderPlateCanvases({
             text: sample.text,
             format,
-            palette: (screenPalette ? { ...readGardenPalette(), inkFaint: readGardenPalette().ink } : readPlatePalette()) as PlatePalette,
+            palette,
+            dark,
             serifFamily,
             monoFamily,
             at: sample.at,
             timerLabel: sample.timer,
           });
           timings[`${sample.id}-${format}`] = Math.round(performance.now() - started);
+          info[`${sample.id}-${format}`] = {
+            bodyPx: Number(canvases[0]?.dataset.plateBodyPx ?? 0),
+            pages: canvases.length,
+          };
           canvases.forEach((canvas, i) => {
             canvas.dataset.sample = `${sample.id}-${format}-${i + 1}of${canvases.length}`;
             canvas.style.width = "100%";
@@ -174,30 +141,9 @@ export function PostcardSpecimens() {
             host.appendChild(canvas);
           });
         }
-        const currentHost = root.querySelector<HTMLDivElement>(`[data-host="${sample.id}-current"]`);
-        if (currentHost !== null) {
-          currentHost.textContent = "";
-          const started = performance.now();
-          const canvas = renderGardenCanvas({
-            text: sample.text,
-            plants: samplePlants(sample.text),
-            palette: readGardenPalette(),
-            serifFamily,
-            monoFamily,
-            at: sample.at,
-            wordCount: sample.text.trim().split(/\s+/u).length,
-            timerLabel: sample.timer,
-          });
-          timings[`${sample.id}-current`] = Math.round(performance.now() - started);
-          canvas.dataset.sample = `${sample.id}-current`;
-          canvas.style.width = "100%";
-          canvas.style.height = "auto";
-          canvas.setAttribute("role", "img");
-          canvas.setAttribute("aria-label", `${sample.label}, previous export`);
-          currentHost.appendChild(canvas);
-        }
       }
       window.__plateTimings = timings;
+      window.__plateInfo = info;
     };
     void draw();
     return () => {
@@ -212,7 +158,7 @@ export function PostcardSpecimens() {
           botanical plates.
         </Text>
         <p className="font-serif text-piece italic text-ink-soft">
-          the same three writings as plates, and the export they replace.
+          the same three writings as plates, in every shape.
         </p>
       </div>
       {SAMPLES.map((sample) => (
@@ -224,14 +170,10 @@ export function PostcardSpecimens() {
             <figure key={format} className="flex flex-col gap-2">
               <div data-host={`${sample.id}-${format}`} className="rounded-xs border border-rule bg-paper-raised p-3 shadow-sheet" />
               <figcaption className="font-mono text-meta text-ink-faint">
-                plate {format} {PLATE_FORMATS[format].w}x{PLATE_FORMATS[format].h}.
+                {format} {PLATE_FORMATS[format].w}x{PLATE_FORMATS[format].h}.
               </figcaption>
             </figure>
           ))}
-          <figure className="flex flex-col gap-2">
-            <div data-host={`${sample.id}-current`} className="rounded-xs border border-rule bg-paper-raised p-3 shadow-sheet" />
-            <figcaption className="font-mono text-meta text-ink-faint">previous export, for comparison.</figcaption>
-          </figure>
         </section>
       ))}
     </div>
