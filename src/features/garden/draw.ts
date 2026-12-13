@@ -1,9 +1,9 @@
 // Sumi ink drawing for the word garden: tapered strokes, washed petals,
 // one vermilion accent. Colours arrive as token values read from the page
 // at runtime; nothing here hard-codes a hue. Bottom plants settle in
-// three shallow rows along the foot of the sheet, so a long session (or
-// a narrow phone sheet, where margin plants become foot plants) fills
-// the edge in layers instead of one crowded line.
+// three shallow rows along the foot of the sheet, ground plants in two
+// rows in the phone band, and narrow gutters shrink margin plants to
+// small variants that still grow alongside the lines in view.
 import { mulberry32, type Plant } from "./plants";
 
 export type GardenPalette = {
@@ -29,6 +29,8 @@ export type GardenGeom = {
   topPad?: number;
   /** y of the text block's foot; foot plants never grow above it */
   textBottom?: number;
+  /** true on the phone ground band canvas: ground plants draw small in two rows */
+  ground?: boolean;
 };
 
 const GROW_MS = 1150;
@@ -64,12 +66,29 @@ export function openingOf(plant: Plant, now: number, forceOpen: boolean): number
   return easeOutCubic(clamp01((now - plant.openedAt) / OPEN_MS));
 }
 
-function bottomBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
+function footBase(
+  plant: Plant,
+  geom: GardenGeom,
+  rows: number,
+  rowH: number,
+  padBottom: number,
+): { x: number; y: number } {
   const u = geom.unit;
   const x = Math.min(geom.w - 14 * u, Math.max(14 * u, plant.fracX * geom.w));
-  const row = plant.seed % 3;
-  return { x, y: geom.h - 30 * u - row * 13 * u };
+  const row = plant.seed % rows;
+  return { x, y: geom.h - padBottom * u - row * rowH * u };
 }
+
+function bottomBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
+  return footBase(plant, geom, 3, 13, 30);
+}
+
+function groundBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
+  return footBase(plant, geom, 2, 22, 6);
+}
+
+/** A gutter under this width cannot hold even a small plant; the foot takes it. */
+const MIN_GUTTER = 18;
 
 /** Where a plant sits: margin plants hug the text edge first, bottom plants the sheet foot. */
 export function plantBase(plant: Plant, geom: GardenGeom): { x: number; y: number } {
@@ -77,21 +96,35 @@ export function plantBase(plant: Plant, geom: GardenGeom): { x: number; y: numbe
   if (plant.side === "bottom") {
     return bottomBase(plant, geom);
   }
+  if (plant.side === "ground") {
+    return geom.ground === true ? groundBase(plant, geom) : bottomBase(plant, geom);
+  }
   const y = geom.textTop + (plant.line + plant.frac) * geom.lh + geom.lh * 0.58;
   if (plant.side === "left") {
-    // A margin too narrow to hold ink (a phone sheet) gives way to the foot.
-    if (geom.textLeft < 44 * u) {
+    // A phone gutter (20-24px) still holds ink: small plants grow
+    // alongside the lines in view. Only a sliver gives way to the foot.
+    if (geom.textLeft < MIN_GUTTER * u) {
       return bottomBase(plant, geom);
     }
-    const zone = Math.max(20 * u, geom.textLeft - 26 * u);
-    const x = Math.max(15 * u, geom.textLeft - 9 * u - plant.fracX * zone);
+    const zone = Math.max(8 * u, geom.textLeft - 16 * u);
+    // In a narrow gutter the plant hugs the sheet edge, clear of the
+    // first letter; wide margins keep their breathing room.
+    const narrowGutter = geom.textLeft < 44 * u;
+    const x = Math.max(
+      narrowGutter ? 9 * u : 15 * u,
+      geom.textLeft - (narrowGutter ? 13 * u : 9 * u) - plant.fracX * zone,
+    );
     return { x, y };
   }
-  if (geom.w - geom.textRight < 44 * u) {
+  if (geom.w - geom.textRight < MIN_GUTTER * u) {
     return bottomBase(plant, geom);
   }
-  const zone = Math.max(20 * u, geom.w - geom.textRight - 26 * u);
-  const x = Math.min(geom.w - 15 * u, geom.textRight + 9 * u + plant.fracX * zone);
+  const zone = Math.max(8 * u, geom.w - geom.textRight - 16 * u);
+  const narrowGutter = geom.w - geom.textRight < 44 * u;
+  const x = Math.min(
+    narrowGutter ? geom.w - 9 * u : geom.w - 15 * u,
+    geom.textRight + (narrowGutter ? 13 * u : 9 * u) + plant.fracX * zone,
+  );
   return { x, y };
 }
 
@@ -441,13 +474,25 @@ export function drawPlant(
           : plant.kind === "bud" || plant.kind === "flower"
             ? 96
             : 20;
-  const estH = heightOf * unit * tier * growth;
-  // Foot plants (including margin plants the narrow sheet sent to the
-  // foot) shrink to fit the band below the text: never over the words.
+  // Small variants where the zone is narrow: a phone gutter scales a
+  // margin plant down toward two-fifths, the ground band settles plants
+  // at a little over half size. Wide margins keep full size.
+  let zoneScale = 1;
+  if (plant.side === "left") {
+    zoneScale = Math.min(1, Math.max(0.38, geom.textLeft / (56 * unit)));
+  } else if (plant.side === "right") {
+    zoneScale = Math.min(1, Math.max(0.38, (geom.w - geom.textRight) / (56 * unit)));
+  } else if (plant.side === "ground" && geom.ground === true) {
+    zoneScale = 0.55;
+  }
+  const estH = heightOf * unit * tier * growth * zoneScale;
+  // Foot plants (including margin plants a sliver gutter sent to the
+  // foot) shrink to fit below the text: never over the words.
   const atFoot =
     plant.side === "bottom" ||
-    (plant.side === "left" && geom.textLeft < 44 * unit) ||
-    (plant.side === "right" && geom.w - geom.textRight < 44 * unit);
+    plant.side === "ground" ||
+    (plant.side === "left" && geom.textLeft < MIN_GUTTER * unit) ||
+    (plant.side === "right" && geom.w - geom.textRight < MIN_GUTTER * unit);
   let fit = 1;
   if (atFoot && geom.textBottom !== undefined && estH > 0) {
     const avail = base.y - (geom.textBottom + 6 * unit);
@@ -458,24 +503,25 @@ export function drawPlant(
   const minTop = geom.topPad ?? 14 * unit;
   const y = base.y + Math.max(0, minTop - (base.y - grown));
   const x = base.x;
+  const scaled = growth * fit * zoneScale;
   switch (plant.kind) {
     case "grass":
-      drawGrass(ctx, palette, x, y, 46 * unit * tier * growth * fit, rand, unit);
+      drawGrass(ctx, palette, x, y, 46 * unit * tier * scaled, rand, unit);
       break;
     case "sprout":
-      drawSprout(ctx, palette, x, y, 34 * unit * tier * growth * fit, dir, rand, unit);
+      drawSprout(ctx, palette, x, y, 34 * unit * tier * scaled, dir, rand, unit);
       break;
     case "seedhead":
-      drawSeedhead(ctx, palette, x, y, 76 * unit * tier * growth * fit, dir, rand, unit);
+      drawSeedhead(ctx, palette, x, y, 76 * unit * tier * scaled, dir, rand, unit);
       break;
     case "bud":
     case "flower": {
       const open = Math.max(openingOf(plant, now, forceOpen), plant.kind === "flower" ? 1 : 0);
-      drawBudFlower(ctx, palette, plant, x, y, 60 * unit * tier * growth * fit, dir, open, rand, unit);
+      drawBudFlower(ctx, palette, plant, x, y, 60 * unit * tier * scaled, dir, open, rand, unit);
       break;
     }
     case "stone": {
-      const size = 13 * unit * tier * (0.4 + growth * 0.6) * fit;
+      const size = 13 * unit * tier * (0.4 + growth * 0.6) * fit * zoneScale;
       drawStone(ctx, palette, x, y, size, rand, unit, false);
       if (plant.tier > 1.08) {
         drawStone(ctx, palette, x - size * 0.2, y - size * 0.95, size * 0.62, rand, unit, true);
@@ -483,7 +529,7 @@ export function drawPlant(
       break;
     }
     case "pebbles":
-      drawPebbles(ctx, palette, x, y, 10 * unit * tier * (0.4 + growth * 0.6) * fit, rand, unit);
+      drawPebbles(ctx, palette, x, y, 10 * unit * tier * (0.4 + growth * 0.6) * fit * zoneScale, rand, unit);
       break;
   }
 }

@@ -80,6 +80,12 @@
   mask-image: linear-gradient(to bottom, black 55%, transparent 98%);
 }
 
+/* The garden's phone ground band sticks to the visible sheet's foot;
+   its lift above the on-screen keyboard is set from visualViewport. */
+.garden-ground-band {
+  bottom: var(--garden-ground-lift, 0px);
+}
+
 /* fades a single-row overflow (card tags) into the paper at the right edge */
 @utility mask-fade-r {
   mask-image: linear-gradient(to right, black 82%, transparent 98%);

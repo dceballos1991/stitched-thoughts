@@ -198,7 +198,11 @@ export function renderGardenCanvas(input: GardenPngInput): HTMLCanvasElement {
     topPad: HEADER_BASELINE + 30,
   };
   for (const plant of plants) {
-    if (plant.side === "bottom" && plant.fracX > 0.16 && plant.fracX < 0.84) {
+    if (
+      (plant.side === "bottom" || plant.side === "ground") &&
+      plant.fracX > 0.16 &&
+      plant.fracX < 0.84
+    ) {
       continue;
     }
     drawPlant(ctx, palette, plant, geom, Number.MAX_SAFE_INTEGER, true);

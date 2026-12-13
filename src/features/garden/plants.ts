@@ -13,7 +13,7 @@ export type PlantKind =
   | "stone"
   | "pebbles";
 
-export type PlantSide = "left" | "right" | "bottom";
+export type PlantSide = "left" | "right" | "bottom" | "ground";
 
 export type Plant = {
   id: string;
@@ -135,7 +135,7 @@ export function starterPlants(now: number): Plant[] {
     {
       id: "starter-grass",
       kind: "grass",
-      side: "bottom",
+      side: "ground",
       line: 0,
       frac: 0,
       fracX: 0.06,
@@ -148,7 +148,7 @@ export function starterPlants(now: number): Plant[] {
     {
       id: "starter-stone",
       kind: "stone",
-      side: "bottom",
+      side: "ground",
       line: 0,
       frac: 0,
       fracX: 0.93,
@@ -175,7 +175,10 @@ export function starterPlants(now: number): Plant[] {
 }
 
 /** The most a garden keeps: past this, new planting rests until the sheet is cleared. */
-export const GARDEN_MAX_PLANTS = 140;
+export const GARDEN_MAX_PLANTS = 300;
+
+/** The most the phone ground band holds before new growth settles in the margins. */
+export const GARDEN_GROUND_MAX = 12;
 
 /** Quiet first lines for a blank sheet, offered one at a time by the chip. */
 export const FIRST_LINES: string[] = [
@@ -197,7 +200,7 @@ export function sanitizePlants(raw: unknown): Plant[] {
     return [];
   }
   const kinds: PlantKind[] = ["grass", "sprout", "seedhead", "bud", "flower", "stone", "pebbles"];
-  const sides: PlantSide[] = ["left", "right", "bottom"];
+  const sides: PlantSide[] = ["left", "right", "bottom", "ground"];
   const out: Plant[] = [];
   for (const entry of raw) {
     if (entry === null || typeof entry !== "object") {

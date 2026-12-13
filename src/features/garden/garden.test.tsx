@@ -109,6 +109,17 @@ describe("word garden", () => {
     expect(screen.getByRole("button", { name: "save as image" })).toBeTruthy();
   }, 15000);
 
+  it("carries the phone ground band and one baseline-aligned clock row", async () => {
+    renderGarden();
+    await readyTextarea();
+    expect(screen.getByTestId("garden-ground")).toBeTruthy();
+    const clock = screen.getByLabelText(/words?$/);
+    // digits and labels share one baseline row at one size, tabular
+    expect(clock.className).toContain("items-baseline");
+    expect(clock.className).toContain("tabular-nums");
+    expect(clock.className).toContain("text-meta");
+  }, 15000);
+
   it("does not roll digits under reduced motion", async () => {
     reducedMotionState.matches = true;
     renderGarden();

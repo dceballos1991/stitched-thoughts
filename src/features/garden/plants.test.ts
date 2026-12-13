@@ -69,6 +69,9 @@ describe("word garden planting rules", () => {
     const starters = starterPlants(1000);
     expect(starters.length).toBe(3);
     expect(starters.every((plant) => plant.id.startsWith("starter-"))).toBe(true);
+    // two starters rest in the ground band so a fresh phone sheet is alive at once
+    expect(starters.filter((plant) => plant.side === "ground")).toHaveLength(2);
+    expect(sanitizePlants(starters.map((plant) => ({ ...plant, bornAt: 0 })))).toHaveLength(3);
   });
 
   it("drops malformed stored plants and keeps the garden bounded", () => {
@@ -139,12 +142,20 @@ describe("word garden growth", () => {
   it("keeps margin plants out of the text and layers foot plants in rows", () => {
     const geom: GardenGeom = { w: 1000, h: 600, textLeft: 300, textRight: 700, textTop: 40, lh: 30, unit: 1 };
     for (const fracX of [0, 0.5, 1]) {
-      expect(plantBase(makePlant({ side: "left", fracX }), geom).x).toBeLessThanOrEqual(300 - 9);
-      expect(plantBase(makePlant({ side: "right", fracX }), geom).x).toBeGreaterThanOrEqual(700 + 9);
+      expect(plantBase(makePlant({ side: "left", fracX }), geom).x).toBeLessThanOrEqual(300 - 7);
+      expect(plantBase(makePlant({ side: "right", fracX }), geom).x).toBeGreaterThanOrEqual(700 + 7);
     }
-    // a phone-narrow margin sends margin plants to the foot instead
-    const narrowGeom: GardenGeom = { ...geom, textLeft: 30, textRight: 370, w: 400 };
-    const fellBack = plantBase(makePlant({ side: "left", line: 0, frac: 0 }), narrowGeom);
+    // a phone gutter (24px) still holds small plants alongside their line
+    const narrowGeom: GardenGeom = { ...geom, textLeft: 24, textRight: 342, w: 366 };
+    const alongside = plantBase(makePlant({ side: "left", line: 2, frac: 0.5, fracX: 0.3 }), narrowGeom);
+    expect(alongside.x).toBeLessThan(24);
+    expect(alongside.y).toBe(40 + (2 + 0.5) * 30 + 30 * 0.58);
+    const rightAlongside = plantBase(makePlant({ side: "right", line: 2, frac: 0.5, fracX: 0.3 }), narrowGeom);
+    expect(rightAlongside.x).toBeGreaterThan(342);
+    expect(rightAlongside.y).toBe(alongside.y);
+    // only a sliver gutter sends a margin plant to the foot
+    const sliverGeom: GardenGeom = { ...geom, textLeft: 10, textRight: 390, w: 400 };
+    const fellBack = plantBase(makePlant({ side: "left", line: 0, frac: 0 }), sliverGeom);
     expect(fellBack.y).toBeGreaterThan(500);
     const row0 = plantBase(makePlant({ side: "bottom", seed: seedFromString("a") * 3 }), geom);
     const seeds = [0, 1, 2].map((row) =>
@@ -152,5 +163,29 @@ describe("word garden growth", () => {
     );
     expect(new Set(seeds.map((base) => base.y)).size).toBe(3);
     expect(row0.y).toBeLessThanOrEqual(600 - 30);
+  });
+
+  it("settles ground plants in two rows inside the phone band", () => {
+    const bandGeom: GardenGeom = {
+      w: 366,
+      h: 80,
+      textLeft: 366,
+      textRight: 366,
+      textTop: 0,
+      lh: 29.6,
+      unit: 1,
+      ground: true,
+    };
+    const bases = [0, 1, 2, 3].map((seed) =>
+      plantBase(makePlant({ side: "ground", seed, fracX: 0.5 }), bandGeom),
+    );
+    for (const base of bases) {
+      expect(base.y).toBeLessThanOrEqual(80 - 6);
+      expect(base.y).toBeGreaterThanOrEqual(80 - 6 - 22);
+    }
+    expect(new Set(bases.map((base) => base.y)).size).toBe(2);
+    // off the band (wide sheet, postcard) ground plants keep to the foot
+    const wideGeom: GardenGeom = { ...bandGeom, h: 600, ground: false };
+    expect(plantBase(makePlant({ side: "ground", seed: 0, fracX: 0.5 }), wideGeom).y).toBe(600 - 30);
   });
 });

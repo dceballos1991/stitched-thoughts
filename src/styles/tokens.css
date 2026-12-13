@@ -140,6 +140,8 @@
 
   --container-column: 38rem;
   --container-sheet: 30rem;
+  /* the garden session timer keeps its m:ss width while digits roll */
+  --min-width-garden-clock: 5ch;
 
   --ease-ink: cubic-bezier(0.22, 0.61, 0.36, 1);
   --duration-quick: 140ms;
