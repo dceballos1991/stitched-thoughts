@@ -1,6 +1,6 @@
 {
-  "id": "33e25093-656b-4774-8f63-81584408012b",
-  "prevId": "00000000-0000-0000-0000-000000000000",
+  "id": "96fb7d9b-6689-4a4f-ade3-303e084e09f6",
+  "prevId": "33e25093-656b-4774-8f63-81584408012b",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -760,6 +760,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "profile_note": {
+          "name": "profile_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "timezone": {
           "name": "timezone",
           "type": "text",
@@ -910,6 +916,14 @@
         "writer_profiles_last_signature_shape": {
           "name": "writer_profiles_last_signature_shape",
           "value": "\"writer_profiles\".\"last_signature\" IS NULL OR \"writer_profiles\".\"last_signature\" IN ('named', 'anonymous')"
+        },
+        "writer_profiles_profile_note_length": {
+          "name": "writer_profiles_profile_note_length",
+          "value": "\"writer_profiles\".\"profile_note\" IS NULL OR char_length(\"writer_profiles\".\"profile_note\") <= 280"
+        },
+        "writer_profiles_profile_note_line_breaks": {
+          "name": "writer_profiles_profile_note_line_breaks",
+          "value": "\"writer_profiles\".\"profile_note\" IS NULL OR length(\"writer_profiles\".\"profile_note\") - length(replace(\"writer_profiles\".\"profile_note\", chr(10), '')) <= 3"
         },
         "writer_profiles_threads_stitched_nonnegative": {
           "name": "writer_profiles_threads_stitched_nonnegative",

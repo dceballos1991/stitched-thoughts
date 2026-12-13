@@ -190,6 +190,45 @@ export function countForText(text: string): {
   return { units: unit === "char" ? graphemes : words, unit, graphemes, words };
 }
 
+/** The owner's profile note caps (wave 8): 280 graphemes, 3 line breaks. */
+export const PROFILE_NOTE_MAX_GRAPHEMES = 280;
+export const PROFILE_NOTE_MAX_LINE_BREAKS = 3;
+
+/**
+ * Normalise a profile-note draft before it is kept: CRLF folds to LF
+ * and the ends are trimmed (the writer's own case is never touched).
+ * Empty reads as cleared, so every saver speaks in nulls.
+ */
+export function normalizeProfileNote(input: string | null | undefined): string | null {
+  if (input === null || input === undefined) {
+    return null;
+  }
+  const trimmed = input.replace(/\r\n?/g, "\n").trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+export type ProfileNoteProblem = "too-long" | "too-many-line-breaks";
+
+/** Why a note cannot be kept, or null when it can. Cleared notes never fail. */
+export function profileNoteProblem(
+  note: string | null | undefined,
+): ProfileNoteProblem | null {
+  const normalized = normalizeProfileNote(note);
+  if (normalized === null) {
+    return null;
+  }
+  if (countGraphemes(normalized) > PROFILE_NOTE_MAX_GRAPHEMES) {
+    return "too-long";
+  }
+  let breaks = 0;
+  for (const ch of normalized) {
+    if (ch === "\n") {
+      breaks += 1;
+    }
+  }
+  return breaks > PROFILE_NOTE_MAX_LINE_BREAKS ? "too-many-line-breaks" : null;
+}
+
 /** A title passes when it is absent/empty or within its unit's title cap. */
 export function validateTitle(title: string | null | undefined): boolean {
   if (title === null || title === undefined || title === "") {
@@ -1101,6 +1140,7 @@ export function writerProfile(
   state: ClientState,
   penName: string,
   publicStats: PublicStats | null = null,
+  profileNote: string | null = null,
 ): WriterProfile | null {
   const isMe = state.me !== null && state.me.penName === penName;
   let namedStitchCount = 0;
@@ -1160,6 +1200,10 @@ export function writerProfile(
     ),
     namedStitchCount,
     handMark: currentHandMark(state, isMe, newestNamed),
+    // The writer's own note (wave 8): mine rides my account; another
+    // writer's note is supplied by the caller's store (the sim's map,
+    // the server's row), never guessed from thread text.
+    profileNote: isMe ? (state.me?.profileNote ?? null) : profileNote,
     // The per-profile daily snapshot supplied by the caller (F7). Never
     // live counts: same-day named work stays out of the public numbers
     // until the snapshot boundary, so timing cannot reveal anonymous

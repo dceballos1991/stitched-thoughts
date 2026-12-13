@@ -771,3 +771,67 @@ describe("http client start gate (ui1 bug 4b)", () => {
     expect(transport.calls).toEqual([]);
   });
 });
+
+describe("http client profile note contract (wave 8)", () => {
+  it("saves a note through the transport and refreshes me", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    const saved: (string | null)[] = [];
+    transport.setProfileNote = async (note) => {
+      saved.push(note);
+      state.me = makeMe({ profileNote: note });
+    };
+
+    await client.setProfileNote?.("a note for readers.");
+    expect(saved).toEqual(["a note for readers."]);
+    expect(client.getSnapshot().me?.profileNote).toBe("a note for readers.");
+  });
+
+  it("clears a note with null", async () => {
+    const state: FakeState = {
+      me: makeMe({ profileNote: "a note for readers." }),
+      poll: emptyPoll(),
+      thread: null,
+      stats: null,
+    };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    transport.setProfileNote = async (note) => {
+      state.me = makeMe({ profileNote: note });
+    };
+
+    await client.setProfileNote?.(null);
+    expect(client.getSnapshot().me?.profileNote ?? null).toBeNull();
+  });
+
+  it("passes a too-long refusal through by code and keeps my note", async () => {
+    const state: FakeState = {
+      me: makeMe({ profileNote: "kept." }),
+      poll: emptyPoll(),
+      thread: null,
+      stats: null,
+    };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    transport.setProfileNote = async () => {
+      throw new StitchedError("too-long");
+    };
+
+    await expect(client.setProfileNote?.("a".repeat(281))).rejects.toMatchObject({
+      code: "too-long",
+    });
+    expect(client.getSnapshot().me?.profileNote).toBe("kept.");
+  });
+
+  it("rejects unknown when the transport predates the note", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    delete transport.setProfileNote;
+
+    await expect(client.setProfileNote?.("a note.")).rejects.toMatchObject({
+      code: "unknown",
+    });
+  });
+});

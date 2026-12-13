@@ -200,6 +200,33 @@ describe("ProfilePage", () => {
     expect(await screen.findByRole("button", { name: "following" })).toBeTruthy();
   });
 
+  it("rests the writer's note under the pen name, in the reading serif", async () => {
+    const thread = makeThread("t1", { title: "Named thread" });
+    const { client } = makeClient(makeState({ threads: [thread] }));
+    const baseFetch = client.fetchProfilePage;
+    client.fetchProfilePage = async (penName, cursor) => {
+      const page = await baseFetch(penName, cursor);
+      if (page.profile === null) return page;
+      return {
+        ...page,
+        profile: { ...page.profile, profileNote: "night pieces, tenderly.\nbuses and crossings." },
+      };
+    };
+    renderPage(client, "moth");
+    const note = await screen.findByText(/night pieces, tenderly\./);
+    expect(note.className).toContain("font-serif");
+    expect(note.className).toContain("whitespace-pre-line");
+  });
+
+  it("shows no placeholder when the writer keeps no note", async () => {
+    const thread = makeThread("t1", { title: "Named thread" });
+    const { client } = makeClient(makeState({ threads: [thread] }));
+    renderPage(client, "moth");
+    await screen.findByRole("heading", { name: "moth" });
+    await screen.findByText("Named thread");
+    expect(screen.queryByText(/a note for your readers/)).toBeNull();
+  });
+
   it("never shows anonymous-only work, and shows no counts at all", async () => {
     const named = makeThread("t1", {
       title: "Named thread",

@@ -14,7 +14,7 @@ import { Button, Text, useToast } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { LetterPreferences } from "@/features/letters";
 import { ReadLanguagesControl } from "./languages";
-import { HandMarkControl, SessionsControl, TimezoneControl } from "./profile";
+import { HandMarkControl, ProfileNoteControl, SessionsControl, TimezoneControl } from "./profile";
 
 const NAV: { href: string; label: string }[] = [
   { href: "#profile", label: "profile" },
@@ -143,6 +143,13 @@ export function SettingsPage(): ReactNode {
                   ) : null}
                 </div>
                 <HandMarkControl mark={me.handMark ?? null} />
+                <div className="flex flex-col gap-3">
+                  <Text variant="micro">your note</Text>
+                  <Text variant="meta" className="text-ink-soft">
+                    a short note that rests under your pen name, for whoever finds your page.
+                  </Text>
+                  <ProfileNoteControl />
+                </div>
               </div>
             )}
           </section>

@@ -394,6 +394,17 @@ export type StitchedClient = {
   markThreadRead?(threadId: string): Promise<void>;
   /** set (or clear with null) my hand mark; future named stitches pin the new version */
   setHandMark(mark: Omit<HandMark, "id" | "createdAt"> | null): Promise<void>;
+  /**
+   * Set (or clear with null) my profile note (wave 8): the short
+   * owner text resting under my pen name for visitors. The draft is
+   * trimmed (CRLF folds to LF) and empty clears; the kept note is at
+   * most 280 graphemes with 3 line breaks, or the call rejects
+   * `too-long` (see `normalizeProfileNote`/`profileNoteProblem` in
+   * domain rules). A moderation refusal rejects `not-a-stitch`;
+   * signed out rejects `signed-out`. Optional while clients grow
+   * into it; the real arms implement it.
+   */
+  setProfileNote?(note: string | null): Promise<void>;
 
   /**
    * Rest writing on this device (idea 2): autosave replaces the draft for
