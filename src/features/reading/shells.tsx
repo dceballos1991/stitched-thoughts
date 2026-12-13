@@ -9,7 +9,7 @@
  */
 
 function Bar({ className }: { className: string }): React.ReactNode {
-  return <span className={`block rounded-xs bg-paper-sunken ${className}`} />;
+  return <span className={`block rounded-xs bg-ink-wash ${className}`} />;
 }
 
 function PieceLines({ widths }: { widths: string[] }): React.ReactNode {
@@ -51,7 +51,7 @@ export function WriterShell(): React.ReactNode {
       </div>
       <div className="flex flex-col divide-y divide-rule">
         {[0, 1].map((index) => (
-          <div key={index} className="py-10 first:pt-4 last:pb-2">
+          <div key={index} className="py-10 first:pt-0 last:pb-2">
             <Bar className="h-6 w-1/2" />
             <div className="mt-3">
               <PieceLines widths={["w-full", "w-4/5"]} />
@@ -71,7 +71,7 @@ export function TagShell(): React.ReactNode {
       <Bar className="mt-3 h-5 w-2/3" />
       <div className="mt-8 flex flex-col divide-y divide-rule">
         {[0, 1, 2].map((index) => (
-          <div key={index} className="py-5">
+          <div key={index} className="py-4">
             <Bar className="h-6 w-1/2" />
             <Bar className="mt-2 h-4 w-24" />
           </div>
@@ -110,19 +110,44 @@ export function MeShell(): React.ReactNode {
   );
 }
 
-/** The feed before the client is ready: intro lines, tab row, card frames. */
+/** The feed before the client is ready: hero lines, the two today
+ *  sections, the tab row, the doors placeholder, then card frames —
+ *  each at its loaded height so nothing jumps on settle. */
 export function FeedShell(): React.ReactNode {
   return (
     <div data-shell="feed" aria-hidden="true">
-      <div className="mb-10 flex flex-col gap-1">
+      <div className="mb-8 flex flex-col gap-1 sm:mb-10">
         <Bar className="h-8 w-3/4" />
         <Bar className="h-8 w-4/5" />
         <Bar className="h-8 w-2/3" />
       </div>
+      <div className="mb-8 flex flex-col gap-10 sm:mb-10">
+        <div className="flex flex-col gap-3">
+          <Bar className="h-4 w-28" />
+          <Bar className="h-6 w-3/4" />
+          <Bar className="h-8 w-24" />
+        </div>
+        <div className="flex flex-col gap-3">
+          <Bar className="h-4 w-28" />
+          <Bar className="h-8 w-1/3" />
+          <Bar className="h-4 w-1/2" />
+          <Bar className="h-9 w-36" />
+        </div>
+      </div>
       <Bar className="h-5 w-1/3" />
+      <div className="mt-7 flex flex-col gap-1">
+        <Bar className="h-4 w-1/3" />
+        <div className="flex flex-col divide-y divide-rule">
+          {[0, 1, 2].map((index) => (
+            <div key={index} className="flex min-h-11 items-center py-2">
+              <Bar className="h-5 w-2/3" />
+            </div>
+          ))}
+        </div>
+      </div>
       <div className="mt-4 flex flex-col divide-y divide-rule">
         {[0, 1].map((index) => (
-          <div key={index} className="py-10 first:pt-4 last:pb-2">
+          <div key={index} className="py-10 first:pt-8 last:pb-6">
             <Bar className="h-6 w-1/2" />
             <div className="mt-3">
               <PieceLines widths={["w-full", "w-11/12", "w-3/5"]} />
@@ -149,7 +174,7 @@ export function SectionBlank({ rows = 2 }: { rows?: number }): React.ReactNode {
 export function RootShell(): React.ReactNode {
   return (
     <div data-shell="root" aria-hidden="true" className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-1 pl-5 pr-1 xs:pl-10 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-1 pl-2 pr-1 xs:gap-2 xs:pl-8 xs:pr-4 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
         <span className="font-serif text-ui text-ink sm:text-title">Stitched Thoughts</span>
         <Bar className="h-5 w-24" />
       </div>

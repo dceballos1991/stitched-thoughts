@@ -71,7 +71,7 @@ function bellStitch(
 }
 
 const bellRowLink =
-  "block min-h-11 rounded-xs px-2 py-2 transition-colors duration-quick ease-ink hover:bg-ink-wash active:bg-ink-wash focus-visible:bg-ink-wash";
+  "block min-h-11 rounded-xs px-0 py-2 transition-colors duration-quick ease-ink hover:bg-ink-wash active:bg-ink-wash focus-visible:bg-ink-wash";
 
 /**
  * One bell row, whole-row link: stitched rows quote the new stitch's
@@ -149,7 +149,7 @@ function NotificationRow({
             <span className="font-serif italic">{`"${lead.text}${lead.hasMore ? "..." : ""}"`}</span>
           ) : null}
         </span>
-        <span className="mt-0.5 block font-mono text-meta text-ink-faint">{label}</span>
+        <span className="mt-1.5 block font-mono text-meta text-ink-faint">{label}</span>
         <span className="block font-mono text-meta text-ink-faint">{when}</span>
       </IntentLink>
     );
@@ -166,7 +166,7 @@ function NotificationRow({
         <span className="block font-mono text-ui text-ink">
           {`${label} was knotted. ${hands} ${hands === 1 ? "hand" : "hands"}.`}
         </span>
-        <span className="mt-0.5 block font-mono text-meta text-ink-faint">{when}</span>
+        <span className="mt-1.5 block font-mono text-meta text-ink-faint">{when}</span>
       </IntentLink>
     );
   }
@@ -189,9 +189,9 @@ function NotificationRow({
           {categorySentence ?? `${label} was hidden by a steward.`}
         </span>
         {categorySentence ? (
-          <span className="mt-0.5 block font-mono text-meta text-ink-faint">{label}</span>
+          <span className="mt-1.5 block font-mono text-meta text-ink-faint">{label}</span>
         ) : null}
-        <span className={`${categorySentence ? "" : "mt-0.5 "}block font-mono text-meta text-ink-faint`}>
+        <span className={`${categorySentence ? "" : "mt-1.5 "}block font-mono text-meta text-ink-faint`}>
           {when}
         </span>
       </IntentLink>
@@ -211,7 +211,7 @@ function NotificationRow({
       <span className="block font-mono text-ui text-ink">
         {`${actor} invited you to add a stitch`}
       </span>
-      <span className="mt-0.5 block font-mono text-meta text-ink-faint">{label}</span>
+      <span className="mt-1.5 block font-mono text-meta text-ink-faint">{label}</span>
       <span className="block font-mono text-meta text-ink-faint">{when}</span>
     </IntentLink>
   );
@@ -235,7 +235,7 @@ function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
             type="button"
             variant="quiet"
             aria-label={`your spool. ${wordsLeft} ${unit} left today.`}
-            className="min-h-11 shrink-0 px-1 hover:no-underline focus-visible:-outline-offset-2"
+            className="min-h-11 shrink-0 px-2 hover:no-underline focus-visible:-outline-offset-2"
           >
             <Meter
               value={wordsLeft}
@@ -359,7 +359,7 @@ function NotificationList({
   }
   return (
     <>
-      <ul className="flex max-h-80 flex-col divide-y divide-rule overflow-y-auto">
+      <ul className={`flex max-h-80 flex-col divide-y divide-rule overflow-y-auto${visible.length > 3 ? " mask-fade-b" : ""}`}>
         {visible.map((notification) => (
           <li key={notification.id}>
             <NotificationRow
@@ -466,7 +466,7 @@ function SpoolThreadLine({
   const unit = wordsLeft === 1 ? "word" : "words";
   return (
     <div data-spool-thread-line="" className="sm:hidden">
-      <div className="mx-auto flex w-full max-w-column items-center pl-2 pr-4 xs:pl-10 xs:pr-10">
+      <div className="mx-auto flex w-full max-w-column items-center pl-8 pr-4">
         <Popover>
           <PopoverTrigger
             render={
@@ -501,7 +501,7 @@ function SpoolThreadLine({
               </Button>
             }
           />
-          <PopoverContent variant="plain" align="start" sideOffset={4} className="w-64">
+          <PopoverContent variant="plain" align="start" sideOffset={8} className="w-64">
             <div className="flex flex-col gap-2">
               <PopoverTitle className="font-mono text-micro text-ink-soft">words left today.</PopoverTitle>
               <Text variant="ui" className="text-ink-soft">
@@ -635,7 +635,7 @@ export function AppHeader(): ReactNode {
       {/* Below sm the right padding steps down (flows#7): signed in, the
           cluster otherwise runs flush to the 320px edge with no breathing
           room; at sm and up the header keeps its full padding. */}
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-0 pl-2 pr-1 xs:gap-1 xs:pl-10 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-0 pl-2 pr-1 xs:gap-2 xs:pl-8 xs:pr-4 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
         {/* The wordmark is always one line (founder, 2026-12-12; replaces
             R8's two-line wrap). Below `sm` (b2) the spool and seal leave
             the bar for the thread row under the hairline, and the pen
@@ -658,7 +658,7 @@ export function AppHeader(): ReactNode {
             </Button>
           </div>
         ) : (
-          <div className="flex min-w-0 shrink-0 items-center gap-0 sm:gap-4">
+          <div className="flex min-w-0 shrink-0 items-center gap-0 sm:gap-2">
             <SearchEntry />
             {/* b2: below `sm` the spool leaves the bar for the thread
                 row under the hairline (home only, see SpoolThreadLine);
@@ -674,7 +674,7 @@ export function AppHeader(): ReactNode {
                 className="ml-0.5 hidden size-2 shrink-0 rounded-full bg-seal sm:ml-0 sm:block"
               />
             ) : null}
-            <div className="flex shrink-0 items-center gap-0 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <SoundToggle showLabel={false} />
               <NotificationsButton />
               <AccountMenu me={me} onSignOut={handleSignOut} />

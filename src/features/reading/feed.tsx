@@ -45,10 +45,11 @@ import { FeedCardView } from "./feed-card-view";
 import { stitchActorName, threadLabel, yourMoveParts } from "./format";
 import { DoorsStrip } from "./daily-strip";
 import { HeroEntry } from "./hero-entry";
+import { TodaySections } from "./today-sections";
 import { FeedShell } from "./shells";
 
 function EmptyLine({ children }: { children: ReactNode }): ReactNode {
-  return <p className="py-6 font-mono text-ui text-ink-soft">{children}</p>;
+  return <p className="py-10 font-mono text-ui text-ink-soft">{children}</p>;
 }
 
 /** The reading languages as one natural list ("english", "english and
@@ -84,7 +85,7 @@ function SignedOutReadingFooter({
 }): ReactNode {
   const [open, setOpen] = useState(false);
   return (
-    <footer className="mt-10 flex flex-wrap items-center gap-x-2 border-t border-rule pt-4">
+    <footer className="mt-6 flex flex-wrap items-center gap-x-2 border-t border-rule pt-4">
       <p className="font-mono text-meta text-ink-faint">
         {`reading in ${readingLanguageNames(readLanguages)}.`}
       </p>
@@ -190,14 +191,14 @@ function CardList({
   return (
     <div className="flex flex-col divide-y divide-rule">
       {[...firstFresh, ...deferred, ...rest].map((card) => (
-        <div key={card.id} className="py-10 first:pt-4 last:pb-2">
+        <div key={card.id} className="py-10 first:pt-8 last:pb-6">
           <FeedCardView card={card} />
         </div>
       ))}
       {nextCursor !== null ? (
         <div ref={sentinelRef} aria-hidden="true" />
       ) : (
-        <p className="py-6 font-mono text-meta text-ink-faint">that&apos;s all for now.</p>
+        <p className="py-4 font-mono text-meta text-ink-faint">that&apos;s all for now.</p>
       )}
     </div>
   );
@@ -350,14 +351,16 @@ export function Feed(): React.ReactNode {
     <div>
       <h1 className="sr-only">stitched thoughts</h1>
       {/* The start-a-thread entry first (wave 2b), above the tabs and
-          above your-move: the signed-out intro it replaces is gone,
-          and today's line/seed ride its chips (see hero-entry.tsx). */}
+          above your-move: the signed-out intro it replaces is gone.
+          Today's givens stand in their own two sections under it
+          (today-sections.tsx): today's line, then today's seed. */}
       <HeroEntry />
+      <TodaySections />
 
       {yourMoveHeads !== undefined ? (
         yourMoveHeads.length > 0 ? (
-          <section data-your-move="" aria-label="your move" className="mb-6">
-            <ul className="flex flex-col">
+          <section data-your-move="" aria-label="your move" className="mb-4">
+            <ul className="flex flex-col gap-1">
               {yourMoveHeads.slice(0, 3).map((head) => {
                 const parts = yourMoveParts(head.actorPenName ?? "someone", head.threadLabel);
                 return (
@@ -377,8 +380,8 @@ export function Feed(): React.ReactNode {
           </section>
         ) : null
       ) : yourMove.length > 0 ? (
-        <section data-your-move="" aria-label="your move" className="mb-6">
-          <ul className="flex flex-col">
+        <section data-your-move="" aria-label="your move" className="mb-4">
+          <ul className="flex flex-col gap-1">
             {yourMove.map(({ thread, stitch }) => {
               const parts = yourMoveParts(stitchActorName(stitch), threadLabel(thread));
               return (
@@ -419,7 +422,7 @@ export function Feed(): React.ReactNode {
           restingDraft !== undefined &&
           (strandedDraft ||
             (restingDraft.kind === "stitch" && restingThreadLoaded != null && restingLabel !== "")) ? (
-            <div className="mb-4">
+            <div className="mb-2">
               {strandedDraft ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <p className="font-mono text-ui text-ink-soft">
@@ -441,10 +444,9 @@ export function Feed(): React.ReactNode {
               )}
             </div>
           ) : null}
-          {/* The doors strip stands where the today block stood
-              (wave 2b: today's line and seed moved up into the hero
-              entry's chips, and the mid-column prompt with them);
-              under three eligible doors it hides, as before. */}
+          {/* The doors strip stands at the head of the Open tab,
+              under the today sections above the tabs; under three
+              eligible doors it hides, as always. */}
           <DoorsStrip />
           <CardList
             freshFirstIds={freshFirstIds}

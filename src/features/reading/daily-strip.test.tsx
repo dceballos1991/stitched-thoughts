@@ -5,8 +5,10 @@ import type { StitchedClient } from "@/data/client";
 import { StitchedProvider } from "@/data/provider";
 import { deriveStrands } from "@/domain/rules";
 import type { ClientState, Me, Stitch, Thread } from "@/domain/types";
+import userEvent from "@testing-library/user-event";
 import { DoorsStrip } from "./daily-strip";
 import { Feed } from "./feed";
+import { TodaySections } from "./today-sections";
 
 /*
  * Feed renders thread cards, which import the people and share packages;
@@ -231,6 +233,8 @@ function makeFake(initial: ClientState) {
       anonymousStitches: 0,
       namedStitches: 0,
     })),
+    saveDraft: vi.fn(async () => {}),
+    discardDraft: vi.fn(async () => {}),
   };
   return {
     client,
@@ -453,22 +457,26 @@ describe("the doors strip (daily line WP1, ruling T2)", () => {
 });
 
 describe("the daily round on the Open tab (Feed)", () => {
-  it("stands the hero first, then the doors strip, then the feed (wave 2b)", async () => {
+  it("stands the hero first, then the today sections, then the doors strip, then the feed", async () => {
     renderStrip(makeState({ threads: DOOR_THREADS }), <Feed />);
     await waitFor(() => expect(document.querySelector("[data-hero]")).not.toBeNull());
 
     const hero = document.querySelector<HTMLElement>("[data-hero]");
     if (hero === null) throw new Error("no hero entry");
+    const sections = document.querySelector<HTMLElement>("[data-today-sections]");
+    if (sections === null) throw new Error("no today sections");
     const doors = document.querySelector<HTMLElement>("[data-doors]");
     if (doors === null) throw new Error("no doors strip");
-    expect(hero.compareDocumentPosition(doors) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(hero.compareDocumentPosition(sections) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(sections.compareDocumentPosition(doors) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    /* The today block and the mid-column prompt are gone: today's
-       line and seed ride the hero's chips instead. */
+    /* Today's givens have their own sections under the hero, above
+       the tabs; the hero itself carries no small door buttons. */
     expect(document.querySelector("[data-today-block]")).toBeNull();
     expect(screen.queryByRole("button", { name: "start a thread..." })).toBeNull();
-    expect(screen.getByRole("button", { name: /continue today's line/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /use today's seed/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "continue it." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /start a thread on tide/i })).toBeTruthy();
+    expect(screen.queryByText(/use the seed:/)).toBeNull();
 
     // The feed itself still lists the threads below the doors.
     expect(screen.getAllByText(/fresh door opening words arrive/).length).toBeGreaterThanOrEqual(1);
@@ -478,5 +486,90 @@ describe("the daily round on the Open tab (Feed)", () => {
     renderStrip(makeState({ threads: [freshDoor, movingDoor] }), <Feed />);
     await waitFor(() => expect(document.querySelector("[data-hero]")).not.toBeNull());
     expect(document.querySelector("[data-doors]")).toBeNull();
+  });
+});
+
+describe("the today sections (today's line, today's seed)", () => {
+  it("shows the line quoted in serif italic under its heading, with one continue door", () => {
+    renderStrip(makeState(), <TodaySections />);
+    const section = document.querySelector<HTMLElement>("[data-todays-line]");
+    if (section === null) throw new Error("no line section");
+    expect(section.querySelector("h2")?.textContent).toBe("today's line");
+    const line = section.querySelector("p");
+    expect(line?.textContent).toBe(`"${LINE_TEXT}"`);
+    expect(line?.className).toContain("font-serif");
+    expect(line?.className).toContain("italic");
+    expect(section.querySelector("h2")?.className).toContain("text-micro");
+    const door = screen.getByRole("button", { name: "continue it." });
+    expect(section.contains(door)).toBe(true);
+  });
+
+  it("shows the seed word large with its definition open by default, no tap needed", () => {
+    renderStrip(
+      makeState({ seedGloss: "water that rises and falls along a shore" }),
+      <TodaySections />,
+    );
+    const section = document.querySelector<HTMLElement>("[data-todays-seed]");
+    if (section === null) throw new Error("no seed section");
+    expect(section.querySelector("h2")?.textContent).toBe("today's seed");
+    const word = section.querySelector("p");
+    expect(word?.textContent).toBe("tide");
+    expect(word?.className).toContain("text-title");
+    expect(word?.className).toContain("italic");
+    /* The gloss stands in the open, as its own quiet line. */
+    expect(screen.getByText("water that rises and falls along a shore.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /start a thread on tide/i })).toBeTruthy();
+  });
+
+  it("stands the quiet invitation in place of a gloss the client does not carry", () => {
+    renderStrip(makeState({ seedGloss: null }), <TodaySections />);
+    expect(screen.getByText("a word to start from, if you want one.")).toBeTruthy();
+  });
+
+  it("keeps a gloss that already ends with its stop", () => {
+    renderStrip(makeState({ seedGloss: "water on the turn." }), <TodaySections />);
+    expect(screen.getByText("water on the turn.")).toBeTruthy();
+  });
+
+  it("shows each given alone when the other is not carried, and nothing when neither is", () => {
+    renderStrip(makeState({ seed: "", dailyLine: null }), <TodaySections />);
+    expect(document.querySelector("[data-today-sections]")).toBeNull();
+
+    cleanup();
+    renderStrip(makeState({ seed: "" }), <TodaySections />);
+    expect(document.querySelector("[data-todays-line]")).not.toBeNull();
+    expect(document.querySelector("[data-todays-seed]")).toBeNull();
+
+    cleanup();
+    renderStrip(makeState({ dailyLine: null }), <TodaySections />);
+    expect(document.querySelector("[data-todays-line]")).toBeNull();
+    expect(document.querySelector("[data-todays-seed]")).not.toBeNull();
+  });
+
+  it("at zero words left the doors stand down and the givens stay readable", () => {
+    renderStrip(makeState({ me: makeMe({ wordsUsedToday: 100 }) }), <TodaySections />);
+    expect(screen.queryByRole("button", { name: "continue it." })).toBeNull();
+    expect(screen.queryByRole("button", { name: /start a thread on tide/i })).toBeNull();
+    expect(screen.getAllByText("no words left today.")).toHaveLength(2);
+    expect(screen.getByText(`"${LINE_TEXT}"`)).toBeTruthy();
+  });
+
+  it("continue it. opens the sheet pinned to today's line", async () => {
+    const user = userEvent.setup();
+    renderStrip(makeState({ me: null }), <TodaySections />);
+    await user.click(screen.getByRole("button", { name: "continue it." }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-daily-line-head-inline]")).not.toBeNull(),
+    );
+    const head = document.querySelector<HTMLElement>("[data-daily-line-head-inline]");
+    expect(head?.textContent).toContain(LINE_TEXT);
+  });
+
+  it("the seed door opens the sheet with the seed woven in", async () => {
+    const user = userEvent.setup();
+    renderStrip(makeState({ me: null }), <TodaySections />);
+    await user.click(screen.getByRole("button", { name: /start a thread on tide/i }));
+    const opening = await screen.findByLabelText("opening stitch");
+    expect((opening as HTMLTextAreaElement).value).toContain("tide");
   });
 });

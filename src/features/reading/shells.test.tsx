@@ -22,7 +22,7 @@ describe("layout-stable shells (perf-nav P4)", () => {
     expect(shell.textContent?.trim()).toBe("");
     expect(shell.querySelector("[class*='animate-']")).toBeNull();
     for (const bar of shell.querySelectorAll("span")) {
-      expect(bar.className).toContain("bg-paper-sunken");
+      expect(bar.className).toContain("bg-ink-wash");
     }
   });
 
