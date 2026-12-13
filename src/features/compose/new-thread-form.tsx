@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useStitched } from "@/data/provider";
 import { primaryLanguageSubtag, TITLE_MAX_WORDS } from "@/domain/rules";
@@ -134,6 +134,7 @@ export function NewThreadForm({
   openField: openFieldProp,
   onOpenFieldChange,
   dailyLine = null,
+  footerActions,
 }: {
   form: Form;
   onFormChange: (form: Form) => void;
@@ -184,6 +185,13 @@ export function NewThreadForm({
    * Null (the ordinary sheet) pins nothing.
    */
   dailyLine?: DailyLine | null;
+  /**
+   * The actions (cancel, publish) standing on the right of the docked
+   * footer row, beside the meter on its left (wave 4 sheets pattern).
+   * The sheet owner passes them here so meter and actions share one
+   * row under one hairline.
+   */
+  footerActions?: ReactNode;
 }) {
   const now = useStitched((state) => state.now);
   const me = useStitched((state) => state.me);
@@ -620,6 +628,9 @@ export function NewThreadForm({
       target = region.querySelector<HTMLElement>("button:not([disabled])");
     }
     target?.focus();
+    /* The opened field scrolls into view above the docked footer
+       (audit N8), so a keyboard-height sheet never buries it. */
+    region.scrollIntoView({ block: "nearest" });
   }, [openField, tagInputRef, titleInputId]);
 
   const langCodes = langKnown && !COMMON_LANGUAGES.includes(langPrimary)
@@ -677,7 +688,7 @@ export function NewThreadForm({
     },
     {
       field: "language",
-      label: langKnown ? languageLabel(lang) : "language · not detected",
+      label: langKnown ? languageLabel(lang) : "language",
       filled: langKnown,
       ariaLabel: langKnown
         ? `language: ${languageLabel(lang)}. ${openField === "language" ? "hide." : "change."}`
@@ -713,7 +724,7 @@ export function NewThreadForm({
       {readBack ? (
         /* Preview in the thread: a static typeset preview under its
            title — no knots, notes or actions on the unpublished opening. */
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3">
           <p className="font-mono text-meta text-ink-soft">once added, a stitch stays. short is fine.</p>
           {previewThread.title !== null ? (
             <p className="font-serif text-title text-ink">{previewThread.title}</p>
@@ -722,9 +733,9 @@ export function NewThreadForm({
           <ReadBackPreview stitches={previewThread.stitches} form={form} />
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3">
           {seed !== "" && wordsLeft > 0 ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span
                 data-seed-flash={seedFlash ? "" : undefined}
                 className={cx(
@@ -788,7 +799,7 @@ export function NewThreadForm({
                 aria-label="opening stitch"
                 placeholder="begin the thread..."
                 className="focus:placeholder:text-ink"
-                rows={2}
+                rows={3}
                 autosize
                 value={text}
                 onValueChange={onTextChange}
@@ -806,12 +817,12 @@ export function NewThreadForm({
       )}
       <ThresholdAnnouncer count={count} limit={limit} wordsLeft={wordsLeft} />
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center justify-start gap-x-4 gap-y-2">
         {onClearDraft !== undefined ? <ClearButton onClear={handleClear} /> : <span aria-hidden="true" />}
         <Toggle
           pressed={readBack}
           disabled={count === 0 && !readBack}
-          className="shrink-0"
+          className="-mx-3 shrink-0"
           onPressedChange={handlePreviewToggle}
         >
           preview in the thread.
@@ -840,20 +851,23 @@ export function NewThreadForm({
         </Field>
       )}
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="thread options">
-        {optionChips.map((chip) => (
-          <OptionChip
-            key={chip.field}
-            id={chipId(chip.field)}
-            active={openField === chip.field}
-            filled={chip.filled}
-            label={chip.label}
-            ariaLabel={chip.ariaLabel}
-            controlsId={optionId(chip.field)}
-            onToggle={() => toggleField(chip.field)}
-          />
-        ))}
-      </div>
+      {/* The chips row and the field it opens are one group (audit
+          F13): 8px within, the root gap-4 between groups. */}
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap gap-x-2 gap-y-3" role="group" aria-label="thread options">
+          {optionChips.map((chip) => (
+            <OptionChip
+              key={chip.field}
+              id={chipId(chip.field)}
+              active={openField === chip.field}
+              filled={chip.filled}
+              label={chip.label}
+              ariaLabel={chip.ariaLabel}
+              controlsId={optionId(chip.field)}
+              onToggle={() => toggleField(chip.field)}
+            />
+          ))}
+        </div>
 
       {openField !== null ? (
         <div ref={fieldRegionRef} id={optionId(openField)} className="flex flex-col gap-4">
@@ -917,7 +931,7 @@ export function NewThreadForm({
           ) : null}
 
           {openField === "signing" ? (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-3">
               {penName.trim() === "" ? (
                 <p className="font-mono text-meta text-ink-soft">signing asks for a pen name at publish.</p>
               ) : (
@@ -931,19 +945,27 @@ export function NewThreadForm({
             </div>
           ) : null}
         </div>
-      ) : null}
+        ) : null}
+      </div>
 
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-
-          <div className="ml-auto">
-            <span id={countsId}>
-              <ComposerMeter text={text} />
-            </span>
-          </div>
+      {/* Shared footer pattern (wave 4 sheets): one row under a
+          hairline aligned with the sheet text column — meter left,
+          actions right — docked to the sheet foot above the
+          keyboard (sticky). -mb-6 -bottom-6 drops the dock through
+          the sheet's own pb-safe-6 so pb-safe-4 owns the bottom air
+          and no strip of scrolling content peeks below it. The
+          stitch composer footer mirrors these classes. */}
+      <div className="sticky -bottom-6 z-10 -mb-6 border-t border-rule bg-paper-raised pt-4 pb-safe-4">
+        <div className="flex items-center gap-x-3">
+          <span id={countsId}>
+            <ComposerMeter text={text} compact />
+          </span>
+          {footerActions !== undefined ? (
+            <div className="ml-auto flex shrink-0 items-center gap-3">{footerActions}</div>
+          ) : null}
         </div>
         {limitReason !== null ? (
-          <p id={reasonId} className="font-mono text-meta text-ink-soft">
+          <p id={reasonId} className="mt-3 font-mono text-meta text-ink-soft">
             {limitReason}
           </p>
         ) : null}

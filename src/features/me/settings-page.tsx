@@ -157,6 +157,7 @@ export function SettingsPage(): ReactNode {
                 type="button"
                 variant="quiet"
                 size="sm"
+                className="-ml-3"
                 aria-expanded={showLanguages}
                 onClick={() => setShowLanguages((show) => !show)}
               >

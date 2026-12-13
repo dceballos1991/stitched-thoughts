@@ -198,7 +198,7 @@ export function resolveSignature(
  */
 export function ClearButton({ onClear }: { onClear: () => void }) {
   return (
-    <Button type="button" variant="quiet" size="sm" onClick={onClear}>
+    <Button type="button" variant="quiet" size="sm" className="-mx-3" onClick={onClear}>
       {CLEAR_COPY}
     </Button>
   );
@@ -340,16 +340,39 @@ export function limitReasonFor(
  * gates ScriptMeter — count against the stitch cap plus what the spool
  * holds after — on one nowrap line. Signed out there is no spool to
  * promise, so only the count against the stitch cap shows.
+ *
+ * `compact` (the 480px sheet footer, wave 4 sheets): the short form
+ * at every width — "8/50 · 92 left today" — so meter and actions
+ * share one row inside the sheet. The inline stitch composer keeps
+ * the full form.
  */
-export function ComposerMeter({ text }: { text: string }) {
+export function ComposerMeter({ text, compact = false }: { text: string; compact?: boolean }) {
   const me = useStitched((state) => state.me);
   const counted = countForText(text);
   const unitWord = counted.unit === "word" ? "words" : "characters";
   const overStitchLimit = counted.units > LIMITS[counted.unit].stitch;
+  const capLabel = `${counted.units} / ${LIMITS[counted.unit].stitch} ${unitWord}`;
+  const capShort = `${counted.units}/${LIMITS[counted.unit].stitch}`;
+  /* The full count stands from sm up; below it the short form keeps
+     the one-row footer (meter left, actions right) on one line. The
+     hidden form leaves the a11y tree with its display:none. */
+  const cap = (
+    <>
+      <span className={cx("hidden sm:inline", overStitchLimit ? "text-danger" : undefined)}>{capLabel}</span>
+      <span className={cx("sm:hidden", overStitchLimit ? "text-danger" : undefined)}>{capShort}</span>
+    </>
+  );
+  const capShown = compact ? (
+    <span className={cx(overStitchLimit ? "text-danger" : undefined)}>{capShort}</span>
+  ) : (
+    cap
+  );
   if (me === null) {
     return (
-      <span className={cx("whitespace-nowrap", overStitchLimit ? "text-danger" : undefined)}>
-        {counted.units} / {LIMITS[counted.unit].stitch} {unitWord}
+      <span
+        className={cx("font-mono text-meta whitespace-nowrap text-ink-soft", overStitchLimit ? "text-danger" : undefined)}
+      >
+        {capShown}
       </span>
     );
   }
@@ -359,12 +382,35 @@ export function ComposerMeter({ text }: { text: string }) {
     remaining >= 0
       ? `${remaining === 1 ? "1 word" : `${remaining} ${unitWord}`} left today`
       : `over by ${-remaining === 1 ? "1 word" : `${-remaining} ${unitWord}`}`;
+  const remainingShort = remaining >= 0 ? `${remaining} left` : `over by ${-remaining}`;
+  /* Compact remainder: "92 left today" from sm up, "92 left" below —
+     the sheet footer row must fit 480px on desktop and 342px on
+     phones alike. */
+  const remainingCompact =
+    remaining >= 0 ? (
+      <>
+        <span className="hidden sm:inline">{`${remaining} left today`}</span>
+        <span className="sm:hidden">{remainingShort}</span>
+      </>
+    ) : (
+      `over by ${-remaining}`
+    );
   return (
-    <span className="flex items-center gap-x-4 font-mono text-meta whitespace-nowrap text-ink-soft">
-      <span className={cx("whitespace-nowrap", overStitchLimit ? "text-danger" : undefined)}>
-        {counted.units} / {LIMITS[counted.unit].stitch} {unitWord}
+    <span className="flex items-center gap-x-2 font-mono text-meta whitespace-nowrap text-ink-soft">
+      <span className={cx("whitespace-nowrap", overStitchLimit ? "text-danger" : undefined)}>{capShown}</span>
+      <span aria-hidden="true" className="text-ink-faint">
+        ·
       </span>
-      <span className={cx("whitespace-nowrap", remaining < 0 ? "text-danger" : undefined)}>{remainingLabel}</span>
+      <span className={cx("whitespace-nowrap text-ink-faint", remaining < 0 ? "text-danger" : undefined)}>
+        {compact ? (
+          remainingCompact
+        ) : (
+          <>
+            <span className="hidden sm:inline">{remainingLabel}</span>
+            <span className="sm:hidden">{remainingShort}</span>
+          </>
+        )}
+      </span>
     </span>
   );
 }
@@ -441,7 +487,7 @@ export function CollisionPanel({
         })}
       </div>
       <p className="font-mono text-meta text-ink-soft">{COLLISION_KEPT_COPY}</p>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-3">
         <Button
           type="button"
           variant="secondary"

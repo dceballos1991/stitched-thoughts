@@ -129,10 +129,10 @@ async function ResolvedTag({ params }: { params: Params }) {
       </p>
       <ul className="mt-8 divide-y divide-rule">
         {data.threads.map((thread) => (
-          <li key={thread.id} className="py-5">
+          <li key={thread.id} className="py-4">
             <Link
               href={`/t/${thread.id}`}
-              className="font-serif text-piece text-ink underline-offset-4 decoration-rule-strong hover:underline"
+              className="inline-flex min-h-11 items-center font-serif text-piece text-ink underline-offset-4 decoration-rule-strong hover:underline"
             >
               {thread.label}
             </Link>

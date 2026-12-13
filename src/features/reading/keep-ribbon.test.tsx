@@ -113,12 +113,18 @@ describe("the keep ribbon (wave 2b)", () => {
     expect(ribbon.className).toContain("z-10");
     expect(ribbon.className).toContain("top-0");
     expect(ribbon.className).toContain("right-3");
-    expect(ribbon.className).toContain("min-h-11");
-    expect(ribbon.className).toContain("min-w-11");
+    /* Fixed box in both states: only the fill animates, so a keep
+       press can never shift the layout around the ribbon. */
+    expect(ribbon.className).toContain("h-12");
+    expect(ribbon.className).toContain("w-11");
+    expect(ribbon.className).toContain("hover:bg-transparent");
+    expect(ribbon.className).toContain("active:bg-transparent");
+    expect(ribbon.className).not.toContain("opacity-");
     const glyph = ribbon.querySelector("svg");
     expect(glyph).toBeTruthy();
     expect(glyph?.className.baseVal ?? "").toContain("fill-paper-raised");
-    expect(glyph?.className.baseVal ?? "").toContain("h-9");
+    expect(glyph?.className.baseVal ?? "").toContain("h-12");
+    expect(glyph?.className.baseVal ?? "").toContain("keep-ribbon-glyph");
     /* The ribbon is the only keep control: the footer placement is gone. */
     expect(screen.getAllByRole("button", { name: /^(keep|kept)/ })).toHaveLength(1);
   });
@@ -135,7 +141,12 @@ describe("the keep ribbon (wave 2b)", () => {
     expect(kept.getAttribute("title")).toBe("kept");
     const glyph = kept.querySelector("svg");
     expect(glyph?.className.baseVal ?? "").toContain("fill-ink");
+    /* Same fixed height as unkept: the fill swept, the box never grew. */
     expect(glyph?.className.baseVal ?? "").toContain("h-12");
+    /* The keep press pops (transform only) — and only that press does. */
+    await waitFor(() =>
+      expect(kept.querySelector("svg")?.className.baseVal ?? "").toContain("keep-ribbon-pop"),
+    );
   });
 
   it("reads kept from the first render on a kept thread", () => {
@@ -205,7 +216,9 @@ describe("the keep ribbon (wave 2b)", () => {
   it("stands in the full thread header, and nowhere else", () => {
     renderWith(makeState(), <ThreadView thread={makeThread()} variant="full" />);
     const ribbon = screen.getByRole("button", { name: "keep The tide was turning" });
-    expect(ribbon.className).toContain("absolute");
+    /* In the header's first row, in flow beside the title. */
+    expect(ribbon.className).toContain("relative");
+    expect(ribbon.className).not.toContain("absolute");
     /* One ribbon only: the action row's old word toggle is gone. */
     expect(screen.getAllByRole("button", { name: /^(keep|kept)/ })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /^keep$/ })).toBeNull();

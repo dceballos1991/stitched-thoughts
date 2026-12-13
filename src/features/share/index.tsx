@@ -188,6 +188,9 @@ export type ShareButtonProps = {
   /** show the word "share" beside the glyph (the full thread's action
    * row, where text links stand beside icon toggles — F11) */
   withLabel?: boolean;
+  /** extra trigger classes (the thread header rides its meta row at
+   * meta size; the footer rows keep the shared 44px height) */
+  triggerClassName?: string;
 };
 
 export function ShareButton({
@@ -198,6 +201,7 @@ export function ShareButton({
   hideTrigger = false,
   justKnotted = false,
   withLabel = false,
+  triggerClassName,
 }: ShareButtonProps): React.ReactNode {
   const toast = useToast();
   const sound = useSoundOptional();
@@ -358,12 +362,12 @@ export function ShareButton({
           render={
             <IconButton
               aria-label="share this thread"
-              className={`min-h-11 min-w-11 ${withLabel ? "gap-2 px-3" : ""}`}
+              className={`min-h-11 min-w-11 ${withLabel ? "gap-2 px-3" : ""} ${triggerClassName ?? ""}`}
             >
               <Share2 className="size-4" strokeWidth={1.25} aria-hidden="true" />
               {withLabel ? (
-                <span aria-hidden="true" className="font-mono text-ui">
-                  share
+                <span aria-hidden="true" className="font-mono">
+                  share.
                 </span>
               ) : null}
             </IconButton>
@@ -371,11 +375,11 @@ export function ShareButton({
         />
       )}
       <ResponsiveDialogContent>
-        {/* Phone draws this sheet as a bottom drawer; a close beside the
-            title stays reachable without scrolling the sheet (flows#4). */}
+        {/* A close beside the title stays reachable without scrolling
+            the sheet, at every width (flows#4, audit R5). */}
         <div className="flex items-center justify-between gap-4">
           <ResponsiveDialogTitle>share</ResponsiveDialogTitle>
-          <div className="flex items-center justify-end sm:hidden">
+          <div className="flex items-center justify-end">
             <ResponsiveDialogClose variant="quiet" className="min-h-11">
               close
             </ResponsiveDialogClose>
@@ -386,7 +390,11 @@ export function ShareButton({
             ? "knotted. here is the slip, if you would like to pass it on."
             : "copy a link, share, or save an image of this thread."}
         </ResponsiveDialogDescription>
-        <ThreadSlipPreview thread={visibleThread} />
+        {/* The slip preview is capped (audit R1) so the sharing
+            actions sit within reach instead of a screen of scroll. */}
+        <div className="max-h-96 shrink-0 overflow-hidden mask-fade-b">
+          <ThreadSlipPreview thread={visibleThread} />
+        </div>
         {slipHasMore ? null : (
           <Text variant="meta" className="text-ink-faint">
             {"shows everyone's words."}
@@ -415,7 +423,7 @@ export function ShareButton({
           </Checkbox>
           include hand marks
         </label>
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3">
           <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleCopyLink}>
             copy link
           </Button>
@@ -438,7 +446,7 @@ export function ShareButton({
           </Button>
         </div>
         {offerInvite ? (
-          <div className="flex flex-col gap-2 border-t border-rule pt-4">
+          <div className="flex flex-col gap-2 border-t border-rule pt-3">
             <label htmlFor="share-invite-line" className="font-mono text-meta text-ink-soft">
               ask someone for the next stitch
             </label>
@@ -490,9 +498,6 @@ export function ShareButton({
             />
           </div>
         ) : null}
-        <div className="flex items-center justify-end">
-          <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
-        </div>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   );
@@ -625,10 +630,17 @@ export function ShareStitchButton({
           }
         }}
       >
-        <ResponsiveDialogTitle>share this stitch</ResponsiveDialogTitle>
+        <div className="flex items-center justify-between gap-4">
+          <ResponsiveDialogTitle>share this stitch</ResponsiveDialogTitle>
+          <div className="flex items-center justify-end">
+            <ResponsiveDialogClose variant="quiet" className="min-h-11">
+              close
+            </ResponsiveDialogClose>
+          </div>
+        </div>
         <ResponsiveDialogDescription>a narrow slip, with only these words.</ResponsiveDialogDescription>
         <StitchSlipPreview thread={visibleThread} stitch={stitch} position={position} total={total} />
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3">
           {canNativeShare ? (
             <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleNativeShare}>
               share...
@@ -661,9 +673,6 @@ export function ShareStitchButton({
             />
           </div>
         ) : null}
-        <div className="flex items-center justify-end">
-          <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
-        </div>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   );

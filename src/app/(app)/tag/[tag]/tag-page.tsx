@@ -81,10 +81,10 @@ export function TagPage({ tag }: { tag: string }) {
       ) : null}
       <ul className="mt-8 divide-y divide-rule">
         {listed.map(({ thread, visible }) => (
-          <li key={thread.id} className="py-5">
+          <li key={thread.id} className="py-4">
             <IntentLink
               href={`/t/${thread.id}`}
-              className="font-serif text-piece text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink"
+              className="inline-flex min-h-11 items-center font-serif text-piece text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink"
             >
               {threadLabel({ ...thread, stitches: visible })}
             </IntentLink>
@@ -94,10 +94,10 @@ export function TagPage({ tag }: { tag: string }) {
           </li>
         ))}
         {openListed.map(({ thread, visible }) => (
-          <li key={thread.id} className="py-5">
+          <li key={thread.id} className="py-4">
             <IntentLink
               href={`/t/${thread.id}`}
-              className="font-serif text-piece text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink"
+              className="inline-flex min-h-11 items-center font-serif text-piece text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink"
             >
               {threadLabel({ ...thread, stitches: visible })}
             </IntentLink>

@@ -105,6 +105,34 @@ describe("useDrawOn start conditions", () => {
     }
   });
 
+  it("starts watching at a fifth visible, so a tall map already on screen still grows", async () => {
+    const { vi } = await import("vitest");
+    const seen: Array<IntersectionObserverInit | undefined> = [];
+    class FakeIO {
+      constructor(_cb: IntersectionObserverCallback, init?: IntersectionObserverInit) {
+        seen.push(init);
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    const original = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = FakeIO as unknown as typeof IntersectionObserver;
+    try {
+      const target = { current: document.createElement("div") };
+      renderHook(() => useDrawOn(true, DRAW_ON_TOTAL_MS, { target }));
+      expect(seen).toHaveLength(1);
+      const threshold = seen[0]?.threshold as number;
+      expect(threshold).toBeGreaterThan(0);
+      expect(threshold).toBeLessThanOrEqual(0.25);
+    } finally {
+      globalThis.IntersectionObserver = original;
+    }
+  });
+
   it("never waits when disabled (reduced motion)", () => {
     const target = { current: document.createElement("div") };
     const { result } = renderHook(() => useDrawOn(false, DRAW_ON_TOTAL_MS, { target, delayMs: 350 }));

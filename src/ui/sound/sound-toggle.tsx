@@ -73,7 +73,7 @@ export function SoundToggle({
           <Button
             variant="quiet"
             className={cx(
-              "min-h-11 shrink-0 gap-1.5 px-1 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:px-3",
+              "min-h-11 shrink-0 gap-1.5 px-2 pointer-coarse:min-w-11",
               className,
             )}
             aria-label={`sound: ${SOUND_CHOICE_LABELS[setting]}`}
@@ -91,9 +91,15 @@ export function SoundToggle({
         <MenuRadioGroup value={setting} onValueChange={(next) => choose(next as SoundSetting)}>
           {SOUND_CHOICES.map((choice) => (
             <MenuRadioItem key={choice} value={choice}>
-              <MenuItemIndicator>
-                <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
-              </MenuItemIndicator>
+              {/* Reserve the check slot on unchecked items so the label
+                  column never stair-steps when the setting changes. */}
+              {choice === setting ? (
+                <MenuItemIndicator>
+                  <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                </MenuItemIndicator>
+              ) : (
+                <span className="size-4 shrink-0" aria-hidden="true" />
+              )}
               {SOUND_CHOICE_LABELS[choice]}
             </MenuRadioItem>
           ))}

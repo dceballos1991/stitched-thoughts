@@ -388,8 +388,8 @@ describe("StitchComposer", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("today's seed:")).toBeTruthy();
-    expect(screen.getByText(SEED)).toBeTruthy();
+    /* The seed offer is one quiet tappable word-row button. */
+    expect(screen.getByRole("button", { name: `seed: ${SEED}.` })).toBeTruthy();
     expect(screen.getByText("0 / 50 words")).toBeTruthy();
     expect(screen.getByText("100 words left today")).toBeTruthy();
 
@@ -409,13 +409,13 @@ describe("StitchComposer", () => {
     await user.type(box, "the wall");
     box.setSelectionRange(4, 4);
 
-    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await user.click(screen.getByRole("button", { name: `seed: ${SEED}.` }));
     await nextFrame();
     expect(box.value).toBe(`the ${SEED} wall`);
     expect(screen.getByText("3 / 50 words")).toBeTruthy();
 
     /* A second press inserts again; the word is never removed for you. */
-    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await user.click(screen.getByRole("button", { name: `seed: ${SEED}.` }));
     await nextFrame();
     expect(box.value).toBe(`the ${SEED} ${SEED} wall`);
   });
@@ -441,7 +441,9 @@ describe("StitchComposer", () => {
       "word ".repeat(51).trim(),
     );
 
-    expect(screen.getByText("51 / 50 words").className).toContain("text-danger");
+    /* The visible compact meter turns danger; the full sentence stays hidden for AT. */
+    expect(screen.getByText(/51\/50/).className).toContain("text-danger");
+    expect(screen.getByText("51 / 50 words")).toBeTruthy();
     /* F-16: over-limit says why in words, not colour alone. */
     expect(screen.getByText("a stitch is at most 50 words and 400 characters.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "add a stitch" }) as HTMLButtonElement).disabled).toBe(true);
@@ -588,10 +590,12 @@ describe("StitchComposer", () => {
     );
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByRole("radio", { name: "moth light" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("radio", { name: "anonymous" }).getAttribute("aria-checked")).toBe("false");
+    const toggle = screen.getByRole("button", { name: "signing as moth light, as last time. change signing." });
+    expect(toggle.textContent).toContain("as moth light.");
+    expect(screen.queryByRole("radio")).toBeNull();
 
-    await user.click(screen.getByRole("radio", { name: "anonymous" }));
+    await user.click(toggle);
+    expect(screen.getByText("anonymous.")).toBeTruthy();
     await user.type(screen.getByPlaceholderText("continue the thread..."), "quiet water");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
 
@@ -616,7 +620,9 @@ describe("StitchComposer", () => {
     renderWith(client, <StitchComposer thread={thread} />);
 
     expect(screen.queryByRole("radio")).toBeNull();
-    expect(screen.getByText("anonymous, as this thread asks.")).toBeTruthy();
+    /* Locked signing is plain words, never a door. */
+    expect(screen.queryByRole("button", { name: /change signing/ })).toBeNull();
+    expect(screen.getByText("anonymous.")).toBeTruthy();
 
     await user.type(screen.getByPlaceholderText("continue the thread..."), "and then the harbour lights");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
@@ -639,7 +645,8 @@ describe("StitchComposer", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("signing as moth light, as this thread asks.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /change signing/ })).toBeNull();
+    expect(screen.getByText("as moth light.")).toBeTruthy();
 
     await user.type(screen.getByPlaceholderText("continue the thread..."), "the light held");
     await user.click(screen.getByRole("button", { name: "add a stitch" }));
@@ -1134,7 +1141,8 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("button", { name: "start a thread" }));
     const box = await screen.findByPlaceholderText("begin the thread...");
     await user.type(box, "word ".repeat(51).trim());
-    expect(screen.getByText("51 / 50 words").className).toContain("text-danger");
+    /* The sheet footer meter is compact (wave 4 sheets): "51/50". */
+    expect(screen.getByText("51/50").className).toContain("text-danger");
     /* F-16: the sentence, in both composers. */
     expect(screen.getByText("a stitch is at most 50 words and 400 characters.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(true);
@@ -1181,9 +1189,9 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("button", { name: "start a thread" }));
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "one two three");
 
-    expect(screen.getByText("3 / 50 words")).toBeTruthy();
+    expect(screen.getByText("3/50")).toBeTruthy();
     expect(screen.getByText("your spool has 10 words left today.")).toBeTruthy();
-    expect(screen.getByText("7 words left today")).toBeTruthy();
+    expect(screen.getByText("7 left today")).toBeTruthy();
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -1274,7 +1282,9 @@ describe("signing stated in words", () => {
     );
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("signing as moth light, as last time.")).toBeTruthy();
+    /* Visible words are short; the full statement rides the toggle's name. */
+    expect(screen.getByText("as moth light.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "signing as moth light, as last time. change signing." })).toBeTruthy();
   });
 
   it("states a carried-over anonymous signing, as last time", () => {
@@ -1284,7 +1294,8 @@ describe("signing stated in words", () => {
     );
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("anonymous, as last time.")).toBeTruthy();
+    expect(screen.getByText("anonymous.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "anonymous, as last time. change signing." })).toBeTruthy();
   });
 
   it("states the pen name by default for a claimed writer (W3)", () => {
@@ -1292,8 +1303,9 @@ describe("signing stated in words", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    expect(screen.getByText("signing as moth light.")).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "moth light" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("as moth light.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "signing as moth light. change signing." })).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
   });
 
   it("states anonymous by default without a claimed pen name (W3)", () => {
@@ -1310,10 +1322,10 @@ describe("signing stated in words", () => {
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    await user.click(screen.getByRole("radio", { name: "anonymous" }));
+    await user.click(screen.getByRole("button", { name: /change signing/ }));
 
     expect(screen.getByText("anonymous.")).toBeTruthy();
-    expect(screen.queryByText("signing as moth light.")).toBeNull();
+    expect(screen.queryByText("as moth light.")).toBeNull();
   });
 });
 
@@ -1340,7 +1352,7 @@ describe("drafts that rest (stitch composer)", () => {
     const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
     expect(box.value).toBe("kept words");
     expect(screen.queryByText(/kept aside/)).toBeNull();
-    expect(screen.getByRole("radio", { name: "moth light" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("as moth light.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "clear." }));
 
@@ -1427,7 +1439,7 @@ describe("preview in the thread. (stitch composer)", () => {
 });
 
 describe("seed gloss in the stitch composer", () => {
-  it("tapping the seed word shows its one-line gloss, and again hides it", async () => {
+  it("tapping the seed offer inserts the word; the gloss stays on the new-thread surface", async () => {
     const user = userEvent.setup();
     const thread = makeThread();
     const { client } = makeFakeClient(
@@ -1435,11 +1447,11 @@ describe("seed gloss in the stitch composer", () => {
     );
     renderWith(client, <StitchComposer thread={thread} />);
 
-    await user.click(screen.getByRole("button", { name: /the seed harbour, show its meaning/ }));
+    const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
+    await user.type(box, "the wall");
+    await user.click(screen.getByRole("button", { name: `seed: ${SEED}.` }));
 
-    expect(await screen.findByText("harbour — a sheltered place where ships moor.")).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: /the seed harbour, hide its meaning/ }));
+    expect(box.value).toBe(`the wall ${SEED}`);
     expect(screen.queryByText("harbour — a sheltered place where ships moor.")).toBeNull();
   });
 });
@@ -1507,9 +1519,10 @@ describe("new-thread summary, draft and read back", () => {
       },
       { timeout: 3000 },
     );
-    /* F-15/F-24: a 2-row floor, and a focus state stronger than a hairline shift. */
+    /* F-15/F-24 + audit N7: a 3-row floor (near-parity with the pinned
+       daily-line surface), and a focus state stronger than a hairline shift. */
     const box = screen.getByPlaceholderText("begin the thread...") as HTMLTextAreaElement;
-    expect(box.getAttribute("rows")).toBe("2");
+    expect(box.getAttribute("rows")).toBe("3");
     expect(box.className).toContain("focus:placeholder:text-ink");
     /* The bordered wrapper firms on focus-within (the float mirror
        wraps the textarea inside it since wave 2b). */
@@ -2128,7 +2141,10 @@ describe("findings regression (code#1/#11 thread switch and mount autosave)", ()
     );
     const view = renderWith(client, <StitchComposer thread={t1} />);
     await user.type(screen.getByPlaceholderText("continue the thread..."), "words meant for thread one");
-    await user.click(screen.getByRole("radio", { name: "moth light" }));
+    /* An explicit choice either way (named by default here): flip to
+       anonymous and back so the choice is the writer's own. */
+    await user.click(screen.getByRole("button", { name: /change signing/ }));
+    await user.click(screen.getByRole("button", { name: /change signing/ }));
     await waitFor(() => {
       expect(client.saveDraft).toHaveBeenCalledWith(
         expect.objectContaining({ kind: "stitch", threadId: "t1", text: "words meant for thread one" }),
@@ -2147,7 +2163,7 @@ describe("findings regression (code#1/#11 thread switch and mount autosave)", ()
     const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
     expect(box.value).toBe("resting in the second thread");
     expect(screen.queryByText(/kept aside/)).toBeNull();
-    expect(screen.getByRole("radio", { name: "moth light" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("as moth light.")).toBeTruthy();
 
     /* No settle may carry thread one's words into thread two's draft. */
     await new Promise((resolve) => setTimeout(resolve, 700));
@@ -2541,22 +2557,19 @@ describe("findings regression (code#6 static read-back, code#10 failures, code#1
     expect(screen.getByRole("button", { name: "clear." })).toBeTruthy();
   });
 
-  it("F13: the signing statement shares the footer row with the control, counts after it", () => {
+  it("F13: the signing toggle shares the footer row, counts after it", () => {
     const thread = makeThread();
     const { client } = makeFakeClient(
       makeState({ me: makeMe({ lastSignature: "named" }), threads: [thread] }),
     );
     renderWith(client, <StitchComposer thread={thread} />);
 
-    const statement = screen.getByText("signing as moth light, as last time.");
+    const toggle = screen.getByRole("button", { name: "signing as moth light, as last time. change signing." });
     const counts = screen.getByText(/0 \/ 50 words/);
-    const control = screen.getByRole("radio", { name: "anonymous" });
-    /* One footer row (F13): control, then its statement trailing it,
-       then the counts and publish — no separate full-width row. */
-    expect(statement.parentElement?.contains(control)).toBe(true);
-    expect(statement.parentElement?.contains(counts)).toBe(true);
-    expect(control.compareDocumentPosition(statement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(statement.compareDocumentPosition(counts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    /* One footer row: signing toggle at the left, then the counts and
+       publish — no statement line of its own. */
+    expect(toggle.parentElement?.contains(counts)).toBe(true);
+    expect(toggle.compareDocumentPosition(counts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
@@ -2598,8 +2611,8 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     await user.type(box, "we waited");
     expect(box.textContent).toBe("we waited");
     /* Only the continuation counts: the head's six words spend nothing. */
-    expect(screen.getByText("2 / 50 words")).toBeTruthy();
-    expect(screen.getByText("98 words left today")).toBeTruthy();
+    expect(screen.getByText("2/50")).toBeTruthy();
+    expect(screen.getByText("98 left today")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "open thread" }));
     expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({ dailyLineId: LINE.id, text: "we waited" }));
@@ -2872,28 +2885,33 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
 });
 
 describe("wave 2 compose rulings (W3/W4/W6/W8)", () => {
-  it("W4: the signature toggle container hugs its content, not the row", () => {
+  it("W4: the signing toggle is a quiet text button hugging its words, not the row", () => {
     const thread = makeThread();
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
-    const radio = screen.getByRole("radio", { name: "anonymous" });
-    const group = radio.closest('[role="radiogroup"]');
-    expect(group?.parentElement?.className).toContain("w-fit");
-    expect(group?.parentElement?.className).toContain("inline-flex");
+    const toggle = screen.getByRole("button", { name: /change signing/ });
+    expect(toggle.className).toContain("inline-flex");
+    expect(toggle.className).toContain("px-0");
+    expect(toggle.className).not.toContain("w-full");
   });
 
-  it("W6: clearing an empty composer asks nothing and shows no undo toast", async () => {
+  it("W6: clear. stands only while there are words, then empties without asking", async () => {
     const user = userEvent.setup();
     const thread = makeThread();
     const { client } = makeFakeClient(makeState({ threads: [thread] }));
     renderWith(client, <StitchComposer thread={thread} />);
 
+    /* Empty: no clear standing there at all. */
+    expect(screen.queryByRole("button", { name: "clear." })).toBeNull();
+
+    const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
+    await user.type(box, "some words");
     await user.click(screen.getByRole("button", { name: "clear." }));
 
+    expect(box.value).toBe("");
     expect(client.discardDraft).toHaveBeenCalledWith({ kind: "stitch", threadId: "t1" });
-    expect(screen.queryByText("cleared.")).toBeNull();
-    expect(screen.queryByRole("button", { name: "undo." })).toBeNull();
+    expect(screen.queryByRole("button", { name: "clear." })).toBeNull();
   });
 
   it("W8: use seed washes the seed word briefly in the stitch composer", async () => {
@@ -2904,7 +2922,7 @@ describe("wave 2 compose rulings (W3/W4/W6/W8)", () => {
 
     const box = screen.getByPlaceholderText("continue the thread...") as HTMLTextAreaElement;
     await user.type(box, "the wall");
-    await user.click(screen.getByRole("button", { name: "use seed" }));
+    await user.click(screen.getByRole("button", { name: `seed: ${SEED}.` }));
 
     expect(box.value).toBe(`the wall ${SEED}`);
     expect(document.querySelector("[data-seed-flash]")).not.toBeNull();

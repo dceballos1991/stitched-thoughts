@@ -828,6 +828,19 @@ function NewThreadEntry({
       signatureCarriedOver={signatureChoice === null && me?.lastSignature != null}
       onClearDraft={clearComposer}
       dailyLine={pinnedLine}
+      footerActions={
+        <>
+          <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
+          <WriteFirstGate
+            held={heldDraft()}
+            onPublishReady={(held) => void publishHeld(held)}
+          >
+            <Button type="button" variant="primary" disabled={!canPublish}>
+              open thread
+            </Button>
+          </WriteFirstGate>
+        </>
+      }
     />
   );
 
@@ -906,17 +919,6 @@ function NewThreadEntry({
             }}
           >
             {fields}
-            <div className="flex items-center justify-end gap-3">
-              <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
-              <WriteFirstGate
-                held={heldDraft()}
-                onPublishReady={(held) => void publishHeld(held)}
-              >
-                <Button type="button" variant="primary" disabled={!canPublish}>
-                  open thread
-                </Button>
-              </WriteFirstGate>
-            </div>
           </div>
         </ResponsiveDialogContent>
       </ResponsiveDialog>

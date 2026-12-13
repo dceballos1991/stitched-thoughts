@@ -81,7 +81,7 @@ export function DrawerContent({ className, ...props }: DrawerContentProps) {
     <SdkDrawerContent
       {...props}
       className={cx(
-        "relative z-50 mx-auto flex h-fit max-h-dvh w-full max-w-sheet flex-col gap-4 overflow-x-hidden overflow-y-auto rounded-xs border border-rule bg-paper-raised p-6 pt-2 text-ink shadow-float outline-none transition-opacity duration-overlay ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "relative z-50 mx-auto flex h-fit sheet-frame w-full max-w-sheet flex-col gap-4 overflow-x-hidden overflow-y-auto rounded-xs border border-rule bg-paper-raised px-6 pt-3 pb-safe-6 text-ink shadow-float outline-none transition-opacity duration-overlay ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />

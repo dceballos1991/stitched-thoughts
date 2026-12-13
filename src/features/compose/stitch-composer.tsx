@@ -6,6 +6,7 @@ import { useClient, useStitched } from "@/data/provider";
 import {
   canAddStitch,
   collapseBlankLines,
+  countForText,
   countWords,
   defaultStrand,
   isFull,
@@ -24,14 +25,14 @@ import { READBACK_OPEN_EVENT } from "@/features/reading/thread-body";
 import { HandMarkDialog } from "@/features/hand";
 import { WriteFirstGate, type HeldPublish } from "@/features/gates/write-first";
 import { KnotMark } from "@/features/reading/knot-mark";
-import { Button, Textarea, Toggle, useSoundOptional, useToast } from "@/ui";
+import { Button, Textarea, Toggle, cx, useSoundOptional, useToast } from "@/ui";
 import { usePublishSequelSounds, useTypingSound, useWordLimitSound } from "./sound-hooks";
 import {
   ClearButton,
+  CLEAR_COPY,
   CLEARED_COPY,
   CLEARED_UNDO_COPY,
   CollisionPanel,
-  ComposerMeter,
   composeErrorCopy,
   consumeHandOfferPending,
   DRAFT_DISCARD_FAILED_COPY,
@@ -48,9 +49,7 @@ import {
   resolveSignature,
   SECOND_READ_FAILED_COPY,
   SecondReadOffer,
-  SeedInsert,
   signingStatement,
-  SignatureControl,
   STITCH_BLOCK_COPY,
   ThresholdAnnouncer,
   wordsLabel,
@@ -67,6 +66,36 @@ export { HAND_OFFER_KEY } from "./controls";
 
 function mintMutationId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `mutation-${Date.now()}`;
+}
+
+/** The composer's visible meter, compact ("0/50"): the count against
+ *  the stitch cap at a glance. The full sentence (count in words, what
+ *  the spool holds after) stays for assistive technology in visually
+ *  hidden spans, and surfaces in words when a limit binds (the reason
+ *  line) or after publishing (the toast). Signed out there is no spool
+ *  to promise, so only the count sentence hides there. */
+function CompactMeter({ text }: { text: string }) {
+  const me = useStitched((state) => state.me);
+  const counted = countForText(text);
+  const cap = LIMITS[counted.unit].stitch;
+  const unitWord = counted.unit === "word" ? "words" : "characters";
+  const over = counted.units > cap;
+  let spoolSentence: string | null = null;
+  if (me !== null) {
+    const poolLeft = Math.max(0, LIMITS[counted.unit].spool - me.spoolByUnit[counted.unit]);
+    const remaining = poolLeft - counted.units;
+    spoolSentence =
+      remaining >= 0
+        ? `${remaining === 1 ? "1 word" : `${remaining} ${unitWord}`} left today`
+        : `over by ${-remaining === 1 ? "1 word" : `${-remaining} ${unitWord}`}`;
+  }
+  return (
+    <span className={cx("font-mono text-meta whitespace-nowrap text-ink-soft", over && "text-danger")}>
+      {counted.units}/{cap}
+      <span className="sr-only">{` ${counted.units} / ${cap} ${unitWord}`}</span>
+      {spoolSentence !== null ? <span className="sr-only">{` ${spoolSentence}`}</span> : null}
+    </span>
+  );
 }
 
 /** The end of the strand a fresh composer writes to: the default strand's
@@ -631,7 +660,7 @@ export function StitchComposer({
        still shows its words read-only below, with discard. */
     return (
       <>
-        <div ref={composerRootRef} className="flex flex-col gap-2">
+        <div ref={composerRootRef} className="flex flex-col gap-3">
           <p ref={statusRef} tabIndex={-1} className="font-mono text-ui text-ink-soft outline-none">
             {invitedNext ? INVITED_KNOTTED_COPY : BLOCKED_COPY.knotted}
           </p>
@@ -648,7 +677,7 @@ export function StitchComposer({
        below and asks at publish. */
     return (
       <>
-        <div ref={composerRootRef} className="flex flex-col gap-2">
+        <div ref={composerRootRef} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <p ref={statusRef} tabIndex={-1} className="font-mono text-ui text-ink-soft outline-none">
               {BLOCKED_COPY[gate.reason]}
@@ -927,7 +956,7 @@ export function StitchComposer({
   }
 
   return (
-    <div ref={composerRootRef} className="flex flex-col gap-2">
+    <div ref={composerRootRef} className="flex flex-col gap-3">
       {invitedNext && needsClaim ? (
         <p className="font-mono text-meta text-ink-faint">
           reading needs no account. writing asks for a pen name at publish.
@@ -993,55 +1022,85 @@ export function StitchComposer({
         />
       ) : null}
       <ThresholdAnnouncer count={count} limit={limit} wordsLeft={left} />
-      <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {seed !== "" && left > 0 ? (
-            <SeedInsert seed={seed} onUseSeed={insertSeed} highlight={seedFlash} />
-          ) : (
-            <span aria-hidden="true" />
-          )}
-          <ClearButton onClear={clearComposer} />
+      {/* Helper row: the day's seed as a quiet tappable word that
+          inserts itself, clear only while there are words to clear,
+          and the read-back preview toggle at the right. The signing
+          choice used to sit here too; it lives in the footer now. */}
+      {seed !== "" && left > 0 || text !== "" || count > 0 || readBack ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            {seed !== "" && left > 0 ? (
+              <Button
+                type="button"
+                variant="quiet"
+                size="sm"
+                className={cx("px-0", seedFlash && "bg-ink-wash text-ink")}
+                data-seed-flash={seedFlash ? "" : undefined}
+                onClick={insertSeed}
+              >
+                {`seed: ${seed}.`}
+              </Button>
+            ) : null}
+            {text !== "" ? (
+              <Button type="button" variant="quiet" size="sm" className="px-0" onClick={clearComposer}>
+                {CLEAR_COPY}
+              </Button>
+            ) : null}
+          </div>
+          {count > 0 || readBack ? (
+            <Toggle
+              pressed={readBack}
+              className="shrink-0 px-2 text-meta"
+              onPressedChange={(next) => {
+                setReadBack(next);
+                if (next) {
+                  window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
+                } else {
+                  requestAnimationFrame(() => textareaRef.current?.focus());
+                }
+              }}
+            >
+              preview in the thread.
+            </Toggle>
+          ) : null}
         </div>
-        {count > 0 || readBack ? (
-          <Toggle
-            pressed={readBack}
-            className="shrink-0"
-            onPressedChange={(next) => {
-              setReadBack(next);
-              if (next) {
-                window.dispatchEvent(new Event(READBACK_OPEN_EVENT));
-              } else {
-                requestAnimationFrame(() => textareaRef.current?.focus());
-              }
-            }}
-          >
-            preview in the thread.
-          </Toggle>
-        ) : null}
-      </div>
-      {/* Footer (ux-thread F12/F13): one row — control and its statement
-          left, meter and publish right — docked to the bottom on coarse
-          pointers so the keyboard cannot bury it (ux-explore F-04).
-          Signed out there is no toggle and no spool: the statement says
-          signing waits for a pen name at publish (F6/F7). */}
-      <div className="flex flex-col gap-2 pt-1 pointer-coarse:sticky pointer-coarse:bottom-0 pointer-coarse:z-10 pointer-coarse:bg-texture-paper pointer-coarse:py-2">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          {lockedSignature !== undefined || me === null ? null : (
-            <SignatureControl value={signature} onChange={changeSignature} penName={me.penName} />
+      ) : null}
+      {/* Footer: one row — signing as a quiet text toggle at the left
+          ("as ddd." ↔ "anonymous."; signed out or thread-locked it is
+          plain words, never a door), the compact meter and publish at
+          the right. On coarse pointers the row alone docks to the
+          bottom (the helper row scrolls away) under a hairline, with
+          its bottom padding clearing the phone's home indicator, so
+          the keyboard cannot bury it. */}
+      <div
+        className={cx(
+          "pb-2 pointer-coarse:sticky pointer-coarse:bottom-0 pointer-coarse:z-10 pointer-coarse:border-t pointer-coarse:border-rule pointer-coarse:bg-texture-paper pointer-coarse:pt-2 pointer-coarse:pb-safe-3",
+        )}
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {me === null ? (
+            <p className="font-mono text-meta text-ink-soft">signing asks for a pen name at publish.</p>
+          ) : lockedSignature !== undefined ? (
+            <span className="font-mono text-meta text-ink-soft">
+              {signature === "named" ? `as ${me.penName.trim() || "named"}.` : "anonymous."}
+            </span>
+          ) : (
+            <Button
+              type="button"
+              variant="quiet"
+              size="sm"
+              className="px-0"
+              aria-label={`${signingStatement({ signature, penName: me.penName, carriedOver })} change signing.`}
+              onClick={() => changeSignature(signature === "named" ? "anonymous" : "named")}
+            >
+              <span className="max-w-44 truncate">
+                {signature === "named" ? `as ${me.penName.trim() || "named"}.` : "anonymous."}
+              </span>
+            </Button>
           )}
-          <p className="font-mono text-meta text-ink-soft">
-            {me === null
-              ? "signing asks for a pen name at publish."
-              : signingStatement({
-                  signature,
-                  penName: me.penName,
-                  locked: lockedSignature !== undefined,
-                  carriedOver,
-                })}
-          </p>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
             <span id={countsId}>
-              <ComposerMeter text={text} />
+              <CompactMeter text={text} />
             </span>
             <WriteFirstGate
               held={heldDraft()}
@@ -1054,7 +1113,7 @@ export function StitchComposer({
           </div>
         </div>
         {reason !== null ? (
-          <p id={reasonId} className="font-mono text-meta text-ink-soft">
+          <p id={reasonId} className="mt-2 font-mono text-meta text-ink-soft">
             {reason}
           </p>
         ) : null}

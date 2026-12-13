@@ -87,7 +87,7 @@ export function MenuContextTrigger({ className, ...props }: MenuContextTriggerPr
 }
 
 const contentClasses =
-  "z-50 max-h-(--available-height) min-w-48 max-w-(--available-width) overflow-y-auto rounded-xs border border-rule bg-paper-raised p-1 text-ink shadow-float outline-none transition-all duration-overlay ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none";
+  "z-50 max-h-80 min-w-48 max-w-(--available-width) overflow-y-auto rounded-xs border border-rule bg-paper-raised p-1 text-ink shadow-float outline-none transition-all duration-overlay ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none";
 
 export function MenuContent({ className, ...props }: MenuContentProps) {
   return <SdkMenuContent {...props} className={cx(contentClasses, className)} />;

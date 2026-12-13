@@ -30,9 +30,11 @@ export const DRAW_ON_TOTAL_MS = DRAW_ON_STAGGER_MS + DRAW_ON_SEGMENT_MS;
  * strand switch never replays the drawing.
  */
 export interface DrawOnOptions {
-  /** Start only once this element is on screen (≥40% visible) and the
-   *  tab is visible, so a reader never misses the drawing while the
-   *  page is still arriving. Absent: start on mount. */
+  /** Start only once this element is on screen (≥20% visible — a tall
+   *  diagram's top fifth is already "here" long before 40% shows, and
+   *  waiting for the rest meant arriving readers saw it finished) and
+   *  the tab is visible, so a reader never misses the drawing while
+   *  the page is still arriving. Absent: start on mount. */
   target?: RefObject<Element | null>;
   /** A beat after the element is seen before drawing begins (founder:
    *  "by the time the page loads I missed the animation"). */
@@ -76,7 +78,7 @@ export function useDrawOn(
       return;
     }
     const { target, delayMs = 0 } = optionsRef.current;
-    let frame = 0;
+    let frames: number[] = [];
     let startTimer: ReturnType<typeof setTimeout> | undefined;
     let finishTimer: ReturnType<typeof setTimeout> | undefined;
     let started = false;
@@ -84,7 +86,14 @@ export function useDrawOn(
     const draw = () => {
       optionsRef.current.onStart?.();
       if (typeof requestAnimationFrame === "function") {
-        frame = requestAnimationFrame(() => setDrawn(true));
+        /* Two frames, not one: the first paints the undrawn state with
+           its transition styles in place, so flipping the offset on
+           the second frame always animates instead of popping in
+           already-drawn when the observer fires before first paint. */
+        const first = requestAnimationFrame(() => {
+          frames.push(requestAnimationFrame(() => setDrawn(true)));
+        });
+        frames = [first];
       } else {
         queueMicrotask(() => setDrawn(true));
       }
@@ -118,7 +127,7 @@ export function useDrawOn(
             onVisible();
           }
         },
-        { threshold: 0.4 },
+        { threshold: 0.2 },
       );
       observer.observe(element);
       document.addEventListener("visibilitychange", onVisible);
@@ -128,8 +137,8 @@ export function useDrawOn(
     return () => {
       observer?.disconnect();
       document.removeEventListener("visibilitychange", onVisible);
-      if (frame !== 0) {
-        cancelAnimationFrame(frame);
+      for (const id of frames) {
+        cancelAnimationFrame(id);
       }
       clearTimeout(startTimer);
       clearTimeout(finishTimer);

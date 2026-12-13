@@ -85,7 +85,7 @@ export function DialogContent({ className, ...props }: DialogContentProps) {
     <SdkDialogContent
       {...props}
       className={cx(
-        "fixed inset-x-4 inset-y-0 z-50 m-auto flex h-fit max-h-dvh w-auto max-w-sheet flex-col gap-4 overflow-y-auto rounded-xs border border-rule bg-paper-raised p-6 text-ink shadow-sheet outline-none transition-opacity duration-overlay ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "fixed inset-x-4 inset-y-4 z-50 m-auto flex h-fit sheet-frame w-auto max-w-sheet flex-col gap-4 overflow-y-auto rounded-xs border border-rule bg-paper-raised px-6 pt-6 pb-safe-6 text-ink shadow-sheet outline-none transition-opacity duration-overlay ease-ink data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />

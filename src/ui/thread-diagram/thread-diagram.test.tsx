@@ -242,17 +242,17 @@ describe("ThreadDiagram full", () => {
         <ThreadDiagram strands={threeStrands()} hands={hands} activeEndId={null} onPick={onPick} />
       </FakeSoundProvider>,
     );
-    // The growth (and its scratch) begins a beat after the map is seen.
-    await waitFor(() => expect(fake.count("strand.draw")).toBe(1));
+    // The growth begins a beat after the map is seen, plucking per level.
+    await waitFor(() => expect(fake.count("strand.draw")).toBeGreaterThanOrEqual(1));
     fireEvent.click(screen.getByLabelText(/read the strand ending In spring/));
     expect(onPick).toHaveBeenCalledWith("h");
-    // The map drew itself on open (its play defers one tick out of
-    // the commit, perf-nav F9), and the pick sounds the end hand.
+    // The map drew itself on open, and the pick sounds the end hand.
     await waitFor(() => {
-      expect(fake.plays).toHaveLength(2);
+      expect(fake.plays).toContainEqual({ name: "knot.hover", opts: { thread: 2 } });
     });
-    expect(fake.plays).toContainEqual({ name: "strand.draw", opts: undefined });
-    expect(fake.plays).toContainEqual({ name: "knot.hover", opts: { thread: 2 } });
+    const drawPlays = fake.plays.filter((play) => play.name === "strand.draw");
+    expect(drawPlays.length).toBeGreaterThanOrEqual(1);
+    expect(drawPlays[0]).toEqual({ name: "strand.draw", opts: { step: 0 } });
   });
 
   it("ties the knotted strand's tassel and leaves the open ones loose", () => {
@@ -414,7 +414,7 @@ describe("ThreadDiagram draw-on growth", () => {
     });
   });
 
-  it("plays strand.draw once on open when sound is on, and not again on a strand switch", async () => {
+  it("plucks one strand.draw per growth level on open when sound is on, and not again on a strand switch", async () => {
     const fake = makeFakeSound();
     const view = render(
       <FakeSoundProvider api={fake.api}>
@@ -423,7 +423,11 @@ describe("ThreadDiagram draw-on growth", () => {
     );
     // Silent until the growth actually begins (a beat after it is seen).
     expect(fake.count("strand.draw")).toBe(0);
-    await waitFor(() => expect(fake.count("strand.draw")).toBe(1));
+    await waitFor(() => expect(fake.count("strand.draw")).toBeGreaterThanOrEqual(1));
+    // twoStrands grows 3 levels deep: plucks walk steps 0,2,4,6.
+    await waitFor(() => expect(fake.count("strand.draw")).toBe(4), { timeout: 3000 });
+    const steps = fake.plays.filter((play) => play.name === "strand.draw").map((play) => play.opts?.step);
+    expect(steps).toEqual([0, 2, 4, 6]);
     view.rerender(
       <FakeSoundProvider api={fake.api}>
         <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId="s5" onPick={() => undefined} />
@@ -432,7 +436,7 @@ describe("ThreadDiagram draw-on growth", () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-lit-path="s5"]')).not.toBeNull();
     });
-    expect(fake.count("strand.draw")).toBe(1);
+    expect(fake.count("strand.draw")).toBe(4);
   });
 
   it("does not replay the growth or its sound when the same strands remount (unfold)", async () => {
@@ -443,15 +447,47 @@ describe("ThreadDiagram draw-on growth", () => {
         <ThreadDiagram strands={strands} hands={hands} activeEndId={null} onPick={() => undefined} />
       </FakeSoundProvider>,
     );
-    await waitFor(() => expect(fake.count("strand.draw")).toBe(1));
+    await waitFor(() => expect(fake.count("strand.draw")).toBeGreaterThanOrEqual(1));
     view.unmount();
+    const played = fake.count("strand.draw");
     const again = render(
       <FakeSoundProvider api={fake.api}>
         <ThreadDiagram strands={strands} hands={hands} activeEndId="s5" onPick={() => undefined} />
       </FakeSoundProvider>,
     );
     expect(again.container.querySelector("[data-draw-on-segment]")).toBeNull();
-    expect(fake.count("strand.draw")).toBe(1);
+    expect(fake.count("strand.draw")).toBe(played);
+  });
+
+  it("grows again on a new visit (growKey), and not under the same visit", async () => {
+    const strands = twoStrands();
+    const fake = makeFakeSound();
+    const first = render(
+      <FakeSoundProvider api={fake.api}>
+        <ThreadDiagram strands={strands} hands={hands} activeEndId={null} onPick={() => undefined} growKey="visit-1" />
+      </FakeSoundProvider>,
+    );
+    await waitFor(() => expect(fake.count("strand.draw")).toBeGreaterThanOrEqual(1));
+    first.unmount();
+    const played = fake.count("strand.draw");
+
+    const same = render(
+      <FakeSoundProvider api={fake.api}>
+        <ThreadDiagram strands={strands} hands={hands} activeEndId={null} onPick={() => undefined} growKey="visit-1" />
+      </FakeSoundProvider>,
+    );
+    expect(same.container.querySelector("[data-draw-on-segment]")).toBeNull();
+    same.unmount();
+    expect(fake.count("strand.draw")).toBe(played);
+
+    const again = render(
+      <FakeSoundProvider api={fake.api}>
+        <ThreadDiagram strands={strands} hands={hands} activeEndId={null} onPick={() => undefined} growKey="visit-2" />
+      </FakeSoundProvider>,
+    );
+    expect(again.container.querySelectorAll("[data-draw-on-segment]").length).toBeGreaterThan(0);
+    await waitFor(() => expect(fake.count("strand.draw")).toBeGreaterThan(played));
+    again.unmount();
   });
 
   it("stays silent and fully drawn when sound is off, and when the caller turns the grow off", () => {
