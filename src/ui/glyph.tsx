@@ -8,16 +8,20 @@ import {
   Copy,
   Download,
   Image,
+  Info,
   Leaf,
   Link2,
+  LogOut,
   Pause,
   Pencil,
   Smartphone,
+  Sprout,
   Plus,
   Printer,
   Settings,
   Share2,
   Undo2,
+  User,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -47,6 +51,10 @@ export type GlyphName =
   | "chevron-down"
   | "leaf"
   | "gear"
+  | "person"
+  | "sprout"
+  | "info"
+  | "sign-out"
   | "pencil"
   | "pause"
   | "phone";
@@ -69,6 +77,10 @@ const glyphIcons: Record<GlyphName, LucideIcon> = {
   "chevron-down": ChevronDown,
   leaf: Leaf,
   gear: Settings,
+  person: User,
+  sprout: Sprout,
+  info: Info,
+  "sign-out": LogOut,
   pencil: Pencil,
   pause: Pause,
   phone: Smartphone,

@@ -598,13 +598,13 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
         <div className="p-1">
           <MenuItem render={<IntentLink href="/me" />}>
             <MenuItemIcon>
-              <Glyph name="arrow-right" />
+              <Glyph name="person" />
             </MenuItemIcon>
             your page
           </MenuItem>
           <MenuItem render={<IntentLink href="/garden" />}>
             <MenuItemIcon>
-              <Glyph name="leaf" />
+              <Glyph name="sprout" />
             </MenuItemIcon>
             word garden
           </MenuItem>
@@ -616,14 +616,14 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
           </MenuItem>
           <MenuItem render={<IntentLink href="/about" />}>
             <MenuItemIcon>
-              <Glyph name="arrow-up-right" />
+              <Glyph name="info" />
             </MenuItemIcon>
             about
           </MenuItem>
           <MenuSeparator />
           <MenuItem value="sign-out">
             <MenuItemIcon>
-              <Glyph name="arrow-up-right" />
+              <Glyph name="sign-out" />
             </MenuItemIcon>
             sign out
           </MenuItem>
