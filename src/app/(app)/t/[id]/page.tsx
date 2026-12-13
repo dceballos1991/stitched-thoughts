@@ -13,6 +13,7 @@ import {
   threadTwitterImagePath,
 } from "@/features/seo/og-text";
 import { getPublicShareProjection } from "@/lib/reads/share";
+import { ThreadShell } from "@/features/reading/shells";
 import { ThreadPage } from "./thread-page";
 import { getThreadOverlay } from "@/lib/reads/overlay";
 import { signedOutViewer } from "@/lib/reads/serialize";
@@ -181,7 +182,7 @@ async function ThreadJsonLdLoader({ params }: { params: Params }) {
 
 export default function ThreadRoute({ params }: { params: Params }) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<ThreadShell />}>
       <ThreadJsonLdLoader params={params} />
       <ResolvedThread params={params} />
     </Suspense>

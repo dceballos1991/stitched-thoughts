@@ -10,6 +10,7 @@ import type { Me, Notification, Stitch, Thread } from "@/domain/types";
 import {
   Button,
   IconButton,
+  IntentLink,
   Menu,
   MenuContent,
   MenuItem,
@@ -69,7 +70,7 @@ function bellStitch(
 }
 
 const bellRowLink =
-  "block min-h-11 rounded-xs px-2 py-2 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash";
+  "block min-h-11 rounded-xs px-2 py-2 transition-colors duration-quick ease-ink hover:bg-ink-wash active:bg-ink-wash focus-visible:bg-ink-wash";
 
 /**
  * One bell row, whole-row link: stitched rows quote the new stitch's
@@ -132,7 +133,7 @@ function NotificationRow({
     const strandEnd =
       stitch !== undefined && thread !== undefined ? strandEndForStitch(thread, stitch.id) : null;
     return (
-      <Link
+      <IntentLink
         href={
           strandEnd !== null
             ? { pathname: `/t/${notification.threadId}`, query: { s: strandEnd }, hash: "new" }
@@ -149,14 +150,14 @@ function NotificationRow({
         </span>
         <span className="mt-0.5 block font-mono text-meta text-ink-faint">{label}</span>
         <span className="block font-mono text-meta text-ink-faint">{when}</span>
-      </Link>
+      </IntentLink>
     );
   }
 
   if (notification.kind === "knotted") {
     const hands = new Set((visibleThread?.stitches ?? []).map((entry) => entry.hand)).size;
     return (
-      <Link
+      <IntentLink
         href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
         onClick={onNavigate}
         {...ruleProps}
@@ -165,7 +166,7 @@ function NotificationRow({
           {`${label} was knotted. ${hands} ${hands === 1 ? "hand" : "hands"}.`}
         </span>
         <span className="mt-0.5 block font-mono text-meta text-ink-faint">{when}</span>
-      </Link>
+      </IntentLink>
     );
   }
 
@@ -178,7 +179,7 @@ function NotificationRow({
       notification.moderationCategory ?? null,
     );
     return (
-      <Link
+      <IntentLink
         href={{ pathname: `/t/${notification.threadId}`, hash: "new" }}
         onClick={onNavigate}
         className={`${bellRowLink} border-l-2 border-rule-strong`}
@@ -192,7 +193,7 @@ function NotificationRow({
         <span className={`${categorySentence ? "" : "mt-0.5 "}block font-mono text-meta text-ink-faint`}>
           {when}
         </span>
-      </Link>
+      </IntentLink>
     );
   }
 
@@ -201,7 +202,7 @@ function NotificationRow({
   // and the row reads "someone invited you…".
   const actor = notification.penName ?? "someone";
   return (
-    <Link
+    <IntentLink
       href={{ pathname: `/t/${notification.threadId}`, hash: "add" }}
       onClick={onNavigate}
       className={`${bellRowLink} border-l-2 border-rule-strong`}
@@ -211,7 +212,7 @@ function NotificationRow({
       </span>
       <span className="mt-0.5 block font-mono text-meta text-ink-faint">{label}</span>
       <span className="block font-mono text-meta text-ink-faint">{when}</span>
-    </Link>
+    </IntentLink>
   );
 }
 
@@ -421,7 +422,7 @@ export function AppHeader(): ReactNode {
             account mark. */}
         <Link
           href="/"
-          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-ui text-ink focus-visible:-outline-offset-2 sm:text-title"
+          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-ui text-ink transition-colors duration-quick ease-ink active:text-ink-soft focus-visible:-outline-offset-2 sm:text-title"
         >
           Stitched Thoughts
         </Link>
@@ -464,16 +465,16 @@ export function AppHeader(): ReactNode {
                   }
                 }}
               >
-                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2">
+                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2" onPointerEnter={() => router.prefetch("/me")} onFocus={() => router.prefetch("/me")} onPointerDown={() => router.prefetch("/me")}>
                   <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
                   <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
                 </MenuTrigger>
                 <MenuContent align="end" sideOffset={8}>
                   <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
-                  <MenuItem render={<Link href="/me" />}>your page</MenuItem>
-                  <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
-                  <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
-                  <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
+                  <MenuItem render={<IntentLink href="/me" />}>your page</MenuItem>
+                  <MenuItem render={<IntentLink href="/me#kept" />}>kept days</MenuItem>
+                  <MenuItem render={<IntentLink href="/me#hand" />}>your hand</MenuItem>
+                  <MenuItem render={<IntentLink href="/me#languages" />}>languages i read</MenuItem>
                   <MenuSeparator />
                   <MenuItem value="sign-out">sign out</MenuItem>
                 </MenuContent>

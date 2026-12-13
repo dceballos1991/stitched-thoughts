@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProfilePage } from "@/features/people/profile";
+import { WriterShell } from "@/features/reading/shells";
 import type { WriterProfile } from "@/domain/types";
 import { getWriterProfilePage } from "@/lib/reads/profile";
 import { writerExistsNamed } from "@/lib/reads/seo";
@@ -101,7 +102,7 @@ async function ResolvedProfile({ params }: { params: Params }) {
 
 export default function WriterRoute({ params }: { params: Params }) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<WriterShell />}>
       <ResolvedProfile params={params} />
     </Suspense>
   );

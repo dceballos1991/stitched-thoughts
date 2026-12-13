@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { SearchPage } from "@/features/search/search-page";
+import { SearchShell } from "@/features/reading/shells";
 import { NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 
 // Search is never indexable in any mode (S5, F10): an indexed
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
    reads them, so this boundary is the Suspense the hook requires. */
 export default function SearchRoute() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<SearchShell />}>
       <SearchPage />
     </Suspense>
   );

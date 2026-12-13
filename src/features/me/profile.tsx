@@ -45,6 +45,7 @@ import {
 import { setTimezone } from "@/lib/auth/set-timezone";
 import { listMySessions, type MySessionInfo } from "@/lib/auth/sessions";
 import { HandMarkDialog, HandMarkView } from "@/features/hand";
+import { MeShell, SectionBlank } from "@/features/reading/shells";
 import { ThreadView } from "@/features/reading";
 import { FeedCardView } from "@/features/reading/feed-card-view";
 import { FollowButton, PenNameLink } from "@/features/people";
@@ -56,12 +57,16 @@ function Section({
   title,
   emptyText,
   isEmpty,
+  loading = false,
   children,
   id,
 }: {
   title: string;
   emptyText: string;
   isEmpty: boolean;
+  /** Its own read is still in flight: a quiet blank stands instead of
+   * an empty state that would read as final (perf-nav waterfall). */
+  loading?: boolean;
   children: ReactNode;
   id?: string;
 }): ReactNode {
@@ -70,7 +75,9 @@ function Section({
       <Text as="h2" variant="micro">
         {title}
       </Text>
-      {isEmpty ? (
+      {loading ? (
+        <SectionBlank />
+      ) : isEmpty ? (
         <Text variant="meta" className="font-serif italic text-ink-soft">
           {emptyText}
         </Text>
@@ -425,6 +432,7 @@ export function MePage(): ReactNode {
   const toast = useToast();
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
+  const snapshotThreads = useStitched((state) => state.threads);
   const now = useStitched((state) => state.now);
   const readLanguages = useStitched((state) => state.readLanguages);
   const [handOpen, setHandOpen] = useState(false);
@@ -512,38 +520,60 @@ export function MePage(): ReactNode {
       live = false;
     };
   }, [client, me, keepsKey]);
-  const keptThreads =
-    keptState !== null && keptState.key === keepsKey ? keptState.threads : [];
+  /* Snapshot-first (perf-nav P2/waterfall): kept threads already in
+     the store paint at once, in the same creation order the fetch
+     returns; the fetch then replaces them wholesale, authoritative. */
+  const snapshotKept = useMemo((): Thread[] => {
+    if (me === null) {
+      return [];
+    }
+    const keptIds = new Set(me.keeps);
+    return snapshotThreads
+      .filter((thread) => keptIds.has(thread.id))
+      .sort((a, b) =>
+        a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt),
+      );
+  }, [me, snapshotThreads]);
+  const keptSettled = keptState !== null && keptState.key === keepsKey;
+  const keptThreads = keptSettled ? keptState.threads : snapshotKept;
 
-  // Anonymous threads: only fetched once the day record says recent
-  // auth allows it; without it the section is the re-auth prompt
-  // below, never a fabricated list.
+  // Anonymous threads (perf-nav waterfall): fetched in parallel with
+  // the day record instead of serially behind it, but only *shown*
+  // once the record says recent auth allows it — without it the
+  // section stays the re-auth prompt below, never a fabricated list.
+  // The server gates the ids behind the same recent-auth read, so
+  // the early fetch can only ever hold what the prompt would hide.
   const anonAllowed = stats !== null && stats.includesAnonymous;
-  const anonKey = anonAllowed ? `${me?.id ?? ""}|${statsKey}` : "";
+  const meId = me?.id ?? null;
   const [anonState, setAnonState] = useState<{ key: string; threads: Thread[] } | null>(null);
   useEffect(() => {
-    if (me === null || !anonAllowed || client.fetchMyAnonymousThreads === undefined) {
+    if (meId === null || client.fetchMyAnonymousThreads === undefined) {
       return;
     }
     let live = true;
-    const key = anonKey;
     void client
       .fetchMyAnonymousThreads()
       .then((threads) => {
         if (live) {
-          setAnonState({ key, threads });
+          setAnonState({ key: meId, threads });
         }
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [client, me, anonAllowed, anonKey]);
-  const anonymousThreads =
-    anonState !== null && anonState.key === anonKey ? anonState.threads : [];
+  }, [client, meId]);
+  const anonSettled =
+    client.fetchMyAnonymousThreads === undefined ||
+    (anonState !== null && anonState.key === meId);
+  const anonymousThreads = anonSettled && anonState !== null ? anonState.threads : [];
 
-  if (!ready) {
-    return null;
+  /* Snapshot-first (perf-nav P2): the account in the store renders
+     the page at once — pen name and calendar are snapshot-local —
+     while each section below shows its own blank until its read
+     lands. Only with no account known does the shell stand. */
+  if (!ready && me === null) {
+    return <MeShell />;
   }
 
   const saveReadLanguages = async (langs: string[]): Promise<void> => {
@@ -783,6 +813,7 @@ export function MePage(): ReactNode {
             : "you have not stitched a thread yet."
         }
         isEmpty={myProfile.status === "ready" && myCards.length === 0}
+        loading={myProfile.status === "loading"}
       >
         <div className="flex flex-col divide-y divide-rule">
           {myCards.map((card) => (
@@ -816,7 +847,8 @@ export function MePage(): ReactNode {
         <Section
           title="your anonymous stitches — only you see these."
           emptyText="you have no anonymous stitches yet."
-          isEmpty={anonAllowed && anonymousThreads.length === 0 && anonState !== null}
+          isEmpty={anonAllowed && anonymousThreads.length === 0 && anonSettled}
+          loading={stats === null || (anonAllowed && !anonSettled)}
         >
           <ThreadList threads={anonymousThreads} />
         </Section>
@@ -825,7 +857,8 @@ export function MePage(): ReactNode {
       <Section
         title="kept threads"
         emptyText="nothing kept yet."
-        isEmpty={keptState !== null && keptState.key === keepsKey && keptThreads.length === 0}
+        isEmpty={keptSettled && keptThreads.length === 0}
+        loading={!keptSettled && keptThreads.length === 0}
       >
         <ThreadList threads={keptThreads} />
       </Section>

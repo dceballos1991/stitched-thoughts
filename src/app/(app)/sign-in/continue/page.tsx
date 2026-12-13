@@ -6,6 +6,7 @@ import {
   validateCallbackURL,
 } from "@/lib/auth/magic-link-continue";
 import { NOINDEX_ROBOTS } from "@/lib/seo/indexing";
+import { FormShell } from "@/features/reading/shells";
 
 // Magic-link continue page (D-20): loading it consumes nothing —
 // the token is verified only when the reader presses Continue
@@ -35,7 +36,7 @@ function first(value: string | string[] | undefined): string {
 
 export default function ContinuePage(props: ContinuePageProps) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<section className="mx-auto max-w-md"><FormShell /></section>}>
       <ContinueContent {...props} />
     </Suspense>
   );

@@ -15,11 +15,12 @@
 // the sim state hydrated, 404ing every hub. A tag carried only by
 // open threads renders a quiet hub instead of the 404 copy.
 import { useEffect, useSyncExternalStore } from "react";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { useStitched } from "@/data/provider";
 import { visibleStitches } from "@/domain/rules";
+import { IntentLink } from "@/ui";
 import { threadLabel } from "@/features/reading/format";
+import { TagShell } from "@/features/reading/shells";
 
 export function TagPage({ tag }: { tag: string }) {
   const threads = useStitched((state) => state.threads);
@@ -61,8 +62,11 @@ export function TagPage({ tag }: { tag: string }) {
     }
   }, [settled, hasTag, tag]);
 
-  if (!settled || !hasTag) {
-    return null;
+  // Known threads render at once from the snapshot in memory
+  // (perf-nav P2); `settled` only gates the not-found decision
+  // above. With nothing known the shell stands instead of blank.
+  if (!hasTag) {
+    return <TagShell />;
   }
   return (
     <section className="mx-auto max-w-column">
@@ -78,12 +82,12 @@ export function TagPage({ tag }: { tag: string }) {
       <ul className="mt-8 divide-y divide-rule">
         {listed.map(({ thread, visible }) => (
           <li key={thread.id} className="py-5">
-            <Link
+            <IntentLink
               href={`/t/${thread.id}`}
-              className="font-serif text-piece text-ink underline-offset-4 decoration-rule-strong hover:underline"
+              className="font-serif text-piece text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink"
             >
               {threadLabel({ ...thread, stitches: visible })}
-            </Link>
+            </IntentLink>
             <p className="mt-2 font-mono text-meta text-ink-faint">
               knotted {(thread.knottedAt ?? "").slice(0, 10)}
             </p>
@@ -91,12 +95,12 @@ export function TagPage({ tag }: { tag: string }) {
         ))}
         {openListed.map(({ thread, visible }) => (
           <li key={thread.id} className="py-5">
-            <Link
+            <IntentLink
               href={`/t/${thread.id}`}
-              className="font-serif text-piece text-ink underline-offset-4 decoration-rule-strong hover:underline"
+              className="font-serif text-piece text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink"
             >
               {threadLabel({ ...thread, stitches: visible })}
-            </Link>
+            </IntentLink>
           </li>
         ))}
       </ul>

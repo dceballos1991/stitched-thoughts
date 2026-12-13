@@ -6,6 +6,7 @@ import { useClient, useStitched, useThread } from "@/data/provider";
 import type { Thread } from "@/domain/types";
 import { ThreadView } from "@/features/reading";
 import { threadLabel } from "@/features/reading/format";
+import { ThreadShell } from "@/features/reading/shells";
 
 const ADD_HASH = "#" + "add";
 
@@ -40,7 +41,6 @@ export function ThreadPage({
   );
   const thread = snapshotThread ?? hookThread ?? initialThread ?? null;
   const meId = useStitched((state) => state.me?.id ?? null);
-  const ready = status === "ready";
   const pageRef = useRef<HTMLDivElement>(null);
   const threadId = thread?.id ?? null;
 
@@ -50,7 +50,7 @@ export function ThreadPage({
   useEffect(() => {
     // Seeded threads already carry their server title (SEO-A);
     // the client title is only for the unseeded client path.
-    if (initialThread !== undefined || !ready || thread === null) {
+    if (initialThread !== undefined || thread === null) {
       return;
     }
     const label = threadLabel(thread);
@@ -64,7 +64,7 @@ export function ThreadPage({
         document.title = "Stitched Thoughts";
       }
     };
-  }, [initialThread, ready, thread]);
+  }, [initialThread, thread]);
 
   // A missing thread: title the thread not-found page, then throw into
   // its boundary. The boundary's own metadata does not apply to a
@@ -180,33 +180,30 @@ export function ThreadPage({
     };
   }, []);
   useEffect(() => {
-    if (!ready || threadId === null) {
+    if (threadId === null) {
       return;
     }
     attemptFocus();
-  }, [ready, threadId, showTick, attemptFocus]);
+  }, [threadId, showTick, attemptFocus]);
   useEffect(() => {
     const onHashChange = () => attemptFocus();
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [attemptFocus]);
 
-  // Before the thread loads stand in the loading line rather than 404ing a
-  // thread created this session (flows#1); a failed load is a quiet
-  // error line, never the not-found boundary (D-14). A seeded
-  // server body renders through both states instead of blanking
-  // back to nothing — gated on the seed prop itself so the
-  // unseeded path is unchanged (code#9 landing behaviour).
-  if (status === "loading" && initialThread === undefined) {
-    return <p className="py-6 font-mono text-ui text-ink-soft">loading.</p>;
-  }
-  if (status === "error" && initialThread === undefined) {
-    return <p className="py-6 font-mono text-ui text-ink-soft">something went wrong. try again in a moment.</p>;
-  }
+  // Render from whatever is already in memory (perf-nav P2): the
+  // snapshot entry, the hook result and the server seed are all the
+  // same thread, so a known thread paints at once and the hook's
+  // loading state never blanks it back to a line. Only with nothing
+  // known does the shell stand (never 404ing a thread created this
+  // session, flows#1, and never the not-found boundary for a failed
+  // load — that is the quiet error line, D-14). A confirmed missing
+  // never reaches here (the F-01 gate above threw).
   if (thread === null) {
-    // Unconfirmed not-found (the F-01 gate above) still stands in the
-    // loading line; a confirmed missing never reaches here (it threw).
-    return <p className="py-6 font-mono text-ui text-ink-soft">loading.</p>;
+    if (status === "error" && initialThread === undefined) {
+      return <p className="py-6 font-mono text-ui text-ink-soft">something went wrong. try again in a moment.</p>;
+    }
+    return <ThreadShell />;
   }
   const contentLang =
     thread.lang !== "" && thread.lang !== "und" ? thread.lang : undefined;

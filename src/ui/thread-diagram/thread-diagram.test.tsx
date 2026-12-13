@@ -246,11 +246,13 @@ describe("ThreadDiagram full", () => {
     await waitFor(() => expect(fake.count("strand.draw")).toBe(1));
     fireEvent.click(screen.getByLabelText(/read the strand ending In spring/));
     expect(onPick).toHaveBeenCalledWith("h");
-    // The map drew itself on open, then the pick sounds the end hand.
-    expect(fake.plays).toEqual([
-      { name: "strand.draw", opts: undefined },
-      { name: "knot.hover", opts: { thread: 2 } },
-    ]);
+    // The map drew itself on open (its play defers one tick out of
+    // the commit, perf-nav F9), and the pick sounds the end hand.
+    await waitFor(() => {
+      expect(fake.plays).toHaveLength(2);
+    });
+    expect(fake.plays).toContainEqual({ name: "strand.draw", opts: undefined });
+    expect(fake.plays).toContainEqual({ name: "knot.hover", opts: { thread: 2 } });
   });
 
   it("ties the knotted strand's tassel and leaves the open ones loose", () => {

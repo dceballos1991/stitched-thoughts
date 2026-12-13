@@ -12,12 +12,11 @@
 // still collapses behind hide/show for the session (sessionStorage).
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { localDate, seedFeed, visibleStitches, wordsLeftToday } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
-import { Button, cx, useSoundOptional } from "@/ui";
+import { Button, IntentLink, cx, useSoundOptional } from "@/ui";
 import { NewThreadButton } from "@/features/compose";
 import { SeedWord } from "@/features/compose/controls";
 import { handsLabel, truncateWords } from "./format";
@@ -140,7 +139,7 @@ function SeedRow({ thread, me }: { thread: Thread; me: ThreadViewMe }) {
       : truncateWords(opening.text.trim(), 12);
   const text = preview.hasMore ? `${preview.text}...` : preview.text;
   return (
-    <Link
+    <IntentLink
       href={`/t/${thread.id}`}
       className="flex min-h-11 items-baseline justify-between gap-4 py-2"
     >
@@ -148,7 +147,7 @@ function SeedRow({ thread, me }: { thread: Thread; me: ThreadViewMe }) {
       <span className="shrink-0 whitespace-nowrap font-mono text-meta text-ink-faint">
         {handsLabel({ ...thread, stitches: visible })}
       </span>
-    </Link>
+    </IntentLink>
   );
 }
 

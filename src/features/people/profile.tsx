@@ -16,6 +16,7 @@ import { Button, Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { FeedCardView } from "@/features/reading/feed-card-view";
 import { FollowButton } from "./index";
+import { WriterShell } from "@/features/reading/shells";
 
 /**
  * The one quiet public line (round 3, decision 6), from the frozen daily
@@ -140,13 +141,13 @@ export function ProfilePage(props: {
   }, [missing]);
 
   if (status === "loading" && profile === null) {
-    return null;
+    return <WriterShell />;
   }
   if (status === "error" && profile === null) {
     return <Text variant="meta">something went wrong. try again in a moment.</Text>;
   }
   if (profile === null) {
-    return null;
+    return <WriterShell />;
   }
   const statsLine = publicStatsLine(publicStats);
 
