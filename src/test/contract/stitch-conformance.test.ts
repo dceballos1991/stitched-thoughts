@@ -62,6 +62,9 @@ function simTransport(sim: SimClient): HttpTransport {
     fetchSeed: (lang) => sim.fetchSeed(lang),
     fetchSentInvites: () => sim.fetchSentInvites(),
     getMyStats: () => sim.getMyStats(),
+    getPrivateStats: () =>
+      sim.getPrivateStats?.() ??
+      Promise.resolve({ days: [], includesAnonymous: false, keptByReaders: 0 }),
     getMeState: async () => {
       const state = sim.getSnapshot();
       return state.me === null
@@ -767,6 +770,38 @@ for (const arm of arms) {
       // live count; the HTTP arm returns null without recent auth.
       expect(stats.anonymousStitches).toBe(1);
       expect(stats.namedStitches).toBe(0);
+    });
+
+    it("getPrivateStats: keptByReaders counts distinct other keepers, never myself (wave 6)", async () => {
+      const { client } = await signedIn(arm);
+      const load = client.getPrivateStats;
+      if (load === undefined) throw new Error("client has no private stats");
+      const signedOut = arm.make();
+      clients.push(signedOut);
+      expect((await signedOut.getPrivateStats?.())?.keptByReaders).toBe(0);
+
+      const first = await openMine(client, words(3));
+      const second = await openMine(client, words(3));
+      expect((await load.call(client)).keptByReaders).toBe(0);
+
+      const backdoor = arm.backdoor(client);
+      // One reader keeps both of my threads (counts once), a second
+      // reader keeps the first, and my own keep never counts.
+      await backdoor.signOut();
+      await backdoor.signIn({ penName: "conf_other" });
+      await backdoor.toggleKeep(first.id);
+      await backdoor.toggleKeep(second.id);
+      await backdoor.signOut();
+      await backdoor.signIn({ penName: "conf_other_two" });
+      await backdoor.toggleKeep(first.id);
+      await backdoor.signOut();
+      await backdoor.signIn({ penName: "conf_tester" });
+      await backdoor.toggleKeep(first.id);
+
+      const stats = await load.call(client);
+      expect(stats.keptByReaders).toBe(2);
+      // The payload carries the count only: no keeper pen names.
+      expect(JSON.stringify(stats)).not.toContain("conf_other");
     });
 
     it("fetchThread and fetchProfilePage answer not-found identically; profile pages carry cards", async () => {

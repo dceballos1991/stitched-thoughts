@@ -5,7 +5,8 @@
 // kept threads and following as quiet lists with worded counts.
 // Everything configurable — hand editing, languages, letters,
 // account, safety, sign out — lives on /settings; the hand pad
-// opens right here only to redraw a drawn mark. Data rides owner-only
+// opens right here to draw a first mark or redraw a drawn one.
+// Data rides owner-only
 // seams: useProfilePage for named threads, fetchThread for keeps,
 // getPrivateStats for the day record, fetchMyAnonymousThreads in
 // parallel but shown only once recent auth allows it. Snapshot-first
@@ -519,7 +520,7 @@ export function MePage(): ReactNode {
     const key = statsKey;
     const load = client.getPrivateStats;
     (load === undefined
-      ? Promise.resolve({ days: [], includesAnonymous: false } satisfies PrivateStats)
+      ? Promise.resolve({ days: [], includesAnonymous: false, keptByReaders: 0 } satisfies PrivateStats)
       : load.call(client))
       .then((mine) => {
         if (live) {
@@ -687,8 +688,9 @@ export function MePage(): ReactNode {
   return (
     <div className="flex flex-col gap-10">
       {/* Identity, kept bare: the pen name (the hand mark beside
-          it, tap to redraw) and one short line. Drawing a first
-          mark lives in /settings. */}
+          it, tap to redraw) and one short line. With no mark drawn
+          yet, signing the page is the first action offered here —
+          the one invitation, at the top. */}
       <header className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <Text as="h1" variant="display">
@@ -705,9 +707,30 @@ export function MePage(): ReactNode {
             </button>
           ) : null}
         </div>
+        {!me.handMark ? (
+          <div
+            data-testid="hand-mark-invitation"
+            className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <Text variant="title">sign your page. draw your hand mark.</Text>
+            <Button
+              type="button"
+              variant="primary"
+              className="min-h-11 shrink-0 self-start sm:self-auto"
+              onClick={() => setHandOpen(true)}
+            >
+              draw it.
+            </Button>
+          </div>
+        ) : null}
         <Text variant="meta" className="text-ink-soft">
           {summary}
         </Text>
+        {stats !== null && stats.keptByReaders > 0 ? (
+          <Text variant="meta" className="text-ink-faint">
+            {`kept by ${plural(stats.keptByReaders, "reader", "readers")}.`}
+          </Text>
+        ) : null}
         <HandMarkDialog open={handOpen} onOpenChange={setHandOpen} />
       </header>
 

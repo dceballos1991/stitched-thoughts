@@ -142,11 +142,27 @@ async function seedAuthorLink(stitchId: string, writerId: string): Promise<void>
     values (${stitchId}, ${writerId})`;
 }
 
+async function seedKeep(userId: string, threadId: string): Promise<void> {
+  await owner().sql`
+    insert into keeps (user_id, thread_id) values (${userId}, ${threadId})
+    on conflict do nothing`;
+}
+
+async function threadIdOfStitch(stitchId: string): Promise<string> {
+  const rows = (await owner().sql`
+    select thread_id from stitches where id = ${stitchId}`) as unknown as {
+    thread_id: string;
+  }[];
+  const threadId = rows[0]?.thread_id;
+  if (threadId === undefined) throw new Error("seeded stitch has no thread");
+  return threadId;
+}
+
 describeDb("private stats read (integration, W11)", () => {
   it("aggregates my named and (recent-auth) anonymous days; signed out is empty", async () => {
     const now = minute(new Date());
     const me = await seedWriter({});
-    await seedThread([
+    const named = await seedThread([
       { signature: "named", penName: me.penName, text: "one two three", createdAt: "2026-06-01T09:00:00.000Z" },
       { signature: "named", penName: me.penName, text: "four five", createdAt: "2026-06-02T09:00:00.000Z" },
     ]);
@@ -154,9 +170,25 @@ describeDb("private stats read (integration, W11)", () => {
       { signature: "anonymous", text: "six seven eight nine", createdAt: "2026-06-02T10:00:00.000Z" },
     ]);
     await seedAuthorLink(anon[0] as string, me.userId);
+    // Wave 6: one reader keeps both my threads (counts once), a
+    // second keeps the named one, my own keep never counts, and a
+    // keeper of an unrelated thread never counts.
+    const readerOne = await seedWriter({});
+    const readerTwo = await seedWriter({});
+    const namedThread = await threadIdOfStitch(named[0] as string);
+    const anonThread = await threadIdOfStitch(anon[0] as string);
+    await seedKeep(readerOne.userId, namedThread);
+    await seedKeep(readerOne.userId, anonThread);
+    await seedKeep(readerTwo.userId, namedThread);
+    await seedKeep(me.userId, namedThread);
+    const unrelated = await seedThread([
+      { signature: "named", penName: readerOne.penName, text: "not my writing at all", createdAt: "2026-06-02T11:00:00.000Z" },
+    ]);
+    await seedKeep(readerTwo.userId, await threadIdOfStitch(unrelated[0] as string));
 
     expect(await getPrivateStats(me.viewer, deps(now))).toEqual({
       includesAnonymous: true,
+      keptByReaders: 2,
       days: [
         { date: "2026-06-01", words: 3, stitches: 1, threadsOpened: 1 },
         { date: "2026-06-02", words: 6, stitches: 2, threadsOpened: 1 },
@@ -165,22 +197,30 @@ describeDb("private stats read (integration, W11)", () => {
     expect(await getPrivateStats(signedOutViewer(), deps(now))).toEqual({
       days: [],
       includesAnonymous: false,
+      keptByReaders: 0,
     });
   });
 
   it("without recent auth the days count named work only", async () => {
     const now = minute(new Date());
     const me = await seedWriter({ sessionAgeMinutes: 11 });
-    await seedThread([
+    const named = await seedThread([
       { signature: "named", penName: me.penName, text: "named words here", createdAt: "2026-06-03T09:00:00.000Z" },
     ]);
     const anon = await seedThread([
       { signature: "anonymous", text: "hidden from this record", createdAt: "2026-06-03T10:00:00.000Z" },
     ]);
     await seedAuthorLink(anon[0] as string, me.userId);
+    // The reader count follows the same basis: the keeper of my
+    // anonymous thread is not counted without recent auth.
+    const reader = await seedWriter({});
+    const anonOnly = await seedWriter({});
+    await seedKeep(reader.userId, await threadIdOfStitch(named[0] as string));
+    await seedKeep(anonOnly.userId, await threadIdOfStitch(anon[0] as string));
 
     expect(await getPrivateStats(me.viewer, deps(now))).toEqual({
       includesAnonymous: false,
+      keptByReaders: 1,
       days: [{ date: "2026-06-03", words: 3, stitches: 1, threadsOpened: 1 }],
     });
   });
@@ -197,12 +237,14 @@ describeDb("private stats read (integration, W11)", () => {
 
     expect(await getPrivateStats(me.viewer, deps(now))).toEqual({
       includesAnonymous: true,
+      keptByReaders: 0,
       days: [{ date: "2026-06-01", words: 3, stitches: 1, threadsOpened: 1 }],
     });
     // The other writer (UTC) buckets the same thread's reply on June 2,
     // and it opened no thread.
     expect(await getPrivateStats(other.viewer, deps(now))).toEqual({
       includesAnonymous: true,
+      keptByReaders: 0,
       days: [{ date: "2026-06-02", words: 3, stitches: 1, threadsOpened: 0 }],
     });
   });

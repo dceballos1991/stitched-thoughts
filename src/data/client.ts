@@ -38,10 +38,16 @@ export type PrivateDayStats = {
  * ask for anyone else's days, and the payload carries no identity.
  * `includesAnonymous` is false when recent auth is absent — the
  * days then count named work only, mirroring `getMyStats`.
+ * `keptByReaders` (wave 6) counts distinct other writers who kept
+ * any thread I have a stitch in — one per reader, never per keep,
+ * and never myself. It follows the same anonymous basis as the
+ * days (named only without recent auth); pen names never cross
+ * this seam, only the count.
  */
 export type PrivateStats = {
   days: PrivateDayStats[];
   includesAnonymous: boolean;
+  keptByReaders: number;
 };
 
 export type StitchedClient = {
@@ -309,10 +315,13 @@ export type StitchedClient = {
   /**
    * My per-day writing record for /me (wave 2, W11): days ascending,
    * each with words written, stitches and threads opened on that
-   * local day. Owner-only — the caller is always the subject, so no
+   * local day, plus `keptByReaders` — how many distinct other
+   * writers have kept any thread I have a stitch in (wave 6).
+   * Owner-only — the caller is always the subject, so no
    * pen name is accepted or needed, and no other writer's numbers
    * can cross this seam. Anonymous work counts only under recent
-   * auth (`includesAnonymous`); signed out, days are empty. Optional
+   * auth (`includesAnonymous`); signed out, days are empty and the
+   * reader count is 0. Optional
    * while clients grow into it; the real arms implement it.
    */
   getPrivateStats?(): Promise<PrivateStats>;
