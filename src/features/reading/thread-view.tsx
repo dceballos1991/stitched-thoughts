@@ -23,8 +23,9 @@ import {
   ResponsiveDialogTrigger,
   Text,
   cx,
-  textActionClass,
-  textActionMutedClass,
+  navActionClassName,
+  navLinkClassName,
+  textActionClassName,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -129,7 +130,7 @@ export function MetaLine({
         <IntentLink
           href={part.href}
           aria-label={part.ariaLabel}
-          className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline active:text-ink pointer-coarse:min-h-11"
+          className={navLinkClassName("inline-flex items-center whitespace-nowrap pointer-coarse:min-h-11")}
         >
           {part.text}
         </IntentLink>
@@ -222,12 +223,9 @@ export function DailyLineHead({
   );
 }
 
-/* btn-c (GLYPH-LED): standalone card/thread actions are glyph-led ink
-   (textActionClass) or muted (textActionMutedClass) — never underlined.
-   Underline survives only on inline prose and meta-row links. */
-const quietLinkBase = textActionClass;
-
-export const quietLink = textActionMutedClass;
+/* btn-final roles: the card footer read slot is role 6 nav (muted
+   glyph door, "read all N stitches."), add-a-stitch is role 3 ink.
+   Colour + position carry the hierarchy; glyphs kept on both. */
 
 /** A card's title, linked whole (ui1 card hierarchy: title first). */
 export function CardTitle({ threadId, title }: { threadId: string; title: string }) {
@@ -235,7 +233,7 @@ export function CardTitle({ threadId, title }: { threadId: string; title: string
     <h2 className="font-serif text-title text-ink">
       <IntentLink
         href={`/t/${threadId}`}
-        className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink pointer-coarse:-my-2 pointer-coarse:py-2"
+        className={navLinkClassName("inline-flex items-center text-ink pointer-coarse:-my-2 pointer-coarse:py-2")}
       >
         {title}
       </IntentLink>
@@ -336,7 +334,7 @@ export function CardFooter({
     <>
       <div className="flex flex-nowrap items-center justify-between gap-x-5 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
-          <IntentLink href={`/t/${thread.id}`} aria-label={readAriaLabel} className={quietLinkBase}>
+          <IntentLink href={`/t/${thread.id}`} aria-label={readAriaLabel} className={navActionClassName()}>
             <Glyph name="arrow-right" />
             {readLabel}
           </IntentLink>
@@ -344,7 +342,7 @@ export function CardFooter({
             <IntentLink
               href={{ pathname: `/t/${thread.id}`, hash: "add" }}
               aria-label={`add a stitch to ${threadLabel(thread)}`}
-              className={quietLinkBase}
+              className={textActionClassName()}
             >
               <Glyph name="plus" />
               add a stitch.
@@ -381,7 +379,7 @@ export function CardFooter({
             <IntentLink
               href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
               aria-label={`search #${tag}`}
-              className="inline-flex items-center whitespace-nowrap py-1 underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline active:text-ink pointer-coarse:min-h-11"
+              className={navLinkClassName("inline-flex items-center whitespace-nowrap py-1 pointer-coarse:min-h-11")}
             >
               {`#${tag}`}
             </IntentLink>
@@ -1107,9 +1105,10 @@ function FullThread({ thread }: { thread: Thread }) {
       {showEndShare ? (
         <Button
           type="button"
-          variant="quiet"
+          variant="moment"
+          size="sm"
           glyph="share"
-          className="-ml-3 min-h-11 justify-start px-3"
+          className="-ml-3 justify-start px-3"
           aria-haspopup="dialog"
           aria-expanded={shareOpen}
           onClick={() => setShareOpen(true)}
@@ -1216,7 +1215,7 @@ function FullThread({ thread }: { thread: Thread }) {
 
   return (
     <article ref={articleRef} {...threadLangAttrs(thread)}>
-      <IntentLink href="/" className={quietLink}>
+      <IntentLink href="/" className={navActionClassName()}>
         <Glyph name="arrow-left" />
         back to all threads
       </IntentLink>

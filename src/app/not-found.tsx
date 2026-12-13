@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AppHeader } from "@/features/me";
-import { Glyph, textActionMutedClass } from "@/ui";
+import { Glyph, navActionClassName } from "@/ui";
 
 export const metadata: Metadata = {
   title: "this isn't here",
@@ -20,7 +20,7 @@ export default function NotFound() {
         <p className="mt-6">
           <Link
             href="/"
-            className={textActionMutedClass}
+            className={navActionClassName()}
           >
             <Glyph name="arrow-left" />
             back to all threads

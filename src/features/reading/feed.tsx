@@ -38,7 +38,8 @@ import {
   TabsList,
   TabsPanel,
   TabsTab,
-  textActionMutedClass,
+  inlineLinkClassName,
+  navActionClassName,
   useToast,
 } from "@/ui";
 import { ReadLanguagesControl } from "@/features/me/languages";
@@ -370,7 +371,7 @@ export function Feed(): React.ReactNode {
                   <li key={head.threadId}>
                     <IntentLink
                       href={{ pathname: `/t/${head.threadId}`, hash: "new" }}
-                      className={textActionMutedClass}
+                      className={navActionClassName()}
                     >
                       <Glyph name="arrow-right" />
                       <span>{`${parts.actor} continued `}</span>
@@ -392,7 +393,7 @@ export function Feed(): React.ReactNode {
                 <li key={thread.id}>
                   <IntentLink
                     href={{ pathname: `/t/${thread.id}`, hash: "new" }}
-                    className={textActionMutedClass}
+                    className={navActionClassName()}
                   >
                     <Glyph name="arrow-right" />
                     <span>{`${parts.actor} continued `}</span>
@@ -442,7 +443,7 @@ export function Feed(): React.ReactNode {
               ) : (
                 <IntentLink
                   href={`/t/${(restingDraft as Extract<typeof restingDraft, { kind: "stitch" }>).threadId}`}
-                  className={textActionMutedClass}
+                  className={navActionClassName()}
                 >
                   <Glyph name="arrow-right" />
                   {`your draft is in ${restingLabel}.`}
@@ -480,7 +481,7 @@ export function Feed(): React.ReactNode {
                   follow a pen name from a stitch note to see their threads here.{" "}
                   <Link
                     href="/search"
-                    className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                    className={inlineLinkClassName()}
                   >
                     search writers.
                   </Link>

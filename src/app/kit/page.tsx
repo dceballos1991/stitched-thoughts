@@ -84,7 +84,8 @@ import {
   TooltipArrow,
   TooltipContent,
   TooltipTrigger,
-  proseLinkClass,
+  inlineLinkClassName,
+  navLinkClassName,
   renderBrushOffline,
   renderSoundOffline,
   useSound,
@@ -636,7 +637,7 @@ function Kit() {
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-12 px-6 py-16">
       <Link
         href="/"
-        className="inline-flex min-h-11 items-center font-mono text-meta text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+        className={navLinkClassName("inline-flex min-h-11 items-center font-mono text-meta")}
       >
         ← all threads
       </Link>
@@ -719,7 +720,7 @@ function Kit() {
 
       <Separator />
 
-      <Section title="Buttons" note="Glyph-led text actions (btn-c): quiet is ink, muted is ink-soft, both lead with a purposeful glyph that nudges on press. Underline is for inline prose links only. Primary presses to the seal. Disabled drops colour and border emphasis.">
+      <Section title="Buttons" note="The one text-action system (btn-final): primary fills, secondary outlines. quiet is the ink text action, muted the ink-soft tertiary (close, cancel, undo); both lead with a purposeful glyph that nudges on press, and glyph-less ones take the fine rule. moment is the seal-glyph chip for the thread-end share only. danger is the destructive text action. plain is chrome (meters, account). Inline prose links keep the fine rule; nav and meta links stay unruled until hover or focus.">
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="primary" glyph="plus">add a stitch</Button>
@@ -756,8 +757,14 @@ function Kit() {
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="quiet" size="sm" glyph="share">
+            <Button variant="moment" size="sm" glyph="share">
               share this thread.
+            </Button>
+            <Button variant="danger" size="sm" glyph="x">
+              clear for certain.
+            </Button>
+            <Button variant="plain" size="sm">
+              plain chrome
             </Button>
             <Button variant="quiet" size="sm" glyph="copy">
               copy as text
@@ -773,8 +780,9 @@ function Kit() {
             </Button>
           </div>
           <Text variant="meta">
-            a prose link sits <Link href="/kit" className={proseLinkClass}>inside a sentence</Link> and keeps its
-            underline; standalone actions never do. every text action is 44px tall on touch and the glyph nudges
+            a prose link sits <Link href="/kit" className={inlineLinkClassName()}>inside a sentence</Link> and keeps its
+            underline; standalone actions are glyph-led with no rule at rest, and glyph-less ones take the
+            fine rule. every text action is 44px tall on touch and the glyph nudges
             toward its direction while pressed.
           </Text>
           <div className="flex flex-wrap items-center gap-3">
@@ -1093,7 +1101,7 @@ function Kit() {
               <div className="flex flex-col items-stretch gap-2">
                 <DrawerClose>keep this thread</DrawerClose>
                 <DrawerClose variant="muted">report a stitch</DrawerClose>
-                <DrawerClose variant="muted">block this hand</DrawerClose>
+                <DrawerClose variant="danger">block this hand</DrawerClose>
               </div>
             </DrawerContent>
           </Drawer>

@@ -44,8 +44,10 @@ import {
   SelectTrigger,
   SelectValue,
   Text,
-  textActionClass,
-  textActionMutedClass,
+  cx,
+  navActionClassName,
+  textActionClassName,
+  textActionRuledClassName,
   useToast,
 } from "@/ui";
 // Server Actions wired directly from this surface (plan 14b step 7
@@ -334,7 +336,7 @@ export function SessionsControl(): ReactNode {
                   <Text variant="meta">{passkey.name ?? "passkey"}</Text>
                   <Button
                     type="button"
-                    variant="muted"
+                    variant="danger"
                     size="sm"
                     glyph="x"
                     disabled={busy}
@@ -399,7 +401,7 @@ export function HandMarkControl({ mark }: { mark: HandMark | null }): ReactNode 
         {mark ? (
           <Button
             type="button"
-            variant="muted"
+            variant="danger"
             size="sm"
             glyph="x"
             disabled={busy}
@@ -521,7 +523,7 @@ export function ProfileNoteControl(): ReactNode {
           >
             save
           </Button>
-          <Button type="button" variant="quiet" size="sm" disabled={busy} onClick={cancel}>
+          <Button type="button" variant="muted" size="sm" disabled={busy} onClick={cancel}>
             cancel
           </Button>
           {problem !== null || remaining <= 60 ? (
@@ -539,7 +541,7 @@ export function ProfileNoteControl(): ReactNode {
       <button
         type="button"
         onClick={open}
-        className="inline-flex min-h-11 items-center self-start font-serif text-piece italic text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink-soft hover:underline"
+        className={cx(textActionRuledClassName("self-start text-ink-soft hover:text-ink"), "font-serif text-piece italic")}
       >
         a note for your readers.
       </button>
@@ -640,9 +642,8 @@ function anonMeta(thread: Thread, now: string): string {
   return parts.join(" · ");
 }
 
-/* btn-c (GLYPH-LED): /me footers are muted glyph-led actions; the
-   empty-record door below is the primary tier (textActionClass). */
-const quietLink = textActionMutedClass;
+/* btn-final roles: /me footers are role-6 nav doors; the
+   empty-record door below is role 3 ink (textActionClassName). */
 
 export function MePage(): ReactNode {
   const client = useClient();
@@ -799,7 +800,7 @@ export function MePage(): ReactNode {
           </div>
         </div>
         <footer className="flex items-center justify-between gap-4 border-t border-rule pt-6">
-          <Link href="/settings" className={quietLink}>
+          <Link href="/settings" className={navActionClassName()}>
             <Glyph name="arrow-right" />
             settings.
           </Link>
@@ -901,7 +902,7 @@ export function MePage(): ReactNode {
         {kept.total === 0 ? (
           <div className="flex flex-col items-start gap-2">
             <EmptyLine>one stitch today keeps the day.</EmptyLine>
-            <Link href="/" className={textActionClass}>
+            <Link href="/" className={textActionClassName()}>
               <Glyph name="plus" />
               start a thread.
             </Link>
@@ -1054,7 +1055,7 @@ export function MePage(): ReactNode {
       </section>
 
       <footer className="flex items-center justify-between gap-4 border-t border-rule pt-6">
-        <Link href="/settings" className={quietLink}>
+        <Link href="/settings" className={navActionClassName()}>
           <Glyph name="arrow-right" />
           settings.
         </Link>

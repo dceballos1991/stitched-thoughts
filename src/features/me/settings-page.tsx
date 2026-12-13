@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useClient, useClientMode, useSignInGate, useStitched } from "@/data/provider";
 import { languageName, normalizeReadLanguages } from "@/domain/rules";
-import { Button, Glyph, Text, useToast } from "@/ui";
+import { Button, Glyph, Text, navActionClassName, useToast } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { LetterPreferences } from "@/features/letters";
 import { ReadLanguagesControl } from "./languages";
@@ -53,8 +53,6 @@ function SectionHeading({
   );
 }
 
-const railLinkClass =
-  "inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 font-mono text-meta text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink sm:min-h-9 sm:px-2";
 
 export function SettingsPage(): ReactNode {
   const client = useClient();
@@ -112,12 +110,12 @@ export function SettingsPage(): ReactNode {
           aria-label="settings sections"
           className="flex gap-1 overflow-x-auto border-b border-rule pb-3 sm:sticky sm:top-24 sm:w-44 sm:shrink-0 sm:flex-col sm:self-start sm:overflow-visible sm:border-b-0 sm:pb-0"
         >
-          <Link href="/me" className={railLinkClass}>
+          <Link href="/me" className={navActionClassName("shrink-0 px-3 text-meta sm:min-h-9 sm:px-2")}>
             <Glyph name="arrow-right" />
             your page
           </Link>
           {NAV.map((item) => (
-            <a key={item.href} href={item.href} className={railLinkClass}>
+            <a key={item.href} href={item.href} className={navActionClassName("shrink-0 px-3 text-meta sm:min-h-9 sm:px-2")}>
               <Glyph name="arrow-right" />
               {item.label}
             </a>

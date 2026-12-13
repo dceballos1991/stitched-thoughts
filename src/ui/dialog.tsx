@@ -61,7 +61,7 @@ export function DialogTrigger({ variant = "secondary", size = "md", glyph, class
   const content =
     glyph !== undefined && !render && typeof children !== "function" ? (
       <>
-        <Glyph name={glyph} />
+        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
         {children}
       </>
     ) : (
@@ -71,7 +71,7 @@ export function DialogTrigger({ variant = "secondary", size = "md", glyph, class
     <SdkDialogTrigger
       {...props}
       render={render}
-      className={render ? className : buttonClassName(variant, size, className)}
+      className={render ? className : buttonClassName(variant, size, className, glyph !== undefined)}
     >
       {content}
     </SdkDialogTrigger>
@@ -120,7 +120,7 @@ export function DialogClose({ variant = "secondary", size = "md", glyph, classNa
   const content =
     glyph !== undefined && !render && typeof children !== "function" ? (
       <>
-        <Glyph name={glyph} />
+        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
         {children}
       </>
     ) : (
@@ -130,7 +130,7 @@ export function DialogClose({ variant = "secondary", size = "md", glyph, classNa
     <SdkDialogClose
       {...props}
       render={render}
-      className={render ? className : buttonClassName(variant, size, className)}
+      className={render ? className : buttonClassName(variant, size, className, glyph !== undefined)}
     >
       {content}
     </SdkDialogClose>

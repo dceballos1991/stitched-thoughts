@@ -13,7 +13,7 @@ import { memo, type ReactNode } from "react";
 import Link from "next/link";
 import { foldForSearch, parseSearch } from "@/domain/rules";
 import type { SearchResults } from "@/domain/types";
-import { Glyph, Text } from "@/ui";
+import { Glyph, Text, inlineLinkClassName, navActionClassName, navLinkClassName } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 
 export type SearchResultKind = "writer" | "tag" | "thread";
@@ -310,7 +310,7 @@ export function ResultsGroups({
         key={`see-all-${groupKey}`}
         href={seeAllHref}
         onClick={onNavigate}
-        className="inline-flex min-h-11 items-center gap-1.5 px-3 font-mono text-meta text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink"
+        className={navActionClassName("px-3 text-meta")}
       >
         <Glyph name="arrow-right" />
         see all.
@@ -460,7 +460,7 @@ export function SearchStartPoints({
           <button
             type="button"
             onClick={() => onPick(seed)}
-            className="inline-flex min-h-11 cursor-pointer items-center font-serif text-piece text-ink italic underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+            className={inlineLinkClassName("inline-flex min-h-11 cursor-pointer items-center font-serif text-piece italic")}
           >
             {seed}
           </button>
@@ -474,7 +474,7 @@ export function SearchStartPoints({
               <button
                 type="button"
                 onClick={() => onPick(`#${tag}`)}
-                className="inline-flex min-h-11 cursor-pointer items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+                className={navLinkClassName("inline-flex min-h-11 cursor-pointer items-center font-mono text-ui")}
               >
                 {`#${tag}`}
               </button>

@@ -27,6 +27,7 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
   Text,
+  navLinkClassName,
   useToast,
 } from "@/ui";
 import { errorToastCopy } from "./format";
@@ -181,7 +182,7 @@ export function WallSheet({
                   href={{ pathname: `/t/${card.threadId}`, hash: "add" }}
                   onClick={() => setOpen(false)}
                   aria-label={`open this thread: ${card.text}`}
-                  className="line-clamp-5 min-w-0 flex-1 font-serif text-piece wrap-anywhere text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink pointer-coarse:-my-2 pointer-coarse:py-2"
+                  className={navLinkClassName("line-clamp-5 min-w-0 flex-1 font-serif text-piece wrap-anywhere text-ink pointer-coarse:-my-2 pointer-coarse:py-2")}
                 >
                   {card.text}
                 </IntentLink>

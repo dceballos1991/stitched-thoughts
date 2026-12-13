@@ -45,7 +45,7 @@ import {
   useDrawOn,
 } from "../motion/draw-on";
 import { useSoundOptional } from "../sound/provider";
-import { Text } from "../text";
+import { Text, navLinkClassName } from "../text";
 import {
   FULL_METRICS,
   STRIP_METRICS,
@@ -812,7 +812,7 @@ export function ThreadDiagram({
             <button
               type="button"
               onClick={onSkip}
-              className="inline-flex min-h-11 cursor-pointer items-center font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+              className={navLinkClassName("inline-flex min-h-11 cursor-pointer items-center font-mono text-meta focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2")}
             >
               skip to the writing.
             </button>

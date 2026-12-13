@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Glyph, textActionMutedClass } from "@/ui";
+import { Glyph, navActionClassName } from "@/ui";
 
 export const metadata: Metadata = {
   title: "this pen name isn't here",
@@ -13,7 +13,7 @@ export default function WriterNotFound() {
       <p className="mt-6 flex flex-col items-start">
         <Link
           href="/"
-          className={textActionMutedClass}
+          className={navActionClassName()}
         >
             <Glyph name="arrow-left" />
             back to all threads
@@ -22,7 +22,7 @@ export default function WriterNotFound() {
             whether the name exists (privacy-identical page). */}
         <Link
           href="/search"
-          className={textActionMutedClass}
+          className={navActionClassName()}
         >
           <Glyph name="arrow-right" />
           search for a pen name

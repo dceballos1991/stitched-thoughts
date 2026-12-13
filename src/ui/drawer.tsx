@@ -61,7 +61,7 @@ export function DrawerTrigger({ variant = "secondary", size = "md", glyph, class
   const content =
     glyph !== undefined && !render && typeof children !== "function" ? (
       <>
-        <Glyph name={glyph} />
+        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
         {children}
       </>
     ) : (
@@ -71,7 +71,7 @@ export function DrawerTrigger({ variant = "secondary", size = "md", glyph, class
     <SdkDrawerTrigger
       {...props}
       render={render}
-      className={render ? className : buttonClassName(variant, size, className)}
+      className={render ? className : buttonClassName(variant, size, className, glyph !== undefined)}
     >
       {content}
     </SdkDrawerTrigger>
@@ -125,7 +125,7 @@ export function DrawerClose({ variant = "secondary", size = "md", glyph, classNa
   const content =
     glyph !== undefined && !render && typeof children !== "function" ? (
       <>
-        <Glyph name={glyph} />
+        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
         {children}
       </>
     ) : (
@@ -135,7 +135,7 @@ export function DrawerClose({ variant = "secondary", size = "md", glyph, classNa
     <SdkDrawerClose
       {...props}
       render={render}
-      className={render ? className : buttonClassName(variant, size, className)}
+      className={render ? className : buttonClassName(variant, size, className, glyph !== undefined)}
     >
       {content}
     </SdkDrawerClose>

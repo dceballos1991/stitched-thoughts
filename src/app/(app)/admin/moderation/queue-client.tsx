@@ -258,7 +258,7 @@ export function QueueClient({
                       <Button
                         type="button"
                         size="sm"
-                        variant="muted"
+                        variant="danger"
                         disabled={!canAct}
                         onClick={() => run(row.stitchId, actions.hideStitch)}
                       >
@@ -311,6 +311,7 @@ export function QueueClient({
                     <Button
                       type="button"
                       size="sm"
+                      variant="danger"
                       disabled={!canAct}
                       onClick={() => run(row.stitchId, actions.hideStitch)}
                     >

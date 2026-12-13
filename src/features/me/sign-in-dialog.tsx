@@ -53,7 +53,7 @@ import {
   SelectItemIndicator,
   SelectTrigger,
   SelectValue,
-  proseLinkClass,
+  inlineLinkClassName,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -590,7 +590,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
         ) : null}
         <FieldDescription>
           we will send a sign-in link. no password, ever. links last five minutes. the{" "}
-          <Link href="/sign-in" className={proseLinkClass}>
+          <Link href="/sign-in" className={inlineLinkClassName()}>
             sign-in page
           </Link>{" "}
           does the same.
@@ -702,7 +702,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
           <a
             href="/terms"
             onClick={(event) => event.stopPropagation()}
-            className={proseLinkClass}
+            className={inlineLinkClassName()}
           >
             terms
           </a>

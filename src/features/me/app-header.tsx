@@ -237,7 +237,7 @@ function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
         render={
           <Button
             type="button"
-            variant="quiet"
+            variant="plain"
             aria-label={`your spool. ${wordsLeft} ${unit} left today.`}
             className="min-h-11 shrink-0 px-2 focus-visible:-outline-offset-2"
           >
@@ -476,7 +476,7 @@ function SpoolThreadLine({
             render={
               <Button
                 type="button"
-                variant="quiet"
+                variant="plain"
                 aria-label={`your spool. ${wordsLeft} ${unit} left today.`}
                 className="min-h-11 w-full justify-start gap-3 px-0 focus-visible:-outline-offset-2"
               >
@@ -561,7 +561,7 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
       }}
     >
       <MenuTrigger
-        variant="quiet"
+        variant="plain"
         aria-label={me.penName}
         className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2"
         onPointerEnter={() => router.prefetch("/me")}

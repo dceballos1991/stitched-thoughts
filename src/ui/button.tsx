@@ -5,7 +5,32 @@ import { Button as SdkButton } from "@ui-sdk/react/button";
 import { cx } from "./cx";
 import { Glyph, type GlyphName } from "./glyph";
 
-export type ButtonVariant = "primary" | "secondary" | "quiet" | "muted";
+/*
+ * The one intentional text-action system (btn-final, combined from
+ * btn-a's fine rule, btn-b's seal chip and btn-c's glyph-led rows).
+ * Seven roles; the variant name is the role:
+ *   primary   filled ink — the one commit per surface.
+ *   secondary outline — sentence-length actions beside a primary.
+ *   quiet     role 3 text action, primary tier (ink, glyph-led).
+ *   muted     role 3 text action, tertiary tier (ink-soft: close,
+ *             cancel, not yet, clear, undo, change., more., report).
+ *   moment    role 4 — btn-b's hairline chip with the seal share
+ *             glyph; ONLY the thread-end "share this thread.".
+ *   danger    role 7 — text action in danger, with confirmation.
+ *   plain     chrome trigger (meter, avatar/name, sound, swell rows)
+ *             whose glyph/meter/row affords — never underlined.
+ * Anchor twins live in text.tsx (server-safe). Glyph-less quiet /
+ * muted / danger buttons take btn-a's fine rule at rest; glyph-led
+ * ones drop it and ride the glyph press nudge (globals.css).
+ */
+export type ButtonVariant =
+  | "primary"
+  | "secondary"
+  | "quiet"
+  | "muted"
+  | "moment"
+  | "danger"
+  | "plain";
 export type ButtonSize = "sm" | "md";
 
 type SdkButtonProps = ComponentProps<typeof SdkButton>;
@@ -13,9 +38,8 @@ type SdkButtonProps = ComponentProps<typeof SdkButton>;
 export type ButtonProps = Omit<SdkButtonProps, "className"> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  /* btn-c (GLYPH-LED): a purposeful glyph leading the label. Required
-     in spirit for every standalone text action (quiet/muted); the
-     press nudge rides globals.css [data-glyph] rules. */
+  /* A purposeful leading glyph (see glyph.tsx press nudge). The
+     moment variant colours it seal; callers never style it. */
   glyph?: GlyphName;
   className?: string;
 };
@@ -26,20 +50,43 @@ const sizeClasses: Record<ButtonSize, string> = {
   md: "h-9 px-4 text-ui pointer-coarse:h-11",
 };
 
+/* The ruled rest frame shared by glyph-less role-3/7 buttons (btn-a):
+   1px rule-strong at rest, ink + 2px on hover/press, dropped when
+   disabled. Glyph-led buttons cancel the line via buttonClassName. */
+const ruledRest =
+  "tx-action underline decoration-1 decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink hover:decoration-ink hover:decoration-2 active:decoration-ink active:decoration-2 data-disabled:no-underline disabled:no-underline";
+
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
     "border border-ink bg-ink text-paper hover:bg-ink-soft active:border-seal active:bg-seal active:text-seal-ink data-disabled:border-rule-strong data-disabled:bg-transparent data-disabled:text-ink-faint disabled:border-rule-strong disabled:bg-transparent disabled:text-ink-faint",
   secondary:
     "border border-rule-strong bg-transparent text-ink hover:bg-ink-wash active:bg-ink-wash data-disabled:border-rule data-disabled:text-ink-faint disabled:border-rule disabled:text-ink-faint",
-  /* btn-c (GLYPH-LED) tiers: quiet is the primary text action (full
-     ink, glyph-led, never underlined — underline is reserved for
-     inline prose links); muted is the tertiary tier (ink-soft, still
-     ≥4.5:1, glyph-led where a purposeful glyph exists). Ink-faint is
-     never an interactive tier. */
+  quiet: `border border-transparent bg-transparent text-ink active:text-ink data-disabled:text-ink-faint disabled:text-ink-faint ${ruledRest}`,
+  muted: `border border-transparent bg-transparent text-ink-soft hover:text-ink active:text-ink data-disabled:text-ink-faint disabled:text-ink-faint ${ruledRest}`,
+  /* Role 4, ported from btn-b's chip: hairline border, paper-raised
+     fill at rest so it lifts off the writing without a second
+     filled button; the share glyph wears seal (see Button). */
+  moment:
+    "rounded-sm border border-rule-strong bg-paper-raised text-ink hover:bg-ink-wash active:border-ink active:bg-paper-raised data-disabled:border-rule data-disabled:text-ink-faint disabled:border-rule disabled:text-ink-faint",
+  danger:
+    "tx-action border border-transparent bg-transparent text-danger underline decoration-1 decoration-danger underline-offset-4 transition-colors duration-quick ease-ink hover:decoration-danger hover:decoration-2 active:text-danger active:decoration-danger active:decoration-2 data-disabled:text-ink-faint data-disabled:no-underline disabled:text-ink-faint disabled:no-underline",
+  plain:
+    "border border-transparent bg-transparent text-ink-soft transition-colors duration-quick ease-ink hover:bg-ink-wash hover:text-ink active:bg-ink-wash active:text-ink data-disabled:text-ink-faint disabled:text-ink-faint",
+};
+
+/* Glyph-only buttons never carry the text rule: the glyph shape is
+   the affordance (btn-a's icon map, kept from btn-c's colours). */
+const iconVariantClasses: Record<ButtonVariant, string> = {
+  primary: variantClasses.primary,
+  secondary: variantClasses.secondary,
   quiet:
-    "border border-transparent bg-transparent text-ink active:text-ink data-disabled:text-ink-faint disabled:text-ink-faint",
+    "border border-transparent bg-transparent text-ink transition-colors duration-quick ease-ink data-disabled:text-ink-faint disabled:text-ink-faint",
   muted:
-    "border border-transparent bg-transparent text-ink-soft hover:text-ink active:text-ink data-disabled:text-ink-faint disabled:text-ink-faint",
+    "border border-transparent bg-transparent text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink data-disabled:text-ink-faint disabled:text-ink-faint",
+  moment: variantClasses.moment,
+  danger:
+    "border border-transparent bg-transparent text-danger transition-colors duration-quick ease-ink active:text-danger data-disabled:text-ink-faint disabled:text-ink-faint",
+  plain: variantClasses.plain,
 };
 
 /* Press feedback rides duration-quick (perf-nav P6): the active state
@@ -48,12 +95,21 @@ const variantClasses: Record<ButtonVariant, string> = {
 const baseClasses =
   "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xs font-mono transition-colors duration-quick ease-ink select-none data-pending:opacity-60";
 
+/* `glyphLed` drops the ruled rest frame: a leading glyph (btn-c) is
+   the touch affordance, and the press rule arrives via globals.css
+   `.tx-action:active` instead. Trigger wrappers pass it when they
+   render a glyph; render-element triggers style themselves. */
 export function buttonClassName(
   variant: ButtonVariant = "secondary",
   size: ButtonSize = "md",
   className?: string,
+  glyphLed = false,
 ): string {
-  return cx(baseClasses, variantClasses[variant], sizeClasses[size], className);
+  const dropRule =
+    glyphLed && (variant === "quiet" || variant === "muted" || variant === "danger")
+      ? "no-underline"
+      : null;
+  return cx(baseClasses, variantClasses[variant], dropRule, sizeClasses[size], className);
 }
 
 function iconButtonClassName(
@@ -63,9 +119,7 @@ function iconButtonClassName(
 ): string {
   return cx(
     baseClasses,
-    variantClasses[variant],
-    /* Glyphs read on the fibre texture at full ink, not ink-soft (design#18). */
-    variant === "quiet" ? "text-ink" : null,
+    iconVariantClasses[variant],
     size === "sm" ? "size-8 text-meta" : "size-9 text-ui",
     "pointer-coarse:size-11",
     className,
@@ -86,32 +140,18 @@ function withIconStroke(children: ReactNode): ReactNode {
   });
 }
 
-/* Standalone text-action links (IntentLink/Link/button hand-rolled
-   rows): the link twins of quiet/muted. Glyph-led at the call site via
-   <Glyph>; 44px tall on every pointer (min-h-11) without growing the
-   label. Prose links inside sentences use proseLinkClass instead. */
-export const textActionClass =
-  "inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-ink transition-colors duration-quick ease-ink active:text-ink";
-export const textActionMutedClass =
-  "inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-ui text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink";
-/* Inline prose links: underlined at rest, in the sentence's own ink.
-   The only underline that survives btn-c's no-underline rule for
-   standalone actions. */
-export const proseLinkClass =
-  "underline decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink hover:text-ink active:text-ink";
-
 export function Button({ variant = "primary", size = "md", glyph, className, children, ...props }: ButtonProps) {
   const content =
     glyph !== undefined && typeof children !== "function" ? (
       <>
-        <Glyph name={glyph} />
+        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
         {children}
       </>
     ) : (
       children
     );
   return (
-    <SdkButton {...props} className={buttonClassName(variant, size, className)}>
+    <SdkButton {...props} className={buttonClassName(variant, size, className, glyph !== undefined)}>
       {content}
     </SdkButton>
   );

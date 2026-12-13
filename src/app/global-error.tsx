@@ -12,7 +12,7 @@
 // bar stands in for the app header, and `reset` is wired as a
 // retry button beside the way home.
 import Link from "next/link";
-import { Button, Glyph, textActionMutedClass } from "@/ui";
+import { Button, Glyph, navActionClassName } from "@/ui";
 import "./globals.css";
 
 export default function GlobalError({
@@ -45,7 +45,7 @@ export default function GlobalError({
             ) : null}
             <Link
               href="/"
-              className={textActionMutedClass}
+              className={navActionClassName()}
             >
             <Glyph name="arrow-left" />
             back to all threads

@@ -7,6 +7,7 @@ import {
 } from "@/lib/auth/magic-link-continue";
 import { NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 import { FormShell } from "@/features/reading/shells";
+import { primaryButtonClassName } from "@/ui";
 
 // Magic-link continue page (D-20): loading it consumes nothing —
 // the token is verified only when the reader presses Continue
@@ -71,7 +72,7 @@ async function ContinueContent({
           <button
             type="submit"
             data-token-hash={tokenHash(token)}
-            className="rounded-xs border border-rule bg-paper-raised px-4 py-2 font-mono text-ui shadow-sheet"
+            className={primaryButtonClassName()}
           >
             continue.
           </button>

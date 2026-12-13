@@ -24,14 +24,24 @@ export {
 } from "./responsive-dialog";
 
 export { Sheet, type SheetProps } from "./sheet";
-export { Text, type TextProps, type TextTag, type TextVariant } from "./text";
+export {
+  Text,
+  dangerActionClassName,
+  inlineLinkClassName,
+  navActionClassName,
+  navLinkClassName,
+  primaryButtonClassName,
+  textActionClassName,
+  textActionRuledClassName,
+  type TextProps,
+  type TextTag,
+  type TextVariant,
+} from "./text";
 
 export {
   Button,
   IconButton,
-  proseLinkClass,
-  textActionClass,
-  textActionMutedClass,
+  buttonClassName,
   type ButtonProps,
   type ButtonSize,
   type ButtonVariant,

@@ -1533,7 +1533,7 @@ export function Garden() {
             <SegmentedControlItem value="story" casing="none" className="gap-1.5"><Glyph name="phone" />story</SegmentedControlItem>
             <SegmentedControlItem value="print" casing="none" className="gap-1.5"><Glyph name="printer" />print</SegmentedControlItem>
           </SegmentedControl>
-          <Button type="button" variant="muted" glyph={confirmClear ? "x" : "plus"} onClick={newSheet}>
+          <Button type="button" variant={confirmClear ? "danger" : "muted"} glyph={confirmClear ? "x" : "plus"} onClick={newSheet}>
             {confirmClear ? "clear for certain." : "new sheet"}
           </Button>
           {canShare ? (

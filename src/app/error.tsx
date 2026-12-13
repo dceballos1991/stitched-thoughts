@@ -15,7 +15,7 @@
 // landed by the integrator).
 import Link from "next/link";
 import { AppHeader } from "@/features/me";
-import { Button, Glyph, textActionMutedClass } from "@/ui";
+import { Button, Glyph, navActionClassName } from "@/ui";
 
 export default function RootError({
   reset,
@@ -36,7 +36,7 @@ export default function RootError({
           ) : null}
           <Link
             href="/"
-            className={textActionMutedClass}
+            className={navActionClassName()}
           >
             <Glyph name="arrow-left" />
             back to all threads

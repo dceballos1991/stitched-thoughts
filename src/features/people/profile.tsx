@@ -12,7 +12,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { useClient, useProfilePage, useStitched } from "@/data/provider";
 import type { PublicStats, WriterProfile } from "@/domain/types";
-import { Button, Text, proseLinkClass } from "@/ui";
+import { Button, Text, inlineLinkClassName } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 import { FeedCardView } from "@/features/reading/feed-card-view";
 import { FollowButton } from "./index";
@@ -183,13 +183,13 @@ export function ProfilePage(props: {
         {profile.isMe ? (
           <Text variant="meta">
             this is your named work.{" "}
-            <Link href="/me" className={`whitespace-nowrap ${proseLinkClass}`}>
+            <Link href="/me" className={inlineLinkClassName("whitespace-nowrap")}>
               your page
             </Link>
             {profile.handMark === null ? (
               <>
                 {" · "}
-                <Link href="/me" className={`whitespace-nowrap ${proseLinkClass}`}>
+                <Link href="/me" className={inlineLinkClassName("whitespace-nowrap")}>
                   make your hand mark
                 </Link>
               </>

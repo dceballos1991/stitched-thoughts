@@ -132,7 +132,7 @@ function InviteSheet({
                 <Button
                   key={penName}
                   type="button"
-                  variant="quiet"
+                  variant="plain"
                   aria-label={
                     alreadyInvited
                       ? `${penName} (invited)`

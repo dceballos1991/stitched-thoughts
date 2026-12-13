@@ -70,7 +70,7 @@ export function InputClear({ className, ...props }: InputClearProps) {
     <SdkInputClear
       {...props}
       className={cx(
-        "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-xs text-ink-faint transition-colors duration-quick ease-ink pointer-coarse:size-11 hover:bg-ink-wash hover:text-ink active:bg-ink-wash active:text-ink",
+        "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-xs text-ink-soft transition-colors duration-quick ease-ink pointer-coarse:size-11 hover:bg-ink-wash hover:text-ink active:bg-ink-wash active:text-ink",
         className,
       )}
     />

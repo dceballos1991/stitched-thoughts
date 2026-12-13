@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { normalizeTag } from "@/domain/rules";
+import { navLinkClassName } from "@/ui";
 import { getTagKnottedCount, getTagPage } from "@/lib/reads/seo";
 import {
   INDEX_ROBOTS,
@@ -132,7 +133,7 @@ async function ResolvedTag({ params }: { params: Params }) {
           <li key={thread.id} className="py-4">
             <Link
               href={`/t/${thread.id}`}
-              className="inline-flex min-h-11 items-center font-serif text-piece text-ink underline-offset-4 decoration-rule-strong hover:underline"
+              className={navLinkClassName("inline-flex min-h-11 items-center font-serif text-piece text-ink")}
             >
               {thread.label}
             </Link>

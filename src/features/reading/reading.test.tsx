@@ -1266,8 +1266,12 @@ describe("share placement", () => {
     const user = userEvent.setup();
     renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
     const endShare = screen.getByRole("button", { name: "share this thread." });
-    expect(endShare.className).toContain("min-h-11");
-    /* btn-c colophon share: glyph-led, optically flush via -ml-3/px-3. */
+    /* btn-final role 4: the moment chip — hairline, raised, seal glyph,
+       optically flush via -ml-3/px-3, 44px on coarse pointers. */
+    expect(endShare.className).toContain("pointer-coarse:h-11");
+    expect(endShare.className).toContain("border-rule-strong");
+    expect(endShare.className).toContain("bg-paper-raised");
+    expect(endShare.querySelector('[data-glyph="share"]')?.className).toContain("text-seal");
     expect(endShare.className).toContain("px-3");
     expect(endShare.querySelector('[data-glyph="share"]')).toBeTruthy();
     const lastStitch = screen.getByText("Something answered from further out, patient as stone.");
@@ -1978,7 +1982,11 @@ describe("meta line tags and language (round 3 WP1)", () => {
     expect(casa.getAttribute("href")).toBe("/search?q=%23casa");
     expect(casa.textContent).toBe("#casa");
     expect(casa.className).toContain("underline-offset-4");
-    expect(casa.className).toContain("hover:underline");
+    expect(casa.className.split(" ")).toContain("text-ink-soft");
+    expect(casa.className.split(" ")).toContain("tx-action");
+    expect(casa.className.split(" ")).toContain("focus-visible:underline");
+    expect(casa.className.split(" ")).not.toContain("hover:underline");
+    expect(casa.className.split(" ")).not.toContain("underline");
 
     const pan = screen.getByRole("link", { name: "search #pan caliente" });
     expect(pan.getAttribute("href")).toBe("/search?q=%23pan%20caliente");

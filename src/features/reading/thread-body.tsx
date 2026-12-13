@@ -418,7 +418,7 @@ export function ThreadBody({
                       report
                     </Button>
                     <Button
-                      variant="muted"
+                      variant="danger"
                       size="sm"
                       className="px-0 pointer-coarse:min-h-11"
                       onClick={async () => {

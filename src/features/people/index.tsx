@@ -19,7 +19,7 @@ export function PenNameLink(props: { penName: string; className?: string }): Rea
     <Link
       href={`/w/${encodeURIComponent(props.penName)}`}
       className={cx(
-        "text-thread underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline",
+        "tx-action text-thread decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink focus-visible:underline",
         props.className,
       )}
     >
