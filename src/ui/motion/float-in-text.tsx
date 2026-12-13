@@ -5,6 +5,8 @@ import { useMediaQuery } from "../media-query";
 import { cx } from "../cx";
 import {
   advanceFloatMarks,
+  nextFloatExpiry,
+  pruneFloatMarks,
   segmentFloatWords,
   segmentGraphemes,
   isFloatWhitespace,
@@ -29,14 +31,29 @@ export {
 } from "./float-core";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
-/* --st-float-duration (460ms) plus stagger headroom, then marks settle. */
-const FLOAT_SETTLE_MS = 760;
+/* Fallback float timing (ms) when the tokens cannot be read (tests,
+   SSR); the live values come from --st-float-duration / --st-float-step. */
+const FLOAT_DURATION_FALLBACK_MS = 600;
+const FLOAT_STEP_FALLBACK_MS = 26;
+
+function floatTiming(): { duration: number; step: number } {
+  if (typeof document === "undefined") {
+    return { duration: FLOAT_DURATION_FALLBACK_MS, step: FLOAT_STEP_FALLBACK_MS };
+  }
+  const style = getComputedStyle(document.documentElement);
+  return {
+    duration: readMs(style.getPropertyValue("--st-float-duration"), FLOAT_DURATION_FALLBACK_MS),
+    step: readMs(style.getPropertyValue("--st-float-step"), FLOAT_STEP_FALLBACK_MS),
+  };
+}
 
 /**
  * Tracks which graphemes of `text` are still floating in. `frozen` pauses
  * tracking (IME composition owns the text then); the diff runs once,
  * against the pre-composition text, when the composition commits.
  * Reduced motion never animates: marks stay empty, text simply changes.
+ * Each mark expires on its own once its float has played, so continuous
+ * fast typing never runs out of animation budget.
  */
 export function useFloatMarks(text: string, frozen = false): FloatMarks {
   const reduced = useMediaQuery(REDUCED_MOTION_QUERY);
@@ -47,6 +64,23 @@ export function useFloatMarks(text: string, frozen = false): FloatMarks {
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const timing = floatTiming();
+    const schedule = () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+      const wait = nextFloatExpiry(marksRef.current, Date.now(), timing.duration, timing.step);
+      if (wait === null) return;
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        const pruned = pruneFloatMarks(marksRef.current, Date.now(), timing.duration, timing.step);
+        if (pruned !== marksRef.current) {
+          marksRef.current = pruned;
+          setMarks(pruned);
+        }
+        schedule();
+      }, wait + 1);
+    };
+
     if (frozen) return;
     const prev = prevTextRef.current;
     prevTextRef.current = text;
@@ -57,15 +91,13 @@ export function useFloatMarks(text: string, frozen = false): FloatMarks {
       }
       return;
     }
-    const advanced = advanceFloatMarks(marksRef.current, diffFloat(prev, text), idRef.current);
+    const now = Date.now();
+    const live = pruneFloatMarks(marksRef.current, now, timing.duration, timing.step);
+    const advanced = advanceFloatMarks(live, diffFloat(prev, text), idRef.current, now);
     idRef.current = advanced.nextId;
     marksRef.current = advanced.marks;
     setMarks(advanced.marks);
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      marksRef.current = new Map();
-      setMarks(marksRef.current);
-    }, FLOAT_SETTLE_MS);
+    schedule();
   }, [text, frozen, reduced]);
 
   useEffect(
@@ -87,8 +119,10 @@ export function useFloatMarks(text: string, frozen = false): FloatMarks {
  * (`data-float-word`): lines break only at the plain whitespace text
  * between words, never inside one. Settled words stay single text
  * nodes, so long text costs O(1) DOM nodes beyond the words still in
- * flight. The wrapper keys on its first mark's id, which survives the
- * index shifts an edit causes, so a running animation never restarts.
+ * flight. The wrapper keys on the word's start index, so a letter
+ * expiring out of a word never remounts the letters still floating in it
+ * (an edit before the word can shift that index; the word then replays,
+ * which is rare and brief).
  */
 /* Each float mark animates exactly once, from the moment its span
    mounts, through the Web Animations API rather than a CSS animation:
@@ -151,7 +185,6 @@ export function FloatGlyphs({
     }
     const children: ReactNode[] = [];
     let settled = "";
-    let firstMarkId: number | null = null;
     segment.graphemes.forEach((grapheme, offset) => {
       const mark = marks.get(segment.start + offset);
       if (mark !== undefined && !isFloatWhitespace(grapheme)) {
@@ -159,7 +192,6 @@ export function FloatGlyphs({
           children.push(settled);
           settled = "";
         }
-        if (firstMarkId === null) firstMarkId = mark.id;
         children.push(
           <FloatChar
             key={`float-${mark.id}`}
@@ -174,7 +206,7 @@ export function FloatGlyphs({
     if (settled !== "") children.push(settled);
     nodes.push(
       <span
-        key={`word-${firstMarkId ?? segment.start}`}
+        key={`word-${segment.start}`}
         data-float-word=""
         className="inline-block whitespace-nowrap"
       >
