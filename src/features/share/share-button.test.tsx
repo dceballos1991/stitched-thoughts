@@ -173,6 +173,23 @@ describe("ShareButton", () => {
     expect(screen.queryByText("share...")).toBeNull();
   });
 
+  it("makes save as image the one filled primary, last in a docked footer", async () => {
+    stubMatchMedia(false);
+    renderShare();
+    await openShareDialog();
+    const save = screen.getByRole("button", { name: "save as image" });
+    expect(save.className).toContain("bg-ink");
+    const copyLink = screen.getByRole("button", { name: "copy link" });
+    expect(copyLink.className).not.toContain("bg-ink");
+    const copyText = screen.getByRole("button", { name: "copy as text" });
+    expect(copyLink.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(copyText.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const footer = save.closest(".sticky");
+    expect(footer).not.toBeNull();
+    expect(footer?.className).toContain("border-t");
+    expect(footer?.className).toContain("pb-safe-4");
+  });
+
   it("keeps the sheet scrollable with close inside it, so close stays reachable on short screens", async () => {
     stubMatchMedia(false);
     renderShare();
@@ -576,6 +593,22 @@ describe("ShareStitchButton", () => {
     await user.click(screen.getByRole("button", { name: "share this stitch, stitch 2 of 2" }));
     await screen.findByText("stitch 2 of 2");
     expect(screen.queryByAltText("share image of stitch 2 of 2")).toBeNull();
+  });
+
+  it("makes save as image the filled primary of the stitch slip too", async () => {
+    stubMatchMedia(false);
+    const user = userEvent.setup();
+    render(
+      <Toaster>
+        <ShareStitchButton thread={multi} stitch={multi.stitches[1] as Thread["stitches"][number]} index={1} total={2} />
+      </Toaster>,
+    );
+    await user.click(screen.getByRole("button", { name: "share this stitch, stitch 2 of 2" }));
+    await screen.findByText("stitch 2 of 2");
+    const save = screen.getByRole("button", { name: "save as image" });
+    expect(save.className).toContain("bg-ink");
+    expect(save.closest(".sticky")?.className).toContain("pb-safe-4");
+    expect(screen.getByRole("button", { name: "copy as text" }).className).not.toContain("bg-ink");
   });
 
   it("copies only that stitch as text", async () => {

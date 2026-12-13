@@ -1086,16 +1086,34 @@ function FullThread({ thread }: { thread: Thread }) {
   const wallLineId =
     dailyLine !== null && keptToday(me, now) && thread.dailyLineId === dailyLine.id ? dailyLine.id : null;
 
-  /* Share stands quietly at the end of the meta row (below); the
-     invite/wall actions stand under the thread for every pointer, so
-     the composer follows the writing directly. */
+  /* Share stands quietly at the end of the meta row (below) and again
+     under the thread, for the reader who has finished reading this
+     strand: the repeat opens the same slip through the share state
+     above, beside the invite/wall actions, so the composer still
+     follows the writing directly. On a strand of fewer than two
+     stitches the repeat is suppressed: the meta-row share sits in the
+     same glance as the only stitch, and a second door directly beneath
+     it would read as a repetition, not a fresh offer. */
+  const showEndShare = activePathStitches.length >= 2;
   const endActions = (
     <>
+      {showEndShare ? (
+        <Button
+          type="button"
+          variant="quiet"
+          className="min-h-11 justify-start px-0"
+          aria-haspopup="dialog"
+          aria-expanded={shareOpen}
+          onClick={() => setShareOpen(true)}
+        >
+          share this thread.
+        </Button>
+      ) : null}
       <InviteControl thread={thread} />
       {wallLineId !== null ? <WallSheet lineId={wallLineId} headText={dailyLine?.text ?? null} /> : null}
     </>
   );
-  const hasEndActions = canInvite(thread, me) || wallLineId !== null;
+  const hasEndActions = showEndShare || canInvite(thread, me) || wallLineId !== null;
 
   /* Entering the thread: remember that I have seen it up to now (the
      frozen capture above still rules this visit), and land a "#new"
@@ -1278,8 +1296,9 @@ function FullThread({ thread }: { thread: Thread }) {
 
       <Colophon thread={thread} variant="full" />
 
-      {/* The invite/wall actions stand under the thread (share rides
-          the meta row above), for every pointer. */}
+      {/* The end actions stand under the thread for every pointer:
+          the repeated share (when the strand runs past one stitch),
+          then invite and the wall. */}
       {hasEndActions ? (
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">{endActions}</div>
       ) : null}
