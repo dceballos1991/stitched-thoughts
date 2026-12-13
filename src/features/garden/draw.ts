@@ -51,6 +51,12 @@ export type GardenGeom = {
   textBottom?: number;
   /** true on the phone ground band canvas: ground plants draw small in two rows */
   ground?: boolean;
+  /**
+   * garden-tall: the live sheet and band draw plants at ~4x height,
+   * rising behind/into the text with ink fading by height. Absent
+   * (exports, specimens) keeps the composed border heights.
+   */
+  tall?: boolean;
 };
 
 const OPEN_MS = 2400;
@@ -154,6 +160,25 @@ export function lookIdOf(id: GardenLookId | GardenLook | undefined | null): Gard
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
+}
+
+function smoothstep01(edge0: number, edge1: number, value: number): number {
+  const t = clamp01((value - edge0) / Math.max(0.0001, edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Ink retained at a height fraction of a tall plant (garden-tall):
+ * 1 at the soil, falling to `1 - 0.68 * strength` at the tip.
+ * Tall stems cross text lines on their way up; the higher they
+ * climb past the ground row, the paler the ink, so glyphs painted
+ * over them always stay the darkest thing on the sheet.
+ */
+export function heightFadeFor(frac: number, strength: number): number {
+  if (strength <= 0) {
+    return 1;
+  }
+  return 1 - 0.68 * strength * smoothstep01(0.22, 1, frac);
 }
 
 function easeOutCubic(p: number): number {
@@ -812,6 +837,10 @@ export type BorderDrawOptions = {
   gustPx?: number;
   /** brush look (garden-look); defaults to DEFAULT_LOOK_ID */
   look?: GardenLookId | GardenLook;
+  /** garden-tall vertical stretch of stem/node spacing; 1 = composed border */
+  stretchY?: number;
+  /** garden-tall ink fade by height above the soil, 0..1; 0 = none */
+  fadeTop?: number;
 };
 
 function partProgress(order: number, growth: number): number {
@@ -994,6 +1023,8 @@ function drawBrushStem(
   stemLp: number,
   look: GardenLook,
   cheap: boolean,
+  fadeTop = 0,
+  fadeHeight = 0,
 ): void {
   if (pts.length < 2 || stemLp <= 0) {
     return;
@@ -1001,6 +1032,7 @@ function drawBrushStem(
   // subdivided pixel spine with per-sample arc position 0..1
   const spine: PtPx[] = [];
   const ts: number[] = [];
+  const vs: number[] = [];
   let total = 0;
   const segLens: number[] = [];
   for (let i = 1; i < pts.length; i += 1) {
@@ -1028,6 +1060,7 @@ function drawBrushStem(
       const v = a[1] + (b[1] - a[1]) * t;
       spine.push({ x: sx(u, v), y: sy(u, v) });
       ts.push((acc + d * t) / total);
+      vs.push(v);
     }
     acc += d;
   }
@@ -1056,6 +1089,11 @@ function drawBrushStem(
     };
     let wMul = 1;
     let a = Math.min(0.92, alpha * look.stemAlpha);
+    if (fadeTop > 0 && fadeHeight > 0) {
+      // garden-tall: ink thins with height above the soil
+      const vMid = ((vs[i] as number) + (vs[i + 1] as number)) / 2;
+      a *= heightFadeFor(vMid / fadeHeight, fadeTop);
+    }
     if (!cheap && look.dryness > 0 && longUnits > 0.55 && ta > 0.55) {
       const dryness = 0.5 * look.dryness * ((ta - 0.55) / 0.45);
       const h = hash2(det * 0.913 + i * 3.7, i * 1.31 + order * 91);
@@ -1103,6 +1141,8 @@ function drawGrownVector(
   gustPx = 0,
   inkScale = 1,
   look: GardenLook = lookById(),
+  stretchY = 1,
+  fadeTop = 0,
 ): void {
   // While the plant grows, the brush runs coarse (fewer spine steps, no
   // edge, vein or breakup detail); the settled plant redraws full-size
@@ -1113,7 +1153,12 @@ function drawGrownVector(
     x +
     u * unitPx * squashX +
     windOffsetPx(windTime, x, y, grown.height > 0 ? v / grown.height : 0, unitPx, gustPx);
-  const sy = (_u: number, v: number) => y - v * unitPx;
+  // garden-tall: stems and nodes stretch vertically; leaf bodies
+  // stretch less (below), so tall plants keep leaf-shaped leaves.
+  const sy = (_u: number, v: number) => y - v * unitPx * stretchY;
+  const leafStretch = 1 + (stretchY - 1) * 0.45;
+  const fadeAt = (vUnits: number): number =>
+    grown.height > 0 ? heightFadeFor(vUnits / grown.height, fadeTop) : 1;
   const isFlower =
     grown.species === "flower" ||
     grown.species === "herb" ||
@@ -1140,22 +1185,24 @@ function drawGrownVector(
         // stems lead the growth: the tip arrives well before the leaves
         const stemLp = growth >= 1 ? 1 : clamp01(growth * 1.35 - part.order * 0.25);
         void lp;
-        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp, look, cheap);
+        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp, look, cheap, fadeTop, grown.height);
         break;
       }
       case "leaf":
       case "blade": {
         const e = 1 - Math.pow(1 - lp, 2);
+        const baseYpx = sy(part.base[0], part.base[1]);
         drawWashLeaf(
           ctx,
           palette,
           sx(part.base[0], part.base[1]),
-          sy(part.base[0], part.base[1]),
+          baseYpx,
           sx(part.tip[0], part.tip[1]),
-          sy(part.tip[0], part.tip[1]),
+          // leaf body stretches less than the stem spacing does
+          baseYpx - (part.tip[1] - part.base[1]) * unitPx * leafStretch,
           part.width * unitPx * squashX,
           part.curve * unitPx,
-          part.alpha * inkScale,
+          part.alpha * inkScale * fadeAt(part.base[1]),
           part.type === "blade",
           e,
           small,
@@ -1169,12 +1216,12 @@ function drawGrownVector(
         const len = part.len * unitPx * (0.5 + 0.55 * open) * lp;
         const pcx = sx(part.cx, part.cy);
         const pcy = sy(part.cx, part.cy);
-        withAlpha(ctx, part.alpha * (0.5 + 0.4 * open) * lp * inkScale * look.petalFill, () => {
+        withAlpha(ctx, part.alpha * (0.5 + 0.4 * open) * lp * inkScale * look.petalFill * fadeAt(part.cy), () => {
           ctx.fillStyle = palette.ink;
           brushPetal(ctx, pcx, pcy, part.angle, len, part.wid * unitPx * (0.5 + 0.5 * open));
         });
         if (cheap) break;
-        withAlpha(ctx, 0.2 * open * lp * inkScale * look.petalVein, () => {
+        withAlpha(ctx, 0.2 * open * lp * inkScale * look.petalVein * fadeAt(part.cy), () => {
           ctx.strokeStyle = palette.ink;
           ctx.lineWidth = Math.max(0.7, unitPx * 0.012);
           ctx.beginPath();
@@ -1188,7 +1235,7 @@ function drawGrownVector(
         if (!isFlower || open >= 0.62) break;
         const r = lp;
         const arrived = growth >= 1 ? 1 : clamp01((growth - 0.52) / 0.22);
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * r) * arrived * inkScale * look.budAlpha, () => {
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * r) * arrived * inkScale * look.budAlpha * fadeAt(part.cy), () => {
           ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.ellipse(sx(part.cx, part.cy), sy(part.cx, part.cy), Math.max(0.8, part.rx * unitPx * (0.5 + 0.5 * r)), Math.max(1, part.ry * unitPx * r), part.lean, 0, Math.PI * 2);
@@ -1197,7 +1244,7 @@ function drawGrownVector(
         break;
       }
       case "bell": {
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp) * inkScale * 0.85 * look.bellAlpha, () => {
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp) * inkScale * 0.85 * look.bellAlpha * fadeAt(part.cy), () => {
           ctx.fillStyle = palette.ink;
           const bx = sx(part.cx, part.cy);
           const by = sy(part.cx, part.cy);
@@ -1214,7 +1261,7 @@ function drawGrownVector(
       }
       case "dot": {
         if (isFlower && part.order >= 0.72 && open < 0.45) break;
-        withAlpha(ctx, part.alpha * (0.35 + 0.5 * lp) * inkScale * look.dotAlpha, () => {
+        withAlpha(ctx, part.alpha * (0.35 + 0.5 * lp) * inkScale * look.dotAlpha * fadeAt(part.y), () => {
           ctx.fillStyle = part.seal ? palette.seal : palette.ink;
           ctx.beginPath();
           ctx.arc(sx(part.x, part.y), sy(part.x, part.y), Math.max(0.7, part.r * unitPx), 0, Math.PI * 2);
@@ -1256,6 +1303,8 @@ export function drawBorderPlant(
     opts.gustPx ?? 0,
     opts.inkScale ?? 1,
     lookById(opts.look),
+    opts.stretchY ?? 1,
+    opts.fadeTop ?? 0,
   );
   ctx.restore();
 }
@@ -1272,23 +1321,27 @@ function bitmapFor(
   inkScale = 1,
   look: GardenLook = lookById(),
   lookId: GardenLookId = lookIdOf(look),
+  stretchY = 1,
+  fadeTop = 0,
 ): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
   const unitBucket = Math.round(unitPx / 4);
   const squashBucket = Math.round(squashX * 20);
   const inkBucket = Math.round(inkScale * 20);
-  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|i${inkBucket}|${lookId}|${palette.ink}|${palette.seal}`;
+  const stretchBucket = Math.round(stretchY * 20);
+  const fadeBucket = Math.round(fadeTop * 20);
+  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|i${inkBucket}|${lookId}|${palette.ink}|${palette.seal}|s${stretchBucket}|f${fadeBucket}`;
   const hit = bitmapCache.get(key);
   if (hit) return hit;
   const pad = Math.max(6, unitPx * 0.24);
   const wPx = Math.max(2, grown.width * unitPx * squashX);
-  const hPx = Math.max(2, grown.height * unitPx);
+  const hPx = Math.max(2, grown.height * unitPx * stretchY);
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil(wPx + pad * 2);
   canvas.height = Math.ceil(hPx + pad * 2);
   const cctx = canvas.getContext("2d");
   if (cctx === null) return null;
-  drawGrownVector(cctx, palette, grown, pad + wPx / 2, pad + hPx, unitPx, 1, openBucket === 0 ? 0 : openBucket === 1 ? 0.5 : 1, squashX, undefined, 0, inkScale, look);
+  drawGrownVector(cctx, palette, grown, pad + wPx / 2, pad + hPx, unitPx, 1, openBucket === 0 ? 0 : openBucket === 1 ? 0.5 : 1, squashX, undefined, 0, inkScale, look, stretchY, fadeTop);
   if (bitmapCache.size > 520) {
     // Evict the oldest fifth instead of clearing all: a clear-all hitch
     // would stall a long session's frame exactly when the cache fills.
@@ -1505,14 +1558,18 @@ export function drawPlant(
   } else if (plant.side === "ground" && geom.ground === true) {
     zoneScale = 0.7;
   }
-  // garden-v2 heights: tall species (back layer) stand up to ~6 lines
-  // on a wide margin, mid forms ~3-4 lines, low front forms ~2 lines.
-  // In the phone ground band the tallest forms cap a step lower so
-  // wide bushes do not merge into one dark mass across the band.
-  let layerBasePx = grown.layer === "back" ? 112 : grown.layer === "front" ? 66 : 92;
-  if (plant.side === "ground" && geom.ground === true) {
+  // Heights: garden-v2 border forms stood ~2–6 lines. garden-tall
+  // (geom.tall, the live sheet) stands ~4x taller — back forms span
+  // many lines — with the extra length carried by vertical stretch
+  // of stem spacing plus a larger unit, so leaves stay leaf-sized.
+  // Exports/specimens keep the composed border heights.
+  const tall = geom.tall === true;
+  let layerBasePx =
+    grown.layer === "back" ? (tall ? 205 : 112) : grown.layer === "front" ? (tall ? 125 : 66) : tall ? 170 : 92;
+  if (plant.side === "ground" && geom.ground === true && !tall) {
     layerBasePx = Math.min(layerBasePx, 78);
   }
+  const stretchY = tall ? (grown.layer === "back" ? 2.15 : grown.layer === "front" ? 1.85 : 2) : 1;
   const effTier = tierForPlant(plant, now);
   let unitPx = layerBasePx * unit * effTier * zoneScale * layerScale;
   // Wide-margin plants step down a touch: at full border size their
@@ -1522,12 +1579,15 @@ export function drawPlant(
   }
   if (narrowGutter) {
     // Phone margins span lines now (garden-v2): 2-4 lines tall by
-    // tier, whatever squash the narrow gutter then needs. The
+    // tier, whatever squash the narrow gutter then needs. Tall
+    // plants (garden-tall) span ~6-11 lines the same way. The
     // top-fit below still shrinks a plant that would grow through
     // the header band.
     const targetH =
-      Math.min(104, Math.max(54, 54 + (effTier - 0.85) * 40)) * unit;
-    unitPx = Math.max(unitPx, targetH / Math.max(0.2, grown.height));
+      (tall
+        ? Math.min(330, Math.max(180, 180 + (effTier - 0.85) * 130))
+        : Math.min(104, Math.max(54, 54 + (effTier - 0.85) * 40))) * unit;
+    unitPx = Math.max(unitPx, targetH / Math.max(0.2, grown.height * stretchY));
   }
   // Slow maturation over the following minute: the plant keeps
   // growing a little taller (and leafier, via the mature geometry).
@@ -1559,14 +1619,17 @@ export function drawPlant(
     const wantW = grown.width * unitPx;
     squashX = Math.min(squashX, Math.max(0.3, slotW / Math.max(1, wantW)));
   }
-  const estH = grown.height * unitPx * growth;
-  // foot plants shrink to fit below the text block
+  const estH = grown.height * unitPx * stretchY * growth;
+  // foot plants shrink to fit below the text block — except tall
+  // plants (garden-tall), which rise well into the text above: the
+  // sheet canvas sits under the transparent textarea, so glyphs
+  // always paint over the stems, and ink fades with height (below).
   const atFoot =
     plant.side === "bottom" ||
     plant.side === "ground" ||
     (plant.side === "left" && geom.textLeft < MIN_GUTTER * unit) ||
     (plant.side === "right" && geom.w - geom.textRight < MIN_GUTTER * unit);
-  if (atFoot && geom.textBottom !== undefined && estH > 0) {
+  if (atFoot && !tall && geom.textBottom !== undefined && estH > 0) {
     const avail = Math.max(8 * unit, baseY - (geom.textBottom + 6 * unit));
     if (estH > avail) {
       unitPx *= Math.min(1, Math.max(0.2, avail / estH));
@@ -1574,14 +1637,14 @@ export function drawPlant(
   }
   if (geom.ground === true) {
     const avail = Math.max(8 * unit, baseY - 3 * unit);
-    const gh = grown.height * unitPx;
+    const gh = grown.height * unitPx * stretchY;
     if (gh > avail) {
       unitPx *= Math.min(1, Math.max(0.22, avail / gh));
     }
   }
   // never grow through the header band
   const minTop = geom.ground === true ? 3 * unit : (geom.topPad ?? 14 * unit);
-  const fullH = grown.height * unitPx;
+  const fullH = grown.height * unitPx * stretchY;
   if (baseY - fullH < minTop && fullH > 0) {
     unitPx *= Math.min(1, Math.max(0.25, (baseY - minTop) / fullH));
   }
@@ -1629,6 +1692,15 @@ export function drawPlant(
   const displayUnitPx =
     rawGrowth >= 1 ? unitPx : unitPx * (0.3 + 0.7 * Math.max(0.1, easeOutBack(clamp01(rawGrowth * 1.02))));
   const windTime = now > 1e12 ? undefined : now;
+  // garden-tall ink fade by height: foot plants rising into the text
+  // fade hardest, gutter plants (kept inside their gutter) least.
+  const fadeTop = tall
+    ? plant.side === "bottom" || plant.side === "ground" || footFallback
+      ? 0.95
+      : narrowGutter
+        ? 0.6
+        : 0.7
+    : 0;
   if (growth >= 0.999) {
     const openBucket =
       grown.species !== "flower" && grown.species !== "herb" ? 2 : open < 0.45 ? 0 : open < 0.85 ? 1 : 2;
@@ -1642,6 +1714,8 @@ export function drawPlant(
       inkScale,
       lookObj,
       lookId,
+      stretchY,
+      fadeTop,
     );
     if (bmp !== null) {
       const pad = Math.max(6, unitPx * 0.24);
@@ -1669,6 +1743,8 @@ export function drawPlant(
     windTime,
     gustPx,
     look: lookObj,
+    stretchY,
+    fadeTop,
   });
   if (atFoot) {
     drawRoots(ctx, palette, drawX, y, rootLen, plant.seed, unit, growth);

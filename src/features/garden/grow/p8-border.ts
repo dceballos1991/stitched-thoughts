@@ -856,14 +856,25 @@ function growHerb(
   const s = lp.height > 0 ? Math.min(2.2, Math.max(1, 0.95 / lp.height)) : 1;
   const X = (gx: number) => (gx - lp.baseX) * s;
   const Y = (gy: number) => (gy - lp.baseY) * s;
+  // Chain each turtle path's steps into one stem part (garden-tall):
+  // per-step fragments each took the growth budget's partial reveal,
+  // leaving a bare gap at every joint while the plant grew — at tall
+  // heights that read as a dashed stem. One part per path lets the
+  // budget cut the stem's tip instead, joints intact all the way.
+  const byPath = new Map<number, { points: Pt[]; first: (typeof lp.segments)[number] }>();
   for (const seg of lp.segments) {
+    const run = byPath.get(seg.path) ?? { points: [], first: seg };
+    if (run.points.length === 0) {
+      run.points.push([X(seg.x1), Y(seg.y1)]);
+    }
+    run.points.push([X(seg.cx), Y(seg.cy)], [X(seg.x2), Y(seg.y2)]);
+    byPath.set(seg.path, run);
+  }
+  for (const run of byPath.values()) {
+    const seg = run.first;
     parts.push(
       stemPart(
-        [
-          [X(seg.x1), Y(seg.y1)],
-          [X(seg.cx), Y(seg.cy)],
-          [X(seg.x2), Y(seg.y2)],
-        ],
+        run.points,
         Math.min(0.028, Math.max(0.006, ((seg.w1 + seg.w2) / 2) * s * 0.8)),
         seg.order === 0 ? 0.52 : seg.order === 1 ? 0.46 : 0.4,
         0.04 + seg.birth * 0.5,

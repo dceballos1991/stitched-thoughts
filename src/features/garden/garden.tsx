@@ -477,6 +477,7 @@ export function Garden() {
         lh: lineHeight,
         unit: 1,
         topPad: 26,
+        tall: true,
       };
     }
     return {
@@ -487,6 +488,7 @@ export function Garden() {
       textTop: 40,
       lh: 29.6,
       unit: 1,
+      tall: true,
     };
   }, []);
 
@@ -553,7 +555,9 @@ export function Garden() {
       const palette = paletteRef.current;
       const geom = sheetGeom(sheetRect);
       const base = plantBase(plant, geom);
-      const r = 130 * geom.unit * plant.tier + 50;
+      // Tall plants reach ~4x higher: the cleared box must cover the
+      // whole plant or its top leaves ghost in the bake while it regrows.
+      const r = 300 * geom.unit * plant.tier + 60;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(base.x - r, base.y - r * 1.4, r * 2, r * 2.4);
       bakeIdsRef.current.delete(plant.id);
@@ -562,7 +566,7 @@ export function Garden() {
           continue;
         }
         const otherBase = plantBase(other, geom);
-        const otherR = 130 * geom.unit * other.tier + 50;
+        const otherR = 300 * geom.unit * other.tier + 60;
         const intersects =
           Math.abs(otherBase.x - base.x) < r + otherR &&
           otherBase.y > base.y - r * 1.4 - otherR &&
@@ -1125,7 +1129,8 @@ export function Garden() {
         continue;
       }
       const base = plantBase(plant, geom);
-      if (base.y < visibleTop - 300 || base.y > visibleBottom + 300) {
+      // Tall plants root well outside the band their tips reach into.
+      if (base.y < visibleTop - 650 || base.y > visibleBottom + 650) {
         continue;
       }
       // Baked plants rest in the static layer — unless their ink has
@@ -1179,7 +1184,8 @@ export function Garden() {
     sheetGeom,
   ]);
 
-  /** The phone ground band: ground plants in two shallow rows, small. */
+  /** The phone ground band: tall ground plants rise from the soil
+   *  line through the 384px canvas, behind the text (garden-tall). */
   const drawGroundNow = useCallback((now: number) => {
     const canvas = groundCanvasRef.current;
     const band = groundBandRef.current;
@@ -1215,6 +1221,7 @@ export function Garden() {
       lh: 29.6,
       unit: 1,
       ground: true,
+      tall: true,
     };
     const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
     // Tall back row first, low front row over it: one composed border
@@ -2273,7 +2280,7 @@ export function Garden() {
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
-          <div className="relative pl-8 pr-4 pb-36 pt-10 sm:px-16 sm:pb-48">
+          <div className="relative z-10 pl-8 pr-4 pb-36 pt-10 sm:px-16 sm:pb-48">
             <div className="relative mx-auto w-full max-w-column">
               <Textarea
                 id="garden-write"
@@ -2306,17 +2313,22 @@ export function Garden() {
               height, so text never hides behind it. The band has NO
               background of its own (garden-v2): it is transparent, and
               a soft mask fades its top edge, so plants grow out of
-              the page with no box or harsh cut where band meets text. */}
+              the page with no box or harsh cut where band meets text.
+              garden-tall: the canvas stands 384px tall from the soil
+              line, well above the 128px band box, so band plants rise
+              behind the text above — the editor wrapper above carries
+              z-10, so glyphs always paint over the stems, and the
+              mask fades their tips into the paper. */}
           <div
             ref={groundBandRef}
             data-testid="garden-ground"
             aria-hidden="true"
-            className="garden-ground-band garden-ground-fade sticky z-10 h-32 pb-safe-6 sm:hidden"
+            className="garden-ground-band sticky h-32 pb-safe-6 sm:hidden"
           >
             <div className="relative h-full w-full">
               <canvas
                 ref={groundCanvasRef}
-                className="pointer-events-none absolute inset-0 h-full w-full"
+                className="garden-ground-fade pointer-events-none absolute inset-x-0 bottom-0 h-96 w-full"
               />
             </div>
           </div>
