@@ -318,6 +318,7 @@ function makeFakeClient(initial: ClientState) {
   client.block = wrap(client.block);
   client.report = wrap(client.report);
   client.invite = wrap(client.invite);
+  client.setReadLanguages = wrap(client.setReadLanguages);
   const discardDraft = client.discardDraft;
   client.discardDraft = wrap(
     async (key: { kind: "stitch"; threadId: string } | { kind: "new-thread" }) => {
@@ -449,6 +450,52 @@ describe("Feed tabs", () => {
     expect(screen.queryByRole("button", { name: "start a thread..." })).toBeNull();
     expect(document.querySelector("[data-hero]")).not.toBeNull();
     expect(screen.getByRole("textbox", { name: "start a thread" })).toBeTruthy();
+  });
+
+  /* W14: the reading-language line leaves the feed top. Signed in
+     there is no feed line at all (the setting lives on /me); signed
+     out one quiet footer line under the threads names the languages
+     and "change." opens the picker, saving through the client. */
+  it("shows no reading-language line in the feed when signed in", () => {
+    renderWith(
+      makeState({ me: makeMe({ readLanguages: ["en"] }), readLanguages: ["en"] }),
+      <Feed />,
+    );
+    expect(screen.queryByText(/showing english/)).toBeNull();
+    expect(screen.queryByText(/reading in/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "change." })).toBeNull();
+  });
+
+  it("names the reading languages in a quiet signed-out footer, joined naturally", () => {
+    renderWith(makeState({ me: null, readLanguages: ["en", "es", "fr"] }), <Feed />);
+    expect(screen.getByText("reading in english, spanish and french.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "change." })).toBeTruthy();
+    expect(screen.queryByText(/showing english/)).toBeNull();
+  });
+
+  it("reads every language in the signed-out footer while none is picked", () => {
+    renderWith(makeState({ me: null, readLanguages: [] }), <Feed />);
+    expect(screen.getByText("reading in all languages.")).toBeTruthy();
+  });
+
+  it("opens the language picker from the signed-out footer and saves through the client", async () => {
+    const user = userEvent.setup();
+    const client = renderWith(makeState({ me: null, readLanguages: ["en"] }), <Feed />);
+
+    await user.click(screen.getByRole("button", { name: "change." }));
+    expect(await screen.findByText("languages i read")).toBeTruthy();
+
+    await user.click(screen.getByRole("checkbox", { name: "spanish" }));
+    await waitFor(() => {
+      expect(client.setReadLanguages).toHaveBeenCalledWith(["en", "es"]);
+    });
+    expect(await screen.findByText("reading in english and spanish.")).toBeTruthy();
+
+    await user.click(screen.getByRole("checkbox", { name: "all languages" }));
+    await waitFor(() => {
+      expect(client.setReadLanguages).toHaveBeenCalledWith([]);
+    });
+    expect(await screen.findByText("reading in all languages.")).toBeTruthy();
   });
 
   it("hides the Following tab when signed out", () => {

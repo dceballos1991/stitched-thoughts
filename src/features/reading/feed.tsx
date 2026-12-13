@@ -2,7 +2,9 @@
 
 // The timeline: Open / Knotted / Following, threads separated by space and a
 // hairline. The start-a-thread hero entry (wave 2b) is the first thing
-// in the column, above the tabs, signed in or out.
+// in the column, above the tabs, signed in or out. The reading-language
+// line is out of the feed top (W14): signed in it lives only on /me;
+// signed out a quiet footer under the threads carries it.
 // Plan 14b: every tab is a paged hook over FeedCard projections
 // (useFeedPage + sentinel loadMore); the whole-corpus snapshot is
 // never read here. Your-move heads come verbatim from the poll
@@ -10,10 +12,33 @@
 // (simulator/fakes) keep the legacy snapshot derivation.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { dailyDoors, isFull, languageName, seedFeed, unseenStitches, wordsLeftToday } from "@/domain/rules";
+import {
+  dailyDoors,
+  isFull,
+  languageName,
+  normalizeReadLanguages,
+  seedFeed,
+  unseenStitches,
+  wordsLeftToday,
+} from "@/domain/rules";
 import type { ClientState, Thread, YourMoveHead } from "@/domain/types";
 import { useClient, useFeedPage, useStitched, type FeedPageHook } from "@/data/provider";
-import { Button, Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab, useToast } from "@/ui";
+import {
+  Button,
+  ResponsiveDialog,
+  ResponsiveDialogClose,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogTitle,
+  ResponsiveDialogTrigger,
+  Tabs,
+  TabsIndicator,
+  TabsList,
+  TabsPanel,
+  TabsTab,
+  useToast,
+} from "@/ui";
+import { ReadLanguagesControl } from "@/features/me/languages";
 import { DRAFT_DISCARD_FAILED_COPY, STRANDED_DRAFT_COPY } from "@/features/compose/controls";
 import { FeedCardView } from "./feed-card-view";
 import { stitchActorName, threadLabel, yourMoveParts } from "./format";
@@ -22,6 +47,60 @@ import { HeroEntry } from "./hero-entry";
 
 function EmptyLine({ children }: { children: ReactNode }): ReactNode {
   return <p className="py-6 font-mono text-ui text-ink-soft">{children}</p>;
+}
+
+/** The reading languages as one natural list ("english", "english and
+ *  spanish", "english, spanish and french"); an empty stored list
+ *  reads every language, so it names them all. */
+function readingLanguageNames(codes: readonly string[]): string {
+  const names = normalizeReadLanguages(codes).map((code) => languageName(code).toLowerCase());
+  if (names.length === 0) {
+    return "all languages";
+  }
+  if (names.length === 1) {
+    return names[0] ?? "";
+  }
+  if (names.length === 2) {
+    return `${names[0]} and ${names[1]}`;
+  }
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The signed-out reading line (ruling W14): signed in, the languages
+ * setting lives only on /me and the feed says nothing; signed out,
+ * one quiet footer line names what is being read and "change." opens
+ * the same picker /me uses. Persistence is unchanged — the client's
+ * signed-out path keeps the choice on this device.
+ */
+function SignedOutReadingFooter({
+  readLanguages,
+  onChange,
+}: {
+  readLanguages: readonly string[];
+  onChange: (langs: string[]) => void;
+}): ReactNode {
+  const [open, setOpen] = useState(false);
+  return (
+    <footer className="mt-10 flex flex-wrap items-center gap-x-2 border-t border-rule pt-4">
+      <p className="font-mono text-meta text-ink-faint">
+        {`reading in ${readingLanguageNames(readLanguages)}.`}
+      </p>
+      <ResponsiveDialog open={open} onOpenChange={setOpen}>
+        <ResponsiveDialogTrigger variant="quiet" size="sm" className="min-h-11">
+          change.
+        </ResponsiveDialogTrigger>
+        <ResponsiveDialogContent>
+          <ResponsiveDialogTitle>languages i read</ResponsiveDialogTitle>
+          <ResponsiveDialogDescription>choose the languages you read.</ResponsiveDialogDescription>
+          <ReadLanguagesControl value={readLanguages} onChange={onChange} />
+          <div className="flex items-center justify-end">
+            <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
+          </div>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+    </footer>
+  );
 }
 
 /**
@@ -213,6 +292,15 @@ export function Feed(): React.ReactNode {
     })();
   };
 
+  /* The signed-out footer picker (W14) saves through the same client
+     call /me uses; signed out that is the on-device choice, signed in
+     it never renders here at all. */
+  const saveReadLanguages = (langs: string[]): void => {
+    void client.setReadLanguages(langs).catch(() => {
+      toast("something went wrong. try again.");
+    });
+  };
+
   /* Your move: at most three uncounted lines for open threads that moved
      since I last looked (stitched or opened by me) — newest move first.
      The HTTP client carries plan 08's heads verbatim (server order);
@@ -308,15 +396,6 @@ export function Feed(): React.ReactNode {
         </section>
       ) : null}
 
-      {state.readLanguages.length > 0 ? (
-        <p className="mb-2 font-mono text-meta text-ink-faint">
-          {`showing ${state.readLanguages.map((code) => languageName(code).toLowerCase()).join(", ")}. `}
-          <Link href="/me#languages" className="inline-flex min-h-11 items-center underline-offset-4 decoration-rule-strong hover:text-ink hover:underline">
-            change.
-          </Link>
-        </p>
-      ) : null}
-
       <Tabs defaultValue="open">
         <TabsList aria-label="threads">
           <TabsTab value="open" className="normal-case">
@@ -401,6 +480,13 @@ export function Feed(): React.ReactNode {
           </TabsPanel>
         )}
       </Tabs>
+
+      {/* W14: the reading-language line leaves the feed top. Signed
+          in it is gone entirely (the setting lives on /me); signed
+          out it rests as this quiet footer under the threads. */}
+      {signedOut ? (
+        <SignedOutReadingFooter readLanguages={state.readLanguages} onChange={saveReadLanguages} />
+      ) : null}
     </div>
   );
 }
