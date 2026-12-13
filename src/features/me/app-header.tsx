@@ -426,6 +426,12 @@ export function AppHeader(): ReactNode {
         </Link>
         {!ready ? null : me === null ? (
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
+            <Link
+              href="/garden"
+              className="hidden min-h-11 shrink-0 items-center px-2 font-mono text-meta text-ink-soft decoration-rule-strong underline-offset-4 hover:text-ink hover:underline sm:inline-flex"
+            >
+              word garden
+            </Link>
             <SearchEntry />
             <SoundToggle />
             <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
@@ -434,6 +440,12 @@ export function AppHeader(): ReactNode {
           </div>
         ) : (
           <div className="flex min-w-0 shrink-0 items-center gap-0 sm:gap-4">
+            <Link
+              href="/garden"
+              className="hidden min-h-11 shrink-0 items-center px-2 font-mono text-meta text-ink-soft decoration-rule-strong underline-offset-4 hover:text-ink hover:underline sm:inline-flex"
+            >
+              word garden
+            </Link>
             <SearchEntry />
             <SpoolMeter wordsLeft={wordsLeft} />
             {keptToday(me, stateNow) ? (
@@ -469,6 +481,7 @@ export function AppHeader(): ReactNode {
                 <MenuContent align="end" sideOffset={8}>
                   <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
                   <MenuItem render={<Link href="/me" />}>your page</MenuItem>
+                  <MenuItem render={<Link href="/garden" />}>word garden</MenuItem>
                   <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
                   <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
                   <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
