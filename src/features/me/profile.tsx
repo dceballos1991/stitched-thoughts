@@ -4,8 +4,8 @@
 // with the hand mark beside it, then the kept-days calendar with
 // its per-day private record and the quiet yearly totals, then
 // your threads, your anonymous stitches, kept threads and
-// following, then settings (languages, sound, timezone, sessions
-// and passkeys) and the safety/legal links. Nothing reads the
+// following, then settings (languages, timezone, sessions and
+// passkeys) and the safety/legal links. Nothing reads the
 // whole-corpus snapshot: named threads come from useProfilePage,
 // keeps/anonymous from fetchThread / fetchMyAnonymousThreads, and
 // the day record from getPrivateStats — owner-only, anonymous work
@@ -24,7 +24,7 @@ import {
   useStitched,
 } from "@/data/provider";
 import { errorCode } from "@/data/errors";
-import { keptDays, localDate } from "@/domain/rules";
+import { keptDays, languageName, localDate, normalizeReadLanguages } from "@/domain/rules";
 import type { Thread } from "@/domain/types";
 import type { PrivateStats } from "@/data/client";
 import {
@@ -47,7 +47,6 @@ import { listMySessions, type MySessionInfo } from "@/lib/auth/sessions";
 import { HandMarkDialog, HandMarkView } from "@/features/hand";
 import { ThreadView } from "@/features/reading";
 import { FeedCardView } from "@/features/reading/feed-card-view";
-import { SoundOffer } from "@/features/gates/sound-offer";
 import { FollowButton, PenNameLink } from "@/features/people";
 import { LetterPreferences } from "@/features/letters";
 import { KeptDays } from "./kept-days";
@@ -555,13 +554,37 @@ export function MePage(): ReactNode {
     }
   };
 
+  /* Signed in, the choice rests as one quiet line ("english."); the
+     full list waits behind "change." instead of standing as a wall
+     of checkboxes. An empty stored list reads "all languages.". */
+  const storedLanguages = normalizeReadLanguages(readLanguages);
+  const languagesSummary =
+    storedLanguages.length === 0
+      ? "all languages."
+      : `${storedLanguages.map((code) => languageName(code).toLowerCase()).join(", ")}.`;
   const languagesBlock = (
     <div id="languages" className="flex scroll-mt-20 flex-col gap-6">
       <Text variant="micro">languages i read</Text>
-      <ReadLanguagesControl
-        value={readLanguages}
-        onChange={(langs) => void saveReadLanguages(langs)}
-      />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Text variant="ui" className="text-ink-soft">
+          {languagesSummary}
+        </Text>
+        <Button
+          type="button"
+          variant="quiet"
+          size="sm"
+          aria-expanded={showLanguages}
+          onClick={() => setShowLanguages((show) => !show)}
+        >
+          {showLanguages ? "hide." : "change."}
+        </Button>
+      </div>
+      {showLanguages ? (
+        <ReadLanguagesControl
+          value={readLanguages}
+          onChange={(langs) => void saveReadLanguages(langs)}
+        />
+      ) : null}
     </div>
   );
 
@@ -749,10 +772,8 @@ export function MePage(): ReactNode {
         ) : null}
       </div>
 
-      {/* UXME-11/F-31: the sound offer sits below your hand, out of
-          the kept-days and private-counts opening. The button's
-          primary→secondary demotion lives in gates (cross-package). */}
-      <SoundOffer />
+      {/* No sound block on /me (wave 2 fix): the header sound
+          control is the one place, signed in or out. */}
 
       <Section
         title="your threads"

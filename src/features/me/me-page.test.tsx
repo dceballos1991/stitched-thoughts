@@ -665,9 +665,14 @@ describe("MePage", () => {
         .find((el) => el?.id === "languages") ?? null;
     if (block === null) throw new Error("missing languages block");
     expect(block.id).toBe("languages");
-    expect(within(block).getByRole("checkbox", { name: "english" }).getAttribute("aria-checked")).toBe("true");
+    /* Collapsed by default: the selection rests as one line, the
+       full list behind "change.". */
+    expect(within(block).getByText("english.")).toBeTruthy();
+    expect(within(block).queryByRole("checkbox", { name: "english" })).toBeNull();
 
     const user = userEvent.setup();
+    await user.click(within(block).getByRole("button", { name: "change." }));
+    expect(within(block).getByRole("checkbox", { name: "english" }).getAttribute("aria-checked")).toBe("true");
     await user.click(within(block).getByRole("checkbox", { name: "spanish" }));
     expect(setReadLanguages).toHaveBeenCalledWith(["en", "es"]);
     await user.click(within(block).getByRole("checkbox", { name: "all languages" }));

@@ -189,7 +189,7 @@ export function Feed(): React.ReactNode {
   const restingLabel =
     restingThreadLoaded != null ? threadLabel(restingThreadLoaded).replace(/[.,;:]+$/u, "") : "";
   /* A draft on a knotted or full thread can no longer be added anywhere
-     (code#3): the line says so and offers the one discard. A stitch
+     (code#3): the line says so and offers the one clear. A stitch
      draft whose thread is gone entirely is stranded the same way once
      the fetch has answered. */
   const strandedDraft =
@@ -336,28 +336,29 @@ export function Feed(): React.ReactNode {
         </TabsList>
 
         <TabsPanel value="open">
-          {!signedOut && restingDraft !== undefined ? (
+          {!signedOut &&
+          restingDraft !== undefined &&
+          (strandedDraft ||
+            (restingDraft.kind === "stitch" && restingThreadLoaded != null && restingLabel !== "")) ? (
             <div className="mb-4">
               {strandedDraft ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <p className="font-mono text-ui text-ink-soft">
                     {restingThreadLoaded != null && restingLabel !== ""
-                      ? `a draft is resting in ${restingLabel}. ${STRANDED_DRAFT_COPY}`
-                      : `a draft is resting. ${STRANDED_DRAFT_COPY}`}
+                      ? `${restingLabel}: ${STRANDED_DRAFT_COPY}`
+                      : STRANDED_DRAFT_COPY}
                   </p>
                   <Button type="button" variant="quiet" size="sm" onClick={discardStranded}>
-                    discard
+                    clear.
                   </Button>
                 </div>
-              ) : restingDraft.kind === "stitch" && restingThreadLoaded != null && restingLabel !== "" ? (
+              ) : (
                 <Link
-                  href={`/t/${restingDraft.threadId}`}
+                  href={`/t/${(restingDraft as Extract<typeof restingDraft, { kind: "stitch" }>).threadId}`}
                   className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline"
                 >
-                  {`a draft is resting in ${restingLabel}.`}
+                  {`your draft is in ${restingLabel}.`}
                 </Link>
-              ) : (
-                <p className="font-mono text-ui text-ink-soft">a draft is resting, not yet opened.</p>
               )}
             </div>
           ) : null}

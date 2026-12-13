@@ -593,8 +593,8 @@ describe("the seed strip", () => {
   });
 });
 
-describe("a draft resting line on the feed", () => {
-  it("shows one quiet line while a stitch draft rests in a thread", async () => {
+describe("a draft line on the feed", () => {
+  it("shows one quiet line while a stitch draft waits in a thread", async () => {
     renderWith(
       makeState({
         drafts: [
@@ -604,11 +604,11 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    const line = await screen.findByText("a draft is resting in The tide was turning.");
+    const line = await screen.findByText("your draft is in The tide was turning.");
     expect(line.getAttribute("href")).toBe("/t/open-1");
   });
 
-  it("shows the not-yet-opened line for a new-thread draft", () => {
+  it("shows nothing for a new-thread draft (no resting line)", () => {
     renderWith(
       makeState({
         drafts: [
@@ -625,13 +625,15 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(screen.getByText("a draft is resting, not yet opened.")).toBeTruthy();
+    expect(screen.queryByText(/a draft is resting/)).toBeNull();
+    expect(screen.queryByText(/not yet opened/)).toBeNull();
+    expect(screen.queryByText(/your draft is in/)).toBeNull();
   });
 
   it("shows nothing when no draft rests", () => {
     renderWith(makeState(), <Feed />);
 
-    expect(screen.queryByText(/a draft is resting/)).toBeNull();
+    expect(screen.queryByText(/your draft is in/)).toBeNull();
   });
 
   it("ends the line cleanly when the opening words trail off mid-sentence", async () => {
@@ -655,10 +657,10 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(await screen.findByText("a draft is resting in one two three four five six.")).toBeTruthy();
+    expect(await screen.findByText("your draft is in one two three four five six.")).toBeTruthy();
   });
 
-  it("code#3: a draft on a knotted thread says it can no longer be added and offers discard", async () => {
+  it("code#3: a draft on a knotted thread says it can no longer be added and offers clear", async () => {
     const user = userEvent.setup();
     const client = renderWith(
       makeState({
@@ -669,15 +671,15 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(await screen.findByText("a draft is resting in A finished thing. it can no longer be added.")).toBeTruthy();
-    expect(screen.queryByText("a draft is resting in A finished thing.")).toBeNull();
+    expect(await screen.findByText("A finished thing: it can no longer be added.")).toBeTruthy();
+    expect(screen.queryByText("your draft is in A finished thing.")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "discard" }));
+    await user.click(screen.getByRole("button", { name: "clear." }));
     expect(client.discardDraft).toHaveBeenCalledWith({ kind: "stitch", threadId: "knotted-1" });
     await waitFor(() => expect(screen.queryByText(/can no longer be added/)).toBeNull());
   });
 
-  it("code#3: a draft on a full thread says it can no longer be added and offers discard", async () => {
+  it("code#3: a draft on a full thread says it can no longer be added and offers clear", async () => {
     const fullThread = makeThread({
       id: "full-1",
       title: "No room left",
@@ -695,11 +697,11 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(await screen.findByText("a draft is resting in No room left. it can no longer be added.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "discard" })).toBeTruthy();
+    expect(await screen.findByText("No room left: it can no longer be added.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "clear." })).toBeTruthy();
   });
 
-  it("code#3: a stitch draft whose thread is gone is stranded, never the not-yet-opened line", async () => {
+  it("code#3: a stitch draft whose thread is gone is stranded, with no resting line", async () => {
     renderWith(
       makeState({
         drafts: [
@@ -709,9 +711,9 @@ describe("a draft resting line on the feed", () => {
       <Feed />,
     );
 
-    expect(await screen.findByText("a draft is resting. it can no longer be added.")).toBeTruthy();
-    expect(screen.queryByText("a draft is resting, not yet opened.")).toBeNull();
-    expect(screen.getByRole("button", { name: "discard" })).toBeTruthy();
+    expect(await screen.findByText("it can no longer be added.")).toBeTruthy();
+    expect(screen.queryByText(/a draft is resting/)).toBeNull();
+    expect(screen.getByRole("button", { name: "clear." })).toBeTruthy();
   });
 });
 
