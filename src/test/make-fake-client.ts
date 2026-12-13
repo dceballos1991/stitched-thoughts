@@ -22,11 +22,13 @@ import {
   localDate,
   myStats as computeMyStats,
   normalizePenName,
+  normalizeProfileNote,
   normalizeReadLanguages,
   normalizeTag,
   openFeed,
   penNameSkeleton,
   primaryLanguageSubtag,
+  profileNoteProblem,
   deriveStrands,
   signupCadence,
   spoolLeftToday,
@@ -476,6 +478,16 @@ export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient
         ...state,
         me: { ...me, lastReadStitchIds: { ...markers, [threadId]: last.id } },
       };
+      notify();
+    },
+
+    async setProfileNote(note) {
+      const me = requireMe();
+      const normalized = normalizeProfileNote(note);
+      if (profileNoteProblem(normalized) !== null) {
+        throw new StitchedError("too-long", "that note is too long");
+      }
+      state = { ...state, me: { ...me, profileNote: normalized } };
       notify();
     },
 

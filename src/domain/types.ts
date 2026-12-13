@@ -133,6 +133,14 @@ export type Me = {
   wordsUsedToday: number;
   lastSignature: Signature | null;
   handMark?: HandMark | null;
+  /**
+   * The owner's note for readers (wave 8): plain text resting under
+   * the pen name on the public profile, or null when none is kept.
+   * Optional on shapes written before the note existed; every reader
+   * treats absent as no note. Rules live in `rules.ts`
+   * (`normalizeProfileNote`, `profileNoteProblem`).
+   */
+  profileNote?: string | null;
   following: string[];
   keeps: string[];
   /** languages I read, as BCP-47 primary subtags; an empty list means all languages */
@@ -511,6 +519,12 @@ export type WriterProfile = {
   namedStitchCount: number;
   /** the writer's current hand mark, if any */
   handMark: HandMark | null;
+  /**
+   * The writer's own note for readers, resting under the pen name,
+   * or null when they keep none. Absent on older payloads; visitors
+   * simply see nothing.
+   */
+  profileNote?: string | null;
   /**
    * The daily public snapshot (named work only) for this one writer,
    * fetched per profile (privacy F7), or null when none exists. Never

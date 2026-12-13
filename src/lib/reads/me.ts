@@ -107,13 +107,14 @@ export async function getMeData(
   return withViewerTx(deps, signedIn, async (tx) => {
     const profileRows = (await tx`
       select user_id, pen_name, last_signature, read_languages,
-             current_hand_mark_id, status
+             current_hand_mark_id, profile_note, status
       from writer_profiles where user_id = ${signedIn.userId} limit 1`) as unknown as {
       user_id: string;
       pen_name: string | null;
       last_signature: string | null;
       read_languages: string[] | null;
       current_hand_mark_id: string | null;
+      profile_note: string | null;
       status: string;
     }[];
     const profile = profileRows[0];
@@ -247,6 +248,7 @@ export async function getMeData(
       wordsUsedToday: spoolByUnit.word,
       lastSignature: profile.last_signature as Signature | null,
       handMark,
+      profileNote: profile.profile_note ?? null,
       following,
       keeps,
       readLanguages: profile.read_languages ?? [],

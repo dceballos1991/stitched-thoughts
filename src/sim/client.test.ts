@@ -1415,6 +1415,61 @@ describe("hand marks", () => {
     await expect(client.setHandMark(null)).rejects.toMatchObject({ code: "signed-out" });
   });
 
+  it("rejects setting or clearing a profile note while signed out", async () => {
+    const client = makeClient();
+    client.hydrate();
+    await expect(client.setProfileNote?.("a quiet note.")).rejects.toMatchObject({
+      code: "signed-out",
+    });
+    await expect(client.setProfileNote?.(null)).rejects.toMatchObject({
+      code: "signed-out",
+    });
+  });
+
+  it("keeps a trimmed profile note on me and on my profile page", async () => {
+    const client = await signedInClient();
+    expect(client.getSnapshot().me?.profileNote ?? null).toBeNull();
+    await client.setProfileNote?.("  Quiet pieces, mostly.\nSecond line stays.  ");
+    expect(client.getSnapshot().me?.profileNote).toBe("Quiet pieces, mostly.\nSecond line stays.");
+    const page = await client.fetchProfilePage("tester_one");
+    expect(page.profile?.isMe).toBe(true);
+    expect(page.profile?.profileNote).toBe("Quiet pieces, mostly.\nSecond line stays.");
+  });
+
+  it("clears a profile note with null or an empty draft", async () => {
+    const client = await signedInClient();
+    await client.setProfileNote?.("a note for readers.");
+    expect(client.getSnapshot().me?.profileNote).toBe("a note for readers.");
+    await client.setProfileNote?.(null);
+    expect(client.getSnapshot().me?.profileNote ?? null).toBeNull();
+    await client.setProfileNote?.("another note.");
+    await client.setProfileNote?.("   ");
+    expect(client.getSnapshot().me?.profileNote ?? null).toBeNull();
+  });
+
+  it("rejects an over-long profile note with too-long and stores nothing", async () => {
+    const client = await signedInClient();
+    await expect(client.setProfileNote?.("a".repeat(281))).rejects.toMatchObject({
+      code: "too-long",
+    });
+    await expect(
+      client.setProfileNote?.("one.\ntwo.\nthree.\nfour.\nfive."),
+    ).rejects.toMatchObject({ code: "too-long" });
+    expect(client.getSnapshot().me?.profileNote ?? null).toBeNull();
+    const atLimit = "quiet pieces, mostly. ".repeat(12).trim();
+    await client.setProfileNote?.(atLimit);
+    expect(client.getSnapshot().me?.profileNote).toBe(atLimit);
+  });
+
+  it("serves seeded writers' notes on their profiles and none for the noteless", async () => {
+    const client = makeClient();
+    client.hydrate();
+    const noted = await client.fetchProfilePage("marrow");
+    expect(noted.profile?.profileNote).toContain("plainspoken stories");
+    const plain = await client.fetchProfilePage("j. okafor");
+    expect(plain.profile?.profileNote ?? null).toBeNull();
+  });
+
   it("rejects marks outside the limits with invalid-hand-mark and stores nothing", async () => {
     const client = await signedInClient();
     const good = handMarkInput();
