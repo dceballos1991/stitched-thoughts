@@ -26,11 +26,11 @@
 // Lowercase, terminal periods, no counts beyond a strand's own
 // length (never a ranking).
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { ThreadIndex } from "@/styles/sound-tokens";
 import { cx } from "../cx";
 import { useMediaQuery } from "../media-query";
-import { drawOnDelayClass, useDrawOn } from "../motion/draw-on";
+import { DRAW_ON_GROW_LATCH_MS, DRAW_ON_START_DELAY_MS, growSegmentMs, useDrawOn } from "../motion/draw-on";
 import { useSoundOptional } from "../sound/provider";
 import { Text } from "../text";
 import {
@@ -123,7 +123,10 @@ function DiagramSvg({
   lit,
   grow,
   onPickBranch,
+  onGrowStart,
 }: {
+  /** called once when the page-open growth actually begins */
+  onGrowStart?: () => void;
   strands: readonly DiagramStrand[];
   hands: ReadonlyMap<string, number>;
   activeEndId: string | null;
@@ -138,7 +141,14 @@ function DiagramSvg({
 }) {
   const reduced = useReducedMotion();
   const [drawnFor, setDrawnFor] = useState<string | null>(null);
-  const { drawn: grown, finished } = useDrawOn(grow);
+  /* The growth waits until the map is actually on screen, then a beat,
+     so a reader arriving on the page sees it draw (founder feedback). */
+  const svgRef = useRef<SVGSVGElement>(null);
+  const { drawn: grown, finished } = useDrawOn(grow, DRAW_ON_GROW_LATCH_MS, {
+    target: svgRef,
+    delayMs: DRAW_ON_START_DELAY_MS,
+    onStart: onGrowStart,
+  });
   const drawing = grow && !finished;
   const [hotBranch, setHotBranch] = useState<string | null>(null);
 
@@ -197,10 +207,44 @@ function DiagramSvg({
     }
     return counts;
   }, [strands]);
-  const delayFor = (stitchId: string): string => {
-    const order = drawOrder.get(stitchId);
-    return order === undefined ? "" : drawOnDelayClass(order, drawOrder.size);
+  /* Growth timing (founder: "like the branches of a tree being
+     drawn"): every segment waits for its parent, so the trunk grows
+     from the knot and the strands fork off together, level by level.
+     Inline transition styles (they must beat the opacity utility,
+     which otherwise wins and the strokes pop in undrawn). */
+  const levels = useMemo(() => {
+    const parentOf = new Map(layout.stitches.map((stitch) => [stitch.id, stitch.parentStitchId]));
+    const memo = new Map<string, number>();
+    const levelOf = (id: string): number => {
+      const known = memo.get(id);
+      if (known !== undefined) return known;
+      const parent = parentOf.get(id) ?? null;
+      const level = parent === null ? 0 : levelOf(parent) + 1;
+      memo.set(id, level);
+      return level;
+    };
+    for (const stitch of layout.stitches) levelOf(stitch.id);
+    return memo;
+  }, [layout]);
+  const maxLevel = useMemo(() => Math.max(1, ...levels.values()), [levels]);
+  const segmentMs = growSegmentMs(maxLevel);
+  const growStyle = (stitchId: string, kind: "segment" | "mark"): CSSProperties | undefined => {
+    if (!drawing) return undefined;
+    const level = levels.get(stitchId) ?? 0;
+    return kind === "segment"
+      ? {
+          transitionProperty: "stroke-dashoffset, opacity",
+          transitionDuration: `${segmentMs}ms`,
+          transitionTimingFunction: "linear",
+          transitionDelay: `${Math.max(0, level - 1) * segmentMs}ms`,
+        }
+      : {
+          transitionProperty: "opacity",
+          transitionDuration: `${segmentMs}ms`,
+          transitionDelay: `${level * segmentMs}ms`,
+        };
   };
+  void drawOrder;
   const centreX = metrics.width / 2;
   const isStrip = metrics === STRIP_METRICS;
   const knotScale = isStrip ? 0.6 : 1;
@@ -221,6 +265,7 @@ function DiagramSvg({
   const interactive = onPickBranch !== undefined;
   return (
     <svg
+      ref={svgRef}
       viewBox={`0 0 ${metrics.width} ${metrics.height}`}
       className={isStrip ? "block h-16 w-auto shrink-0" : "mx-auto block h-80 w-auto sm:h-96"}
       aria-hidden={interactive ? undefined : true}
@@ -287,6 +332,7 @@ function DiagramSvg({
               data-thread={colourOf(hands, stitch.hand)}
               data-diagram-segment={stitch.id}
               data-draw-on-segment={drawing ? stitch.id : undefined}
+              style={growStyle(stitch.id, "segment")}
               {...(drawing
                 ? { pathLength: 100, strokeDasharray: 100, strokeDashoffset: grown ? 0 : 100 }
                 : {})}
@@ -301,7 +347,6 @@ function DiagramSvg({
                    still secondary to the lit path's full ink. */
                 activeStrand === null ? "opacity-70" : onPath ? "opacity-100" : "opacity-55",
                 dimmed ? "opacity-55" : null,
-                drawing ? delayFor(stitch.id) : null,
               )}
             />
           );
@@ -369,8 +414,9 @@ function DiagramSvg({
               className={cx(
                 "fill-thread stroke-paper transition-opacity duration-slow ease-ink",
                 dimmed ? "opacity-60" : "opacity-100",
-                drawing ? (grown ? delayFor(stitch.id) : "opacity-0") : null,
+                drawing && !grown ? "opacity-0" : null,
               )}
+              style={growStyle(stitch.id, "mark")}
             />
           );
         })}
@@ -396,8 +442,9 @@ function DiagramSvg({
               className={cx(
                 "transition-opacity duration-slow ease-ink",
                 dimmed ? "opacity-70" : "opacity-100",
-                drawing ? (grown ? delayFor(end.id) : "opacity-0") : null,
+                drawing && !grown ? "opacity-0" : null,
               )}
+              style={growStyle(end.id, "mark")}
             >
               {[-5, 0, 5].map((offset) => (
                 <line
@@ -583,16 +630,22 @@ export function ThreadDiagram({
      one play — the effect re-runs when the api resolves. */
   const drawSoundRef = useRef(false);
   useEffect(() => {
-    if (!grow) {
-      return;
+    if (grow) {
+      grownShapes.add(strands);
     }
-    grownShapes.add(strands);
-    if (drawSoundRef.current || sound === null || sound.setting === "off") {
+  }, [grow, strands]);
+  const soundRef = useRef(sound);
+  useEffect(() => {
+    soundRef.current = sound;
+  });
+  const playGrowSound = () => {
+    const api = soundRef.current;
+    if (drawSoundRef.current || api === null || api.setting === "off") {
       return;
     }
     drawSoundRef.current = true;
-    sound.play("strand.draw");
-  }, [grow, sound, strands]);
+    api.play("strand.draw");
+  };
 
   const pick = (strand: DiagramStrand) => {
     const end = strand.stitches[strand.stitches.length - 1];
@@ -662,6 +715,7 @@ export function ThreadDiagram({
         metrics={FULL_METRICS}
         lit
         grow={grow}
+        onGrowStart={playGrowSound}
         onPickBranch={pickByEnd}
       />
 

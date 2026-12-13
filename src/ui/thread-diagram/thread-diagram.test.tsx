@@ -234,7 +234,7 @@ describe("ThreadDiagram full", () => {
     expect(screen.getByLabelText(/read the strand ending Winter closed the shed door/)).toBeTruthy();
   });
 
-  it("calls onPick with the end id and sounds the end hand's knot", () => {
+  it("calls onPick with the end id and sounds the end hand's knot", async () => {
     const fake = makeFakeSound();
     const onPick = vi.fn();
     render(
@@ -242,6 +242,8 @@ describe("ThreadDiagram full", () => {
         <ThreadDiagram strands={threeStrands()} hands={hands} activeEndId={null} onPick={onPick} />
       </FakeSoundProvider>,
     );
+    // The growth (and its scratch) begins a beat after the map is seen.
+    await waitFor(() => expect(fake.count("strand.draw")).toBe(1));
     fireEvent.click(screen.getByLabelText(/read the strand ending In spring/));
     expect(onPick).toHaveBeenCalledWith("h");
     // The map drew itself on open, then the pick sounds the end hand.
@@ -417,7 +419,9 @@ describe("ThreadDiagram draw-on growth", () => {
         <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId={null} onPick={() => undefined} />
       </FakeSoundProvider>,
     );
-    expect(fake.count("strand.draw")).toBe(1);
+    // Silent until the growth actually begins (a beat after it is seen).
+    expect(fake.count("strand.draw")).toBe(0);
+    await waitFor(() => expect(fake.count("strand.draw")).toBe(1));
     view.rerender(
       <FakeSoundProvider api={fake.api}>
         <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId="s5" onPick={() => undefined} />
@@ -429,7 +433,7 @@ describe("ThreadDiagram draw-on growth", () => {
     expect(fake.count("strand.draw")).toBe(1);
   });
 
-  it("does not replay the growth or its sound when the same strands remount (unfold)", () => {
+  it("does not replay the growth or its sound when the same strands remount (unfold)", async () => {
     const strands = twoStrands();
     const fake = makeFakeSound();
     const view = render(
@@ -437,7 +441,7 @@ describe("ThreadDiagram draw-on growth", () => {
         <ThreadDiagram strands={strands} hands={hands} activeEndId={null} onPick={() => undefined} />
       </FakeSoundProvider>,
     );
-    expect(fake.count("strand.draw")).toBe(1);
+    await waitFor(() => expect(fake.count("strand.draw")).toBe(1));
     view.unmount();
     const again = render(
       <FakeSoundProvider api={fake.api}>
