@@ -854,7 +854,6 @@ function NewThreadEntry({
           glyph="arrow-right"
           aria-haspopup="dialog"
           onClick={openSheet}
-          className="-ml-3 px-3"
         >
           continue it.
         </Button>

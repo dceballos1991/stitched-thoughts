@@ -1108,7 +1108,7 @@ function FullThread({ thread }: { thread: Thread }) {
           variant="moment"
           size="sm"
           glyph="share"
-          className="-ml-3 justify-start px-3"
+          className="justify-start px-3"
           aria-haspopup="dialog"
           aria-expanded={shareOpen}
           onClick={() => setShareOpen(true)}
