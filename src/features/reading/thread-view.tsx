@@ -1300,18 +1300,15 @@ function FullThread({ thread }: { thread: Thread }) {
 
   return (
     <article ref={articleRef} {...threadLangAttrs(thread)}>
-      {/* Row 1: the back arrow, then the title (wrapping under itself,
-          clear of the arrow), then the keep ribbon top-aligned to
-          the title's first line. Untitled threads carry their meta
-          in this row instead of a title. */}
-      <div className="flex items-start gap-2">
-        <IntentLink
-          href="/"
-          aria-label="back to all threads"
-          className="-ml-3 grid size-11 shrink-0 place-items-center rounded-full text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink"
-        >
-          <ArrowLeft className="size-5" strokeWidth={1.25} aria-hidden="true" />
-        </IntentLink>
+      <IntentLink href="/" className={quietLink}>
+        <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
+        back to all threads
+      </IntentLink>
+
+      {/* The title and the keep ribbon share one row: the title wraps
+          under itself, the ribbon top-aligns to its first line.
+          Untitled threads carry their meta in this row instead. */}
+      <div className="mt-8 flex items-start gap-3">
         {titled ? (
           <h1 className="min-w-0 flex-1 font-serif text-title text-ink">{thread.title}</h1>
         ) : (
