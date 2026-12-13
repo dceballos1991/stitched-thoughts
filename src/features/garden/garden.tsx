@@ -32,6 +32,9 @@ import {
   drawPlant,
   drawVinePlan,
   growthOf,
+  lookById,
+  lookIdOf,
+  placePlant,
   plantBase,
   plantIsAnimating,
   rawGrowthOf,
@@ -39,6 +42,11 @@ import {
   type GardenGeom,
   type GardenPalette,
 } from "./draw";
+import {
+  createGardenRenderer,
+  type GardenRenderer,
+  type ScenePlant,
+} from "./gl/renderer";
 import { speciesForWord, wordFeatures } from "./grow/p8-border";
 import { drawWeavePlan, type WeaveLayout } from "./grow/weave";
 import { planVines } from "./grow/vines";
@@ -185,8 +193,15 @@ export function Garden() {
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
   const groundBandRef = useRef<HTMLDivElement | null>(null);
   const groundCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const groundOverlayRef = useRef<HTMLCanvasElement | null>(null);
+  // Plant renderers (garden-gl): WebGL2 geometry when available, the
+  // Canvas2D brush otherwise. Created lazily on first draw so the GL
+  // context claims the canvas before any 2D context is taken.
+  const rendererRef = useRef<GardenRenderer | null>(null);
+  const groundRendererRef = useRef<GardenRenderer | null>(null);
   const mirrorRef = useRef<HTMLDivElement | null>(null);
   const plantsRef = useRef<Plant[]>([]);
   const textRef = useRef("");
@@ -283,6 +298,35 @@ export function Garden() {
     return () => {
       delete (window as unknown as { __gardenPerf?: GardenPerfStats }).__gardenPerf;
     };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      rendererRef.current?.destroy();
+      groundRendererRef.current?.destroy();
+      rendererRef.current = null;
+      groundRendererRef.current = null;
+    };
+  }, []);
+
+  /** The plant renderer for a canvas, created once (GL context first). */
+  const ensureRenderer = useCallback((canvas: HTMLCanvasElement, isGround: boolean) => {
+    const ref = isGround ? groundRendererRef : rendererRef;
+    if (ref.current !== null) {
+      return ref.current;
+    }
+    const renderer = createGardenRenderer(canvas);
+    ref.current = renderer;
+    if (renderer.kind === "webgl2") {
+      canvas.addEventListener("webglcontextlost", (event) => {
+        event.preventDefault();
+        renderer.handleContextLost?.();
+      });
+      canvas.addEventListener("webglcontextrestored", () => {
+        renderer.handleContextRestored?.();
+      });
+    }
+    return renderer;
   }, []);
 
   /** Debounced quiet persist (this device only), shared by typing and growth. */
@@ -644,6 +688,11 @@ export function Garden() {
   // it); queue/invalidate only poke it through this ref.
   const bakeStepRef = useRef<(() => void) | null>(null);
   const queueBakeRebuild = useCallback(() => {
+    // The GL renderer batches settled plants for free; the bake only
+    // serves the Canvas2D fallback.
+    if (rendererRef.current?.kind === "webgl2") {
+      return;
+    }
     if (bakeTaskRef.current) {
       return;
     }
@@ -944,20 +993,37 @@ export function Garden() {
     }
     const palette = paletteRef.current;
     const sheetRect = sheet.getBoundingClientRect();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const renderer = ensureRenderer(canvas, false);
+    const glMode = renderer.kind === "webgl2";
+    const dpr = Math.min(glMode ? 3 : 2, window.devicePixelRatio || 1);
+    renderer.resize(sheetRect.width, sheetRect.height, dpr);
     const targetW = Math.round(sheetRect.width * dpr);
     const targetH = Math.round(sheetRect.height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
+    // The weave, legacy stones and drift seeds paint on a 2D overlay
+    // stacked over the plant surface (source-over ink: order between
+    // ink layers does not change the pressed result).
+    const overlay = overlayRef.current;
+    if (overlay === null) {
+      return;
     }
-    const ctx = canvas.getContext("2d");
-    if (ctx === null) {
+    if (overlay.width !== targetW || overlay.height !== targetH) {
+      overlay.width = targetW;
+      overlay.height = targetH;
+    }
+    const inkCtx = overlay.getContext("2d");
+    if (inkCtx === null) {
       return;
     }
     const drawStart = performance.now();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, sheetRect.width, sheetRect.height);
+    inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    inkCtx.clearRect(0, 0, sheetRect.width, sheetRect.height);
+    // Canvas2D fallback: the settled bake blits under the live plants
+    // on the same surface the renderer paints.
+    const mainCtx = glMode ? null : canvas.getContext("2d");
+    if (mainCtx !== null) {
+      mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      mainCtx.clearRect(0, 0, sheetRect.width, sheetRect.height);
+    }
     const area = document.getElementById("garden-write");
     const geom = sheetGeom(sheetRect);
     const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
@@ -1018,7 +1084,7 @@ export function Garden() {
         // (garden-tall): the weave never consults the margin plants,
         // so planting a margin plant can never re-root a climber.
         if (!weaveOffRef.current) {
-          drawWeaveCached(ctx, palette, layout, targetW, targetH, dpr, blitTop, blitBottom);
+          drawWeaveCached(inkCtx, palette, layout, targetW, targetH, dpr, blitTop, blitBottom);
         }
       }
     }
@@ -1034,12 +1100,14 @@ export function Garden() {
     if (bakeValidRef.current && bakeSigRef.current !== bakeSigFor(geom, dpr)) {
       invalidateBake();
     }
-    if (bakeValidRef.current) {
+    if (!glMode && bakeValidRef.current) {
       maintainBake(now, geom, targetW, targetH, dpr);
     }
     const bakeHcss =
       bakeCanvas !== null && bakeCanvas.width === targetW ? bakeCanvas.height / dpr : 0;
     if (
+      !glMode &&
+      mainCtx !== null &&
       bakeValidRef.current &&
       bakeCanvas !== null &&
       bakeCanvas.width === targetW &&
@@ -1048,7 +1116,7 @@ export function Garden() {
       const visTop = Math.max(0, blitTop);
       const visBot = Math.min(sheetRect.height, bakeHcss, blitBottom);
       if (visBot > visTop) {
-        ctx.drawImage(
+        mainCtx.drawImage(
           bakeCanvas,
           0,
           visTop * dpr,
@@ -1066,7 +1134,7 @@ export function Garden() {
     if (!vinesOffRef.current && weaveOffRef.current && layout !== null) {
       const totalWords =
         textRef.current.trim() === "" ? 0 : textRef.current.trim().split(/\s+/).length;
-      drawVinePlan(ctx, palette, layout, totalWords, at, {
+      drawVinePlan(inkCtx, palette, layout, totalWords, at, {
         cullTop: visibleTop,
         cullBottom: visibleBottom,
       });
@@ -1079,6 +1147,7 @@ export function Garden() {
     // front row); margin plants paint last, over the foot corners.
     const ordered = orderedForGeom(geom);
     const scheduler = getScheduler();
+    const scenePlants: ScenePlant[] = [];
     let animCount = 0;
     for (const plant of ordered) {
       // Mid-segment now (held partial stages between segments do not
@@ -1145,8 +1214,31 @@ export function Garden() {
       ) {
         continue;
       }
-      drawPlant(ctx, palette, plant, geom, at, false);
+      // Stones and pebbles keep the legacy 2D brush on the overlay;
+      // every grown plant joins the renderer scene (its placement is
+      // the same math the 2D brush uses).
+      if (plant.kind === "stone" || plant.kind === "pebbles") {
+        drawPlant(inkCtx, palette, plant, geom, at, false);
+        continue;
+      }
+      const placed = placePlant(plant, geom, at, false);
+      if (placed !== null) {
+        scenePlants.push({ placement: placed, seed: plant.seed, plant });
+      }
     }
+    const look = lookById();
+    renderer.render(scenePlants, {
+      now: at,
+      timeMs: now,
+      motion: !reducedRef.current,
+      sheetW: geom.w,
+      sheetH: geom.h,
+      ink: palette.ink,
+      palette,
+      geom,
+      look,
+      lookId: lookIdOf(look),
+    });
     const stats = perfStatsRef.current;
     stats.animating = animCount;
     if (animCount > stats.maxAnimating) {
@@ -1167,7 +1259,7 @@ export function Garden() {
       }
     }
     if (!reducedRef.current) {
-      drawDriftSeeds(ctx, palette, driftRef.current, plantsRef.current, geom, now);
+      drawDriftSeeds(inkCtx, palette, driftRef.current, plantsRef.current, geom, now);
     }
     const drawMs = performance.now() - drawStart;
     if (drawMs > perfStatsRef.current.drawMsMax) {
@@ -1175,6 +1267,7 @@ export function Garden() {
     }
   }, [
     drawWeaveCached,
+    ensureRenderer,
     getScheduler,
     invalidateBake,
     maintainBake,
@@ -1199,19 +1292,32 @@ export function Garden() {
     // Size from the canvas itself: the band's safe-area padding is not
     // part of the drawing surface, so plants keep their true height.
     const canvasRect = canvas.getBoundingClientRect();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const renderer = ensureRenderer(canvas, true);
+    const dpr = Math.min(renderer.kind === "webgl2" ? 3 : 2, window.devicePixelRatio || 1);
+    renderer.resize(canvasRect.width, canvasRect.height, dpr);
     const targetW = Math.round(canvasRect.width * dpr);
     const targetH = Math.round(canvasRect.height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-    const ctx = canvas.getContext("2d");
-    if (ctx === null) {
+    const overlay = groundOverlayRef.current;
+    if (overlay === null) {
       return;
     }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, canvasRect.width, canvasRect.height);
+    if (overlay.width !== targetW || overlay.height !== targetH) {
+      overlay.width = targetW;
+      overlay.height = targetH;
+    }
+    const inkCtx = overlay.getContext("2d");
+    if (inkCtx === null) {
+      return;
+    }
+    inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    inkCtx.clearRect(0, 0, canvasRect.width, canvasRect.height);
+    if (renderer.kind !== "webgl2") {
+      const mainCtx = canvas.getContext("2d");
+      if (mainCtx !== null) {
+        mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        mainCtx.clearRect(0, 0, canvasRect.width, canvasRect.height);
+      }
+    }
     const geom: GardenGeom = {
       w: canvasRect.width,
       h: canvasRect.height,
@@ -1229,13 +1335,34 @@ export function Garden() {
     const groundPlants = plantsRef.current
       .filter((plant) => plant.side === "ground")
       .sort((a, b) => (a.seed % 3) - (b.seed % 3));
+    const scenePlants: ScenePlant[] = [];
     for (const plant of groundPlants) {
-      drawPlant(ctx, palette, plant, geom, at, false);
+      if (plant.kind === "stone" || plant.kind === "pebbles") {
+        drawPlant(inkCtx, palette, plant, geom, at, false);
+        continue;
+      }
+      const placed = placePlant(plant, geom, at, false);
+      if (placed !== null) {
+        scenePlants.push({ placement: placed, seed: plant.seed, plant });
+      }
     }
+    const look = lookById();
+    renderer.render(scenePlants, {
+      now: at,
+      timeMs: now,
+      motion: !reducedRef.current,
+      sheetW: geom.w,
+      sheetH: geom.h,
+      ink: palette.ink,
+      palette,
+      geom,
+      look,
+      lookId: lookIdOf(look),
+    });
     if (!reducedRef.current) {
-      drawDriftSeeds(ctx, palette, driftRef.current, plantsRef.current, geom, now);
+      drawDriftSeeds(inkCtx, palette, driftRef.current, plantsRef.current, geom, now);
     }
-  }, []);
+  }, [ensureRenderer]);
 
   /**
    * Rebuild the settled bake in idle slices (wave 8): fully grown,
@@ -2282,6 +2409,11 @@ export function Garden() {
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
+          <canvas
+            ref={overlayRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          />
           <div className="relative z-10 pl-8 pr-4 pb-36 pt-10 sm:px-16 sm:pb-48">
             <div className="relative mx-auto w-full max-w-column">
               <Textarea
@@ -2330,6 +2462,10 @@ export function Garden() {
             <div className="relative h-full w-full">
               <canvas
                 ref={groundCanvasRef}
+                className="garden-ground-fade pointer-events-none absolute inset-x-0 bottom-0 h-96 w-full"
+              />
+              <canvas
+                ref={groundOverlayRef}
                 className="garden-ground-fade pointer-events-none absolute inset-x-0 bottom-0 h-96 w-full"
               />
             </div>
