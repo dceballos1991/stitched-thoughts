@@ -249,7 +249,7 @@ function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
                 <MeterIndicator />
               </MeterTrack>
             </Meter>
-            <span className="font-mono text-micro text-ink-faint">words left</span>
+            
           </Button>
         }
       />
@@ -583,18 +583,12 @@ export function AppHeader(): ReactNode {
             wordmark keeps its air beside 44px targets at 320px. */}
         <Link
           href="/"
-          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-ui text-ink transition-colors duration-quick ease-ink active:text-ink-soft focus-visible:-outline-offset-2 sm:text-title"
+          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-ui text-ink transition-colors duration-quick ease-ink active:text-ink-soft focus-visible:-outline-offset-2 md:text-title"
         >
           Stitched Thoughts
         </Link>
         {!ready ? null : me === null ? (
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
-            <Link
-              href="/garden"
-              className="hidden min-h-11 shrink-0 items-center px-2 font-mono text-meta text-ink-soft decoration-rule-strong underline-offset-4 hover:text-ink hover:underline sm:inline-flex"
-            >
-              word garden
-            </Link>
             <SearchEntry />
             <SoundToggle />
             <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
@@ -603,12 +597,6 @@ export function AppHeader(): ReactNode {
           </div>
         ) : (
           <div className="flex min-w-0 shrink-0 items-center gap-0 sm:gap-4">
-            <Link
-              href="/garden"
-              className="hidden min-h-11 shrink-0 items-center px-2 font-mono text-meta text-ink-soft decoration-rule-strong underline-offset-4 hover:text-ink hover:underline sm:inline-flex"
-            >
-              word garden
-            </Link>
             <SearchEntry />
             {/* b2: below `sm` the spool leaves the bar for the thread
                 row under the hairline (home only, see SpoolThreadLine);
@@ -625,7 +613,7 @@ export function AppHeader(): ReactNode {
               />
             ) : null}
             <div className="flex shrink-0 items-center gap-0 sm:gap-2">
-              <SoundToggle />
+              <SoundToggle showLabel={false} />
               <NotificationsButton />
               <Menu
                 onAction={(value) => {
@@ -636,7 +624,7 @@ export function AppHeader(): ReactNode {
               >
                 <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2" onPointerEnter={() => router.prefetch("/me")} onFocus={() => router.prefetch("/me")} onPointerDown={() => router.prefetch("/me")}>
                   <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
-                  <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
+                  <span className="hidden max-w-24 truncate sm:inline xl:max-w-32">{me.penName}</span>
                 </MenuTrigger>
                 <MenuContent align="end" sideOffset={8}>
                   <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>

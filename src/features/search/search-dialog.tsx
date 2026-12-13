@@ -187,7 +187,7 @@ export function SearchEntry(): ReactNode {
         onFocus={warmIntent}
       >
         <Search className="size-4" aria-hidden="true" />
-        <span aria-hidden="true" className="hidden font-mono text-micro text-ink-faint sm:inline">
+        <span aria-hidden="true" className="hidden font-mono text-micro text-ink-faint xl:inline">
           /
         </span>
       </IconButton>

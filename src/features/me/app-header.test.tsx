@@ -169,9 +169,10 @@ describe("AppHeader words left", () => {
       expect(meter.tabIndex).toBe(-1);
     }
     expect(barMeter?.textContent).toContain("77");
-    /* The bar meter carries its "words left" caption; the thread row
-       carries the count sentence with its period. */
-    expect(screen.getByText("words left")).toBeTruthy();
+    /* The bar meter is the number and its track (no caption: the
+       column has no room for it, and the popover explains); the thread
+       row carries the count sentence with its period. */
+    expect(screen.queryByText("words left")).toBeNull();
     expect(screen.getByText("77 words left.")).toBeTruthy();
     const spoolButtons = screen.getAllByRole("button", { name: /your spool/ });
     expect(spoolButtons).toHaveLength(2);
@@ -794,6 +795,10 @@ describe("AppHeader account", () => {
   it("offers sign in when signed out and opens the dialog", async () => {
     renderHeader(makeClient(baseState({ me: null })));
     expect(screen.queryByRole("meter")).toBeNull();
+    /* Signed out the bar has room: the sound control keeps its short
+       label from sm up. */
+    const signedOutSound = screen.getByRole("button", { name: /^sound:/ });
+    expect(signedOutSound.querySelector("span[aria-hidden]")?.className).toContain("sm:inline");
     expect(screen.queryByRole("button", { name: /notifications/ })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "sign in" }));
@@ -907,7 +912,7 @@ describe("AppHeader narrow-width structure", () => {
     expect(wordmark.className).not.toContain("flex-wrap");
     expect(wordmark.className).toContain("text-ui");
     expect(wordmark.className).not.toContain("text-meta");
-    expect(wordmark.className).toContain("sm:text-title");
+    expect(wordmark.className).toContain("md:text-title");
     /* The trigger is named by the pen name at every width; the name
        shows from sm, an account mark below it. */
     const accountTrigger = screen.getByRole("button", { name: "late_ferry" });
@@ -917,12 +922,12 @@ describe("AppHeader narrow-width structure", () => {
     expect(nameLabel?.className).toContain("sm:inline");
     expect(accountTrigger.querySelector("svg")?.getAttribute("class")).toContain("sm:hidden");
     /* The sound control sits in the header bar at every width,
-       signed in or out (W1): icon only below sm, short label at sm. */
+       signed in or out (W1). Signed in, the bar keeps inside the
+       reading column, so it is the icon alone (its sway hint invites). */
     const soundButton = screen.getByRole("button", { name: "sound: no sound." });
     const shortLabel = soundButton.querySelector("span[aria-hidden]");
     expect(shortLabel?.textContent).toBe("sound off.");
-    expect(shortLabel?.className).toContain("hidden");
-    expect(shortLabel?.className).toContain("sm:inline");
+    expect(shortLabel?.className).toBe("hidden");
   });
 
   it("names the unread count on the bell and labels the popover by its caption", async () => {

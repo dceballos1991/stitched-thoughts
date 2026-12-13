@@ -37,7 +37,16 @@ export const SOUND_SHORT_LABELS: Record<SoundSetting, string> = {
 
 const SOUND_CHOICES: SoundSetting[] = ["off", "sounds", "music"];
 
-export function SoundToggle({ className }: { className?: string }) {
+export function SoundToggle({
+  className,
+  showLabel = true,
+}: {
+  className?: string;
+  /** The short "sound off." label beside the icon from sm up. The
+   *  signed-in desktop bar has no room for it inside the column, so
+   *  it shows the icon alone (with its sway hint). */
+  showLabel?: boolean;
+}) {
   const { play, setting, setSetting, hasExplicitSetting } = useSound();
   /* The one-time invitation: sway only before the first choice, ever. */
   const hint = setting === "off" && !hasExplicitSetting;
@@ -72,7 +81,7 @@ export function SoundToggle({ className }: { className?: string }) {
             <span className={hint ? "inline-flex origin-top animate-sound-hint motion-reduce:animate-none" : "inline-flex"}>
               <SoundBellIcon muted={setting === "off"} music={setting === "music"} className="size-5" aria-hidden="true" />
             </span>
-            <span className="hidden sm:inline" aria-hidden="true">
+            <span className={showLabel ? "hidden sm:inline" : "hidden"} aria-hidden="true">
               {SOUND_SHORT_LABELS[setting]}
             </span>
           </Button>
