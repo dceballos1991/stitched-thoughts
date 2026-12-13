@@ -786,6 +786,7 @@ describe("AppHeader account", () => {
     expect(screen.getByText("no days kept yet.")).toBeTruthy();
     expect((await screen.findByText("word garden")).closest("a")?.getAttribute("href")).toBe("/garden");
     expect((await screen.findByText("settings")).closest("a")?.getAttribute("href")).toBe("/settings");
+    expect((await screen.findByText("about")).closest("a")?.getAttribute("href")).toBe("/about");
     /* Nothing else competes: no section jumps remain. */
     expect(screen.queryByText("kept days")).toBeNull();
     expect(screen.queryByText("your hand")).toBeNull();
@@ -808,6 +809,8 @@ describe("AppHeader account", () => {
     const signedOutSound = screen.getByRole("button", { name: /^sound:/ });
     expect(signedOutSound.querySelector("span[aria-hidden]")?.className).toContain("sm:inline");
     expect(screen.queryByRole("button", { name: /notifications/ })).toBeNull();
+    /* The about walkthrough sits quietly beside sign in. */
+    expect(screen.getByRole("link", { name: "about." }).getAttribute("href")).toBe("/about");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "sign in" }));
     expect(await screen.findByText("choose a pen name")).toBeTruthy();

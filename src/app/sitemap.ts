@@ -42,6 +42,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = SITE_URL;
   return [
     { url: `${base}/`, priority: 1 },
+    { url: `${base}/about`, priority: 0.5 },
     { url: `${base}/privacy`, priority: 0.5 },
     { url: `${base}/safety`, priority: 0.5 },
     { url: `${base}/terms`, priority: 0.5 },
