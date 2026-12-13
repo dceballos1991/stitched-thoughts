@@ -92,6 +92,18 @@ export function Providers({ mode, children }: { mode: ClientMode; children: Reac
       httpClient.dispose();
       setSimMode(true);
       setClient(loaded);
+      // Warm the search index on idle (perf item 5): pre-folding the
+      // sim corpus once, off the first-paint path, so the first
+      // keystroke never pays the build. A search opened earlier
+      // builds lazily on its first query (same epoch cache).
+      const warmSearch = (): void => {
+        if (!cancelled) loaded.warmSearchIndex();
+      };
+      if (typeof requestIdleCallback === "function") {
+        requestIdleCallback(warmSearch, { timeout: 4000 });
+      } else {
+        setTimeout(warmSearch, 1200);
+      }
     })();
     return () => {
       // Root providers never truly unmount in the app; this cleanup

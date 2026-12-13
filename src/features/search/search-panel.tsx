@@ -6,7 +6,15 @@
 // aria-activedescendant names the row), Enter opens the row or submits
 // the words, Escape closes the sheet (the dialog owns that) or clears
 // the page. A screen-reader-only line announces the result count.
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { parseSearch } from "@/domain/rules";
 import { useStitched } from "@/data/provider";
 import { Button, Input, Toggle } from "@/ui";
@@ -52,7 +60,7 @@ export function SearchPanel({
 }: SearchPanelProps): ReactNode {
   const seed = useStitched((state) => state.seed);
   const readLanguages = useStitched((state) => state.readLanguages);
-  const { results, loading, failed } = useSearchResults({
+  const { results, staleResults, stale, loading, failed } = useSearchResults({
     query,
     allLanguages,
     enabled,
@@ -86,15 +94,20 @@ export function SearchPanel({
     setActiveRow({ key: requestKey, index: -1 });
   }
   const activeIndex = activeRow.key === requestKey ? activeRow.index : -1;
-  const setActiveIndex = (next: number | ((current: number) => number)): void => {
-    setActiveRow((prev) => ({
-      key: requestKey,
-      index:
-        typeof next === "function"
-          ? next(prev.key === requestKey ? prev.index : -1)
-          : next,
-    }));
-  };
+  // Stable per request (item 10): memoized result rows keep their
+  // identity across keystrokes while the same answers paint.
+  const setActiveIndex = useCallback(
+    (next: number | ((current: number) => number)): void => {
+      setActiveRow((prev) => ({
+        key: requestKey,
+        index:
+          typeof next === "function"
+            ? next(prev.key === requestKey ? prev.index : -1)
+            : next,
+      }));
+    },
+    [requestKey],
+  );
   const rowIds = useMemo(
     () => (results !== null ? flatRowIds(results, variant, idPrefix, query) : []),
     [results, variant, idPrefix, query],
@@ -181,6 +194,12 @@ export function SearchPanel({
   const hasRows =
     results !== null &&
     (results.writers.length > 0 || results.tags.length > 0 || results.threads.length > 0);
+  const hasStaleRows =
+    stale &&
+    staleResults !== null &&
+    (staleResults.writers.length > 0 ||
+      staleResults.tags.length > 0 ||
+      staleResults.threads.length > 0);
   const showMore =
     variant === "page" &&
     onLoadMore !== undefined &&
@@ -243,6 +262,23 @@ export function SearchPanel({
         </p>
       ) : failed ? (
         <p className="px-2 font-mono text-ui text-ink-soft">something went wrong. try again.</p>
+      ) : results === null && hasStaleRows && staleResults !== null ? (
+        // Previous answer, dimmed and inert, while the new words are
+        // in flight (item 4): never blank, never activatable — rowIds
+        // above derive from the settled current results only (empty
+        // here), so arrows/Enter cannot touch these rows.
+        <ResultsGroups
+          results={staleResults}
+          variant={variant}
+          query={query}
+          truncated={truncated}
+          idPrefix={idPrefix}
+          listId={listId}
+          activeIndex={-1}
+          onActivate={setActiveIndex}
+          onNavigate={onNavigate}
+          stale
+        />
       ) : results === null ? (
         <p className="px-2 font-mono text-meta text-ink-faint">searching.</p>
       ) : !hasRows ? (

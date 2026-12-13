@@ -422,6 +422,111 @@ describe("http client", () => {
     expect(client.getUnreadCount()).toBe(0);
   });
 
+  it("caches search by exact query and probes synchronously (perf item 2)", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    const found = { writers: [{ penName: "marrow", handMark: null }], tags: [], threads: [] };
+    let calls = 0;
+    transport.search = async () => {
+      calls += 1;
+      return found;
+    };
+    expect(client.cachedSearch?.({ q: "harbour" })).toBeNull();
+    await expect(client.search({ q: "harbour" })).resolves.toEqual(found);
+    await expect(client.search({ q: "harbour" })).resolves.toEqual(found);
+    expect(calls).toBe(1);
+    expect(client.cachedSearch?.({ q: "harbour" })).toEqual(found);
+    // A different language scope is a different cache key.
+    await client.search({ q: "harbour", allLanguages: true });
+    expect(calls).toBe(2);
+    expect(client.cachedSearch?.({ q: "harbour", allLanguages: true })).toEqual(found);
+    expect(client.cachedSearch?.({ q: "harbour" })).toEqual(found);
+  });
+
+  it("shares one suggestTags call across concurrent and repeat prefixes (item 2)", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    let calls = 0;
+    transport.suggestTags = async (prefix) => {
+      calls += 1;
+      return [`${prefix}-tag`];
+    };
+    const [first, second] = await Promise.all([client.suggestTags(""), client.suggestTags("")]);
+    expect(first).toEqual(["-tag"]);
+    expect(second).toEqual(["-tag"]);
+    expect(calls).toBe(1);
+    await client.suggestTags("");
+    expect(calls).toBe(1);
+    await client.suggestTags("har");
+    expect(calls).toBe(2);
+  });
+
+  it("never caches a failed search (item 2)", async () => {
+    const state: FakeState = { me: null, poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    let calls = 0;
+    transport.search = async () => {
+      calls += 1;
+      if (calls === 1) throw Object.assign(new Error("too many"), { status: 429 });
+      return { writers: [], tags: [], threads: [] };
+    };
+    await expect(client.search({ q: "x" })).rejects.toMatchObject({ code: "rate-limited" });
+    await expect(client.search({ q: "x" })).resolves.toEqual({ writers: [], tags: [], threads: [] });
+    expect(calls).toBe(2);
+    expect(client.cachedSearch?.({ q: "x" })).toEqual({ writers: [], tags: [], threads: [] });
+  });
+
+  it("wipes search caches on identity change and on reader-filter change (item 2)", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    let calls = 0;
+    transport.search = async () => {
+      calls += 1;
+      return { writers: [], tags: [], threads: [] };
+    };
+    await client.search({ q: "harbour" });
+    expect(calls).toBe(1);
+    // Same identity, same reader filters: the cached answer stands.
+    await client.toggleFollow("sabel");
+    await client.search({ q: "harbour" });
+    expect(calls).toBe(1);
+    // Same identity, new read languages: reader-filtered rows must
+    // not survive — the cache wipes even though the account did not
+    // change.
+    state.me = makeMe({ readLanguages: ["es"] });
+    await client.toggleFollow("sabel");
+    await client.search({ q: "harbour" });
+    expect(calls).toBe(2);
+    // Identity change wipes through the private-cache wipe.
+    state.me = makeMe({ id: "writer-b", penName: "sabel", readLanguages: ["es"] });
+    await client.toggleFollow("sabel");
+    await client.search({ q: "harbour" });
+    expect(calls).toBe(3);
+  });
+
+  it("bounds the search cache to the most recent queries (LRU, item 2)", async () => {
+    const state: FakeState = { me: makeMe(), poll: emptyPoll(), thread: null, stats: null };
+    const { client, transport } = makeClient(state);
+    await client.start();
+    let calls = 0;
+    transport.search = async () => {
+      calls += 1;
+      return { writers: [], tags: [], threads: [] };
+    };
+    for (let i = 0; i <= 50; i += 1) {
+      await client.search({ q: `q${i}` });
+    }
+    expect(calls).toBe(51);
+    await client.search({ q: "q50" }); // most recent: still resident
+    expect(calls).toBe(51);
+    await client.search({ q: "q0" }); // evicted: fetched again
+    expect(calls).toBe(52);
+  });
+
   it("snapshot recursive scan finds no ownerPenName/keepsBy/rank/keepCount keys", async () => {
     const state: FakeState = {
       me: makeMe(),

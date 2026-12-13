@@ -178,6 +178,15 @@ export type StitchedClient = {
    */
   search(query: SearchQuery): Promise<SearchResults>;
   /**
+   * Synchronous probe of the client's query cache (perf item 2/3):
+   * the settled results for this exact query when a previous answer
+   * is already in memory, else null. Lets the search hook paint a
+   * repeat query (backspace, overshoot correction) without waiting
+   * out the debounce. Optional: clients without a query cache (the
+   * simulator answers from its snapshot index instead) omit it.
+   */
+  cachedSearch?(query: SearchQuery): SearchResults | null;
+  /**
    * Paged reads (D-34 projections; transports land in plans 06/07/08).
    * Cursors are opaque strings; `nextCursor` is null at the end.
    * Facade state (`threads`, notifications, drafts) stays for the
