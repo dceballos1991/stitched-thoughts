@@ -22,7 +22,6 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
   Text,
-  Toggle,
   cx,
   useSoundOptional,
   useToast,
@@ -38,9 +37,9 @@ import { forkRailFromThread } from "./fork-rail";
 import { WallSheet } from "./wall-sheet";
 import { DeferredMount } from "./deferred-mount";
 import { ThreadBody } from "./thread-body";
-import { KeepRibbon } from "./keep-ribbon";
+import { KeepRibbon, ribbonReservation } from "./keep-ribbon";
 
-export { KeepRibbon };
+export { KeepRibbon, ribbonReservation };
 import { FORM_LABELS, ago, cardStitches, errorToastCopy, handCount, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel, threadLangAttrs } from "./format";
 import { ForkChooser } from "./strands/fork-chooser";
 import {
@@ -392,28 +391,6 @@ function hasTitle(thread: Thread): boolean {
 }
 
 /**
- * Where the hanging ribbon (KeepRibbon below) needs its space held
- * clear of the text on a card. The ribbon is a fixed 44×48px box at
- * `right-3` in both states (only its fill changes — no layout ever
- * shifts); a titled card's title reserves the right edge (`pr-12`)
- * and the ribbon's tail only just reaches the body below it. Untitled
- * cards have no title row — the ribbon would sit on the first text
- * line — so the first text block carries a float spacer instead
- * (`data-ribbon-spacer`, h-12 × w-14 + ml-2: the first ~two lines
- * wrap clear of the ribbon and the measure below is untouched):
- * in the daily-line head when one stands first, else in the first
- * stitch. Signed out there is no ribbon and no reservation.
- */
-export function ribbonReservation(thread: Thread, me: Me | null, titled: boolean) {
-  const headPresent = thread.dailyLineHead !== null && thread.dailyLineHead !== "";
-  const kept = me !== null && me.keeps.includes(thread.id);
-  return {
-    head: me !== null && !titled && headPresent,
-    body: me !== null && !headPresent && (!titled || kept),
-  };
-}
-
-/**
  * The closing colophon of a knotted thread (docs/HAND-MARK.md): a quiet
  * "hands" micro label, then every named hand in order of first appearance
  * with the mark pinned at their last named stitch here. Writers without a
@@ -602,7 +579,7 @@ function CardThread({ thread }: { thread: Thread }) {
   const reason = !gate.ok && (gate.reason === "twice-in-row" || gate.reason === "max-per-hand") ? gate.reason : null;
   const titled = hasTitle(thread);
   const totalStitches = visible.length;
-  const ribbonReserve = ribbonReservation(thread, me, titled);
+  const ribbonReserve = ribbonReservation(thread, me);
 
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
      footer row (meta left, actions right), then the faint tags row.

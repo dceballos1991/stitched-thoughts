@@ -102,7 +102,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe("the keep ribbon (wave 2b)", () => {
+describe("the keep ribbon (keep-k1 GROW)", () => {
   it("hangs an outlined ribbon at the card's top right, named and pressed-state true to the thread", () => {
     renderWith(makeState(), <ThreadView thread={makeThread()} variant="card" />);
     const ribbon = screen.getByRole("button", { name: "keep The tide was turning" });
@@ -113,23 +113,36 @@ describe("the keep ribbon (wave 2b)", () => {
     expect(ribbon.className).toContain("z-10");
     expect(ribbon.className).toContain("top-0");
     expect(ribbon.className).toContain("right-3");
-    /* Fixed box in both states: only the fill animates, so a keep
-       press can never shift the layout around the ribbon. */
-    expect(ribbon.className).toContain("h-12");
+    /* Fixed 44x44 box in both states: only the clipped fill layers
+       inside it change, so a keep press can never shift the layout
+       around the ribbon. The ribbon itself may overflow the box
+       (overflow visible) without touching any layout box. */
+    expect(ribbon.className).toContain("h-11");
     expect(ribbon.className).toContain("w-11");
+    expect(ribbon.className).toContain("overflow-visible");
     expect(ribbon.className).toContain("hover:bg-transparent");
     expect(ribbon.className).toContain("active:bg-transparent");
     expect(ribbon.className).not.toContain("opacity-");
-    const glyph = ribbon.querySelector("svg");
-    expect(glyph).toBeTruthy();
-    expect(glyph?.className.baseVal ?? "").toContain("fill-paper-raised");
-    expect(glyph?.className.baseVal ?? "").toContain("h-12");
-    expect(glyph?.className.baseVal ?? "").toContain("keep-ribbon-glyph");
+    /* The overflow layer never takes the clicks its tail covers. */
+    const wrap = ribbon.querySelector("[data-keep-ribbon]");
+    expect(wrap?.className).toContain("pointer-events-none");
+    expect(wrap?.className).toContain("overflow-visible");
+    /* Unkept: the short outline tab shows; the long ink fill sits
+       clipped shut above it, ready to grow. */
+    const outline = ribbon.querySelector<SVGSVGElement>("[data-keep-outline]");
+    expect(outline?.className.baseVal ?? "").toContain("fill-paper-raised");
+    expect(outline?.className.baseVal ?? "").toContain("text-rule-strong");
+    expect(outline?.className.baseVal ?? "").toContain("h-7");
+    const fill = ribbon.querySelector<SVGSVGElement>("[data-keep-fill]");
+    expect(fill?.getAttribute("data-kept")).toBe("false");
+    expect(fill?.className.baseVal ?? "").toContain("keep-ribbon-fill");
+    expect(fill?.className.baseVal ?? "").toContain("fill-ink");
+    expect(fill?.className.baseVal ?? "").toContain("h-12");
     /* The ribbon is the only keep control: the footer placement is gone. */
     expect(screen.getAllByRole("button", { name: /^(keep|kept)/ })).toHaveLength(1);
   });
 
-  it("fills in ink and hangs lower when kept, through the same toggle call", async () => {
+  it("grows the long ink fill over the outline when kept, through the same toggle call", async () => {
     const user = userEvent.setup();
     const client = renderWith(makeState(), <ThreadView thread={makeThread()} variant="card" />);
     const toggleKeep = vi.spyOn(client, "toggleKeep");
@@ -139,14 +152,37 @@ describe("the keep ribbon (wave 2b)", () => {
     expect(toggleKeep).toHaveBeenCalledWith("open-1");
     const kept = screen.getByRole("button", { name: "kept" });
     expect(kept.getAttribute("title")).toBe("kept");
-    const glyph = kept.querySelector("svg");
-    expect(glyph?.className.baseVal ?? "").toContain("fill-ink");
-    /* Same fixed height as unkept: the fill swept, the box never grew. */
-    expect(glyph?.className.baseVal ?? "").toContain("h-12");
-    /* The keep press pops (transform only) — and only that press does. */
-    await waitFor(() =>
-      expect(kept.querySelector("svg")?.className.baseVal ?? "").toContain("keep-ribbon-pop"),
+    /* The fill layer opens (data-kept drives the clip-path reveal in
+       globals.css); the button box is still the same 44x44. */
+    const fill = kept.querySelector<SVGSVGElement>("[data-keep-fill]");
+    expect(fill?.getAttribute("data-kept")).toBe("true");
+    expect(fill?.className.baseVal ?? "").toContain("fill-ink");
+    expect(fill?.className.baseVal ?? "").toContain("h-12");
+    expect(kept.className).toContain("h-11");
+    expect(kept.className).toContain("w-11");
+    /* The short outline tab stays beneath the fill (it is what the
+       un-keep hands back to); no pop animation remains. */
+    expect(kept.querySelector("[data-keep-outline]")).toBeTruthy();
+    expect(kept.querySelector(".keep-ribbon-pop")).toBeNull();
+  });
+
+  it("shrinks back to the short outline when un-kept, with no pop", async () => {
+    const user = userEvent.setup();
+    renderWith(
+      makeState({ me: makeMe({ keeps: ["open-1"] }) }),
+      <ThreadView thread={makeThread()} variant="card" />,
     );
+    const kept = screen.getByRole("button", { name: "kept" });
+    await user.click(kept);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "keep The tide was turning" }).getAttribute("aria-pressed")).toBe(
+        "false",
+      ),
+    );
+    const unkept = screen.getByRole("button", { name: "keep The tide was turning" });
+    expect(unkept.querySelector("[data-keep-fill]")?.getAttribute("data-kept")).toBe("false");
+    expect(unkept.querySelector("[data-keep-outline]")).toBeTruthy();
+    expect(unkept.querySelector(".keep-ribbon-pop")).toBeNull();
   });
 
   it("reads kept from the first render on a kept thread", () => {
@@ -157,6 +193,9 @@ describe("the keep ribbon (wave 2b)", () => {
     const ribbon = screen.getByRole("button", { name: "kept" });
     expect(ribbon.getAttribute("aria-pressed")).toBe("true");
     expect(ribbon.querySelector("svg")?.className.baseVal ?? "").toContain("fill-ink");
+    /* Settled from the first render: the fill opens without needing
+       a press (no transition runs on mount). */
+    expect(ribbon.querySelector("[data-keep-fill]")?.getAttribute("data-kept")).toBe("true");
   });
 
   it("hangs at the first line when the card is untitled", () => {
@@ -194,15 +233,30 @@ describe("the keep ribbon (wave 2b)", () => {
     expect(document.querySelector("[data-stitch-text] [data-ribbon-spacer]")).toBeNull();
   });
 
-  it("needs no spacer under a title while unkept, but holds the first stitch clear once kept", () => {
+  it("holds the first stitch clear under a title in both ribbon states, so keep never reflows it", () => {
+    /* The reservation is sign-in-only (ribbonReservation): the
+       spacer stands unkept and kept alike, so pressing keep can
+       never add it and shift the lines around the ribbon. */
     renderWith(makeState(), <ThreadView thread={makeThread()} variant="card" />);
-    expect(document.querySelector("[data-ribbon-spacer]")).toBeNull();
+    expect(document.querySelector("[data-stitch-text] [data-ribbon-spacer]")).not.toBeNull();
     cleanup();
     renderWith(
       makeState({ me: makeMe({ keeps: ["open-1"] }) }),
       <ThreadView thread={makeThread()} variant="card" />,
     );
     expect(document.querySelector("[data-stitch-text] [data-ribbon-spacer]")).not.toBeNull();
+  });
+
+  it("holds the daily-line head clear under a title too, in both ribbon states", () => {
+    renderWith(
+      makeState(),
+      <ThreadView
+        thread={makeThread({ dailyLineId: "en-001", dailyLineHead: "tank nine held the light" })}
+        variant="card"
+      />,
+    );
+    expect(document.querySelector("[data-daily-line-head] [data-ribbon-spacer]")).not.toBeNull();
+    expect(document.querySelector("[data-stitch-text] [data-ribbon-spacer]")).toBeNull();
   });
 
   it("reserves nothing signed out, when there is no ribbon", () => {
@@ -219,6 +273,9 @@ describe("the keep ribbon (wave 2b)", () => {
     /* In the header's first row, in flow beside the title. */
     expect(ribbon.className).toContain("relative");
     expect(ribbon.className).not.toContain("absolute");
+    /* The same fixed 44x44 box as on cards. */
+    expect(ribbon.className).toContain("h-11");
+    expect(ribbon.className).toContain("w-11");
     /* One ribbon only: the action row's old word toggle is gone. */
     expect(screen.getAllByRole("button", { name: /^(keep|kept)/ })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /^keep$/ })).toBeNull();

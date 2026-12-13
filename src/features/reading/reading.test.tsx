@@ -1268,7 +1268,8 @@ describe("share placement", () => {
     expect(invite.className).toContain("min-h-11");
     expect(invite.className).toContain("px-0");
     const keep = screen.getByRole("button", { name: "keep Invite me in" });
-    expect(keep.className).toContain("h-12");
+    /* keep-k1: the keep button is the fixed 44x44 touch box. */
+    expect(keep.className).toContain("h-11");
     expect(keep.className).toContain("w-11");
   });
 });
