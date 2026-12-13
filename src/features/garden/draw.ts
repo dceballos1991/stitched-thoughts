@@ -1470,6 +1470,7 @@ export function drawPlant(
   if (growth <= 0.01) {
     return;
   }
+  const tall = geom.tall === true;
   const unit = geom.unit;
   const base = plantBase(plant, geom);
   const hasWord = typeof plant.word === "string" && plant.word.trim() !== "";
@@ -1551,6 +1552,10 @@ export function drawPlant(
     if (narrowGutter) {
       inkScale *= 0.9;
     }
+    if (tall) {
+      // tall canopies overlap along the gutter; keep the stack pale
+      inkScale *= 0.82;
+    }
   }
   let zoneScale = 1;
   if (footFallback) {
@@ -1567,7 +1572,6 @@ export function drawPlant(
   // many lines — with the extra length carried by vertical stretch
   // of stem spacing plus a larger unit, so leaves stay leaf-sized.
   // Exports/specimens keep the composed border heights.
-  const tall = geom.tall === true;
   let layerBasePx =
     grown.layer === "back" ? (tall ? 205 : 112) : grown.layer === "front" ? (tall ? 125 : 66) : tall ? 170 : 92;
   if (plant.side === "ground" && geom.ground === true && !tall) {
@@ -1577,9 +1581,10 @@ export function drawPlant(
   const effTier = tierForPlant(plant, now);
   let unitPx = layerBasePx * unit * effTier * zoneScale * layerScale;
   // Wide-margin plants step down a touch: at full border size their
-  // canopies span five lines and tangle into the neighbours.
+  // canopies span five lines and tangle into the neighbours. Tall
+  // canopies step down further or they merge into one dark thicket.
   if ((plant.side === "left" || plant.side === "right") && !narrowGutter && !footFallback) {
-    unitPx *= 0.85;
+    unitPx *= tall ? 0.62 : 0.85;
   }
   if (narrowGutter) {
     // Phone margins span lines now (garden-v2): 2-4 lines tall by
@@ -1646,11 +1651,14 @@ export function drawPlant(
       unitPx *= Math.min(1, Math.max(0.22, avail / gh));
     }
   }
-  // never grow through the header band
-  const minTop = geom.ground === true ? 3 * unit : (geom.topPad ?? 14 * unit);
+  // never grow through the header band (tall plants may use most of
+  // the pad and keep a higher shrink floor, or a plant rooted near
+  // the first line crushes into a dark knot)
+  const minTop =
+    geom.ground === true ? 3 * unit : tall ? 10 * unit : (geom.topPad ?? 14 * unit);
   const fullH = grown.height * unitPx * stretchY;
   if (baseY - fullH < minTop && fullH > 0) {
-    unitPx *= Math.min(1, Math.max(0.25, (baseY - minTop) / fullH));
+    unitPx *= Math.min(1, Math.max(tall ? 0.38 : 0.25, (baseY - minTop) / fullH));
   }
   // Phone gutter plants lean a touch toward the text, like herbs
   // reaching for the light over the column edge. The clamp below

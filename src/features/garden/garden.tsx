@@ -1861,8 +1861,10 @@ export function Garden() {
         } else {
           side = rand() < 0.5 ? "left" : "right";
           // Tall margin plants span many lines: same-side roots keep
-          // eight lines clear so canopies layer instead of tangling.
-          if (!light && crowdedOn(side, 8)) {
+          // twelve lines clear (six for the light bud/seedhead kinds)
+          // so canopies layer instead of tangling into a dark column.
+          const crowdWindow = light ? 6 : 12;
+          if (crowdedOn(side, crowdWindow)) {
             // Breathing room: a crowded line matures its neighbour
             // here instead of zigzagging, so margins stay clusters
             // with gaps while the garden keeps evolving.
@@ -1872,7 +1874,7 @@ export function Garden() {
             }
             const other: PlantSide = side === "left" ? "right" : "left";
             const otherCrowded = [...plantsRef.current, ...fresh].some(
-              (plant) => plant.side === other && Math.abs(plant.line - at.line) <= 8,
+              (plant) => plant.side === other && Math.abs(plant.line - at.line) <= crowdWindow,
             );
             // Both margins are full at this line: mostly mature, so
             // the foot stays a border rather than a hedge.
