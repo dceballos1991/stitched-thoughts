@@ -29,7 +29,7 @@ export function HoverCardTrigger({ className, ...props }: HoverCardTriggerProps)
     <SdkHoverCardTrigger
       {...props}
       className={cx(
-        "cursor-pointer text-ink underline decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink hover:decoration-ink active:decoration-ink",
+        "cursor-pointer text-ink underline decoration-1 decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink hover:decoration-ink hover:decoration-2 active:decoration-ink active:decoration-2",
         className,
       )}
     />

@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useClient, useStitched } from "@/data/provider";
-import { cx, Toggle, useSoundOptional, useToast } from "@/ui";
+import { Glyph, cx, Toggle, useSoundOptional, useToast } from "@/ui";
 import { errorToastCopy } from "@/features/reading/format";
 
 /**
@@ -19,7 +19,7 @@ export function PenNameLink(props: { penName: string; className?: string }): Rea
     <Link
       href={`/w/${encodeURIComponent(props.penName)}`}
       className={cx(
-        "text-thread underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline",
+        "tx-action text-thread decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink focus-visible:underline",
         props.className,
       )}
     >
@@ -43,7 +43,7 @@ export function FollowButton(props: { penName: string }): ReactNode {
   return (
     <Toggle
       sound={false}
-      className="-ml-3 underline decoration-rule-strong underline-offset-4 hover:underline data-pressed:border-transparent data-pressed:bg-transparent data-pressed:text-ink data-pressed:hover:text-ink"
+      className="-ml-3 px-3 data-pressed:border-transparent data-pressed:bg-transparent data-pressed:text-ink data-pressed:hover:text-ink"
       pressed={following}
       onPressedChange={async (next) => {
         try {
@@ -54,6 +54,7 @@ export function FollowButton(props: { penName: string }): ReactNode {
         }
       }}
     >
+      <Glyph name={following ? "check" : "plus"} />
       {following ? "following" : "follow"}
     </Toggle>
   );

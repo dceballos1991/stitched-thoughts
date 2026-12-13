@@ -35,6 +35,7 @@ import type { FeedCard, HandMark, Thread } from "@/domain/types";
 import type { PrivateStats } from "@/data/client";
 import {
   Button,
+  Glyph,
   Textarea,
   Select,
   SelectContent,
@@ -43,6 +44,10 @@ import {
   SelectTrigger,
   SelectValue,
   Text,
+  cx,
+  navActionClassName,
+  textActionClassName,
+  textActionRuledClassName,
   useToast,
 } from "@/ui";
 // Server Actions wired directly from this surface (plan 14b step 7
@@ -331,8 +336,9 @@ export function SessionsControl(): ReactNode {
                   <Text variant="meta">{passkey.name ?? "passkey"}</Text>
                   <Button
                     type="button"
-                    variant="quiet"
+                    variant="danger"
                     size="sm"
+                    glyph="x"
                     disabled={busy}
                     onClick={() => void removePasskey(passkey.id)}
                   >
@@ -347,6 +353,7 @@ export function SessionsControl(): ReactNode {
               type="button"
               variant="secondary"
               size="sm"
+              glyph="plus"
               disabled={busy}
               onClick={() => void addPasskey()}
             >
@@ -388,14 +395,15 @@ export function HandMarkControl({ mark }: { mark: HandMark | null }): ReactNode 
           : "no hand mark yet. draw a small mark and it signs your named stitches, your page, and the colophon."}
       </Text>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(true)}>
+        <Button type="button" variant="secondary" size="sm" glyph="pencil" onClick={() => setOpen(true)}>
           {mark ? "redraw" : "draw your hand mark"}
         </Button>
         {mark ? (
           <Button
             type="button"
-            variant="quiet"
+            variant="danger"
             size="sm"
+            glyph="x"
             disabled={busy}
             onClick={() => void remove()}
           >
@@ -515,7 +523,7 @@ export function ProfileNoteControl(): ReactNode {
           >
             save
           </Button>
-          <Button type="button" variant="quiet" size="sm" disabled={busy} onClick={cancel}>
+          <Button type="button" variant="muted" size="sm" disabled={busy} onClick={cancel}>
             cancel
           </Button>
           {problem !== null || remaining <= 60 ? (
@@ -533,7 +541,7 @@ export function ProfileNoteControl(): ReactNode {
       <button
         type="button"
         onClick={open}
-        className="inline-flex min-h-11 items-center self-start font-serif text-piece italic text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink-soft hover:underline"
+        className={cx(textActionRuledClassName("self-start text-ink-soft hover:text-ink"), "font-serif text-piece italic")}
       >
         a note for your readers.
       </button>
@@ -634,8 +642,8 @@ function anonMeta(thread: Thread, now: string): string {
   return parts.join(" · ");
 }
 
-const quietLink =
-  "inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+/* btn-final roles: /me footers are role-6 nav doors; the
+   empty-record door below is role 3 ink (textActionClassName). */
 
 export function MePage(): ReactNode {
   const client = useClient();
@@ -792,7 +800,8 @@ export function MePage(): ReactNode {
           </div>
         </div>
         <footer className="flex items-center justify-between gap-4 border-t border-rule pt-6">
-          <Link href="/settings" className={quietLink}>
+          <Link href="/settings" className={navActionClassName()}>
+            <Glyph name="arrow-right" />
             settings.
           </Link>
           <Text variant="meta" className="text-ink-faint">
@@ -869,6 +878,7 @@ export function MePage(): ReactNode {
             <Button
               type="button"
               variant="primary"
+              glyph="pencil"
               className="min-h-11 shrink-0 self-start sm:self-auto"
               onClick={() => setHandOpen(true)}
             >
@@ -892,7 +902,8 @@ export function MePage(): ReactNode {
         {kept.total === 0 ? (
           <div className="flex flex-col items-start gap-2">
             <EmptyLine>one stitch today keeps the day.</EmptyLine>
-            <Link href="/" className={quietLink}>
+            <Link href="/" className={textActionClassName()}>
+              <Glyph name="plus" />
               start a thread.
             </Link>
           </div>
@@ -1044,7 +1055,8 @@ export function MePage(): ReactNode {
       </section>
 
       <footer className="flex items-center justify-between gap-4 border-t border-rule pt-6">
-        <Link href="/settings" className={quietLink}>
+        <Link href="/settings" className={navActionClassName()}>
+          <Glyph name="arrow-right" />
           settings.
         </Link>
         <Text variant="meta" className="text-ink-faint">

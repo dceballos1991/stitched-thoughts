@@ -7,7 +7,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import type { HandMark } from "@/domain/types";
-import { Button, Separator, SoundProvider, Text } from "@/ui";
+import { Button, Separator, SoundProvider, Text, navLinkClassName } from "@/ui";
 import { HandMarkDialog, HandMarkPad, HandMarkView, type HandMarkDraft } from "@/features/hand";
 import { buildHandMark, type CapturedPoint } from "@/features/hand/stroke";
 
@@ -274,7 +274,7 @@ export default function HandKitPage() {
       <main className="mx-auto flex w-full max-w-5xl flex-col gap-12 px-6 py-16">
         <Link
           href="/kit"
-          className="inline-flex min-h-11 items-center font-mono text-meta text-ink-soft decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+          className={navLinkClassName("inline-flex min-h-11 items-center font-mono text-meta")}
         >
           ← design system
         </Link>

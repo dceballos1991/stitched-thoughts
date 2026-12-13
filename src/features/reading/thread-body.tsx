@@ -370,7 +370,8 @@ export function ThreadBody({
                     <Button
                       variant="quiet"
                       size="sm"
-                      className="px-0 pointer-coarse:min-h-11"
+                      glyph="arrow-right"
+                      className="-ml-3 px-3 pointer-coarse:min-h-11"
                       data-start-strand={original.id}
                       onClick={() => {
                         onStartStrand(original);
@@ -393,7 +394,7 @@ export function ThreadBody({
                   {canAct ? (
                     <>
                     <Button
-                      variant="quiet"
+                      variant="muted"
                       size="sm"
                       className="px-0 pointer-coarse:min-h-11"
                       onClick={async () => {
@@ -417,7 +418,7 @@ export function ThreadBody({
                       report
                     </Button>
                     <Button
-                      variant="quiet"
+                      variant="danger"
                       size="sm"
                       className="px-0 pointer-coarse:min-h-11"
                       onClick={async () => {

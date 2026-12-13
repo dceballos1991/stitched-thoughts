@@ -71,7 +71,7 @@ export function SoundToggle({
       <MenuTrigger
         render={
           <Button
-            variant="quiet"
+            variant="plain"
             className={cx(
               "min-h-11 shrink-0 gap-1.5 px-2 pointer-coarse:min-w-11",
               className,
