@@ -43,21 +43,114 @@ export interface DrawOnOptions {
   onStart?: () => void;
 }
 
-/** Whole growth budget for a tree drawn level by level (≈1 s). */
-export const DRAW_ON_GROW_MS = 1000;
+/** A child segment starts when its parent is this far drawn. */
+export const GROW_OVERLAP = 0.65;
+/** Growth totals (first dash to last segment end) by depth: ~1.8–2.4 s. */
+export const GROW_TOTAL_MIN_MS = 1800;
+export const GROW_TOTAL_MAX_MS = 2400;
+/** Nominal whole-growth budget, mid-range of the depth totals. */
+export const DRAW_ON_GROW_MS = 2100;
+/** Segment easing: slow start, quick middle, gentle settle. */
+export const GROW_EASE = "cubic-bezier(0.65, 0, 0.35, 1)";
+/** Node bloom easing: scale 0→1 with a soft overshoot past 1. */
+export const GROW_BLOOM_EASE = "cubic-bezier(0.34, 1.45, 0.64, 1)";
+/** Node bloom time, starting as its segment tip arrives. */
+export const GROW_BLOOM_MS = 380;
+/** Tassel unfurl time, after the last segment lands. */
+export const GROW_TASSEL_MS = 560;
+/** Tassel easing: a quick ease-out settle, no overshoot. */
+export const GROW_TASSEL_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
-/**
- * Per-level segment time for a tree `levels` deep: the growth fills
- * DRAW_ON_GROW_MS, but a segment never draws faster than 70 ms (it
- * would read as a pop) or slower than 180 ms (it would drag).
- */
-export function growSegmentMs(levels: number): number {
-  return Math.round(Math.min(180, Math.max(70, DRAW_ON_GROW_MS / Math.max(1, levels))));
+/** Whole growth time for a tree `levels` deep (longest path, in
+ *  segments): deeper trees take longer, clamped to 1.8–2.4 s. */
+export function growthTotalMs(levels: number): number {
+  const depth = Math.max(1, Math.round(levels) || 1);
+  return Math.min(GROW_TOTAL_MAX_MS, Math.max(GROW_TOTAL_MIN_MS, 1150 + depth * 160));
 }
 
-/** When a level-by-level growth is surely over (deepest trees draw at
- *  the 70 ms floor), so callers may drop the dash attributes. */
-export const DRAW_ON_GROW_LATCH_MS = 2600;
+/**
+ * Base per-segment time for a tree `levels` deep: with the 0.65
+ * overlap, (levels−1) staggered starts plus one full segment fill
+ * the depth's total above.
+ */
+export function growSegmentMs(levels: number): number {
+  const depth = Math.max(1, Math.round(levels) || 1);
+  const denom = 1 + GROW_OVERLAP * (depth - 1);
+  return Math.round(growthTotalMs(depth) / denom);
+}
+
+/** When a growth (segments, blooms, tassels) is surely over for a
+ *  tree `levels` deep, so callers may drop the dash attributes. */
+export function growthLatchMs(levels: number): number {
+  return growthTotalMs(levels) + GROW_TASSEL_MS + 500;
+}
+
+/** Widest latch any depth can need (the 2.4 s cap plus the tail). */
+export const DRAW_ON_GROW_LATCH_MS = growthLatchMs(60);
+
+/* Deterministic per-id variation (FNV-1a over the id, salted per use
+   so speed and stagger draw independent values): every thread grows
+   the same way every visit, siblings a few ms apart at slightly
+   different speeds. */
+function idHash01(id: string, salt: number): number {
+  let hash = 2166136261 ^ Math.imul(salt + 1, 16777619);
+  for (let i = 0; i < id.length; i += 1) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  hash ^= hash >>> 16;
+  return (hash >>> 0) / 4294967296;
+}
+
+/** Per-segment speed scale from its stitch id: 0.88–1.14× the base. */
+export function segmentDurationScale(id: string): number {
+  return 0.88 + idHash01(id, 1) * 0.26;
+}
+
+/** Per-segment start stagger from its stitch id: 0–55 ms. */
+export function segmentStaggerMs(id: string): number {
+  return Math.round(idHash01(id, 2) * 55);
+}
+
+export interface GrowthStep {
+  /** Ms after growth start when this segment begins drawing. */
+  startMs: number;
+  /** Ms this segment takes to draw (its own scaled speed). */
+  durationMs: number;
+}
+
+/**
+ * The growth schedule for a tree: `parentOf` maps each stitch to its
+ * parent (the opening maps to null), `levels` each stitch's depth.
+ * A segment starts at 65% of its parent segment plus its own small
+ * stagger; the opening's children start at once (plus stagger).
+ */
+export function buildGrowthSchedule(
+  parentOf: ReadonlyMap<string, string | null>,
+  levels: ReadonlyMap<string, number>,
+  maxLevel: number,
+): Map<string, GrowthStep> {
+  const base = growSegmentMs(maxLevel);
+  const schedule = new Map<string, GrowthStep>();
+  const ordered = [...parentOf.keys()].sort(
+    (a, b) => (levels.get(a) ?? 0) - (levels.get(b) ?? 0),
+  );
+  for (const id of ordered) {
+    const durationMs = Math.round(base * segmentDurationScale(id));
+    const parentId = parentOf.get(id) ?? null;
+    // The opening stitch (level 0) has no segment of its own, so its
+    // children's segments begin at once; deeper stitches wait for
+    // 65% of the segment arriving at their parent.
+    const parent =
+      parentId === null || (levels.get(parentId) ?? 0) === 0 ? undefined : schedule.get(parentId);
+    const startMs =
+      parent === undefined
+        ? segmentStaggerMs(id)
+        : Math.round(parent.startMs + GROW_OVERLAP * parent.durationMs) + segmentStaggerMs(id);
+    schedule.set(id, { startMs, durationMs });
+  }
+  return schedule;
+}
 
 /** Default beat between "seen" and "drawing" for page-open draws. */
 export const DRAW_ON_START_DELAY_MS = 350;

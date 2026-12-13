@@ -4,7 +4,16 @@ import {
   DRAW_ON_SEGMENT_MS,
   DRAW_ON_STAGGER_MS,
   DRAW_ON_TOTAL_MS,
+  GROW_OVERLAP,
+  GROW_TOTAL_MAX_MS,
+  GROW_TOTAL_MIN_MS,
+  buildGrowthSchedule,
   drawOnDelayClass,
+  growSegmentMs,
+  growthLatchMs,
+  growthTotalMs,
+  segmentDurationScale,
+  segmentStaggerMs,
   useDrawOn,
 } from "./draw-on";
 
@@ -56,6 +65,73 @@ describe("useDrawOn", () => {
     await waitFor(() => {
       expect(result.current.drawn).toBe(true);
     });
+  });
+});
+
+describe("organic growth timing", () => {
+  it("totals 1.8-2.4 s by depth, growing with depth and capped", () => {
+    for (let levels = 1; levels <= 30; levels += 1) {
+      const total = growthTotalMs(levels);
+      expect(total).toBeGreaterThanOrEqual(GROW_TOTAL_MIN_MS);
+      expect(total).toBeLessThanOrEqual(GROW_TOTAL_MAX_MS);
+      expect(total).toBeGreaterThanOrEqual(growthTotalMs(levels - 1));
+    }
+    expect(growthTotalMs(30)).toBe(GROW_TOTAL_MAX_MS);
+  });
+
+  it("the base segment fills the total under the 65% overlap", () => {
+    for (const levels of [1, 2, 3, 5, 8, 12]) {
+      const filled = growSegmentMs(levels) * (1 + GROW_OVERLAP * (levels - 1));
+      expect(Math.abs(filled - growthTotalMs(levels))).toBeLessThanOrEqual(levels);
+    }
+    // Deeper trees draw each segment faster, never slower than the total.
+    expect(growSegmentMs(12)).toBeLessThan(growSegmentMs(2));
+    expect(growthLatchMs(8)).toBeGreaterThan(growthTotalMs(8));
+  });
+
+  it("per-id scale and stagger are deterministic and bounded", () => {
+    for (const id of ["a", "b", "s11", "stitch-xyz"]) {
+      expect(segmentDurationScale(id)).toBe(segmentDurationScale(id));
+      expect(segmentDurationScale(id)).toBeGreaterThanOrEqual(0.88);
+      expect(segmentDurationScale(id)).toBeLessThanOrEqual(1.14);
+      expect(segmentStaggerMs(id)).toBe(segmentStaggerMs(id));
+      expect(segmentStaggerMs(id)).toBeGreaterThanOrEqual(0);
+      expect(segmentStaggerMs(id)).toBeLessThanOrEqual(55);
+    }
+  });
+
+  it("a child starts at 65% of its parent plus its own stagger; the opening's children start at once", () => {
+    const parentOf = new Map<string, string | null>([
+      ["root", null],
+      ["trunk", "root"],
+      ["leaf-a", "trunk"],
+      ["leaf-b", "trunk"],
+    ]);
+    const levels = new Map([
+      ["root", 0],
+      ["trunk", 1],
+      ["leaf-a", 2],
+      ["leaf-b", 2],
+    ]);
+    const schedule = buildGrowthSchedule(parentOf, levels, 2);
+    const trunk = schedule.get("trunk");
+    expect(trunk).toBeDefined();
+    // First segment: only its own stagger.
+    expect(trunk?.startMs).toBe(segmentStaggerMs("trunk"));
+    for (const leaf of ["leaf-a", "leaf-b"]) {
+      const step = schedule.get(leaf);
+      const expected =
+        Math.round((trunk?.startMs ?? 0) + GROW_OVERLAP * (trunk?.durationMs ?? 0)) +
+        segmentStaggerMs(leaf);
+      expect(step?.startMs).toBe(expected);
+      // Overlapping, not sequential: the leaf starts before the trunk ends.
+      expect((step?.startMs ?? 0) + (trunk?.durationMs ?? 0)).toBeGreaterThan(
+        (trunk?.startMs ?? 0) + (trunk?.durationMs ?? 0),
+      );
+      expect(step?.startMs).toBeLessThan((trunk?.startMs ?? 0) + (trunk?.durationMs ?? 0));
+    }
+    // Same inputs, same schedule.
+    expect(buildGrowthSchedule(parentOf, levels, 2)).toEqual(schedule);
   });
 });
 

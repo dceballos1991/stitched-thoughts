@@ -10,7 +10,6 @@
 import {
   AUTOKNOT_PLUCK_HZ,
   BRUSH_VOICE,
-  DORIAN_STEPS,
   KNOT_BODY_HZ,
   RANDOMIZATION,
   SOUND_TOKENS,
@@ -224,14 +223,96 @@ export function playRecipe(
       tone({ freq: around(520, 40), freqEnd: around(430, 40), glideMs: 200, attackMs: 15, decayMs: 200, gainDb: -8 });
       break;
     case "strand.draw": {
-      /* One soft pluck per growth level as the map draws itself: the
-         pitch steps gently up the D Dorian scale from D4 (step comes
-         from the caller, clamped 0..6), over a short brush tick so the
-         pen is still in the sound. */
-      const step = Math.min(6, Math.max(0, Math.floor(opts.step ?? 0)));
-      const stepFreq = midiToHz(62 + (DORIAN_STEPS[step] ?? 0));
-      tone({ freq: stepFreq, type: "triangle", attackMs: 4, decayMs: 300, gainDb: -6 });
-      noise({ type: "bandpass", freq: pct(2400, 15), q: 1.1, attackMs: 8, decayMs: 130, gainDb: -11, pan: panJitter(0.04) });
+      /* The growth pad (founder: "a low-pitch riser pad, atmospheric"):
+         three detuned low oscillators (A2/E2 region, all D Dorian)
+         swelling slowly as the map grows, gliding up a fifth under a
+         lowpass that opens across the growth, a breath of high air
+         over it, and a long release with a feedback-delay tail (the
+         room send on `out` carries the convolver side). One pad per
+         growth; the token's 4.5 s rate limit keeps two from ever
+         sounding at once. */
+      const durS = Math.min(3, Math.max(1.2, (opts.durationMs ?? 2100) / 1000));
+      const attackS = durS * 0.42;
+      const releaseAt = t0 + durS;
+      const endAt = releaseAt + 1.9;
+      const glideEnd = t0 + durS * 0.92;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(300, t0);
+      filter.frequency.exponentialRampToValueAtTime(1500, t0 + durS * 0.95);
+      filter.Q.value = 0.8;
+
+      const padEnv = ctx.createGain();
+      padEnv.gain.setValueAtTime(0, t0);
+      padEnv.gain.linearRampToValueAtTime(1, t0 + attackS);
+      padEnv.gain.setValueAtTime(1, releaseAt);
+      padEnv.gain.exponentialRampToValueAtTime(0.0001, endAt);
+      filter.connect(padEnv);
+      padEnv.connect(out);
+
+      /* Feedback-delay tail tapped off the pad: quiet repeats that
+         outlast the release. Disconnected when the pad ends so no
+         silent loop stays wired into the bus. */
+      const delay = ctx.createDelay(1);
+      delay.delayTime.value = 0.36;
+      const feedback = ctx.createGain();
+      feedback.gain.value = 0.32;
+      const wet = ctx.createGain();
+      wet.gain.value = 0.16;
+      padEnv.connect(delay);
+      delay.connect(feedback);
+      feedback.connect(delay);
+      delay.connect(wet);
+      wet.connect(out);
+
+      const voices: Array<{ freq: number; freqEnd: number; type: OscillatorType; detune: number; level: number }> = [
+        { freq: midiToHz(45), freqEnd: midiToHz(52), type: "sine", detune: -4, level: 0.5 },
+        { freq: midiToHz(45), freqEnd: midiToHz(52), type: "triangle", detune: 9, level: 0.3 },
+        { freq: midiToHz(40), freqEnd: midiToHz(47), type: "sine", detune: -6, level: 0.26 },
+      ];
+      let padOsc: OscillatorNode | null = null;
+      for (const voice of voices) {
+        const osc = ctx.createOscillator();
+        osc.type = voice.type;
+        osc.frequency.setValueAtTime(snapToDorian(voice.freq), t0);
+        osc.frequency.exponentialRampToValueAtTime(snapToDorian(voice.freqEnd), glideEnd);
+        osc.detune.value = voice.detune;
+        const gain = ctx.createGain();
+        gain.gain.value = voice.level;
+        osc.connect(gain);
+        gain.connect(filter);
+        osc.start(t0);
+        osc.stop(endAt + 0.05);
+        padOsc = osc;
+      }
+      if (padOsc !== null) {
+        padOsc.onended = () => {
+          delay.disconnect();
+          feedback.disconnect();
+          wet.disconnect();
+        };
+      }
+
+      /* Airy top: looped noise highpassed, swelling with the pad and
+         releasing a little sooner than the oscillators. */
+      const airFilter = ctx.createBiquadFilter();
+      airFilter.type = "highpass";
+      airFilter.frequency.value = 3400;
+      airFilter.Q.value = 0.7;
+      const airEnv = ctx.createGain();
+      airEnv.gain.setValueAtTime(0, t0);
+      airEnv.gain.linearRampToValueAtTime(0.045, t0 + attackS * 1.3);
+      airEnv.gain.setValueAtTime(0.045, releaseAt - 0.15);
+      airEnv.gain.exponentialRampToValueAtTime(0.0001, releaseAt + 1.25);
+      airFilter.connect(airEnv);
+      airEnv.connect(out);
+      const air = ctx.createBufferSource();
+      air.buffer = noiseBuffer(ctx);
+      air.loop = true;
+      air.connect(airFilter);
+      air.start(t0, Math.random() * 1.5);
+      air.stop(releaseAt + 1.35);
       break;
     }
     case "thread.open":

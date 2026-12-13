@@ -275,8 +275,11 @@ describe("split thread page", () => {
   it("bare URL: full diagram over the default strand, meta names the split", () => {
     renderFull(maximalThread());
     expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
-    // Arrives unpicked (ruling R4): no ending elevated or pressed.
-    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("false");
+    // Arrives with the default strand selected (new ruling,
+    // superseding R4's unpicked arrival): its ending is pressed and
+    // its path lit on the map, matching the fork chooser below.
+    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector('[data-lit-path="s11"]')).toBeTruthy();
     expect(screen.getByRole("button", { name: "skip to the writing." })).toBeTruthy();
     expect(screen.getByText("this thread splits here.")).toBeTruthy();
     expect(screen.getByText("pick an ending.")).toBeTruthy();
@@ -307,8 +310,9 @@ describe("split thread page", () => {
     setParam("nope");
     renderFull(maximalThread());
     expect(document.querySelector("[data-thread-diagram]")).toBeTruthy();
-    // No valid pick was named, so the diagram still arrives unpicked.
-    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("false");
+    // No valid pick was named, so the default strand is selected.
+    expect(document.querySelector('[data-ending="s11"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector('[data-lit-path="s11"]')).toBeTruthy();
   });
 
   it("skip to the writing folds the diagram without choosing a strand", async () => {

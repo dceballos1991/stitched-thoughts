@@ -27,29 +27,28 @@ function oscillatorFrequencies(name: SoundName, opts?: SoundPlayOptions): number
 }
 
 describe("strand.draw recipe", () => {
-  it("voices one growth level as a soft pluck over a short brush tick", () => {
+  it("voices the growth as one low pad: detuned oscillators in the A2-E3 region over an airy noise bed", () => {
     const ctx = new FakeAudioContext();
     const sources = vi.spyOn(ctx, "createBufferSource");
     const dest = ctx.createGain();
     playRecipe(ctx as unknown as BaseAudioContext, dest as unknown as AudioNode, null, "strand.draw");
-    // One brush tick under the pluck.
+    // One airy noise source under the pad (no per-level ticks).
     expect(sources.mock.calls.length).toBe(1);
     const freqs = oscillatorFrequencies("strand.draw");
-    expect(freqs).toHaveLength(1);
-    expect(DORIAN_HZ.has(freqs[0] as number)).toBe(true);
+    // Three pad oscillators, every start pitch on D Dorian and low.
+    expect(freqs).toHaveLength(3);
+    for (const hz of freqs) {
+      expect(DORIAN_HZ.has(hz)).toBe(true);
+      expect(hz).toBeLessThanOrEqual(110);
+    }
   });
 
-  it("steps the pluck pitch gently up with the step option", () => {
-    const byStep = [0, 1, 2, 3, 4, 5, 6].map((step) => oscillatorFrequencies("strand.draw", { step })[0] as number);
-    for (const hz of byStep) {
-      expect(DORIAN_HZ.has(hz)).toBe(true);
-    }
-    for (let i = 1; i < byStep.length; i += 1) {
-      expect(byStep[i] as number).toBeGreaterThan(byStep[i - 1] as number);
-    }
-    // Out of range clamps to the ends.
-    expect(oscillatorFrequencies("strand.draw", { step: 99 })[0]).toBe(byStep[6]);
-    expect(oscillatorFrequencies("strand.draw", { step: -3 })[0]).toBe(byStep[0]);
+  it("keeps the same pad pitches whatever growth duration is asked for", () => {
+    const plain = oscillatorFrequencies("strand.draw");
+    const timed = oscillatorFrequencies("strand.draw", { durationMs: 2400 });
+    expect(timed).toEqual(plain);
+    const clamped = oscillatorFrequencies("strand.draw", { durationMs: 50 });
+    expect(clamped).toEqual(plain);
   });
 });
 
