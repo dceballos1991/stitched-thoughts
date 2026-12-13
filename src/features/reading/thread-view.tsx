@@ -179,9 +179,15 @@ export function DailyLineMeta({ thread }: { thread: Thread }) {
 export function DailyLineHead({
   headText,
   named = false,
+  ribbonReserve = false,
 }: {
   headText: string | null;
   named?: boolean;
+  /** Untitled signed-in cards: the keep ribbon hangs over this first
+   * text, so a float holds its first lines clear of the ribbon (the
+   * same spacer ThreadBody plants in the first stitch — see
+   * ribbonReservation). */
+  ribbonReserve?: boolean;
 }) {
   if (headText === null || headText === "") {
     return null;
@@ -189,6 +195,9 @@ export function DailyLineHead({
   return (
     <div data-daily-line-head="" className="mb-4">
       <p className="font-serif text-piece italic wrap-anywhere text-ink-soft">
+        {ribbonReserve ? (
+          <span aria-hidden="true" data-ribbon-spacer="" className="float-right ml-2 h-12 w-14" />
+        ) : null}
         &quot;{headText}&quot;
         {named ? (
           <span className="ml-2 font-mono text-meta whitespace-nowrap text-ink-faint">
@@ -366,6 +375,28 @@ function hasTitle(thread: Thread): boolean {
 }
 
 /**
+ * Where the hanging ribbon (KeepRibbon below) needs its space held
+ * clear of the text on a card. The ribbon is 44px wide at `right-3`
+ * and hangs 36px unkept / 48px kept from the article top; a titled
+ * card's title already reserves the right edge (`pr-12`), and the
+ * kept ribbon's tail only just reaches the body below it. Untitled
+ * cards have no title row — the ribbon would sit on the first text
+ * line — so the first text block carries a float spacer instead
+ * (`data-ribbon-spacer`, h-12 × w-14 + ml-2: the first ~two lines
+ * wrap clear of the ribbon and the measure below is untouched):
+ * in the daily-line head when one stands first, else in the first
+ * stitch. Signed out there is no ribbon and no reservation.
+ */
+export function ribbonReservation(thread: Thread, me: Me | null, titled: boolean) {
+  const headPresent = thread.dailyLineHead !== null && thread.dailyLineHead !== "";
+  const kept = me !== null && me.keeps.includes(thread.id);
+  return {
+    head: me !== null && !titled && headPresent,
+    body: me !== null && !headPresent && (!titled || kept),
+  };
+}
+
+/**
  * Private bookmark ribbon (wave 2b, keep prototype variant 2): a
  * notched paper ribbon hanging from the top edge at the right, where
  * a bookmark ribbon slips into a book — at the top right of the
@@ -374,12 +405,13 @@ function hasTitle(thread: Thread): boolean {
  * `text-rule-strong`); kept it fills with ink and hangs a little
  * lower, so kept threads stay visible as solid tabs while scanning.
  * Hidden signed out. The parent positions it (its article/header is
- * relative and reserves the title's right edge by `pr-12` when
- * signed in) and owns the only placement: cards and the full thread
- * header carry it, the footers no longer do. The tooltip (`title`)
- * repeats the aria-label; the toggle sounds the existing
- * keep.on/keep.off recipes (the wrapper's own toggle sound stands
- * down via `sound={false}`, as the shipped footer toggle did).
+ * relative, reserves the title's right edge by `pr-12` and the first
+ * text lines by a float spacer — see ribbonReservation — when signed
+ * in) and owns the only placement: cards and the full thread header
+ * carry it, the footers no longer do. The tooltip (`title`) repeats
+ * the aria-label; the toggle sounds the existing keep.on/keep.off
+ * recipes (the wrapper's own toggle sound stands down via
+ * `sound={false}`, as the shipped footer toggle did).
  */
 export function KeepRibbon({ thread }: { thread: Thread }) {
   const client = useClient();
@@ -611,12 +643,14 @@ function CardThread({ thread }: { thread: Thread }) {
   const reason = !gate.ok && (gate.reason === "twice-in-row" || gate.reason === "max-per-hand") ? gate.reason : null;
   const titled = hasTitle(thread);
   const totalStitches = visible.length;
+  const ribbonReserve = ribbonReservation(thread, me, titled);
 
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
      footer row (meta left, actions right), then the faint tags row.
      The keep ribbon (wave 2b) hangs from the article's top edge at
      the title line's right (the first line's, when untitled); the
-     title reserves its right edge while signed in. */
+     title reserves its right edge while signed in, and on untitled
+     cards the first text block carries the ribbon's float spacer. */
   return (
     <article className="relative" {...threadLangAttrs(thread)}>
       <KeepRibbon thread={thread} />
@@ -633,7 +667,7 @@ function CardThread({ thread }: { thread: Thread }) {
       )}
 
       <div className={titled ? "mt-3" : undefined}>
-        <DailyLineHead headText={thread.dailyLineHead} />
+        <DailyLineHead headText={thread.dailyLineHead} ribbonReserve={ribbonReserve.head} />
         <ThreadBody
           thread={thread}
           stitches={stitches}
@@ -641,6 +675,7 @@ function CardThread({ thread }: { thread: Thread }) {
           client={client}
           now={now}
           forkRail={forkRailFromThread(thread, me)}
+          ribbonReserveFirst={ribbonReserve.body}
         />
       </div>
 
@@ -1102,8 +1137,11 @@ function FullThread({ thread }: { thread: Thread }) {
       </Link>
 
       {/* The keep ribbon (wave 2b) hangs from this header's top edge
-          at the right, over the title line's reserved right edge. */}
-      <div className="relative mt-8">
+          at the right, over the title line's reserved right edge.
+          Untitled there is no title row to hold it, so this meta row
+          keeps the ribbon's full kept height (min-h-12) and the
+          writing below starts clear of its tail. */}
+      <div className={cx("relative mt-8", me !== null && !titled && "min-h-12")}>
         <KeepRibbon thread={thread} />
         <div className={me !== null ? "pr-12" : undefined}>
           {/* The daily-line naming stands beside the head below (F10),

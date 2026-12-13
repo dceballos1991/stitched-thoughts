@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   advanceFloatMarks,
   diffFloat,
+  segmentFloatWords,
   segmentGraphemes,
   FLOAT_MAX_ANIMATING,
+  FLOAT_WORD_SEGMENT_MAX,
   type FloatMarks,
 } from "./float-core";
 import { FloatInText, FloatTextarea, useAutoType } from "./index";
@@ -82,6 +84,100 @@ describe("FloatInText", () => {
   it("does not animate the text it first mounts with", () => {
     render(<FloatInText text="already here." />);
     expect(document.querySelector("[data-float-char]")).toBeNull();
+  });
+});
+
+describe("segmentFloatWords", () => {
+  const markAt = (...indices: number[]): FloatMarks =>
+    new Map(indices.map((index, i) => [index, { id: i + 1, order: 0 }]));
+
+  it("holds a half-arrived word (settled chars plus a live mark) as one segment", () => {
+    /* "and the gulls": the "n" at index 1 floats in over settled "a". */
+    const graphemes = segmentGraphemes("and the gulls");
+    expect(segmentFloatWords(graphemes, markAt(1))).toEqual([
+      { kind: "word", graphemes: ["a", "n", "d"], start: 0 },
+      { kind: "text", text: " the gulls" },
+    ]);
+  });
+
+  it("keeps punctuation with its word and whitespace as plain text", () => {
+    const graphemes = segmentGraphemes("open, then\nclosed.");
+    expect(segmentFloatWords(graphemes, markAt(11))).toEqual([
+      { kind: "text", text: "open, then\n" },
+      { kind: "word", graphemes: ["c", "l", "o", "s", "e", "d", "."], start: 11 },
+    ]);
+  });
+
+  it("chunks a long pasted token at the cap so it can still wrap", () => {
+    const token = "x".repeat(FLOAT_WORD_SEGMENT_MAX * 2 + 3);
+    const graphemes = segmentGraphemes(token);
+    const marks = new Map(graphemes.map((_, i) => [i, { id: i + 1, order: 0 }]));
+    const words = segmentFloatWords(graphemes, marks).filter((s) => s.kind === "word");
+    expect(words.map((s) => (s.kind === "word" ? s.graphemes.length : 0))).toEqual([
+      FLOAT_WORD_SEGMENT_MAX,
+      FLOAT_WORD_SEGMENT_MAX,
+      3,
+    ]);
+    /* A mark only in the tail chunk leaves the head as settled text. */
+    const tail = segmentFloatWords(graphemes, markAt(graphemes.length - 1));
+    expect(tail[0]).toEqual({ kind: "text", text: "x".repeat(FLOAT_WORD_SEGMENT_MAX * 2) });
+    expect(tail[1]?.kind).toBe("word");
+  });
+
+  it("groups RTL words whole, in logical order", () => {
+    const graphemes = segmentGraphemes("שלום עולם");
+    expect(segmentFloatWords(graphemes, markAt(5))).toEqual([
+      { kind: "text", text: "שלום " },
+      { kind: "word", graphemes: ["ע", "ו", "ל", "ם"], start: 5 },
+    ]);
+  });
+});
+
+describe("word wrappers in the float render", () => {
+  it("puts every floating char inside a nowrap word wrapper, never a direct break opportunity", () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(<FloatInText text="a" />);
+      rerender(<FloatInText text="and the gulls" />);
+      const chars = [...document.querySelectorAll<HTMLElement>("[data-float-char]")];
+      expect(chars.length).toBeGreaterThan(0);
+      for (const char of chars) {
+        const word = char.closest("[data-float-word]");
+        expect(word, `char ${char.textContent} sits in a word wrapper`).not.toBeNull();
+        expect(word?.className).toContain("inline-block");
+        expect(word?.className).toContain("whitespace-nowrap");
+        /* The break would have split "and" after "a": the wrapper holds
+           the settled "a" and the floating "n" together. */
+        if (char.textContent === "n") {
+          expect(word?.textContent).toBe("and");
+        }
+      }
+      /* Whitespace between words stays plain text — the only place a
+         line may break. */
+      expect(document.querySelectorAll("[data-float-word]")).toHaveLength(3);
+      expect(document.body.textContent).toContain("and the gulls");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("wraps a pasted long token in capped word units, whole words after spaces", () => {
+    vi.useFakeTimers();
+    try {
+      const token = "y".repeat(40);
+      const { rerender } = render(<FloatInText text="" />);
+      rerender(<FloatInText text={`see ${token} now`} />);
+      const words = [...document.querySelectorAll("[data-float-word]")].map((n) => n.textContent ?? "");
+      expect(words).toContain("see");
+      expect(words).toContain("now");
+      const tokenWords = words.filter((w) => /^y+$/.test(w));
+      expect(tokenWords.map((w) => w.length)).toEqual([16, 16, 8]);
+      for (const char of document.querySelectorAll("[data-float-char]")) {
+        expect(char.closest("[data-float-word]")).not.toBeNull();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

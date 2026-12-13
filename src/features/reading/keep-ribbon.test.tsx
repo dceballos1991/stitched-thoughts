@@ -155,6 +155,53 @@ describe("the keep ribbon (wave 2b)", () => {
     expect(ribbons[0]?.className).toContain("absolute");
   });
 
+  it("holds the first stitch's first lines clear on an untitled card, in both ribbon states", () => {
+    renderWith(makeState(), <ThreadView thread={makeThread({ title: null })} variant="card" />);
+    const spacer = document.querySelector("[data-stitch-text] [data-ribbon-spacer]");
+    expect(spacer).not.toBeNull();
+    expect(spacer?.className).toContain("float-right");
+    expect(spacer?.className).toContain("h-12");
+    cleanup();
+    /* Kept hangs lower (h-12) — the same spacer already covers it. */
+    renderWith(
+      makeState({ me: makeMe({ keeps: ["open-1"] }) }),
+      <ThreadView thread={makeThread({ title: null })} variant="card" />,
+    );
+    expect(document.querySelectorAll("[data-ribbon-spacer]")).toHaveLength(1);
+    expect(document.querySelector("[data-stitch-text] [data-ribbon-spacer]")).not.toBeNull();
+  });
+
+  it("holds the daily-line head clear when it stands first on an untitled card", () => {
+    renderWith(
+      makeState(),
+      <ThreadView
+        thread={makeThread({ title: null, dailyLineId: "en-001", dailyLineHead: "tank nine held the light" })}
+        variant="card"
+      />,
+    );
+    expect(document.querySelector("[data-daily-line-head] [data-ribbon-spacer]")).not.toBeNull();
+    expect(document.querySelector("[data-stitch-text] [data-ribbon-spacer]")).toBeNull();
+  });
+
+  it("needs no spacer under a title while unkept, but holds the first stitch clear once kept", () => {
+    renderWith(makeState(), <ThreadView thread={makeThread()} variant="card" />);
+    expect(document.querySelector("[data-ribbon-spacer]")).toBeNull();
+    cleanup();
+    renderWith(
+      makeState({ me: makeMe({ keeps: ["open-1"] }) }),
+      <ThreadView thread={makeThread()} variant="card" />,
+    );
+    expect(document.querySelector("[data-stitch-text] [data-ribbon-spacer]")).not.toBeNull();
+  });
+
+  it("reserves nothing signed out, when there is no ribbon", () => {
+    renderWith(
+      makeState({ me: null }),
+      <ThreadView thread={makeThread({ title: null })} variant="card" />,
+    );
+    expect(document.querySelector("[data-ribbon-spacer]")).toBeNull();
+  });
+
   it("stands in the full thread header, and nowhere else", () => {
     renderWith(makeState(), <ThreadView thread={makeThread()} variant="full" />);
     const ribbon = screen.getByRole("button", { name: "keep The tide was turning" });

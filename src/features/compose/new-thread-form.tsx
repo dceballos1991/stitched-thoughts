@@ -26,6 +26,7 @@ import {
   SelectValue,
   Toggle,
   isFloatWhitespace,
+  segmentFloatWords,
   segmentGraphemes,
   useFloatMarks,
   useMediaQuery,
@@ -476,27 +477,42 @@ export function NewThreadForm({
     }
     lastFloatSigRef.current = sig;
     const frag = document.createDocumentFragment();
-    let settled = "";
-    const flush = () => {
-      if (settled !== "") {
-        frag.appendChild(document.createTextNode(settled));
-        settled = "";
+    /* Same word units FloatGlyphs renders in the mirror (see
+       segmentFloatWords): each word holding a mark sits whole in one
+       inline-block nowrap wrapper, so the editable's lines break only
+       between words while the caret offsets walk straight through the
+       wrapper's text nodes unchanged. */
+    for (const segment of segmentFloatWords(segmentGraphemes(text), floatMarks)) {
+      if (segment.kind === "text") {
+        frag.appendChild(document.createTextNode(segment.text));
+        continue;
       }
-    };
-    segmentGraphemes(text).forEach((grapheme, index) => {
-      const mark = floatMarks.get(index);
-      if (mark !== undefined && !isFloatWhitespace(grapheme)) {
-        flush();
-        const span = document.createElement("span");
-        span.setAttribute("data-float-char", "");
-        span.setAttribute("data-float-i", String(Math.min(mark.order, FLOAT_MAX_STAGGER)));
-        span.textContent = grapheme;
-        frag.appendChild(span);
-      } else {
-        settled += grapheme;
-      }
-    });
-    flush();
+      const word = document.createElement("span");
+      word.setAttribute("data-float-word", "");
+      word.className = "inline-block whitespace-nowrap";
+      let settled = "";
+      const flushWord = () => {
+        if (settled !== "") {
+          word.appendChild(document.createTextNode(settled));
+          settled = "";
+        }
+      };
+      segment.graphemes.forEach((grapheme, offset) => {
+        const mark = floatMarks.get(segment.start + offset);
+        if (mark !== undefined && !isFloatWhitespace(grapheme)) {
+          flushWord();
+          const span = document.createElement("span");
+          span.setAttribute("data-float-char", "");
+          span.setAttribute("data-float-i", String(Math.min(mark.order, FLOAT_MAX_STAGGER)));
+          span.textContent = grapheme;
+          word.appendChild(span);
+        } else {
+          settled += grapheme;
+        }
+      });
+      flushWord();
+      frag.appendChild(word);
+    }
     node.replaceChildren(frag);
     if (document.activeElement === node) {
       placeCaretIn(node, Math.min(cursorRef.current ?? text.length, text.length));

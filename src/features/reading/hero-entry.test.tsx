@@ -334,6 +334,29 @@ describe("hero writing and the sheet", () => {
     expect((opening as HTMLTextAreaElement).value).toContain("glove");
   });
 
+  it("the givens stand as quiet text actions, the line a step smaller on phones", () => {
+    renderHero(makeState());
+    const lineChip = screen.getByRole("button", { name: /continue today's line/i });
+    expect(lineChip.textContent).toBe("continue today's line.");
+    /* Quiet text, no box, a 44px tap height at every width. */
+    expect(lineChip.className).toContain("min-h-11");
+    expect(lineChip.className).toContain("text-micro");
+    expect(lineChip.className).toContain("border-transparent");
+    expect(lineChip.className).not.toContain("bg-paper-sunken");
+    const seedChip = screen.getByRole("button", { name: /use today's seed/i });
+    expect(seedChip.textContent).toBe("use the seed: glove.");
+    expect(seedChip.className).toContain("min-h-11");
+    /* One row of prose: a middot stands between the two actions. */
+    expect(document.querySelector("[data-hero]")?.textContent).toContain("·");
+    /* The line steps down below sm (full width, samples in two
+       lines) and keeps title size from sm up. */
+    const box = heroTextarea();
+    expect(box.className).toContain("text-piece");
+    expect(box.className).toContain("sm:text-title");
+    const openThread = screen.getByRole("button", { name: /open a new thread sheet/i });
+    expect(openThread.className).toContain("min-h-11");
+  });
+
   it("the open-thread button opens the sheet prefilled", async () => {
     const user = userEvent.setup();
     renderHero(makeState({ me: null }));

@@ -2620,6 +2620,14 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     const spans = [...box.querySelectorAll("[data-float-char]")].map((n) => n.textContent);
     expect(spans.length).toBeGreaterThan(0);
     expect(spans).toContain("d");
+    /* Each floating char sits inside its word's nowrap wrapper, so a
+       line break can never split the word in the editable either. */
+    for (const span of box.querySelectorAll("[data-float-char]")) {
+      const word = span.closest("[data-float-word]");
+      expect(word).not.toBeNull();
+      expect(word?.className).toContain("whitespace-nowrap");
+    }
+    expect([...box.querySelectorAll("[data-float-word]")].map((n) => n.textContent)).toContain("waited");
   });
 
   it("the share-first sheet copies only the line artifact, then closing lands in the thread", async () => {

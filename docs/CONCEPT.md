@@ -805,9 +805,10 @@ The home page now opens with the writing itself: the hero entry (above) is the
 first thing in the column, above the tabs, signed in or out. Typing there is
 allowed signed out; Enter or "open thread" opens the start-a-thread sheet
 prefilled with those words, and the sign-in gate still waits for publish,
-keeping the draft. The chips under the line carry the day's givens —
-"continue today's line" pins today's line, "use today's seed" weaves the seed
-in — and replace the old today block, seed strip and mid-column prompt lower
+keeping the draft. Two quiet text actions under the line carry the day's
+givens — "continue today's line." pins today's line, "use the seed: glove."
+weaves the seed in — and replace the old today block, seed strip and
+mid-column prompt lower
 on home (the doors strip remains, standalone). The idle line types and erases
 sample openings on the typewriter-float primitive, paused on focus, on a
 hidden tab, off screen and under reduced motion (where one static sample
@@ -816,4 +817,10 @@ stands). The sheet composer floats the writer's own letters the same way.
 Keep is no longer in card footers or the thread action row: it hangs as an
 outlined ribbon at the top right of the title line (of the first line when
 untitled), filling with ink when kept — the same toggle, labels, tooltip and
-sounds as before, hidden signed out.
+sounds as before, hidden signed out. The ribbon never covers the writing:
+an untitled card's first lines wrap clear of it, in both states.
+
+**Opus review fixes (home-fix).** Floating letters hold their word whole, so
+a line breaks only between words, never inside one. On phones the hero line
+takes the full width a step smaller, "open thread" sits under its rule, and
+the day's givens are quiet text actions in one row.

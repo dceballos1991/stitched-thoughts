@@ -38,6 +38,74 @@ export function isFloatWhitespace(grapheme: string): boolean {
   return /^\s+$/u.test(grapheme);
 }
 
+/**
+ * One stretch of graphemes for rendering: settled text stays a plain run,
+ * while a word holding a live mark becomes one nowrap unit (see
+ * segmentFloatWords). `start` is the grapheme index of its first char.
+ */
+export type FloatSegment =
+  | { kind: "text"; text: string }
+  | { kind: "word"; graphemes: string[]; start: number };
+
+/** Longest grapheme run kept in one nowrap word unit. A pasted token
+ * longer than this chunks at the cap, so it can still wrap somewhere
+ * near where the native field wraps it instead of overflowing whole. */
+export const FLOAT_WORD_SEGMENT_MAX = 16;
+
+/**
+ * Split graphemes into render segments. A word — a maximal run of
+ * non-whitespace graphemes, punctuation riding along — that holds at
+ * least one marked grapheme becomes a single word segment, so the
+ * renderer can hold it in one inline-block: lines then break only
+ * between words, never between a settled char and a floating one.
+ * Words without marks stay settled text (no wrapper cost on long
+ * writing), and whitespace stays plain text between segments, which
+ * is where the line breaks live. Runs are logical-order; callers
+ * render them dir-auto, so RTL words order and wrap like LTR ones.
+ */
+export function segmentFloatWords(graphemes: string[], marks: FloatMarks): FloatSegment[] {
+  const segments: FloatSegment[] = [];
+  const pushText = (text: string) => {
+    if (text === "") return;
+    const last = segments[segments.length - 1];
+    if (last?.kind === "text") {
+      last.text += text;
+    } else {
+      segments.push({ kind: "text", text });
+    }
+  };
+  const hasMark = (start: number, end: number) => {
+    for (let i = start; i < end; i += 1) {
+      if (marks.has(i)) return true;
+    }
+    return false;
+  };
+  let i = 0;
+  while (i < graphemes.length) {
+    if (isFloatWhitespace(graphemes[i] ?? "")) {
+      pushText(graphemes[i] ?? "");
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < graphemes.length && !isFloatWhitespace(graphemes[j] ?? "")) j += 1;
+    if (!hasMark(i, j)) {
+      pushText(graphemes.slice(i, j).join(""));
+    } else {
+      for (let s = i; s < j; s += FLOAT_WORD_SEGMENT_MAX) {
+        const e = Math.min(s + FLOAT_WORD_SEGMENT_MAX, j);
+        if (hasMark(s, e)) {
+          segments.push({ kind: "word", graphemes: graphemes.slice(s, e), start: s });
+        } else {
+          pushText(graphemes.slice(s, e).join(""));
+        }
+      }
+    }
+    i = j;
+  }
+  return segments;
+}
+
 export type FloatDiff = {
   /** Grapheme index where the change starts (prefix length). */
   at: number;

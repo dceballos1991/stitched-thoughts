@@ -25,7 +25,7 @@ import { ShareButton } from "@/features/share";
 import { forkRailFromCard } from "./fork-rail";
 import { ThreadBody } from "./thread-body";
 import { openingWords, threadLangAttrs } from "./format";
-import { CardFooter, CardTitle, Colophon, DailyLineHead, KeepRibbon } from "./thread-view";
+import { CardFooter, CardTitle, Colophon, DailyLineHead, KeepRibbon, ribbonReservation } from "./thread-view";
 
 /** The card as a thread-shaped view model for the shared card pieces. */
 export function threadFromCard(
@@ -129,11 +129,14 @@ export function FeedCardView({ card }: { card: FeedCard }) {
     index,
   }));
 
+  const ribbonReserve = ribbonReservation(thread, me, titled);
+
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
      footer row (meta left, actions right), then the faint tags row.
      The keep ribbon (wave 2b) hangs from the article's top edge at
      the title line's right (the first line's, when untitled); the
-     title reserves its right edge while signed in. */
+     title reserves its right edge while signed in, and on untitled
+     cards the first text block carries the ribbon's float spacer. */
   return (
     <article data-testid="thread-card" className="relative" {...threadLangAttrs(card)}>
       <KeepRibbon thread={thread} />
@@ -148,7 +151,7 @@ export function FeedCardView({ card }: { card: FeedCard }) {
       )}
 
       <div className={titled ? "mt-3" : undefined}>
-        <DailyLineHead headText={thread.dailyLineHead} />
+        <DailyLineHead headText={thread.dailyLineHead} ribbonReserve={ribbonReserve.head} />
         <ThreadBody
           thread={thread}
           stitches={stitches}
@@ -156,6 +159,7 @@ export function FeedCardView({ card }: { card: FeedCard }) {
           client={client}
           now={now}
           forkRail={forkRailFromCard(card)}
+          ribbonReserveFirst={ribbonReserve.body}
         />
       </div>
 

@@ -71,15 +71,18 @@ export {
   advanceFloatMarks,
   diffFloat,
   isFloatWhitespace,
+  segmentFloatWords,
   segmentGraphemes,
   useAutoType,
   useFloatMarks,
   FLOAT_MAX_ANIMATING,
   FLOAT_MAX_STAGGER,
+  FLOAT_WORD_SEGMENT_MAX,
   type AutoTypeOptions,
   type FloatDiff,
   type FloatMark,
   type FloatMarks,
+  type FloatSegment,
   type FloatTextareaProps,
 } from "./motion/index";
 

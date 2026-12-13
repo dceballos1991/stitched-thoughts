@@ -5,6 +5,7 @@ import { useMediaQuery } from "../media-query";
 import { cx } from "../cx";
 import {
   advanceFloatMarks,
+  segmentFloatWords,
   segmentGraphemes,
   isFloatWhitespace,
   diffFloat,
@@ -14,14 +15,17 @@ import {
 
 export {
   segmentGraphemes,
+  segmentFloatWords,
   diffFloat,
   advanceFloatMarks,
   isFloatWhitespace,
   FLOAT_MAX_ANIMATING,
   FLOAT_MAX_STAGGER,
+  FLOAT_WORD_SEGMENT_MAX,
   type FloatDiff,
   type FloatMark,
   type FloatMarks,
+  type FloatSegment,
 } from "./float-core";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -76,8 +80,15 @@ export function useFloatMarks(text: string, frozen = false): FloatMarks {
 
 /**
  * Renders `text` with the marked graphemes wrapped in float spans.
- * Settled runs stay single text nodes, so long text costs O(1) DOM nodes
- * beyond the few spans still in flight.
+ * A float char on its own is an inline-block, and the line box may
+ * break before or after every atomic inline — so a half-arrived word
+ * could split across lines ("a / nd the gulls"). Each word holding a
+ * mark therefore renders whole inside one inline-block nowrap wrapper
+ * (`data-float-word`): lines break only at the plain whitespace text
+ * between words, never inside one. Settled words stay single text
+ * nodes, so long text costs O(1) DOM nodes beyond the words still in
+ * flight. The wrapper keys on its first mark's id, which survives the
+ * index shifts an edit causes, so a running animation never restarts.
  */
 export function FloatGlyphs({
   text,
@@ -90,31 +101,46 @@ export function FloatGlyphs({
 }) {
   const graphemes = segmentGraphemes(text);
   const nodes: ReactNode[] = [];
-  let settled = "";
-  const flush = () => {
-    if (settled !== "") {
-      nodes.push(settled);
-      settled = "";
+  for (const segment of segmentFloatWords(graphemes, marks)) {
+    if (segment.kind === "text") {
+      nodes.push(segment.text);
+      continue;
     }
-  };
-  graphemes.forEach((grapheme, index) => {
-    const mark = marks.get(index);
-    if (mark !== undefined && !isFloatWhitespace(grapheme)) {
-      flush();
-      nodes.push(
-        <span
-          key={`float-${mark.id}`}
-          data-float-char=""
-          data-float-i={Math.min(mark.order, FLOAT_MAX_STAGGER)}
-        >
-          {grapheme}
-        </span>,
-      );
-    } else {
-      settled += grapheme;
-    }
-  });
-  flush();
+    const children: ReactNode[] = [];
+    let settled = "";
+    let firstMarkId: number | null = null;
+    segment.graphemes.forEach((grapheme, offset) => {
+      const mark = marks.get(segment.start + offset);
+      if (mark !== undefined && !isFloatWhitespace(grapheme)) {
+        if (settled !== "") {
+          children.push(settled);
+          settled = "";
+        }
+        if (firstMarkId === null) firstMarkId = mark.id;
+        children.push(
+          <span
+            key={`float-${mark.id}`}
+            data-float-char=""
+            data-float-i={Math.min(mark.order, FLOAT_MAX_STAGGER)}
+          >
+            {grapheme}
+          </span>,
+        );
+      } else {
+        settled += grapheme;
+      }
+    });
+    if (settled !== "") children.push(settled);
+    nodes.push(
+      <span
+        key={`word-${firstMarkId ?? segment.start}`}
+        data-float-word=""
+        className="inline-block whitespace-nowrap"
+      >
+        {children}
+      </span>,
+    );
+  }
   return <span className={className}>{nodes}</span>;
 }
 

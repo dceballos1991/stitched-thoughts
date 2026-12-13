@@ -15,11 +15,14 @@
 // publish, keeping the draft). Words typed here autosave as the
 // resting new-thread draft, preserving any title, tags, form or
 // signing already kept aside, exactly as the sheet's own autosave
-// does. Two chips under the line carry today's givens (they replace
-// the old today block lower on home): "continue today's line" opens
-// the sheet pinned to today's line, and "use today's seed" opens it
-// with the seed woven in at the end. At zero words left the line
-// stills and today's givens stand readable without their doors.
+// does. Two quiet text actions under the line carry today's givens
+// (they replace the old today block lower on home): "continue
+// today's line." opens the sheet pinned to today's line, and "use
+// the seed: glove." opens it with the seed woven in at the end. On
+// phones the line takes the full column width a step smaller and
+// "open thread" sits right-aligned under its rule. At zero words
+// left the line stills and today's givens stand readable without
+// their doors.
 import {
   useEffect,
   useId,
@@ -42,7 +45,6 @@ import {
   textUsesSeed,
 } from "@/features/compose/controls";
 import { useTypingSound } from "@/features/compose/sound-hooks";
-import { truncateWords } from "./format";
 
 const EMPTY_DRAFTS: Draft[] = [];
 
@@ -67,10 +69,13 @@ function sampleOpenings(seed: string): string[] {
 }
 
 /**
- * One quiet chip under the line naming a today-given and its action,
- * with the given itself set in serif italic inside the chip (the
- * line's own words, the seed word) so the choice is made sighted.
- * Styling follows the composer's option chips: filled sits sunken.
+ * One quiet text action under the line naming a today-given and its
+ * action — no box, just the kit's quiet button at a 44px tap height
+ * on every width, so the row reads as prose with two doors in it
+ * ("continue today's line." · "use the seed: glove."). A filled
+ * given (the seed already in the words) stands underlined in ink.
+ * The line's own words ride in the aria-label, where screen readers
+ * meet the choice whole.
  */
 function HeroChip({
   ariaLabel,
@@ -86,13 +91,16 @@ function HeroChip({
   return (
     <Button
       type="button"
-      variant="secondary"
+      variant="quiet"
       size="sm"
       aria-label={ariaLabel}
       onClick={onClick}
+      /* text-micro one step under the sm button's meta, without the
+         micro tracking (its 0.08em would widen the row back out), so
+         the two actions and their middot hold one row at phone widths. */
       className={cx(
-        "min-w-0 max-w-full",
-        filled ? "bg-paper-sunken text-ink" : "text-ink-soft",
+        "min-h-11 min-w-0 max-w-full px-0 text-micro tracking-normal",
+        filled ? "text-ink underline decoration-rule-strong underline-offset-4" : "text-ink-soft",
       )}
     >
       {children}
@@ -290,10 +298,13 @@ export function HeroEntry(): ReactNode {
     });
   };
 
-  /* The field is a FloatTextarea at title size (its mirrorClassName
-     matches, so wrapped lines break where the native element breaks
-     them); while idle, the auto-typed sample floats over it in the
-     same box, placeholder-quiet, until focus or words take over. The
+  /* The field is a FloatTextarea at title size on sm+ and one step
+     smaller (text-piece) below sm, so on a phone it takes the full
+     column width and a sample fits in two lines instead of three
+     beside the button (its mirrorClassName matches at every width,
+     so wrapped lines break where the native element breaks them);
+     while idle, the auto-typed sample floats over it in the same
+     box, placeholder-quiet, until focus or words take over. The
      empty field is one line tall, but a sample wraps to two on a
      phone — an invisible in-flow sizer wearing the same text reserves
      the wrapped height (and one line through the loop's empty gaps),
@@ -304,7 +315,7 @@ export function HeroEntry(): ReactNode {
         <div
           aria-hidden="true"
           data-hero-sizer=""
-          className="invisible font-serif text-title whitespace-pre-line"
+          className="invisible font-serif text-piece whitespace-pre-line sm:text-title"
         >
           {autoText}
           {"\u00a0"}
@@ -313,7 +324,7 @@ export function HeroEntry(): ReactNode {
       <div className={idle ? "absolute inset-0" : undefined}>
         <FloatTextarea
           ref={inputRef}
-          mirrorClassName="text-title"
+          mirrorClassName="text-piece sm:text-title"
           value={textValue}
           onValueChange={(next) => {
             dirtyRef.current = true;
@@ -341,14 +352,14 @@ export function HeroEntry(): ReactNode {
           aria-describedby={hintId}
           rows={1}
           autosize
-          className="max-h-96 font-serif text-title"
+          className="max-h-96 font-serif text-piece sm:text-title"
         />
       </div>
       {idle ? (
         <div
           aria-hidden="true"
           data-hero-auto=""
-          className="pointer-events-none absolute inset-0 font-serif text-title whitespace-pre-line italic text-ink-faint"
+          className="pointer-events-none absolute inset-0 font-serif text-piece whitespace-pre-line italic text-ink-faint sm:text-title"
         >
           <FloatInText text={autoText} />
         </div>
@@ -357,17 +368,13 @@ export function HeroEntry(): ReactNode {
   );
 
   const hasLine = todayLine !== null && todayLine.text.trim() !== "";
-  const linePreview = todayLine !== null ? truncateWords(todayLine.text.trim(), 4) : null;
   const lineChip =
-    hasLine && todayLine !== null && linePreview !== null ? (
+    hasLine && todayLine !== null ? (
       <HeroChip
         ariaLabel={`continue today's line: ${todayLine.text}.`}
         onClick={() => openHero("line")}
       >
-        <span>continue today&apos;s line</span>
-        <span className="min-w-0 max-w-44 truncate font-serif italic">
-          &ldquo;{linePreview.hasMore ? `${linePreview.text}...` : linePreview.text}&rdquo;
-        </span>
+        continue today&apos;s line.
       </HeroChip>
     ) : null;
   const seedChip =
@@ -377,8 +384,7 @@ export function HeroEntry(): ReactNode {
         filled={textUsesSeed(textValue, seed)}
         onClick={() => openHero("seed")}
       >
-        <span>use today&apos;s seed</span>
-        <span className="font-serif italic">{seed}</span>
+        use the seed: {seed}.
       </HeroChip>
     ) : null;
   const hasChips = lineChip !== null || seedChip !== null;
@@ -400,9 +406,16 @@ export function HeroEntry(): ReactNode {
         <SpoolSpentNote lineText={todayLine?.text ?? null} seed={seed} />
       ) : (
         <>
-          <div className="border-b border-rule transition-colors duration-calm ease-ink focus-within:border-rule-strong">
-            <div className="flex items-end gap-3 pb-2">
+          {/* Below sm the line takes the full column width on its own
+              row and "open thread" sits right-aligned under its rule;
+              at sm+ the button stands beside the line as before. The
+              button's wrapper goes display:contents at sm+ so the one
+              button node serves both arrangements. */}
+          <div className="sm:flex sm:items-end sm:gap-3 sm:border-b sm:border-rule sm:pb-2 sm:focus-within:border-rule-strong sm:transition-colors sm:duration-calm sm:ease-ink">
+            <div className="border-b border-rule pb-2 transition-colors duration-calm ease-ink focus-within:border-rule-strong sm:min-w-0 sm:flex-1 sm:border-b-0 sm:pb-0">
               {renderField()}
+            </div>
+            <div className="flex justify-end pt-1 sm:contents sm:pt-0">
               <Button
                 type="button"
                 variant="quiet"
@@ -410,7 +423,7 @@ export function HeroEntry(): ReactNode {
                 disabled={!hasWords}
                 onClick={() => openHero("plain")}
                 aria-label="open a new thread sheet with these words"
-                className="shrink-0"
+                className="min-h-11 shrink-0 sm:min-h-0"
               >
                 open thread
                 <ArrowRight className="size-4" strokeWidth={1.25} aria-hidden="true" />
@@ -418,8 +431,16 @@ export function HeroEntry(): ReactNode {
             </div>
           </div>
           {hasChips || hasWords ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
               {lineChip}
+              {lineChip !== null && seedChip !== null ? (
+                /* The middot stands only where the row can hold one
+                   line (xs and up); below that the actions stack on
+                   their own rows and a trailing dot would dangle. */
+                <span aria-hidden="true" className="hidden font-mono text-micro text-ink-faint xs:inline">
+                  ·
+                </span>
+              ) : null}
               {seedChip}
               {hasWords ? (
                 <span
