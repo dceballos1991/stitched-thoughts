@@ -1,75 +1,71 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { MarginPlant } from "./margin-plant";
-import { SignatureMark } from "./signature-mark";
-import { StartThreadLink } from "./start-thread-link";
-import type { BorderSpeciesName, PlantKind } from "@/features/garden/plants";
+import { Glyph, IntentLink, Text, textActionClassName } from "@/ui";
+import { NewThreadButton } from "@/features/compose";
 
-// Direction A: a letter from the makers, set like a book page in the
-// reading serif. The copy states only what the product does (spool,
-// stitch, strand, knot, keep, kept days, pen name, seed, today's
-// line, the word garden — docs/CONCEPT.md); the numbers are the
-// house rules. Margin plants are the garden renderer's own brush
-// work, at rest, in the gutters on wide screens and as small
-// inline growth at two rests below wide.
+// About (final copy): one reader, first person, plain sentences.
+// Type only — no illustration, no colour beyond ink on paper. The
+// three headings carry the app's title style; body is the reading
+// serif; hairlines sit only between the three sections.
 
-type Movement = {
-  head: string;
-  paragraphs: string[];
-  /** a wide-screen margin plant for this movement, when it has one */
-  plant?: {
-    kind: PlantKind;
-    species: BorderSpeciesName;
-    seedText: string;
-    word: string;
-    side: "left" | "right";
-  };
-};
-
-const MOVEMENTS: Movement[] = [
-  {
-    head: "a line at a time.",
-    paragraphs: [
-      "each day brings a small spool: a hundred words, and no more. a stitch is short — up to fifty words — because short is enough to change where a piece is going. you may open a thread, as a story, a poem, a lyric, or a fragment. or you may add a stitch to someone else's. that is the whole of the writing here, and reading is always free.",
-    ],
-    plant: { kind: "grass", species: "bush", seedText: "about-opening", word: "together", side: "left" },
-  },
-  {
-    head: "many hands, in turn.",
-    paragraphs: [
-      "a thread is written like renga, in turn. no one writes twice in a row, and no stitch can be edited or taken back once it is published, so every line stands as it was meant. a strand knots at eight stitches, or five hundred words. some threads split into strands, and each strand can be read to its own ending, then knotted when it feels complete.",
-    ],
-  },
-  {
-    head: "one stitch lifts out.",
-    paragraphs: [
-      "the reading view stays clean: one continuous piece of text, a fine seam down the margin, a small knot where each stitch begins. tap a knot, and one stranger's stitch quietly lifts out of the whole, in its own colour. then it settles back, and the thread is one again.",
-    ],
-    plant: { kind: "bud", species: "flower", seedText: "about-reveal", word: "rain", side: "right" },
-  },
-  {
-    head: "kept, quietly.",
-    paragraphs: [
-      "there are no likes here, and nothing to win. the only public reply to a stitch is a stitch of your own. when words move you, you can keep the thread — a private mark, seen by no one else. a day is kept when you publish a single stitch. a missed day is never named a failure, and there are no streaks to lose.",
-    ],
-  },
-  {
-    head: "named, or anonymous.",
-    paragraphs: [
-      "your account is one pen name. then, thread by thread, you choose how to sign: named, or anonymous. anonymous is forever. it cannot be claimed, linked, or traced back to you, and it counts just the same, toward your spool and your kept days. across threads, no one can tell whose anonymous hand it was.",
-    ],
-    plant: { kind: "grass", species: "grass", seedText: "about-anonymous", word: "quietly", side: "left" },
-  },
-  {
-    head: "no pressure.",
-    paragraphs: [
-      "a seed word may nudge you each morning, and today's line may open a door. both are invitations, and ignoring either costs nothing. drafts rest on this device until you return to them. there is also a word garden, a quiet page where the margins grow a little as you write — the small brush plants beside this letter are kin to that page. short is fine. beginning is enough.",
-    ],
-  },
+const INTRO: string[] = [
+  "i made stitched thoughts because i want to become a better writer.",
+  "the only way i know is to write every day, somewhere nobody is keeping score.",
+  "so this is that place. a little writing, every day, with strangers or alone.",
 ];
 
-const HOUSE_RULES =
-  "the house rules, briefly. a hundred words a day, renewed at midnight. a stitch of up to fifty words. eight stitches to a strand, then it knots. reading is free, always.";
+const HOW: string[] = [
+  "you get 100 words a day.",
+  "spend them starting a thread, or adding a stitch of 1 to 50 words to someone else's.",
+  "reading is free. writing needs only a pen name.",
+];
+
+const WHY: { label: string; body: string }[] = [
+  {
+    label: "100 words a day.",
+    body: "a small limit makes it easy to start and possible to finish. it resets at midnight and never carries over.",
+  },
+  {
+    label: "a stitch stays.",
+    body: "once added, it can't be edited or deleted. you write forward, like a pen in a notebook, instead of polishing one line forever.",
+  },
+  {
+    label: "you take turns.",
+    body: "you can't add two stitches in a row to the same thread, and at most two per thread. you write from where someone else stopped. that's the exercise.",
+  },
+  {
+    label: "no likes, no comments, no public counts.",
+    body: "the only reply to a stitch is another stitch. keep is a bookmark only you can see. you write for the page, not for a number.",
+  },
+  {
+    label: "named or anonymous.",
+    body: "in each thread you choose: sign with your pen name, or write anonymously. anonymous is never linked back to you, so you can try things you wouldn't sign.",
+  },
+  {
+    label: "today's line and the seed word.",
+    body: "each morning there's half a sentence to finish and one word to use. both are optional. they're for days you sit down with nothing.",
+  },
+  {
+    label: "kept days, and rest days.",
+    body: "a day counts when you publish one stitch. two rest days a month cover a missed day. nothing nags you, and a missed day doesn't erase anything.",
+  },
+  {
+    label: "strands.",
+    body: "sometimes two people continue the same stitch. the thread splits into strands, up to three, each with its own ending. the map shows them side by side.",
+  },
+  {
+    label: "knots.",
+    body: "a strand ends at eight stitches or 500 words. the opener can end it sooner, once there are three. a finished piece is worth more than an endless one.",
+  },
+  {
+    label: "your hand mark.",
+    body: "draw a small mark once. it signs your named stitches, the way a signature would.",
+  },
+  {
+    label: "the word garden.",
+    body: "a page just for you. nothing you type there is published or leaves your device. plants grow as you type. use it to warm up, or on days you don't want anyone reading.",
+  },
+];
 
 const COLOPHON_LINKS: { href: string; label: string }[] = [
   { href: "/privacy", label: "privacy." },
@@ -80,117 +76,62 @@ const COLOPHON_LINKS: { href: string; label: string }[] = [
 const colophonLinkClass =
   "inline-flex min-h-11 items-center font-mono text-meta text-ink-faint decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline";
 
-/** The seam ornament between movements: a hairline, one resting knot, a hairline. */
-function SeamRest(): ReactNode {
-  return (
-    <div aria-hidden="true" className="flex items-center gap-3">
-      <span className="h-px flex-1 bg-rule" />
-      <span className="size-1.5 rounded-full bg-rule-strong" />
-      <span className="h-px flex-1 bg-rule" />
-    </div>
-  );
-}
-
-/** A small inline plant at a rest below wide, where margins have no room. */
-function InlinePlant({
-  kind,
-  species,
-  seedText,
-  word,
-}: {
-  kind: PlantKind;
-  species: BorderSpeciesName;
-  seedText: string;
-  word: string;
-}): ReactNode {
-  return (
-    <div aria-hidden="true" className="flex justify-center wide:hidden">
-      <div className="h-24 w-16">
-        <MarginPlant kind={kind} species={species} seedText={seedText} word={word} line={2} tier={1.15} />
-      </div>
-    </div>
-  );
-}
-
 export function AboutLetter(): ReactNode {
   return (
     <article className="mx-auto max-w-column">
-      <header>
-        <p className="font-mono text-micro uppercase tracking-wide text-ink-faint">
-          a letter from the makers.
-        </p>
-        <h1 className="mt-4 font-serif text-display text-ink">about stitched thoughts.</h1>
-        <p className="mt-4 font-serif text-title italic text-ink-soft">
-          a few words a day, stitched together.
-        </p>
-      </header>
-
-      <div className="mt-12 flex flex-col gap-10">
-        <p className="font-serif text-piece text-ink">
-          we made this place for a small kind of writing. not a page with an audience waiting,
-          and not a feed that asks to be kept up with. a thread, instead — opened by one
-          person, and continued a line at a time by many hands. if you have ever wanted to
-          write, but not to be watched writing, this is for you.
-        </p>
-
-        {MOVEMENTS.map((movement, index) => (
-          <div key={movement.head} className="flex flex-col gap-10">
-            <SeamRest />
-            <section className="relative" aria-label={movement.head}>
-              {movement.plant ? (
-                <div
-                  aria-hidden="true"
-                  className={`absolute top-0 hidden h-44 w-20 wide:block ${
-                    movement.plant.side === "left" ? "-left-20" : "-right-20"
-                  }`}
-                >
-                  <MarginPlant
-                    kind={movement.plant.kind}
-                    species={movement.plant.species}
-                    seedText={movement.plant.seedText}
-                    word={movement.plant.word}
-                    side={movement.plant.side}
-                    line={4}
-                  />
-                </div>
-              ) : null}
-              <h2 className="font-serif text-title text-ink">{movement.head}</h2>
-              {movement.paragraphs.map((paragraph) => (
-                <p key={paragraph} className="mt-4 font-serif text-piece text-ink">
-                  {paragraph}
-                </p>
-              ))}
-            </section>
-            {index === 1 ? (
-              <InlinePlant kind="bud" species="flower" seedText="about-rest-bud" word="morning" />
-            ) : null}
-            {index === 3 ? (
-              <InlinePlant kind="grass" species="bush" seedText="about-rest-bush" word="together" />
-            ) : null}
-          </div>
-        ))}
-
-        <div className="border-t border-rule pt-5">
-          <p className="font-mono text-meta leading-relaxed text-ink-soft">{HOUSE_RULES}</p>
+      <section aria-label="about.">
+        <Text as="h1" variant="title">
+          about.
+        </Text>
+        <div className="mt-6 flex flex-col gap-4">
+          {INTRO.map((paragraph) => (
+            <Text key={paragraph} variant="piece">
+              {paragraph}
+            </Text>
+          ))}
+          <Text variant="piece">— foxdi3</Text>
         </div>
+      </section>
 
-        <div className="flex flex-col gap-10">
-          <p className="font-serif text-piece text-ink">
-            thank you for reading slowly. the house is quiet, the threads are open, and one of
-            them is waiting for its next line.
-          </p>
+      <section aria-label="how it works." className="mt-14 border-t border-rule pt-10">
+        <Text as="h2" variant="title">
+          how it works.
+        </Text>
+        <div className="mt-6 flex flex-col gap-4">
+          {HOW.map((paragraph) => (
+            <Text key={paragraph} variant="piece">
+              {paragraph}
+            </Text>
+          ))}
+        </div>
+      </section>
 
-          <div className="flex flex-col items-start gap-3">
-            <SignatureMark />
-            <p className="font-mono text-meta text-ink-faint">the makers of stitched thoughts.</p>
-          </div>
+      <section aria-label="why it works this way." className="mt-14 border-t border-rule pt-10">
+        <Text as="h2" variant="title">
+          why it works this way.
+        </Text>
+        <div className="mt-8 flex flex-col gap-7">
+          {WHY.map((item) => (
+            <div key={item.label}>
+              <Text as="h3" variant="piece" className="font-semibold">
+                {item.label}
+              </Text>
+              <Text variant="piece" className="mt-1.5">
+                {item.body}
+              </Text>
+            </div>
+          ))}
+        </div>
+      </section>
 
-          <div>
-            <StartThreadLink />
-            <p className="mt-3 font-mono text-meta text-ink-faint">
-              reading is free. writing asks only for a pen name.
-            </p>
-          </div>
+      <div className="mt-14">
+        <Text variant="piece">that&apos;s all of it.</Text>
+        <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <NewThreadButton variant="header" />
+          <IntentLink href="/garden" className={textActionClassName()}>
+            <Glyph name="leaf" />
+            open the word garden
+          </IntentLink>
         </div>
       </div>
 

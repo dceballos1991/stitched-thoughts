@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import { AboutLetter } from "@/features/about";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_ORIGIN } from "@/features/seo/site";
 
-// About (direction A, letter from the makers). Static and signed-out
-// readable: no DB, no session, no client JS of its own — the margin
-// plants and signature are small client islands. Metadata follows
-// the legal pages; the OG image is the static generic card.
+// About (final copy): foxdi3's own plain words, type only. Static
+// and signed-out readable: no DB, no session; the one client island
+// is the home compose entry at the foot. Metadata follows the
+// legal pages; the OG image is the static generic card.
 
 export const metadata: Metadata = {
   title: "about",
@@ -25,9 +25,8 @@ export const metadata: Metadata = {
   },
 };
 
-// Static WebPage graph for the about letter: the site itself and
-// this page. No author (the letter is signed by the makers as a
-// house, not a person), no dates, no counts.
+// Static WebPage graph for the about page: the site itself and
+// this page. No dates, no counts.
 const ABOUT_JSON_LD = {
   "@context": "https://schema.org",
   "@graph": [
