@@ -211,9 +211,6 @@ export function RecordLegend(): ReactNode {
           </li>
         ))}
       </ul>
-      <Text variant="meta" className="text-ink-faint">
-        two rest days a month, so one missed day never breaks your run.
-      </Text>
     </div>
   );
 }

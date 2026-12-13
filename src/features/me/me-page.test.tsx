@@ -272,7 +272,7 @@ describe("RecordCalendar", () => {
     expect(within(legend).getByText("nothing written.")).toBeTruthy();
     expect(within(legend).getByText("still to come.")).toBeTruthy();
     expect(within(legend).getByText("the day is ahead.")).toBeTruthy();
-    expect(within(legend).getByText("two rest days a month, so one missed day never breaks your run.")).toBeTruthy();
+    expect(within(legend).queryByText(/two rest days a month/)).toBeNull();
     expect(legend.textContent).not.toContain("frozen");
     expect(legend.textContent).not.toContain("freeze");
     expect(screen.queryByRole("button", { name: "what the marks mean." })).toBeNull();
