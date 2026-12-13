@@ -16,7 +16,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           sm the insets step in (pl-8/pr-4) so the measure uses the phone;
           from sm up they are unchanged. The header mirrors these
           paddings so its wordmark shares the column's text edge. */}
-      <main id="main" tabIndex={-1} className="mx-auto max-w-column pl-8 pr-4 pb-16 pt-10 sm:pl-12 wide:pl-6">{children}</main>
+      <main id="main" tabIndex={-1} className="mx-auto max-w-column pl-8 pr-4 pb-16 pt-10 [--column-skew:calc(var(--spacing)*2)] sm:pl-12 sm:[--column-skew:calc(var(--spacing)*4)] wide:pl-6 wide:[--column-skew:var(--spacing)]">{children}</main>
     </>
   );
 }

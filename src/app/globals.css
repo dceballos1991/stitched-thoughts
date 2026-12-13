@@ -115,6 +115,16 @@
   bottom: var(--toast-lift, max(1rem, env(safe-area-inset-bottom)));
 }
 
+/* Full-bleed strip inside the off-centre main column: the column's
+   left padding is wider than its right (the thread rail), so main
+   publishes half the difference as --column-skew and this shifts the
+   strip back by it, centring it on the viewport. Pair with w-screen. */
+@utility bleed-center {
+  position: relative;
+  left: 50%;
+  translate: calc(-50% - var(--column-skew)) 0;
+}
+
 @utility mask-fade-b {
   mask-image: linear-gradient(to bottom, black 55%, transparent 98%);
 }

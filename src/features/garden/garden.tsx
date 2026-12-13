@@ -1115,7 +1115,11 @@ export function Garden() {
         </div>
       ) : null}
 
-      <div className="relative left-1/2 w-screen max-w-6xl -translate-x-1/2 px-3 sm:px-6">
+      {/* Full-bleed under an off-centre column: the main padding is
+          uneven (more on the left for the thread rail), so the layout
+          publishes half the difference as --column-skew and the strip
+          shifts back by it to sit centred on the viewport. */}
+      <div className="bleed-center w-screen max-w-6xl px-3 sm:px-6">
         <div ref={sheetRef} className="relative overflow-clip">
           <canvas
             ref={canvasRef}
