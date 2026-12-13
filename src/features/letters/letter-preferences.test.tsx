@@ -90,6 +90,20 @@ describe("LetterPreferences", () => {
     expect(document.body.textContent).not.toContain("!");
   });
 
+  it("reflects a weekly letter ticked at signup, window still to choose", async () => {
+    // G1 amended 2026-12-12: the claim recorded weekly with no
+    // window; /me shows it ticked and asks for the window.
+    await renderCentre(prefs({ lineCadence: "weekly" }));
+    expect(isChecked(checkbox("today's line letter."))).toBe(true);
+    expect(isChecked(radio("weekly"))).toBe(true);
+    expect(isChecked(radio("daily"))).toBe(false);
+    expect(isChecked(radio("morning"))).toBe(false);
+    expect(isChecked(radio("evening"))).toBe(false);
+    expect(
+      screen.getByText("choose morning or evening to save the line letter."),
+    ).toBeTruthy();
+  });
+
   it("ticking the line letter takes weekly and demands a chosen window before saving", async () => {
     const { save } = await renderCentre(prefs());
     const user = userEvent.setup();

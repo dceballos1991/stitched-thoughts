@@ -40,6 +40,7 @@ import {
   penNameSkeleton,
   primaryLanguageSubtag,
   publicStats as computePublicStats,
+  signupCadence,
   spoolLeftToday,
   strandOf,
   strandPaths,
@@ -2796,7 +2797,7 @@ export function createSimClient(): SimClient {
       return getServerState();
     },
 
-    async signIn({ penName }) {
+    async signIn({ penName, letters }) {
       const name = normalizePenName(penName);
       if (validatePenName(name) !== null) {
         throw new StitchedError(
@@ -2870,6 +2871,22 @@ export function createSimClient(): SimClient {
           saved?.emailPreferences ??
           DEFAULT_EMAIL_PREFERENCES,
       );
+      // Claim-screen letters (G1 amended 2026-12-12): a first
+      // sign-in carrying the boxes records the chosen cadence as
+      // its starting preferences, exactly as the HTTP claim
+      // records source "signup". A returning writer keeps the
+      // preferences they already hold; neither box ticked leaves
+      // the all-off default.
+      if (saved === undefined && letters !== undefined) {
+        emailPreferences = normalizeSimEmailPreferences({
+          ...DEFAULT_EMAIL_PREFERENCES,
+          lineCadence: signupCadence({
+            weekly: letters.weekly === true,
+            daily: letters.daily === true,
+          }),
+        });
+        emailPreferencesByPenName[me.penName] = clone(emailPreferences);
+      }
       // The effective list follows the signed-in reader (decision 3).
       draft.readLanguages = [...me.readLanguages];
       draft.notifications = notifications;
@@ -2923,10 +2940,23 @@ export function createSimClient(): SimClient {
         const me = requireMe(draft);
         me.readLanguages = normalizeReadLanguages(input.readLanguages ?? []);
         draft.readLanguages = [...me.readLanguages];
+        // Claim-screen letters on a same-name re-claim (the sim's
+        // already-claimed divergence): the boxes become the
+        // starting cadence, as a first claim would record.
+        if (input.letters !== undefined) {
+          emailPreferences = normalizeSimEmailPreferences({
+            ...DEFAULT_EMAIL_PREFERENCES,
+            lineCadence: signupCadence({
+              weekly: input.letters.weekly === true,
+              daily: input.letters.daily === true,
+            }),
+          });
+          emailPreferencesByPenName[me.penName] = clone(emailPreferences);
+        }
         commit(draft);
         return;
       }
-      await client.signIn({ penName: name });
+      await client.signIn({ penName: name, letters: input.letters });
       const draft = freshDraft();
       if (draft.me !== null && input.readLanguages !== undefined) {
         draft.me.readLanguages = normalizeReadLanguages(input.readLanguages);

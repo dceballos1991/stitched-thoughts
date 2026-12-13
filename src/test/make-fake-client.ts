@@ -10,6 +10,7 @@
 import type { StitchedClient } from "@/data/client";
 import { StitchedError } from "@/data/errors";
 import {
+  DEFAULT_EMAIL_PREFERENCES,
   LIMITS,
   countForText,
   detectLanguage,
@@ -27,6 +28,7 @@ import {
   penNameSkeleton,
   primaryLanguageSubtag,
   deriveStrands,
+  signupCadence,
   spoolLeftToday,
   strandOf,
   threadUnits,
@@ -37,7 +39,19 @@ import {
   writerProfile,
   type CountUnit,
 } from "@/domain/rules";
-import type { ClientState, Draft, DraftKey, HandMark, Me, Signature, Stitch, Thread } from "@/domain/types";
+import type { ClientState, Draft, DraftKey, EmailPreferences, HandMark, Me, Signature, SignupLetters, Stitch, Thread } from "@/domain/types";
+
+/** The preferences a claim-screen letters submission records in
+ * the fake: the mapped cadence over the all-off default. */
+function signupPrefs(letters: SignupLetters): EmailPreferences {
+  return {
+    ...DEFAULT_EMAIL_PREFERENCES,
+    lineCadence: signupCadence({
+      weekly: letters.weekly === true,
+      daily: letters.daily === true,
+    }),
+  };
+}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -176,9 +190,24 @@ export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient
     getSnapshot: () => state,
     getServerSnapshot: () => state,
 
-    async signIn({ penName }) {
+    async signIn({ penName, letters }) {
       if (state.me !== null) throw new StitchedError("not-allowed", "already signed in");
-      state = { ...state, me: freshMe(normalizePenName(penName), state.readLanguages) };
+      state = {
+        ...state,
+        me: freshMe(normalizePenName(penName), state.readLanguages),
+        ...(letters !== undefined ? { emailPreferences: signupPrefs(letters) } : {}),
+      };
+      notify();
+    },
+
+    async getEmailPreferences() {
+      if (state.me === null) return { ...DEFAULT_EMAIL_PREFERENCES };
+      return clone(state.emailPreferences ?? DEFAULT_EMAIL_PREFERENCES);
+    },
+
+    async setEmailPreferences(prefs) {
+      if (state.me === null) throw new StitchedError("not-allowed", "signed out");
+      state = { ...state, emailPreferences: clone(prefs) };
       notify();
     },
 
@@ -210,12 +239,18 @@ export function makeFakeStitchedClient(initial: ClientState): FakeStitchedClient
           ...state,
           readLanguages,
           me: { ...state.me, claimed: true, readLanguages },
+          ...(input.letters !== undefined
+            ? { emailPreferences: signupPrefs(input.letters) }
+            : {}),
         };
       } else {
         state = {
           ...state,
           readLanguages,
           me: { ...freshMe(name, readLanguages), readLanguages },
+          ...(input.letters !== undefined
+            ? { emailPreferences: signupPrefs(input.letters) }
+            : {}),
         };
       }
       notify();

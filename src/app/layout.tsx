@@ -102,7 +102,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
  */
 async function ModeProviders({ children }: { children: ReactNode }) {
   await connection();
-  const host = (await headers()).get("host");
+  const requestHeaders = await headers();
+  const host = requestHeaders.get("host");
   const mode = resolveClientMode(
     {
       DATABASE_URL: process.env.DATABASE_URL,
@@ -110,5 +111,15 @@ async function ModeProviders({ children }: { children: ReactNode }) {
     },
     host,
   );
-  return <Providers mode={mode}>{children}</Providers>;
+  // W13: the visitor's country for the claim-screen weekly
+  // default, read here in the same per-request hole (never a
+  // route-level dynamic). Vercel stamps it on every request;
+  // absent off-Vercel (local/sim) the dialog falls back to the
+  // browser timezone. Raw code only — no IP ever reaches here.
+  const signupCountry = requestHeaders.get("x-vercel-ip-country");
+  return (
+    <Providers mode={mode} signupCountry={signupCountry}>
+      {children}
+    </Providers>
+  );
 }

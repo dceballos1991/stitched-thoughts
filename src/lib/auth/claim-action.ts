@@ -3,11 +3,25 @@
 import { StitchedError } from "@/data/errors";
 import {
   COMMON_LANGUAGES,
+  DEFAULT_EMAIL_PREFERENCES,
   normalizePenName,
   normalizeReadLanguages,
   penNameSkeleton,
+  signupCadence,
   validatePenName,
 } from "@/domain/rules";
+import type { SignupLetters } from "@/domain/types";
+import {
+  localeFromAcceptLanguage,
+  resolveGrantHmacForWriter,
+  setPreferences,
+  signupConsentMetadata,
+} from "@/lib/email/consent";
+import {
+  normalizeCountryCode,
+  prechecksWeeklyLetter,
+  type ResolvedSignupDefault,
+} from "@/lib/email/signup-region";
 import { ipSubject, rateLimitAllow, rateLimitRecord } from "@/lib/rate-limit";
 import { authSql, getClientIp } from "./core";
 import {
@@ -36,6 +50,27 @@ export type ClaimPenNameInput = {
   acceptTerms: boolean;
   ageAttestation: boolean;
   turnstileToken: string;
+  /**
+   * The claim-screen letters boxes (G1 amended 2026-12-12):
+   * weekly pre-checked, daily unticked at the dialog — except
+   * in the EU/EEA, UK and Switzerland, where weekly starts
+   * unticked too (W13). Recorded through the consent ledger as
+   * source "signup" once the pen name claims; both ticked is
+   * daily (which includes the weekly letter); neither ticked
+   * records nothing. Omitted is neither.
+   */
+  letters?: SignupLetters;
+  /**
+   * How the presented weekly default was decided (W13), as the
+   * dialog resolved it (server country header, else browser
+   * timezone). Stamped on the signup grant's ledger metadata;
+   * this action's own `x-vercel-ip-country` read, when it
+   * resolves, overrides the copy. Omitted stamps unknown.
+   */
+  region?: {
+    defaultChecked: boolean;
+    regionBasis: "ip" | "timezone" | "unknown";
+  };
 };
 
 const LANGUAGE_SET: ReadonlySet<string> = new Set(COMMON_LANGUAGES);
@@ -63,6 +98,39 @@ function assertAttestations(input: {
   if (input.acceptTerms !== true || input.ageAttestation !== true) {
     throw new StitchedError("not-allowed");
   }
+}
+
+/**
+ * The region verdict the signup grant stamps (W13): this
+ * action's own `x-vercel-ip-country` read decides by ip when it
+ * resolves (the server answer is authoritative over the
+ * client's copy, and the normalised country rides along — code
+ * only, never an IP). Without a header (local/tests) the
+ * client's timezone verdict is accepted as sent; an ip claim
+ * without a header cannot be verified and collapses to the
+ * unknown safe default, as does an omitted or malformed region.
+ */
+function signupLedgerRegion(
+  input: ClaimPenNameInput,
+  headers: Headers,
+): ResolvedSignupDefault & { country?: string | null } {
+  const country = normalizeCountryCode(
+    headers.get("x-vercel-ip-country"),
+  );
+  if (country !== null) {
+    return {
+      defaultChecked: prechecksWeeklyLetter(country),
+      regionBasis: "ip",
+      country,
+    };
+  }
+  if (input.region?.regionBasis === "timezone") {
+    return {
+      defaultChecked: input.region.defaultChecked === true,
+      regionBasis: "timezone",
+    };
+  }
+  return { defaultChecked: false, regionBasis: "unknown" };
 }
 
 async function skeletonTaken(skeleton: string): Promise<boolean> {
@@ -140,6 +208,21 @@ export async function claimPenName(
     if (!readLanguages.every((lang) => LANGUAGE_SET.has(lang))) {
       throw new StitchedError("unknown");
     }
+    // Claim-screen letters (G1 amended 2026-12-12): coerce the
+    // wire value to literal booleans, map the pair to the single
+    // cadence, and resolve the grant HMAC while the fresh session
+    // is live (the my_email definer needs only the session, so
+    // this runs before the profile exists). No tick, no HMAC, no
+    // consent write below.
+    const letters: SignupLetters = {
+      weekly: input.letters?.weekly === true,
+      daily: input.letters?.daily === true,
+    };
+    const cadence = signupCadence(letters);
+    let signupHmac: string | null = null;
+    if (cadence !== "off") {
+      signupHmac = await resolveGrantHmacForWriter(authSql, session);
+    }
     try {
       await authSql.begin(async (tx) => {
         await setWriterGuc(tx, session.sessionTokenHash);
@@ -154,6 +237,41 @@ export async function claimPenName(
         throw new StitchedError("invalid-pen-name");
       }
       throw error;
+    }
+    // The pen name is claimed. Record the letters boxes through
+    // the consent ledger (the single writer for both stores) as
+    // source "signup", stamped with which boxes arrived plus
+    // the W13 region verdict (`defaultChecked` + `regionBasis`,
+    // re-derived from this request's country header above), so
+    // consent that arrived through a pre-checked box can be
+    // treated differently later.
+    // The grant is windowless by design (no window pickers at
+    // claim); the writer chooses morning or evening on /me.
+    // Letters never block a claim: an unresolvable HMAC or a
+    // failed ledger write skips the grant, and the writer can
+    // tick on their page instead.
+    if (cadence !== "off" && signupHmac !== null) {
+      try {
+        await setPreferences(
+          { sql: authSql },
+          session.userId,
+          { ...DEFAULT_EMAIL_PREFERENCES, lineCadence: cadence },
+          {
+            source: "signup",
+            locale: localeFromAcceptLanguage(
+              resolved.get("accept-language"),
+            ),
+            emailHmac: signupHmac,
+            metadata: signupConsentMetadata(
+              letters,
+              signupLedgerRegion(input, resolved),
+            ),
+          },
+        );
+      } catch {
+        // Best-effort by design: the claim above already landed,
+        // and /me remains the place to grant consent explicitly.
+      }
     }
   } catch (error) {
     await padToFloor(startedAt);

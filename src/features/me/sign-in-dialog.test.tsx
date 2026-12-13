@@ -10,8 +10,36 @@ import { StitchedError } from "@/data/errors";
 import { Toaster } from "@/ui";
 import { SignInDialog } from "./sign-in-dialog";
 
+// The browser zone decides the W13 weekly default when no
+// server country arrived, so pin it deterministically: the
+// file default is a non-European zone (weekly pre-checked),
+// and the W13 tests below stub a European one. A runtime
+// process.env.TZ change does not reliably reach worker-thread
+// Intl, hence the DateTimeFormat stub.
+const REAL_INTL = globalThis.Intl;
+
+function stubBrowserTimezone(timeZone: string) {
+  const RealDateTimeFormat = REAL_INTL.DateTimeFormat;
+  // The dialog calls Intl.DateTimeFormat() without `new`, which
+  // the native constructor allows but an ES class stub rejects
+  // (it would throw into the dialog's UTC fallback). A plain
+  // function returning a patched instance serves both forms.
+  function StubbedDateTimeFormat(
+    this: unknown,
+    ...args: ConstructorParameters<typeof RealDateTimeFormat>
+  ) {
+    const instance = new RealDateTimeFormat(...args);
+    const resolvedOptions = instance.resolvedOptions.bind(instance);
+    instance.resolvedOptions = () => ({ ...resolvedOptions(), timeZone });
+    return instance;
+  }
+  Object.assign(StubbedDateTimeFormat, RealDateTimeFormat);
+  vi.stubGlobal("Intl", { ...REAL_INTL, DateTimeFormat: StubbedDateTimeFormat });
+}
+
 afterEach(() => {
   cleanup();
+  stubBrowserTimezone("America/New_York");
 });
 
 function stubMatchMedia(matches: boolean) {
@@ -30,6 +58,7 @@ function stubMatchMedia(matches: boolean) {
 }
 
 beforeAll(() => {
+  stubBrowserTimezone("America/New_York");
   vi.stubGlobal(
     "ResizeObserver",
     class ResizeObserver {
@@ -68,15 +97,21 @@ function makeClient(initialThreads: ClientState["threads"] = []) {
     now: "2026-12-11T12:00:00",
   });
   const baseSignIn = client.signIn;
-  client.signIn = vi.fn(async (input: { penName: string }) => {
-    await baseSignIn(input);
-  });
+  client.signIn = vi.fn(
+    async (input: { penName: string; letters?: { weekly: boolean; daily: boolean } }) => {
+      await baseSignIn(input);
+    },
+  );
   return client;
 }
 
-function renderDialog(client: StitchedClient, onOpenChange: (open: boolean) => void) {
+function renderDialog(
+  client: StitchedClient,
+  onOpenChange: (open: boolean) => void,
+  signupCountry: string | null = null,
+) {
   return render(
-    <StitchedProvider client={client}>
+    <StitchedProvider client={client} signupCountry={signupCountry}>
       <Toaster>
         <SignInDialog open onOpenChange={onOpenChange} />
       </Toaster>
@@ -105,6 +140,76 @@ describe("SignInDialog", () => {
     expect(
       await screen.findByText("3 to 20 characters. this is how named stitches are signed. you can always write anonymously."),
     ).toBeTruthy();
+  });
+
+  it("sim sign-in submits the letters boxes with the defaults", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    const user = userEvent.setup();
+    renderDialog(client, () => {});
+    await screen.findByLabelText("pen name");
+    expect(
+      (
+        screen.getByRole("checkbox", { name: "a weekly letter.", hidden: true }) as HTMLElement
+      ).getAttribute("aria-checked"),
+    ).toBe("true");
+    typePenName("moth light");
+    await user.click(beginButton());
+    await waitFor(() =>
+      expect(client.signIn).toHaveBeenCalledWith({
+        penName: "moth light",
+        letters: { weekly: true, daily: false },
+      }),
+    );
+    expect(await client.getEmailPreferences?.()).toMatchObject({
+      lineCadence: "weekly",
+    });
+  });
+
+  // W13: with no country header (sim/local), the browser
+  // timezone decides the weekly default — a European zone
+  // starts it unchecked.
+  it("sim sign-in in a European timezone starts weekly unchecked", async () => {
+    stubBrowserTimezone("Europe/Berlin");
+    stubMatchMedia(false);
+    const client = makeClient();
+    const user = userEvent.setup();
+    renderDialog(client, () => {});
+    await screen.findByLabelText("pen name");
+    expect(
+      (
+        screen.getByRole("checkbox", { name: "a weekly letter.", hidden: true }) as HTMLElement
+      ).getAttribute("aria-checked"),
+    ).toBe("false");
+    typePenName("moth light");
+    await user.click(beginButton());
+    await waitFor(() =>
+      expect(client.signIn).toHaveBeenCalledWith({
+        penName: "moth light",
+        letters: { weekly: false, daily: false },
+      }),
+    );
+    expect(await client.getEmailPreferences?.()).toMatchObject({
+      lineCadence: "off",
+    });
+  });
+
+  // W13: a server country decides over the browser timezone.
+  it("sim sign-in with an EU server country starts weekly unchecked", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    renderDialog(client, () => {}, "DE");
+    await screen.findByLabelText("pen name");
+    expect(
+      (
+        screen.getByRole("checkbox", { name: "a weekly letter.", hidden: true }) as HTMLElement
+      ).getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(
+      (
+        screen.getByRole("checkbox", { name: "a daily line.", hidden: true }) as HTMLElement
+      ).getAttribute("aria-checked"),
+    ).toBe("false");
   });
 
   it("rejects a pen name shorter than 3 characters, only after blur", async () => {
@@ -188,7 +293,7 @@ describe("SignInDialog", () => {
     expect(beginButton().disabled).toBe(false);
 
     await user.click(beginButton());
-    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "late_ferry" }));
+    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "late_ferry", letters: { weekly: true, daily: false } }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(await screen.findByText("welcome, late_ferry.")).toBeTruthy();
   });
@@ -271,7 +376,7 @@ describe("SignInDialog", () => {
     expect(screen.queryByText("letters, numbers, space, dot, underscore, or hyphen only.")).toBeNull();
     expect(beginButton().disabled).toBe(false);
     await user.click(beginButton());
-    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "ren\u00E9e" }));
+    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ penName: "ren\u00E9e", letters: { weekly: true, daily: false } }));
   });
 
   it("uses a drawer on narrow screens", async () => {
@@ -286,9 +391,10 @@ describe("SignInDialog (http mode, plan 14b)", () => {
   function renderHttpDialog(
     client: ReturnType<typeof makeClient>,
     onOpenChange: (open: boolean) => void,
+    signupCountry: string | null = null,
   ) {
     return render(
-      <StitchedProvider client={client} mode="http">
+      <StitchedProvider client={client} mode="http" signupCountry={signupCountry}>
         <Toaster>
           <SignInDialog open onOpenChange={onOpenChange} />
         </Toaster>
@@ -344,10 +450,94 @@ describe("SignInDialog (http mode, plan 14b)", () => {
           penName: "moth light",
           acceptTerms: true,
           ageAttestation: true,
+          // G1 amended 2026-12-12: claim with defaults submits the
+          // pre-checked weekly box. W13: with no server country
+          // the verdict is the browser timezone (America/New_York
+          // here), stamped for the ledger.
+          letters: { weekly: true, daily: false },
+          region: { defaultChecked: true, regionBasis: "timezone" },
         }),
       ),
     );
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("unticking weekly at claim submits neither box", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.claimPenName = vi.fn(async () => {});
+    const user = userEvent.setup();
+    renderHttpDialog(client, () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "i already have a link", hidden: true }));
+    const name = await screen.findByLabelText("pen name");
+    fireEvent.change(name, { target: { value: "moth" } });
+    await user.click(screen.getByRole("checkbox", { name: "a weekly letter.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "I am 16 or older.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "accept the terms", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "claim your pen name", hidden: true }));
+
+    await waitFor(() =>
+      expect(client.claimPenName).toHaveBeenCalledWith(
+        expect.objectContaining({ letters: { weekly: false, daily: false } }),
+      ),
+    );
+  });
+
+  it("ticking daily at claim submits both boxes", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.claimPenName = vi.fn(async () => {});
+    const user = userEvent.setup();
+    renderHttpDialog(client, () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "i already have a link", hidden: true }));
+    const name = await screen.findByLabelText("pen name");
+    fireEvent.change(name, { target: { value: "moth" } });
+    await user.click(screen.getByRole("checkbox", { name: "a daily line.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "I am 16 or older.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "accept the terms", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "claim your pen name", hidden: true }));
+
+    await waitFor(() =>
+      expect(client.claimPenName).toHaveBeenCalledWith(
+        expect.objectContaining({ letters: { weekly: true, daily: true } }),
+      ),
+    );
+  });
+
+  // W13: an EU server country starts weekly unchecked even in a
+  // non-European browser zone; ticking it submits weekly with
+  // the ip verdict defaultChecked:false for the ledger.
+  it("EU claim starts weekly unchecked and stamps the ip verdict", async () => {
+    stubMatchMedia(false);
+    const client = makeClient();
+    client.claimPenName = vi.fn(async () => {});
+    const user = userEvent.setup();
+    renderHttpDialog(client, () => {}, "DE");
+
+    fireEvent.click(screen.getByRole("button", { name: "i already have a link", hidden: true }));
+    const name = await screen.findByLabelText("pen name");
+    fireEvent.change(name, { target: { value: "moth" } });
+    expect(
+      (
+        screen.getByRole("checkbox", { name: "a weekly letter.", hidden: true }) as HTMLElement
+      ).getAttribute("aria-checked"),
+    ).toBe("false");
+
+    await user.click(screen.getByRole("checkbox", { name: "a weekly letter.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "I am 16 or older.", hidden: true }));
+    await user.click(screen.getByRole("checkbox", { name: "accept the terms", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "claim your pen name", hidden: true }));
+
+    await waitFor(() =>
+      expect(client.claimPenName).toHaveBeenCalledWith(
+        expect.objectContaining({
+          letters: { weekly: true, daily: false },
+          region: { defaultChecked: false, regionBasis: "ip" },
+        }),
+      ),
+    );
   });
 
   it("claim failures render generic copy with no taken/free oracle", async () => {
