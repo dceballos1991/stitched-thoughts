@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMediaQuery } from "../media-query";
 import { cx } from "../cx";
 import {
@@ -90,6 +90,49 @@ export function useFloatMarks(text: string, frozen = false): FloatMarks {
  * flight. The wrapper keys on its first mark's id, which survives the
  * index shifts an edit causes, so a running animation never restarts.
  */
+/* Each float mark animates exactly once, from the moment its span
+   mounts, through the Web Animations API rather than a CSS animation:
+   a style recalculation (WebKit restyles inline content as the line
+   grows) or a React re-render can restart a CSS animation, which made
+   every in-flight letter jump back when the next one arrived. A WAAPI
+   animation belongs to the element, so new letters never disturb the
+   ones still settling. Timing still comes from the float tokens. */
+const startedFloats = new WeakSet<Element>();
+
+function readMs(value: string, fallback: number): number {
+  const trimmed = value.trim();
+  if (trimmed.endsWith("ms")) return Number.parseFloat(trimmed) || fallback;
+  if (trimmed.endsWith("s")) return (Number.parseFloat(trimmed) || 0) * 1000 || fallback;
+  return fallback;
+}
+
+function startFloat(node: HTMLSpanElement | null, order: number): void {
+  if (node === null || startedFloats.has(node) || typeof node.animate !== "function") return;
+  startedFloats.add(node);
+  const style = getComputedStyle(node);
+  const duration = readMs(style.getPropertyValue("--st-float-duration"), 600);
+  const step = readMs(style.getPropertyValue("--st-float-step"), 26);
+  const rise = style.getPropertyValue("--st-float-rise").trim() || "0.54em";
+  const blur = style.getPropertyValue("--st-float-blur").trim() || "0px";
+  const easing = style.getPropertyValue("--ease-ink").trim() || "ease-out";
+  node.animate(
+    [
+      { opacity: 0, transform: `translateY(${rise})`, filter: `blur(${blur})` },
+      { opacity: 1, transform: "translateY(0)", filter: "blur(0)" },
+    ],
+    { duration, delay: step * order, easing, fill: "backwards" },
+  );
+}
+
+function FloatChar({ grapheme, order }: { grapheme: string; order: number }) {
+  const ref = useCallback((node: HTMLSpanElement | null) => startFloat(node, order), [order]);
+  return (
+    <span ref={ref} data-float-char="" data-float-i={order}>
+      {grapheme}
+    </span>
+  );
+}
+
 export function FloatGlyphs({
   text,
   marks,
@@ -118,13 +161,11 @@ export function FloatGlyphs({
         }
         if (firstMarkId === null) firstMarkId = mark.id;
         children.push(
-          <span
+          <FloatChar
             key={`float-${mark.id}`}
-            data-float-char=""
-            data-float-i={Math.min(mark.order, FLOAT_MAX_STAGGER)}
-          >
-            {grapheme}
-          </span>,
+            grapheme={grapheme}
+            order={Math.min(mark.order, FLOAT_MAX_STAGGER)}
+          />,
         );
       } else {
         settled += grapheme;

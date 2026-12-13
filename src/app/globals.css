@@ -77,40 +77,15 @@
   /* Typewriter float (src/ui/motion): a fresh grapheme starts just below
      its place, transparent and slightly soft like wet ink, and settles
      upward into the line. The stagger steps are token multiples; marks
-     past the last step share it. Reduced motion zeroes the duration
-     globally above, and the hook never marks at all. */
-  @keyframes st-float-in {
-    from {
-      opacity: 0;
-      transform: translateY(var(--st-float-rise));
-      filter: blur(var(--st-float-blur));
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-      filter: blur(0);
-    }
-  }
+     past the last step share it. The motion runs through the Web
+     Animations API, started once per glyph on mount (FloatChar in
+     src/ui/motion/float-in-text.tsx), so a restyle or re-render never
+     restarts a letter mid-flight. Under reduced motion the hook never
+     marks a glyph, so nothing animates. */
   [data-float-char] {
     display: inline-block;
     will-change: transform, opacity;
-    animation-name: st-float-in;
-    animation-duration: var(--st-float-duration);
-    animation-timing-function: var(--ease-ink);
-    animation-fill-mode: backwards;
   }
-  [data-float-char][data-float-i="1"] { animation-delay: var(--st-float-step); }
-  [data-float-char][data-float-i="2"] { animation-delay: calc(var(--st-float-step) * 2); }
-  [data-float-char][data-float-i="3"] { animation-delay: calc(var(--st-float-step) * 3); }
-  [data-float-char][data-float-i="4"] { animation-delay: calc(var(--st-float-step) * 4); }
-  [data-float-char][data-float-i="5"] { animation-delay: calc(var(--st-float-step) * 5); }
-  [data-float-char][data-float-i="6"] { animation-delay: calc(var(--st-float-step) * 6); }
-  [data-float-char][data-float-i="7"] { animation-delay: calc(var(--st-float-step) * 7); }
-  [data-float-char][data-float-i="8"] { animation-delay: calc(var(--st-float-step) * 8); }
-  [data-float-char][data-float-i="9"] { animation-delay: calc(var(--st-float-step) * 9); }
-  [data-float-char][data-float-i="10"] { animation-delay: calc(var(--st-float-step) * 10); }
-  [data-float-char][data-float-i="11"] { animation-delay: calc(var(--st-float-step) * 11); }
-  [data-float-char][data-float-i="12"] { animation-delay: calc(var(--st-float-step) * 12); }
 
   /* Keep ribbon pop (KeepRibbon in thread-view): on keep, the ribbon
      fills over 180 ms (below) and scales 1 → 1.18 → 1 from its top
