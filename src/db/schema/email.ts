@@ -5,6 +5,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -99,6 +100,11 @@ export const emailConsents = pgTable(
     copyVersion: text("copy_version").notNull(),
     locale: text("locale").notNull(),
     window: text("window"),
+    // Grant metadata (signup amendments): the claim-screen boxes a
+    // signup grant arrived through, incl. the default-checked
+    // weekly flag, so EU consent can be treated differently later.
+    // Null on every non-signup grant.
+    metadata: jsonb("metadata"),
     grantedAt: timestamp("granted_at", { withTimezone: true })
       .notNull()
       .default(minuteNow),
@@ -123,7 +129,7 @@ export const emailConsents = pgTable(
     ),
     check(
       "email_consents_source_shape",
-      sql`${table.source} IN ('claim', 'preference-centre', 'unsubscribe-link', 'one-click')`,
+      sql`${table.source} IN ('claim', 'signup', 'preference-centre', 'unsubscribe-link', 'one-click')`,
     ),
     check(
       "email_consents_window_shape",

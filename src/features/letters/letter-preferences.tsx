@@ -2,7 +2,8 @@
 
 // The letters preference centre (plan 21 WP-D, D-54): one plain
 // section for /me holding every lifecycle stream behind its own
-// unticked-by-default choice — today's line (cadence and window),
+// choice (unticked by default, except a weekly letter ticked at
+// signup under G1 as amended 2026-12-12) — today's line (cadence and window),
 // the thread-moved digest, invite prompts, the bound month, product
 // notes — plus a month of pause that never withdraws consent. All
 // state rides the client seam (get/setEmailPreferences); the server
@@ -200,18 +201,12 @@ function PreferencesForm({
       </Text>
 
       <div className="flex flex-col gap-3">
-        <StreamRow
-          label="today's line letter."
-          description="today's line, in your inbox."
-          checked={draft.lineCadence !== "off"}
-          onChecked={(next) =>
-            patch(
-              next
-                ? { lineCadence: "weekly" }
-                : { lineCadence: "off", lineWindow: null },
-            )
-          }
-        />
+        <div className="flex flex-col gap-1">
+          <Text className="font-mono text-ui text-ink-soft">today&apos;s line letter.</Text>
+          <Text variant="meta" className="text-ink-faint">
+            today&apos;s line, in your inbox.
+          </Text>
+        </div>
         <SegmentedControl
           aria-label="today's line cadence."
           value={draft.lineCadence}

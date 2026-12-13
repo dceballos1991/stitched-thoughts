@@ -57,6 +57,7 @@ export function ThreadBody({
   forkAfterIndex = null,
   onStartStrand,
   forkRail = null,
+  ribbonReserveFirst = false,
 }: {
   thread: Thread;
   stitches: DisplayStitch[];
@@ -90,6 +91,15 @@ export function ThreadBody({
    * cards) keeps the ending exactly as before.
    */
   forkRail?: readonly ForkRailStrand[] | null;
+  /**
+   * The keep ribbon hangs over this column's top right on a signed-in
+   * card with no title row to hold it (see ribbonReservation in
+   * thread-view): plant a float spacer as the first stitch's first
+   * child so its first lines wrap clear of the ribbon. The spacer must
+   * sit inside this stitch's own text flow — a float outside the flex
+   * item would never shorten these line boxes.
+   */
+  ribbonReserveFirst?: boolean;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
@@ -576,6 +586,9 @@ export function ThreadBody({
                 <p
                   className={`font-serif text-piece wrap-anywhere ${isDimmed ? "text-ink-soft" : "text-ink"} ${preLine ? "whitespace-pre-line" : ""}`}
                 >
+                  {ribbonReserveFirst && index === stitches[0]?.index ? (
+                    <span aria-hidden="true" data-ribbon-spacer="" className="float-right ml-2 h-12 w-14" />
+                  ) : null}
                   {collapseBlankLines(original.text)}
                 </p>
               </div>

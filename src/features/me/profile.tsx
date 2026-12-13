@@ -749,7 +749,7 @@ export function MePage(): ReactNode {
           statsByDate={statsByDate}
         />
         {yearlyLine !== null ? (
-          <Text variant="meta" className="text-ink-soft">
+          <Text variant="meta" className="mt-2 text-ink-soft">
             {yearlyLine}
           </Text>
         ) : null}

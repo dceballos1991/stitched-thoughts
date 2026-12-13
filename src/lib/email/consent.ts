@@ -4,6 +4,7 @@ import type {
   EmailPreferences,
   LifecycleStream,
   LifecycleWindow,
+  SignupLetters,
 } from "@/domain/types";
 import {
   DEFAULT_EMAIL_PREFERENCES,
@@ -11,8 +12,14 @@ import {
   emailStreamGranted,
 } from "@/domain/rules";
 import { getDbClientFromEnv } from "@/db/client";
+import { setWriterGuc } from "@/lib/auth/require-writer";
 import { getEnv } from "@/lib/env";
 import { truncateToMinute } from "@/lib/time";
+import {
+  normalizeCountryCode,
+  type ResolvedSignupDefault,
+} from "./signup-region";
+import { emailHmacFor, resolveEmailHmacKey } from "./suppression";
 
 // Lifecycle consent ledger + preferences (plan 21 WP-A, D-54). The
 // ledger is the legal record: append-only rows, at most one open row
@@ -29,9 +36,20 @@ import { truncateToMinute } from "@/lib/time";
 
 export type ConsentSource =
   | "claim"
+  | "signup"
   | "preference-centre"
   | "unsubscribe-link"
   | "one-click";
+
+/**
+ * Free-form grant metadata stamped on the ledger row (jsonb,
+ * nullable). Signup grants carry the claim-screen boxes plus
+ * how the weekly default was presented (see
+ * `signupConsentMetadata`), so consent that arrived through a
+ * pre-checked box can be told apart from one a writer actively
+ * ticked.
+ */
+export type ConsentMetadata = Record<string, unknown>;
 
 /** Copy version stamped on every grant (frozen in plan 21). */
 export const CONSENT_COPY_VERSION = "lifecycle-v1";
@@ -43,8 +61,40 @@ export type ConsentEvent = {
   copyVersion: string;
   locale: string;
   window: LifecycleWindow | null;
+  metadata: ConsentMetadata | null;
   at: string;
 };
+
+/**
+ * The metadata a signup grant stamps (G1 amended 2026-12-12,
+ * W13 same day): which claim-screen boxes were submitted, plus
+ * `defaultChecked` — whether the weekly box started pre-checked
+ * for this visitor — and its `regionBasis` (the resolution in
+ * `signup-region.ts`: "ip" from the Vercel country header,
+ * "timezone" from the browser fallback, "unknown" when neither
+ * signal existed). `country` rides along on the ip basis only
+ * (normalised code; never a raw IP). An EU/EEA/UK/CH writer who
+ * ticks the box themselves therefore records
+ * `defaultChecked: false` even with `weekly: true`, so their
+ * consent reads as actively given without rewriting history.
+ * Omitting `region` stamps the safe unknown default.
+ */
+export function signupConsentMetadata(
+  letters: SignupLetters,
+  region?: ResolvedSignupDefault & { country?: string | null },
+): ConsentMetadata {
+  const weekly = letters.weekly === true;
+  const daily = letters.daily === true;
+  const country = normalizeCountryCode(region?.country);
+  return {
+    signup: true,
+    defaultChecked: region?.defaultChecked === true,
+    regionBasis: region?.regionBasis ?? "unknown",
+    ...(country !== null ? { country } : {}),
+    weekly,
+    daily,
+  };
+}
 
 export interface ConsentDeps {
   /** postgres.js client; defaults to the shared env client. */
@@ -59,10 +109,30 @@ type ConsentRow = {
   copy_version: string;
   locale: string;
   window: string | null;
+  metadata: ConsentMetadata | string | null;
   granted_at: Date | string;
   withdrawn_at: Date | string | null;
   withdrawn_source?: string | null;
 };
+
+function metadataFromRow(
+  value: ConsentMetadata | string | null | undefined,
+): ConsentMetadata | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as ConsentMetadata)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return value;
+}
 
 type PreferenceRow = {
   line_cadence: string;
@@ -101,6 +171,7 @@ function eventFromRow(
     copyVersion: row.copy_version,
     locale: row.locale,
     window: (row.window as LifecycleWindow | null) ?? null,
+    metadata: metadataFromRow(row.metadata),
     at: minuteIso(toDate(granted ? row.granted_at : (row.withdrawn_at ?? row.granted_at))),
   };
 }
@@ -111,7 +182,7 @@ async function openRow(
   stream: LifecycleStream,
 ): Promise<ConsentRow | null> {
   const rows = await sql<ConsentRow[]>`
-    SELECT stream, source, copy_version, locale, "window", granted_at, withdrawn_at
+    SELECT stream, source, copy_version, locale, "window", metadata, granted_at, withdrawn_at
     FROM email_consents
     WHERE user_id = ${userId} AND stream = ${stream} AND withdrawn_at IS NULL
     LIMIT 1
@@ -133,6 +204,7 @@ export async function grantConsent(
     source: ConsentSource;
     locale: string;
     window?: LifecycleWindow | null;
+    metadata?: ConsentMetadata | null;
     at?: Date;
   },
 ): Promise<ConsentEvent> {
@@ -143,16 +215,21 @@ export async function grantConsent(
     return eventFromRow(existing, true);
   }
   const window = input.stream === "line" ? (input.window ?? null) : null;
+  const metadataJson =
+    input.metadata === null || input.metadata === undefined
+      ? null
+      : JSON.stringify(input.metadata);
   const inserted = await sql<ConsentRow[]>`
     INSERT INTO email_consents (
       user_id, stream, email_hmac, source, copy_version, locale, "window",
-      granted_at
+      metadata, granted_at
     ) VALUES (
       ${input.userId}, ${input.stream}, ${input.emailHmac}, ${input.source},
-      ${CONSENT_COPY_VERSION}, ${input.locale}, ${window}, ${minuteIso(at)}
+      ${CONSENT_COPY_VERSION}, ${input.locale}, ${window},
+      ${metadataJson}::jsonb, ${minuteIso(at)}
     )
     ON CONFLICT (user_id, stream) WHERE withdrawn_at IS NULL DO NOTHING
-    RETURNING stream, source, copy_version, locale, "window", granted_at, withdrawn_at
+    RETURNING stream, source, copy_version, locale, "window", metadata, granted_at, withdrawn_at
   `;
   if (inserted[0]) {
     return eventFromRow(inserted[0], true);
@@ -190,7 +267,7 @@ export async function withdrawConsent(
     WHERE user_id = ${input.userId}
       AND stream = ${input.stream}
       AND withdrawn_at IS NULL
-    RETURNING stream, source, copy_version, locale, "window", granted_at, withdrawn_at, withdrawn_source
+    RETURNING stream, source, copy_version, locale, "window", metadata, granted_at, withdrawn_at, withdrawn_source
   `;
   return updated.length > 0;
 }
@@ -274,6 +351,7 @@ export async function setPreferences(
     source: ConsentSource;
     locale: string;
     emailHmac: string;
+    metadata?: ConsentMetadata | null;
     at?: Date;
   },
 ): Promise<EmailPreferences> {
@@ -296,7 +374,9 @@ export async function setPreferences(
           userId,
           stream,
           source:
-            meta.source === "claim" ? "preference-centre" : meta.source,
+            meta.source === "claim" || meta.source === "signup"
+              ? "preference-centre"
+              : meta.source,
           at,
         });
       }
@@ -307,6 +387,7 @@ export async function setPreferences(
         source: meta.source,
         locale: meta.locale,
         window: stream === "line" ? next.lineWindow : null,
+        metadata: meta.metadata ?? null,
         at,
       });
     } else if (!is && was) {
@@ -314,7 +395,9 @@ export async function setPreferences(
         userId,
         stream,
         source:
-          meta.source === "claim" ? "preference-centre" : meta.source,
+          meta.source === "claim" || meta.source === "signup"
+            ? "preference-centre"
+            : meta.source,
         at,
       });
     }
@@ -340,6 +423,55 @@ export async function setPreferences(
       updated_at = EXCLUDED.updated_at
   `;
   return next;
+}
+
+export type GrantWriterRef = {
+  userId: string;
+  sessionTokenHash: string;
+};
+
+/**
+ * The grant HMAC for one writer, resolved inside the caller's
+ * transaction through the my_email definer (D-04; the address
+ * itself never leaves SQL). A stale session falls back to any
+ * HMAC already on the ledger; a first-ever grant on a stale
+ * session returns null and the caller refuses rather than
+ * storing a blank (WP-A rule). Moved here from the preference
+ * centre core so the claim action resolves signup HMACs through
+ * the same single path (core re-exports it).
+ */
+export async function resolveGrantHmacForWriter(
+  sql: Sql,
+  writer: GrantWriterRef,
+): Promise<string | null> {
+  return sql.begin(async (tx) => {
+    await setWriterGuc(tx, writer.sessionTokenHash);
+    const rows = await tx<{ my_email: string | null }[]>`
+      select restricted.my_email() as my_email
+    `;
+    const email = rows[0]?.my_email ?? null;
+    if (email) {
+      return emailHmacFor(email, resolveEmailHmacKey());
+    }
+    const prior = await tx<{ email_hmac: string }[]>`
+      select email_hmac from email_consents
+      where user_id = ${writer.userId}
+      order by granted_at desc
+      limit 1
+    `;
+    return prior[0]?.email_hmac ?? null;
+  });
+}
+
+/** The ledger locale: the primary subtag of the first language the
+ * caller offered, defaulting to English. Never a full tag, never a
+ * writer-supplied free string. */
+export function localeFromAcceptLanguage(
+  header: string | null | undefined,
+): string {
+  const first = header?.split(",")[0]?.split(";")[0]?.trim() ?? "";
+  const primary = first.split("-")[0]?.trim().toLowerCase() ?? "";
+  return /^[a-z]{2,3}$/.test(primary) ? primary : "en";
 }
 
 /** Resolve the unsubscribe-token secret: explicit value (tests) or env. */

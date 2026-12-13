@@ -10,7 +10,7 @@ import { deriveStrands } from "@/domain/rules";
 import { Toaster } from "@/ui";
 import { makeFakeStitchedClient } from "@/test/make-fake-client";
 import { SignInDialog } from "@/features/me/sign-in-dialog";
-import { DailyLineButton, NewThreadButton, NewThreadPrompt, StitchComposer } from "./index";
+import { DailyLineButton, NewThreadButton, StitchComposer } from "./index";
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 
@@ -1266,36 +1266,6 @@ describe("NewThreadButton", () => {
   });
 });
 
-describe("NewThreadPrompt", () => {
-  it("opens the new-thread sheet signed in", async () => {
-    const user = userEvent.setup();
-    const { client } = makeFakeClient(makeState());
-    renderWith(client, <NewThreadPrompt />);
-
-    await user.click(screen.getByRole("button", { name: "start a thread..." }));
-
-    expect(await screen.findByPlaceholderText("begin the thread...")).toBeTruthy();
-  });
-
-  it("opens the sheet signed out (write first)", async () => {
-    const user = userEvent.setup();
-    const { client } = makeFakeClient(makeState({ me: null }));
-    renderWith(client, <NewThreadPrompt />);
-
-    await user.click(screen.getByRole("button", { name: "start a thread..." }));
-
-    expect(await screen.findByPlaceholderText("begin the thread...")).toBeTruthy();
-  });
-
-  it("at 0 words left shows a still no-words line instead of the prompt", () => {
-    const { client } = makeFakeClient(makeState({ me: makeMe({ wordsUsedToday: 100 }) }));
-    renderWith(client, <NewThreadPrompt />);
-
-    expect(screen.getByText("no words left today")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /start a thread/ })).toBeNull();
-  });
-});
-
 describe("signing stated in words", () => {
   it("states a carried-over named signing, as last time", () => {
     const thread = makeThread();
@@ -1541,7 +1511,9 @@ describe("new-thread summary, draft and read back", () => {
     const box = screen.getByPlaceholderText("begin the thread...") as HTMLTextAreaElement;
     expect(box.getAttribute("rows")).toBe("2");
     expect(box.className).toContain("focus:placeholder:text-ink");
-    expect(box.parentElement?.className).toContain("focus-within:border-ink");
+    /* The bordered wrapper firms on focus-within (the float mirror
+       wraps the textarea inside it since wave 2b). */
+    expect(box.closest(".border-b")?.className).toContain("focus-within:border-ink");
   });
 
   it("reopens on the resting opening draft; clear. empties it and undo. restores it (W6)", async () => {
@@ -2631,6 +2603,31 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
 
     await user.click(screen.getByRole("button", { name: "open thread" }));
     expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({ dailyLineId: LINE.id, text: "we waited" }));
+  });
+
+  it("floats the writer's letters in the pinned-line sheet as they arrive (wave 2b)", async () => {
+    const user = userEvent.setup();
+    const { client } = makeFakeClient(makeState({ dailyLine: LINE }));
+    renderWith(client, <DailyLineButton />);
+
+    await user.click(screen.getByRole("button", { name: "continue it." }));
+    const box = await screen.findByRole("textbox", { name: "opening stitch" });
+    await user.type(box, "we waited");
+
+    /* The draft's fresh graphemes ride in float spans inside the
+       editable (the head itself is never floated or counted). */
+    expect(box.textContent).toBe("we waited");
+    const spans = [...box.querySelectorAll("[data-float-char]")].map((n) => n.textContent);
+    expect(spans.length).toBeGreaterThan(0);
+    expect(spans).toContain("d");
+    /* Each floating char sits inside its word's nowrap wrapper, so a
+       line break can never split the word in the editable either. */
+    for (const span of box.querySelectorAll("[data-float-char]")) {
+      const word = span.closest("[data-float-word]");
+      expect(word).not.toBeNull();
+      expect(word?.className).toContain("whitespace-nowrap");
+    }
+    expect([...box.querySelectorAll("[data-float-word]")].map((n) => n.textContent)).toContain("waited");
   });
 
   it("the share-first sheet copies only the line artifact, then closing lands in the thread", async () => {
