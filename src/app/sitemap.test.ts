@@ -44,6 +44,7 @@ describe("sitemap in http mode", () => {
     expect(urls).toContain("https://www.stitchedthoughts.com/privacy");
     expect(urls).toContain("https://www.stitchedthoughts.com/safety");
     expect(urls).toContain("https://www.stitchedthoughts.com/terms");
+    expect(urls).toContain("https://www.stitchedthoughts.com/about");
     expect(urls).toContain(
       "https://www.stitchedthoughts.com/t/11111111-2222-3333-4444-555555555555",
     );
