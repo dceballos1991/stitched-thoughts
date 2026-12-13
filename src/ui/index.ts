@@ -329,7 +329,12 @@ export {
   type BrushKeyframe,
   type BrushVoiceHandle,
 } from "./sound/engine";
-export type { GardenApi, GardenWindHandle } from "./sound/garden";
+export {
+  gardenTypeKindForSound,
+  type GardenApi,
+  type GardenTypeKind,
+  type GardenWindHandle,
+} from "./sound/garden";
 export type { MusicHandle } from "./sound/music";
 export {
   SOUND_EVENTS,

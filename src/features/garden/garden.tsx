@@ -25,7 +25,6 @@ import {
   useSoundOptional,
   useToast,
 } from "@/ui";
-import { useTypingSound } from "@/features/compose/sound-hooks";
 import { useGardenSound } from "./garden-sound";
 import {
   drawDriftSeeds,
@@ -165,7 +164,6 @@ function wordBefore(text: string, caret: number): string {
 export function Garden() {
   const toast = useToast();
   const sound = useSoundOptional();
-  const typingSound = useTypingSound();
   const gardenSound = useGardenSound();
 
   const [text, setText] = useState("");
@@ -588,6 +586,8 @@ export function Garden() {
       scheduler.onGrowStart = (plant, event) => {
         if (event.bloom === true) {
           gardenSound.onBudsOpened([plant]);
+        } else {
+          gardenSound.onGrow(plant);
         }
         if (bakeIdsRef.current.has(plant.id)) {
           repairBakeAround(plant);
@@ -2147,7 +2147,7 @@ export function Garden() {
   );
 
   const onInput = (event: FormEvent<HTMLTextAreaElement>) => {
-    typingSound.onInput(event);
+    gardenSound.onInput(event);
     handleValue(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length);
   };
 
@@ -2320,7 +2320,7 @@ export function Garden() {
                 value={text}
                 readOnly={!ready}
                 placeholder="begin anywhere."
-                onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => typingSound.onKeyDown(event)}
+                onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => gardenSound.onKeyDown(event)}
                 onKeyUp={trackCaret}
                 onSelect={trackCaret}
                 onClick={trackCaret}

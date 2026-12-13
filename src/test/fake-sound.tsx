@@ -17,7 +17,7 @@ export interface RecordedVoice {
 }
 
 export interface RecordedGardenCall {
-  method: "sprout" | "bloom" | "seeds" | "gust" | "activity";
+  method: "sprout" | "grow" | "bloom" | "seeds" | "gust" | "activity" | "type" | "duckTyping" | "enterGarden" | "leaveGarden";
   args: readonly unknown[];
 }
 
@@ -31,6 +31,10 @@ export function makeFakeSound(overrides: Partial<SoundApi> = {}) {
   const garden: GardenApi = {
     sprout: vi.fn((species: string, seed: number) => {
       gardenCalls.push({ method: "sprout", args: [species, seed] });
+      return true;
+    }),
+    grow: vi.fn((species: string, seed: number) => {
+      gardenCalls.push({ method: "grow", args: [species, seed] });
       return true;
     }),
     bloom: vi.fn((seed: number) => {
@@ -47,6 +51,19 @@ export function makeFakeSound(overrides: Partial<SoundApi> = {}) {
     }),
     activity: vi.fn((active: boolean) => {
       gardenCalls.push({ method: "activity", args: [active] });
+    }),
+    type: vi.fn((kind: string) => {
+      gardenCalls.push({ method: "type", args: [kind] });
+      return true;
+    }),
+    duckTyping: vi.fn((active: boolean) => {
+      gardenCalls.push({ method: "duckTyping", args: [active] });
+    }),
+    enterGarden: vi.fn(() => {
+      gardenCalls.push({ method: "enterGarden", args: [] });
+    }),
+    leaveGarden: vi.fn(() => {
+      gardenCalls.push({ method: "leaveGarden", args: [] });
     }),
   };
   const api: SoundApi = {
