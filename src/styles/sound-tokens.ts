@@ -172,6 +172,10 @@ export type SoundName =
   | "notify.invited"
   | "notify.knotted"
   | "seed.reveal"
+  | "garden.sprout"
+  | "garden.rustle"
+  | "garden.bloom"
+  | "garden.seeds"
   | "spool.empty"
   | "error"
   | "signin"
@@ -237,6 +241,15 @@ export const SOUND_TOKENS: Record<SoundName, SoundToken> = {
   "notify.invited": { gainDb: -13, sendDb: -24, priority: 70, minIntervalMs: NOTIFY_COALESCE_MS, group: "notify", durationS: 0.55 },
   "notify.knotted": { gainDb: -13, sendDb: -24, priority: 72, minIntervalMs: NOTIFY_COALESCE_MS, group: "notify", durationS: 0.9 },
   "seed.reveal": { gainDb: -12, sendDb: null, priority: 60, minIntervalMs: 5000, durationS: 0.75 },
+  /* Word garden (wave 6): organic cues under the typing sound. The
+     garden scheduler (src/ui/sound/garden.ts) is the primary limiter —
+     sprouts merge into one rustle during a burst — and these token
+     intervals are the aligned backstop. Bloom is rare (a flower opening
+     in the pause after punctuation) and alone gets the room. */
+  "garden.sprout": { gainDb: -17, sendDb: null, priority: 25, minIntervalMs: 900, durationS: 0.5 },
+  "garden.rustle": { gainDb: -14, sendDb: -30, priority: 25, minIntervalMs: 2400, durationS: 0.9 },
+  "garden.bloom": { gainDb: -13, sendDb: -20, priority: 62, minIntervalMs: 3800, durationS: 2.2 },
+  "garden.seeds": { gainDb: -18, sendDb: -28, priority: 35, minIntervalMs: 5500, durationS: 1.0 },
   "spool.empty": { gainDb: -12, sendDb: null, priority: 35, minIntervalMs: 3000, durationS: 0.85 },
   error: { gainDb: -12, sendDb: null, priority: 35, minIntervalMs: 800, durationS: 0.55 },
   signin: { gainDb: -11, sendDb: -24, priority: 55, minIntervalMs: 2000, durationS: 0.85 },
@@ -281,6 +294,10 @@ export const SOUND_EVENTS: readonly SoundName[] = [
   "notify.invited",
   "notify.knotted",
   "seed.reveal",
+  "garden.sprout",
+  "garden.rustle",
+  "garden.bloom",
+  "garden.seeds",
   "spool.empty",
   "error",
   "signin",
@@ -303,6 +320,11 @@ export interface SoundPlayOptions {
   /** strand.draw only: the growth's total ms, over which the pad
    *  rises (clamped in the recipe); defaults to a nominal 2.1 s */
   durationMs?: number;
+  /** garden.* only: the plant's border species (or kind, e.g. "herb",
+   *  "tree", "stone") and its jitter seed. Given both, pitch and timbre
+   *  are deterministic for that plant; omitted, the recipe draws a
+   *  fresh seed per play like every other event. */
+  garden?: { species?: string; seed?: number };
   /**
    * Audition and toggle feedback only: skip rate limits, priority and the
    * reduced-motion hover gate. Never skips the setting, gesture or hidden

@@ -324,9 +324,12 @@ export { SoundBellIcon, SoundChimeIcon, SoundFurinIcon, SoundSpeakerIcon, type S
 export {
   renderSoundOffline,
   renderBrushOffline,
+  renderGardenWindOffline,
+  renderGardenSessionOffline,
   type BrushKeyframe,
   type BrushVoiceHandle,
 } from "./sound/engine";
+export type { GardenApi, GardenWindHandle } from "./sound/garden";
 export type { MusicHandle } from "./sound/music";
 export {
   SOUND_EVENTS,
