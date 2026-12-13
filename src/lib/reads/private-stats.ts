@@ -18,9 +18,10 @@ import {
   type Viewer,
 } from "./serialize";
 
-const EMPTY: PrivateStats = { days: [], includesAnonymous: false };
+const EMPTY: PrivateStats = { days: [], includesAnonymous: false, keptByReaders: 0 };
 
 type OwnStitchRow = {
+  thread_id: string;
   text: string;
   parent_stitch_id: string | null;
   local_date: string;
@@ -77,12 +78,28 @@ export async function getPrivateStats(
     const penName = profile.pen_name;
 
     const namedRows = (await tx`
-      select s.text, s.parent_stitch_id,
+      select s.thread_id, s.text, s.parent_stitch_id,
         (((s.created_at) at time zone (select restricted.my_timezone()))::date)::text as local_date
       from stitches s
       where s.display_pen_name = ${penName} and s.signature = 'named'
       order by s.created_at asc, s.id asc`) as unknown as OwnStitchRow[];
     const byDate = aggregate(namedRows);
+    const myThreadIds = new Set(namedRows.map((row) => row.thread_id));
+
+    // Distinct other readers who kept any thread I have stitched
+    // in (wave 6): a count over existing keep rows, pen names never
+    // leave this transaction. Anonymous threads join the set only
+    // under recent auth, mirroring the day record below.
+    const countReaders = async (): Promise<number> => {
+      if (myThreadIds.size === 0) {
+        return 0;
+      }
+      const readerRows = (await tx`
+        select count(distinct user_id)::int as n from keeps
+        where thread_id = any(${[...myThreadIds]})
+          and user_id <> ${viewer.userId}`) as unknown as { n: number }[];
+      return readerRows[0]?.n ?? 0;
+    };
 
     const sessionRows = (await tx`
       select created_at, expires_at from "session"
@@ -99,6 +116,7 @@ export async function getPrivateStats(
       return {
         days: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
         includesAnonymous: false,
+        keptByReaders: await countReaders(),
       };
     }
 
@@ -108,11 +126,14 @@ export async function getPrivateStats(
     }[];
     if (anonRows.length > 0) {
       const anonStitches = (await tx`
-        select s.text, s.parent_stitch_id,
+        select s.thread_id, s.text, s.parent_stitch_id,
           (((s.created_at) at time zone (select restricted.my_timezone()))::date)::text as local_date
         from stitches s
         where s.id = any(${anonRows.map((row) => row.stitch_id)})
         order by s.created_at asc, s.id asc`) as unknown as OwnStitchRow[];
+      for (const row of anonStitches) {
+        myThreadIds.add(row.thread_id);
+      }
       for (const [date, day] of aggregate(anonStitches)) {
         const existing = byDate.get(date);
         if (existing === undefined) {
@@ -127,6 +148,7 @@ export async function getPrivateStats(
     return {
       days: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
       includesAnonymous: true,
+      keptByReaders: await countReaders(),
     };
   });
 }

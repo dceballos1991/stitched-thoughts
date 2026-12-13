@@ -70,8 +70,10 @@ function bellStitch(
   return visibleStitches(thread, me).find((stitch) => stitch.id === notification.stitchId);
 }
 
+/* Rail-to-text breathing matches the thread page seam: the rail hangs
+   0.75rem left of the text on phones, 1.5rem from sm up. */
 const bellRowLink =
-  "block min-h-11 rounded-xs px-0 py-2 transition-colors duration-quick ease-ink hover:bg-ink-wash active:bg-ink-wash focus-visible:bg-ink-wash";
+  "block min-h-11 rounded-xs py-2 pl-3 pr-2 transition-colors duration-quick ease-ink hover:bg-ink-wash active:bg-ink-wash focus-visible:bg-ink-wash sm:pl-6";
 
 /**
  * One bell row, whole-row link: stitched rows quote the new stitch's

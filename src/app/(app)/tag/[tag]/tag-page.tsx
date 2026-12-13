@@ -74,11 +74,6 @@ export function TagPage({ tag }: { tag: string }) {
       <p className="mt-3 font-mono text-ui text-ink-soft">
         threads tagged {tag} on stitched thoughts.
       </p>
-      {listed.length === 0 ? (
-        <p className="mt-8 font-mono text-ui text-ink-soft">
-          nothing knotted under #{tag} yet.
-        </p>
-      ) : null}
       <ul className="mt-8 divide-y divide-rule">
         {listed.map(({ thread, visible }) => (
           <li key={thread.id} className="py-4">

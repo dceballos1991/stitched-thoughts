@@ -629,6 +629,32 @@ describe("media queries and ResponsiveDialog (code#15)", () => {
     expect(handle).toBeTruthy();
     expect(handle.tabIndex).toBe(-1);
   });
+
+  it("narrow sheet focuses its field only after the open settles, not at mount (w6 kbd)", async () => {
+    stubMedia((query) => query.includes("pointer") || query.includes("639px"));
+    function ControlledSheet() {
+      const [open, setOpen] = useState(false);
+      return (
+        <ResponsiveDialog open={open} onOpenChange={setOpen}>
+          <ResponsiveDialogTrigger>open compose</ResponsiveDialogTrigger>
+          <ResponsiveDialogContent initialFocus="#kbd-field">
+            <ResponsiveDialogTitle>compose</ResponsiveDialogTitle>
+            <textarea id="kbd-field" aria-label="writing" />
+          </ResponsiveDialogContent>
+        </ResponsiveDialog>
+      );
+    }
+    render(<ControlledSheet />);
+    /* fireEvent is sync: right after the open the field must not hold
+       focus yet. At mount the sheet itself holds focus; the field
+       (and with it the phone keyboard) waits for the open animation
+       to settle, so the keyboard's viewport settle never stacks on
+       the rise. */
+    fireEvent.click(screen.getByRole("button", { name: "open compose" }));
+    const field = screen.getByLabelText("writing");
+    expect(document.activeElement).not.toBe(field);
+    await waitFor(() => expect(document.activeElement).toBe(field), { timeout: 3000 });
+  });
 });
 
 describe("Checkbox (code#7)", () => {

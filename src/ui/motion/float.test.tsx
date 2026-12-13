@@ -81,6 +81,29 @@ describe("FloatInText", () => {
     }
   });
 
+  it("keeps floating new letters through a long fast burst (marks expire on their own)", () => {
+    vi.useFakeTimers();
+    try {
+      let text = "";
+      const { rerender } = render(<FloatInText text={text} />);
+      // 120 letters at 40ms apart: far past FLOAT_MAX_ANIMATING (48) without a pause.
+      for (let i = 0; i < 120; i += 1) {
+        text += "abcdefghij"[i % 10];
+        rerender(<FloatInText text={text} />);
+        act(() => {
+          vi.advanceTimersByTime(40);
+        });
+      }
+      const last = [...document.querySelectorAll("[data-float-char]")].at(-1);
+      expect(last?.textContent).toBe(text.at(-1));
+      // only the recent letters are still live, never the whole burst
+      expect(document.querySelectorAll("[data-float-char]").length).toBeLessThan(48);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not animate the text it first mounts with", () => {
     render(<FloatInText text="already here." />);
     expect(document.querySelector("[data-float-char]")).toBeNull();

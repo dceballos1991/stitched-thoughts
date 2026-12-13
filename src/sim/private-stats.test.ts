@@ -120,6 +120,37 @@ describe("computePrivateStats (sim)", () => {
     const stats = computePrivateStats(
       state([thread("t1", [stitch("t1-s1", "t1")])], null),
     );
-    expect(stats).toEqual({ days: [], includesAnonymous: false });
+    expect(stats).toEqual({ days: [], includesAnonymous: false, keptByReaders: 0 });
+  });
+
+  it("counts distinct other readers over threads i stitched in, never myself", () => {
+    const stats = computePrivateStats(
+      state([
+        thread("t1", [stitch("t1-s1", "t1")]),
+        thread("t2", [
+          stitch("t2-s1", "t2", {
+            signature: "anonymous",
+            penName: null,
+          }),
+        ]),
+        thread("t3", [
+          stitch("t3-s1", "t3", { isMine: false, penName: "moth" }),
+        ]),
+      ]),
+      {
+        // moth keeps two of my threads but counts once; heron keeps
+        // one; my own keep never counts; a keeper of a thread with
+        // no stitch of mine (t3) never counts.
+        t1: ["moth", "heron", "late_ferry"],
+        t2: ["moth"],
+        t3: ["heron", "wren"],
+      },
+    );
+    expect(stats.keptByReaders).toBe(2);
+  });
+
+  it("is zero when nobody kept my writing", () => {
+    const stats = computePrivateStats(state([thread("t1", [stitch("t1-s1", "t1")])]));
+    expect(stats.keptByReaders).toBe(0);
   });
 });

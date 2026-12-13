@@ -1262,6 +1262,24 @@ describe("share placement", () => {
     expect(screen.getByRole("button", { name: "keep The tide was turning" })).toBeTruthy();
   });
 
+  it("repeats share at the end of the thread, opening the same slip", async () => {
+    const user = userEvent.setup();
+    renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
+    const endShare = screen.getByRole("button", { name: "share this thread." });
+    expect(endShare.className).toContain("min-h-11");
+    expect(endShare.className).toContain("px-0");
+    const lastStitch = screen.getByText("Something answered from further out, patient as stone.");
+    expect(lastStitch.compareDocumentPosition(endShare) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(endShare);
+    expect(await screen.findByText("share sheet")).toBeTruthy();
+  });
+
+  it("does not repeat share under a single-stitch thread", () => {
+    renderWith(makeState(), <ThreadView thread={longThread} variant="full" />);
+    expect(screen.queryByRole("button", { name: "share this thread." })).toBeNull();
+    expect(screen.getByRole("button", { name: "share thread long-1" })).toBeTruthy();
+  });
+
   it("gives the footer icons and the invite link one shared height (taste)", () => {
     renderWith(makeState({ threads: [inviteThread] }), <ThreadView thread={inviteThread} variant="full" />);
     const invite = screen.getByRole("button", { name: "invite a writer" });

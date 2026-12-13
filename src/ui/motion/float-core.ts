@@ -6,7 +6,8 @@
  */
 
 /** One animating grapheme: stable id (survives index shifts), stagger order. */
-export type FloatMark = { id: number; order: number };
+/** `at`: when the mark was born (ms, the caller's clock); 0 = unknown. */
+export type FloatMark = { id: number; order: number; at?: number };
 
 /** index (grapheme position in the current text) -> mark */
 export type FloatMarks = ReadonlyMap<number, FloatMark>;
@@ -150,6 +151,7 @@ export function advanceFloatMarks(
   marks: FloatMarks,
   diff: FloatDiff,
   nextId: number,
+  now = 0,
 ): { marks: FloatMarks; nextId: number } {
   const { at, inserted, deleted } = diff;
   const delta = inserted.length - deleted;
@@ -166,9 +168,57 @@ export function advanceFloatMarks(
   const fresh = Math.min(inserted.length, budget);
   for (let i = 0; i < fresh; i += 1) {
     if (!isFloatWhitespace(inserted[i] ?? "")) {
-      out.set(at + i, { id, order: i });
+      out.set(at + i, { id, order: i, at: now });
       id += 1;
     }
   }
   return { marks: out, nextId: id };
+}
+
+/**
+ * How long a mark lives: the float itself plus its stagger plus a little
+ * headroom, so its span unmounts only after the glyph has settled.
+ */
+export function floatMarkTtl(order: number, durationMs: number, stepMs: number): number {
+  return durationMs + order * stepMs + 120;
+}
+
+/**
+ * Drop marks whose animation has finished. Each mark expires on its own
+ * clock, so a long fast burst of typing never fills FLOAT_MAX_ANIMATING
+ * with letters that settled long ago (which used to stop the float until
+ * the writer paused). Marks without a birth time are kept.
+ */
+export function pruneFloatMarks(
+  marks: FloatMarks,
+  now: number,
+  durationMs: number,
+  stepMs: number,
+): FloatMarks {
+  let changed = false;
+  const out = new Map<number, FloatMark>();
+  for (const [index, mark] of marks) {
+    if (mark.at !== undefined && mark.at > 0 && now - mark.at >= floatMarkTtl(mark.order, durationMs, stepMs)) {
+      changed = true;
+      continue;
+    }
+    out.set(index, mark);
+  }
+  return changed ? out : marks;
+}
+
+/** Ms until the next mark expires, or null when none carries a birth time. */
+export function nextFloatExpiry(
+  marks: FloatMarks,
+  now: number,
+  durationMs: number,
+  stepMs: number,
+): number | null {
+  let soonest: number | null = null;
+  for (const mark of marks.values()) {
+    if (mark.at === undefined || mark.at <= 0) continue;
+    const left = mark.at + floatMarkTtl(mark.order, durationMs, stepMs) - now;
+    soonest = soonest === null ? left : Math.min(soonest, left);
+  }
+  return soonest === null ? null : Math.max(0, soonest);
 }

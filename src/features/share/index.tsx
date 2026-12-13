@@ -1,9 +1,12 @@
 "use client";
 
 // Share slips. The thread sheet opens on a paper slip preview (seam, dyes,
-// bylines), labelled as showing everyone's words, and offers the system
-// share sheet (with the slip image when the browser allows files), copy as
-// text, copy link, and save as image. On an open thread it also offers an
+// bylines), labelled as showing everyone's words. Saving the slip as an
+// image is the sheet's one filled primary action, docked in a sticky
+// footer (right on wide dialogs, full-width at the foot of phone sheets);
+// copy link, the system share sheet (with the slip image when the browser
+// allows files), and copy as text stand as quiet secondary actions above
+// it. On an open thread it also offers an
 // outside invite: "ask someone for the next stitch" with an editable line
 // and a link that lands on the composer. A knot note can share one stitch
 // as a narrow slip: its words, its byline as authored, "stitch 3 of 7".
@@ -24,6 +27,7 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
   Text,
+  useIsNarrow,
   useSoundOptional,
   useToast,
   type SoundApi,
@@ -170,6 +174,39 @@ function StitchSlipPreview({
       >
         {byline.text}
       </p>
+    </div>
+  );
+}
+
+/**
+ * The slip's one primary action, docked at the sheet foot (the shared
+ * footer pattern of the compose sheets: -bottom-6/-mb-6 drops the dock
+ * through the sheet's own pb-safe-6 so pb-safe-4 owns the bottom air,
+ * and the dock stays pinned while the sheet scrolls). Right-aligned on
+ * wide dialogs; full-width on phone sheets, where the narrow query is
+ * the same one that picks the drawer presentation.
+ */
+function SharePrimaryFooter({
+  busy,
+  onSaveImage,
+}: {
+  busy: boolean;
+  onSaveImage: () => void;
+}): React.ReactNode {
+  const narrow = useIsNarrow();
+  return (
+    <div className="sticky -bottom-6 z-10 -mb-6 border-t border-rule bg-paper-raised pt-4 pb-safe-4">
+      <div className={narrow ? undefined : "flex justify-end"}>
+        <Button
+          variant="primary"
+          className={narrow ? "w-full" : undefined}
+          disabled={busy}
+          aria-busy={busy}
+          onClick={onSaveImage}
+        >
+          {busy ? "making the image..." : "save as image"}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -388,7 +425,7 @@ export function ShareButton({
         <ResponsiveDialogDescription>
           {justKnotted
             ? "knotted. here is the slip, if you would like to pass it on."
-            : "copy a link, share, or save an image of this thread."}
+            : "save an image of this thread, copy the link, or share it."}
         </ResponsiveDialogDescription>
         {/* The slip preview is capped (audit R1) so the sharing
             actions sit within reach instead of a screen of scroll. */}
@@ -423,26 +460,35 @@ export function ShareButton({
           </Checkbox>
           include hand marks
         </label>
-        <div className="flex flex-col gap-3">
-          <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleCopyLink}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <Button
+            variant="quiet"
+            size="sm"
+            className="px-0 pointer-coarse:min-h-11"
+            disabled={busy}
+            onClick={handleCopyLink}
+          >
             copy link
           </Button>
           {canNativeShare ? (
-            <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleNativeShare}>
+            <Button
+              variant="quiet"
+              size="sm"
+              className="px-0 pointer-coarse:min-h-11"
+              disabled={busy}
+              onClick={handleNativeShare}
+            >
               share...
             </Button>
           ) : null}
-          <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleCopyText}>
-            copy as text
-          </Button>
           <Button
-            variant="secondary"
-            className="w-full justify-start"
+            variant="quiet"
+            size="sm"
+            className="px-0 pointer-coarse:min-h-11"
             disabled={busy}
-            aria-busy={busy}
-            onClick={handleSaveImage}
+            onClick={handleCopyText}
           >
-            {busy ? "making the image..." : "save as image"}
+            copy as text
           </Button>
         </div>
         {offerInvite ? (
@@ -498,6 +544,7 @@ export function ShareButton({
             />
           </div>
         ) : null}
+        <SharePrimaryFooter busy={busy} onSaveImage={handleSaveImage} />
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   );
@@ -640,23 +687,26 @@ export function ShareStitchButton({
         </div>
         <ResponsiveDialogDescription>a narrow slip, with only these words.</ResponsiveDialogDescription>
         <StitchSlipPreview thread={visibleThread} stitch={stitch} position={position} total={total} />
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {canNativeShare ? (
-            <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleNativeShare}>
+            <Button
+              variant="quiet"
+              size="sm"
+              className="px-0 pointer-coarse:min-h-11"
+              disabled={busy}
+              onClick={handleNativeShare}
+            >
               share...
             </Button>
           ) : null}
-          <Button variant="secondary" className="w-full justify-start" disabled={busy} onClick={handleCopyText}>
-            copy as text
-          </Button>
           <Button
-            variant="secondary"
-            className="w-full justify-start"
+            variant="quiet"
+            size="sm"
+            className="px-0 pointer-coarse:min-h-11"
             disabled={busy}
-            aria-busy={busy}
-            onClick={handleSaveImage}
+            onClick={handleCopyText}
           >
-            {busy ? "making the image..." : "save as image"}
+            copy as text
           </Button>
         </div>
         {previewUrl !== null ? (
@@ -673,6 +723,7 @@ export function ShareStitchButton({
             />
           </div>
         ) : null}
+        <SharePrimaryFooter busy={busy} onSaveImage={handleSaveImage} />
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   );

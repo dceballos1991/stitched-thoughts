@@ -42,8 +42,8 @@ beforeAll(() => {
 function makeClient(
   initial: ClientState,
   options: {
-    privateStats?: { days: { date: string; words: number; stitches: number; threadsOpened: number }[]; includesAnonymous: boolean };
-    getPrivateStats?: () => Promise<{ days: { date: string; words: number; stitches: number; threadsOpened: number }[]; includesAnonymous: boolean }>;
+    privateStats?: { days: { date: string; words: number; stitches: number; threadsOpened: number }[]; includesAnonymous: boolean; keptByReaders: number };
+    getPrivateStats?: () => Promise<{ days: { date: string; words: number; stitches: number; threadsOpened: number }[]; includesAnonymous: boolean; keptByReaders: number }>;
   } = {},
 ) {
   // Plan 14b step 2: the shared fake harness over caller-held state.
@@ -64,7 +64,7 @@ function makeClient(
     options.getPrivateStats ??
     vi.fn(
       async () =>
-        options.privateStats ?? { days: [], includesAnonymous: true },
+        options.privateStats ?? { days: [], includesAnonymous: true, keptByReaders: 0 },
     );
   const baseSetHandMark = client.setHandMark;
   client.setHandMark = vi.fn(async (mark: Parameters<typeof baseSetHandMark>[0]) => {
@@ -427,14 +427,47 @@ describe("MePage", () => {
     expect(screen.queryByRole("link", { name: "moth" })).toBeNull();
   });
 
-  it("keeps the top bare when no mark is drawn", () => {
+  it("puts the hand-mark invitation first when no mark is drawn", async () => {
     const { client } = makeClient(baseState());
     renderMe(client);
     expect(screen.getByText("10 kept days.")).toBeTruthy();
     expect(screen.queryByRole("img", { name: "late_ferry's hand mark" })).toBeNull();
     expect(screen.queryByRole("button", { name: "redraw your hand mark" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "draw it." })).toBeNull();
+    /* The one invitation, at the top under the pen name. */
+    const heading = screen.getByRole("heading", { name: "late_ferry" });
+    const header = heading.closest("header");
+    if (header === null) throw new Error("missing header");
+    expect(within(header).getByText("sign your page. draw your hand mark.")).toBeTruthy();
+    expect(screen.getAllByText("sign your page. draw your hand mark.")).toHaveLength(1);
     expect(screen.queryByText("your hand mark signs your named stitches.")).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "draw it." }));
+    expect(await screen.findByText("your hand mark")).toBeTruthy();
+  });
+
+  it("shows the kept-by count near the top, and omits it at zero", async () => {
+    const { client } = makeClient(baseState(), {
+      privateStats: { days: [], includesAnonymous: true, keptByReaders: 14 },
+    });
+    renderMe(client);
+    expect(await screen.findByText("kept by 14 readers.")).toBeTruthy();
+    const heading = screen.getByRole("heading", { name: "late_ferry" });
+    expect(heading.closest("header")?.textContent).toContain("kept by 14 readers.");
+    /* Pen names never ride along with the count. */
+    expect(heading.closest("header")?.textContent).not.toContain("moth");
+  });
+
+  it("uses the singular for one reader and hides the line at zero", async () => {
+    const one = makeClient(baseState(), {
+      privateStats: { days: [], includesAnonymous: true, keptByReaders: 1 },
+    });
+    const first = renderMe(one.client);
+    expect(await screen.findByText("kept by 1 reader.")).toBeTruthy();
+    first.unmount();
+    const zero = makeClient(baseState());
+    renderMe(zero.client);
+    await screen.findByText("this year: 10 kept days.");
+    expect(screen.queryByText(/kept by \d+ readers?\./)).toBeNull();
   });
 
   it("shows the drawn hand beside the name and taps through to the pad", async () => {
@@ -458,6 +491,8 @@ describe("MePage", () => {
     const img = screen.getByRole("img", { name: "late_ferry's hand mark" });
     expect(img.getAttribute("class")).toContain("w-22");
     expect(screen.queryByText("draw it.")).toBeNull();
+    expect(screen.queryByTestId("hand-mark-invitation")).toBeNull();
+    expect(screen.queryByText("sign your page. draw your hand mark.")).toBeNull();
     /* The specimen sits in the pen-name row, tap to redraw. */
     const heading = screen.getByRole("heading", { name: "late_ferry" });
     expect(heading.parentElement?.contains(img)).toBe(true);
@@ -480,6 +515,7 @@ describe("MePage", () => {
     const { client } = makeClient(baseState(), {
       privateStats: {
         includesAnonymous: true,
+        keptByReaders: 0,
         days: [
           { date: "2025-12-31", words: 99, stitches: 9, threadsOpened: 3 },
           { date: "2026-01-05", words: 5, stitches: 1, threadsOpened: 1 },
@@ -505,6 +541,7 @@ describe("MePage", () => {
       {
         privateStats: {
           includesAnonymous: true,
+          keptByReaders: 0,
           days: [{ date: "2026-12-11", words: 1, stitches: 1, threadsOpened: 1 }],
         },
       },
@@ -520,10 +557,12 @@ describe("MePage", () => {
       .fn()
       .mockResolvedValueOnce({
         includesAnonymous: true,
+        keptByReaders: 0,
         days: [{ date: "2026-12-10", words: 1, stitches: 1, threadsOpened: 0 }],
       })
       .mockResolvedValue({
         includesAnonymous: true,
+        keptByReaders: 0,
         days: [{ date: "2026-12-10", words: 2, stitches: 2, threadsOpened: 0 }],
       });
     const { client, toggleKeep } = makeClient(baseState(), { getPrivateStats });
@@ -619,7 +658,7 @@ describe("MePage", () => {
 
   it("asks for a fresh sign-in when recent auth is absent, hiding the list", async () => {
     const { client } = makeClient(baseState(), {
-      privateStats: { days: [], includesAnonymous: false },
+      privateStats: { days: [], includesAnonymous: false, keptByReaders: 0 },
     });
     renderMe(client);
     expect(
