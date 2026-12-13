@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Bell, CircleUserRound } from "lucide-react";
 import { useClient, useNotificationsPage, useStitched } from "@/data/provider";
 import { SPOOL_WORDS, keptToday, threadColors, visibleStitches, wordsLeftToday } from "@/domain/rules";
@@ -215,29 +215,13 @@ function NotificationRow({
   );
 }
 
-/*
- * Prototype switch (mhdr-b): ?mh=b1 folds the phone bar into the
- * account hub, ?mh=b2 draws the spool as a thread under the bar.
- * Read once on mount; absent or unknown means the header as shipped.
- * Both variants only restyle below `sm` — desktop markup is unchanged.
- */
-type MhVariant = "b1" | "b2" | null;
-
-function useMhVariant(): MhVariant {
-  const mh = useSyncExternalStore(
-    () => () => {},
-    () => new URLSearchParams(window.location.search).get("mh"),
-    () => null,
-  );
-  return mh === "b1" ? "b1" : mh === "b2" ? "b2" : null;
-}
-
 /**
- * The spool (R7): always readable without a hover — below `sm` the
- * number carries its unit ("77 words."), at `sm` and up the track sits
- * beside a visible "words left" caption — and tapping it explains the
- * spool in a popover (touch reaches taps, never tooltips). The meter's
- * valuetext stays the screen-reader reading.
+ * The spool meter (R7, desktop bar): always readable without a hover —
+ * the track sits beside a visible "words left" caption — and tapping
+ * it explains the spool in a popover (touch reaches taps, never
+ * tooltips). The meter's valuetext stays the screen-reader reading.
+ * Below `sm` the bar carries no meter (b2): SpoolThreadLine is the
+ * phone spool, so this renders inside a `hidden sm:block` wrapper.
  */
 function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
   const unit = wordsLeft === 1 ? "word" : "words";
@@ -251,23 +235,20 @@ function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
             aria-label={`your spool. ${wordsLeft} ${unit} left today.`}
             className="min-h-11 shrink-0 px-1 hover:no-underline focus-visible:-outline-offset-2"
           >
-            <span className="font-mono text-micro tracking-normal text-ink sm:hidden">
-              {`${wordsLeft}`}
-            </span>
             <Meter
               value={wordsLeft}
               max={SPOOL_WORDS}
               format={(value) => `${value}`}
               getValueLabel={(value) => (value === 1 ? "1 word left today" : `${value} words left today`)}
               aria-label="words left today"
-              className={wordsLeft === 0 ? "hidden shrink-0 gap-3 text-ink-faint sm:flex" : "hidden shrink-0 gap-3 sm:flex"}
+              className={wordsLeft === 0 ? "flex shrink-0 gap-3 text-ink-faint" : "flex shrink-0 gap-3"}
             >
               <MeterValue />
               <MeterTrack>
                 <MeterIndicator />
               </MeterTrack>
             </Meter>
-            <span className="hidden font-mono text-micro text-ink-faint sm:inline">words left</span>
+            <span className="font-mono text-micro text-ink-faint">words left</span>
           </Button>
         }
       />
@@ -284,8 +265,7 @@ function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
 }
 
 /* Bell rows page through the notifications hook (poll cursor walks);
-   the facade slice alone never caps history. Shared by the bell
-   popover and the b1 hub's notifications section. */
+   the facade slice alone never caps history. */
 function useNotificationData() {
   const client = useClient();
   // Plan 14b: bell rows page through the notifications hook (poll
@@ -459,190 +439,20 @@ function NotificationsButton(): ReactNode {
   );
 }
 
-const hubLink =
-  "flex min-h-11 items-center rounded-xs px-2 font-mono text-ui text-ink transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash";
-
 /**
- * b1 (phones only): the account mark is the hub. The bar keeps search,
- * sound and this mark (with the unread dot); spool, kept today, the
- * bell list and the pen name live in the sheet it opens, with the
- * account links and sign out below. Expanding notifications marks
- * them read, exactly as opening the bell does today.
- */
-function MobileAccountHub({
-  me,
-  wordsLeft,
-  now,
-  onSignOut,
-}: {
-  me: Me;
-  wordsLeft: number;
-  now: string;
-  onSignOut: () => void;
-}): ReactNode {
-  const client = useClient();
-  const toast = useToast();
-  const { visible, nextCursor, loadMore, threadsById, unreadCount, hasUnread } =
-    useNotificationData();
-  const [open, setOpen] = useState(false);
-  const [showList, setShowList] = useState(false);
-  const kept = keptToday(me, now);
-  const unit = wordsLeft === 1 ? "word" : "words";
-  const close = () => {
-    setOpen(false);
-    setShowList(false);
-  };
-  const toggleList = () => {
-    const next = !showList;
-    setShowList(next);
-    if (next) {
-      void client.markNotificationsRead().catch(() => {
-        toast("something went wrong. try again.");
-      });
-    }
-  };
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Button
-            type="button"
-            variant="quiet"
-            aria-label={
-              hasUnread
-                ? `${me.penName}. account, spool and notifications, ${unreadCount} unread`
-                : `${me.penName}. account, spool and notifications`
-            }
-            className="relative min-h-11 min-w-11 shrink-0 px-1 focus-visible:-outline-offset-2"
-          >
-            <CircleUserRound aria-hidden="true" className="size-4" />
-            {hasUnread ? (
-              <span
-                aria-hidden="true"
-                className={`absolute right-2.5 top-2.5 size-1.5 rounded-full ${kept ? "bg-ink" : "bg-seal"}`}
-              />
-            ) : null}
-          </Button>
-        }
-      />
-      <PopoverContent variant="plain" align="end" sideOffset={8} className="w-80">
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-0.5">
-            <span className="font-mono text-micro text-ink-faint">pen name</span>
-            <span className="font-mono text-ui text-ink">{me.penName}</span>
-          </div>
-          <div className="flex flex-col gap-2 border-t border-rule pt-3">
-            <span className="font-mono text-micro text-ink-faint">words left today.</span>
-            <span className="font-mono text-ui text-ink">{`${wordsLeft} ${unit} left today.`}</span>
-            <Meter
-              value={wordsLeft}
-              max={SPOOL_WORDS}
-              getValueLabel={(value) => (value === 1 ? "1 word left today" : `${value} words left today`)}
-              aria-label="words left today"
-              className="w-full"
-            >
-              <MeterTrack className="h-0.5 w-full bg-rule">
-                <MeterIndicator />
-              </MeterTrack>
-            </Meter>
-            <Text variant="meta" className="text-ink-faint">
-              a new spool arrives at midnight, and reading is free.
-            </Text>
-          </div>
-          <div className="flex min-h-11 items-center gap-2 border-t border-rule pt-3">
-            {kept ? (
-              <>
-                <span
-                  data-seal-dot=""
-                  role="img"
-                  aria-label="today is kept."
-                  className="size-2 shrink-0 rounded-full bg-seal"
-                />
-                <span className="font-mono text-ui text-ink">today is kept.</span>
-              </>
-            ) : (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="size-2 shrink-0 rounded-full border border-rule-strong"
-                />
-                <span className="font-mono text-ui text-ink-soft">today is not kept yet.</span>
-              </>
-            )}
-          </div>
-          <div className="border-t border-rule pt-2">
-            <Button
-              type="button"
-              variant="quiet"
-              aria-expanded={showList}
-              aria-label={
-                hasUnread ? `notifications, ${unreadCount} unread` : "notifications"
-              }
-              onClick={toggleList}
-              className="min-h-11 w-full justify-start gap-2 px-2 text-ui hover:no-underline focus-visible:-outline-offset-2"
-            >
-              <Bell className="size-4" aria-hidden="true" />
-              <span>notifications</span>
-              {hasUnread ? (
-                <span
-                  aria-hidden="true"
-                  className={`size-1.5 rounded-full ${kept ? "bg-ink" : "bg-seal"}`}
-                />
-              ) : null}
-            </Button>
-            {showList ? (
-              <div className="pt-1">
-                <NotificationList
-                  visible={visible}
-                  threadsById={threadsById}
-                  me={me}
-                  now={now}
-                  nextCursor={nextCursor}
-                  loadMore={loadMore}
-                  onNavigate={close}
-                />
-              </div>
-            ) : null}
-          </div>
-          <nav aria-label="account" className="flex flex-col border-t border-rule pt-2">
-            <Link href="/me" onClick={close} className={hubLink}>
-              your page
-            </Link>
-            <Link href="/me#kept" onClick={close} className={hubLink}>
-              kept days
-            </Link>
-            <Link href="/me#hand" onClick={close} className={hubLink}>
-              your hand
-            </Link>
-            <Link href="/me#languages" onClick={close} className={hubLink}>
-              languages i read
-            </Link>
-          </nav>
-          <div className="border-t border-rule pt-2">
-            <Button
-              type="button"
-              variant="quiet"
-              onClick={() => {
-                close();
-                onSignOut();
-              }}
-              className="min-h-11 w-full justify-start px-2 text-ui hover:no-underline focus-visible:-outline-offset-2"
-            >
-              sign out
-            </Button>
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-/**
- * b2 (phones only): words left as a thin spool thread drawn under the
- * header hairline, across the column width. The row carries no count
- * of its own beyond the caption at its left and the seal at its right;
- * tapping anywhere on the 44px row explains the spool. The row sits
- * outside the sticky bar, so it scrolls away and only the bar sticks.
+ * The spool thread (b2, phones only): words left as a thin spool
+ * thread drawn under the header hairline, across the column width,
+ * with the caption at its left ("62 words left.") and the seal dot at
+ * its right on a kept day. Tapping anywhere on the 44px row explains
+ * the spool. The row sits outside the sticky bar, so it scrolls away
+ * and only the bar sticks.
+ *
+ * Home feed only (see HomeSpoolThreadLine): the feed is where writing
+ * starts, so the at-the-top glance lives there. Composers state their
+ * own word and spool counts while writing, and every other page
+ * (reading, search, /me, profiles) shows no spool row. Below `sm` the
+ * bar likewise carries no spool on any page — the thread row on home
+ * is the phone spool's one glanceable home.
  */
 function SpoolThreadLine({
   wordsLeft,
@@ -653,8 +463,8 @@ function SpoolThreadLine({
 }): ReactNode {
   const unit = wordsLeft === 1 ? "word" : "words";
   return (
-    <div data-mh-spool-line="" className="sm:hidden">
-      <div className="mx-auto flex w-full max-w-column items-center pl-5 pr-5 xs:pl-10 xs:pr-10">
+    <div data-spool-thread-line="" className="sm:hidden">
+      <div className="mx-auto flex w-full max-w-column items-center pl-2 pr-4 xs:pl-10 xs:pr-10">
         <Popover>
           <PopoverTrigger
             render={
@@ -665,7 +475,7 @@ function SpoolThreadLine({
                 className="min-h-11 w-full justify-start gap-3 px-0 hover:no-underline focus-visible:-outline-offset-2"
               >
                 <span className="shrink-0 font-mono text-micro tracking-normal text-ink">
-                  {`${wordsLeft} ${unit} left`}
+                  {`${wordsLeft} ${unit} left.`}
                 </span>
                 <Meter
                   value={wordsLeft}
@@ -709,7 +519,25 @@ function SpoolThreadLine({
   );
 }
 
-/** Sticky app header: wordmark, then the spool meter, notifications and the pen-name menu (sign in when signed out). */
+/**
+ * The spool thread row renders on the home feed only (see the row's
+ * comment for why). `usePathname` suspends on dynamic-param routes
+ * without `generateStaticParams` (Cache Components), so the gate sits
+ * in its own Suspense boundary at the render site: the row is the only
+ * thing that falls back, never the header around it.
+ */
+function HomeSpoolThreadLine({
+  wordsLeft,
+  kept,
+}: {
+  wordsLeft: number;
+  kept: boolean;
+}): ReactNode {
+  const pathname = usePathname();
+  return pathname === "/" ? <SpoolThreadLine wordsLeft={wordsLeft} kept={kept} /> : null;
+}
+
+/** Sticky app header: wordmark, then the spool meter, notifications and the pen-name menu (sign in when signed out). Below `sm` (b2) the spool and seal leave the bar: the thread row under the hairline carries them on the home feed, and the bar keeps search, sound, bell and the account mark. */
 export function AppHeader(): ReactNode {
   const client = useClient();
   const router = useRouter();
@@ -721,10 +549,6 @@ export function AppHeader(): ReactNode {
   useNotificationSounds();
 
   const wordsLeft = wordsLeftToday(me);
-  const variant = useMhVariant();
-  const isB1 = variant === "b1";
-  const isB2 = variant === "b2";
-  const folded = isB1 || isB2;
 
   const handleSignOut = () => {
     void client
@@ -744,15 +568,18 @@ export function AppHeader(): ReactNode {
 
   return (
     <>
-    <header data-mh={variant ?? "default"} className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
+    <header className="sticky top-0 z-40 border-b border-rule bg-texture-paper">
       {/* Below sm the right padding steps down (flows#7): signed in, the
           cluster otherwise runs flush to the 320px edge with no breathing
           room; at sm and up the header keeps its full padding. */}
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-0 pl-4 pr-1 xs:gap-1 xs:pl-10 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-0 pl-2 pr-1 xs:gap-1 xs:pl-10 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
         {/* The wordmark is always one line (founder, 2026-12-12; replaces
-            R8's two-line wrap). Below sm the cluster makes room instead:
-            the spool shows its number only and the pen name becomes an
-            account mark. */}
+            R8's two-line wrap). Below `sm` (b2) the spool and seal leave
+            the bar for the thread row under the hairline, and the pen
+            name becomes an account mark, so search, sound, bell and
+            account fit beside the wordmark at phone widths. Below
+            `xs` the left inset steps down (`pl-2`) so the one-line
+            wordmark keeps its air beside 44px targets at 320px. */}
         <Link
           href="/"
           className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-ui text-ink focus-visible:-outline-offset-2 sm:text-title"
@@ -770,99 +597,54 @@ export function AppHeader(): ReactNode {
         ) : (
           <div className="flex min-w-0 shrink-0 items-center gap-0 sm:gap-4">
             <SearchEntry />
-            {folded ? (
-              <div className="hidden shrink-0 sm:block">
-                <SpoolMeter wordsLeft={wordsLeft} />
-              </div>
-            ) : (
+            {/* b2: below `sm` the spool leaves the bar for the thread
+                row under the hairline (home only, see SpoolThreadLine);
+                at `sm` and up the meter stays exactly as shipped. */}
+            <div className="hidden shrink-0 sm:block">
               <SpoolMeter wordsLeft={wordsLeft} />
-            )}
+            </div>
             {keptToday(me, stateNow) ? (
               <span
                 data-seal-dot=""
                 role="img"
                 aria-label="today is kept."
-                className={
-                  folded
-                    ? "ml-0.5 hidden size-2 shrink-0 rounded-full bg-seal sm:ml-0 sm:block"
-                    : "ml-0.5 size-2 shrink-0 rounded-full bg-seal sm:ml-0"
-                }
+                className="ml-0.5 hidden size-2 shrink-0 rounded-full bg-seal sm:ml-0 sm:block"
               />
             ) : null}
             <div className="flex shrink-0 items-center gap-0 sm:gap-2">
               <SoundToggle />
-              {isB1 ? (
-                <div className="hidden shrink-0 sm:block">
-                  <NotificationsButton />
-                </div>
-              ) : (
-                <NotificationsButton />
-              )}
-              {isB1 ? (
-                <>
-                  <div className="hidden shrink-0 sm:block">
-                    <Menu
-                      onAction={(value) => {
-                        if (value === "sign-out") {
-                          handleSignOut();
-                        }
-                      }}
-                    >
-                      <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2">
-                        <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
-                        <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
-                      </MenuTrigger>
-                      <MenuContent align="end" sideOffset={8}>
-                        <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
-                        <MenuItem render={<Link href="/me" />}>your page</MenuItem>
-                        <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
-                        <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
-                        <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
-                        <MenuSeparator />
-                        <MenuItem value="sign-out">sign out</MenuItem>
-                      </MenuContent>
-                    </Menu>
-                  </div>
-                  <div className="shrink-0 sm:hidden">
-                    <MobileAccountHub
-                      me={me}
-                      wordsLeft={wordsLeft}
-                      now={stateNow}
-                      onSignOut={handleSignOut}
-                    />
-                  </div>
-                </>
-              ) : (
-                <Menu
-                  onAction={(value) => {
-                    if (value === "sign-out") {
-                      handleSignOut();
-                    }
-                  }}
-                >
-                  <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2">
-                    <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
-                    <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
-                  </MenuTrigger>
-                  <MenuContent align="end" sideOffset={8}>
-                    <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
-                    <MenuItem render={<Link href="/me" />}>your page</MenuItem>
-                    <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
-                    <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
-                    <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
-                    <MenuSeparator />
-                    <MenuItem value="sign-out">sign out</MenuItem>
-                  </MenuContent>
-                </Menu>
-              )}
+              <NotificationsButton />
+              <Menu
+                onAction={(value) => {
+                  if (value === "sign-out") {
+                    handleSignOut();
+                  }
+                }}
+              >
+                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2">
+                  <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
+                  <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
+                </MenuTrigger>
+                <MenuContent align="end" sideOffset={8}>
+                  <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
+                  <MenuItem render={<Link href="/me" />}>your page</MenuItem>
+                  <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
+                  <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
+                  <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
+                  <MenuSeparator />
+                  <MenuItem value="sign-out">sign out</MenuItem>
+                </MenuContent>
+              </Menu>
             </div>
           </div>
         )}
       </div>
       <SignInDialog open={signInOpen} onOpenChange={setSignInOpen} />
     </header>
-    {isB2 && ready && me !== null ? (
-      <SpoolThreadLine wordsLeft={wordsLeft} kept={keptToday(me, stateNow)} />
+    {ready && me !== null ? (
+      <Suspense fallback={null}>
+        <HomeSpoolThreadLine wordsLeft={wordsLeft} kept={keptToday(me, stateNow)} />
+      </Suspense>
     ) : null}
     </>
   );
