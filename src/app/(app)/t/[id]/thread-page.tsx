@@ -6,7 +6,7 @@ import { useClient, useStitched, useThread } from "@/data/provider";
 import type { Thread } from "@/domain/types";
 import { ThreadView } from "@/features/reading";
 import { threadLabel } from "@/features/reading/format";
-import { ThreadShell } from "@/features/reading/shells";
+import { DelayedThreadShell } from "@/features/reading/shells";
 
 const ADD_HASH = "#" + "add";
 
@@ -198,12 +198,14 @@ export function ThreadPage({
   // known does the shell stand (never 404ing a thread created this
   // session, flows#1, and never the not-found boundary for a failed
   // load — that is the quiet error line, D-14). A confirmed missing
-  // never reaches here (the F-01 gate above threw).
+  // never reaches here (the F-01 gate above threw). The shell is
+  // delayed 150 ms (w5-perf): a hook fetch that lands inside that
+  // window replaces the previous screen directly, with no grey flash.
   if (thread === null) {
     if (status === "error" && initialThread === undefined) {
       return <p className="py-6 font-mono text-ui text-ink-soft">something went wrong. try again in a moment.</p>;
     }
-    return <ThreadShell />;
+    return <DelayedThreadShell />;
   }
   const contentLang =
     thread.lang !== "" && thread.lang !== "und" ? thread.lang : undefined;

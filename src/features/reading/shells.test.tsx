@@ -1,6 +1,16 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { FeedShell, FormShell, MeShell, RootShell, SearchShell, TagShell, ThreadShell, WriterShell } from "./shells";
+import {
+  DelayedThreadShell,
+  FeedShell,
+  FormShell,
+  MeShell,
+  RootShell,
+  SearchShell,
+  TagShell,
+  ThreadShell,
+  WriterShell,
+} from "./shells";
 
 afterEach(() => cleanup());
 
@@ -34,6 +44,16 @@ describe("layout-stable shells (perf-nav P4)", () => {
     expect(shell.querySelector(".min-h-11")).toBeTruthy();
     expect(shell.querySelector(".h-8")).toBeTruthy();
     expect(shell.querySelectorAll(".h-5")).toHaveLength(5);
+  });
+
+  it("the delayed thread shell stands only after real waiting (150 ms), never flashing on a warm tap", async () => {
+    render(<DelayedThreadShell />);
+    // Nothing stands in the first tick: a fast navigation replaces the
+    // previous screen with content instead of flashing grey.
+    expect(document.querySelector('[data-shell="thread"]')).toBeNull();
+    await waitFor(() => {
+      expect(document.querySelector('[data-shell="thread"]')).toBeTruthy();
+    });
   });
 
   it("the root shell carries the real header bar at its fired height", () => {
