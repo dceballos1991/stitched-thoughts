@@ -748,7 +748,7 @@ export function AppHeader(): ReactNode {
       {/* Below sm the right padding steps down (flows#7): signed in, the
           cluster otherwise runs flush to the 320px edge with no breathing
           room; at sm and up the header keeps its full padding. */}
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-1 pl-5 pr-1 xs:pl-10 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-0 pl-4 pr-1 xs:gap-1 xs:pl-10 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
         {/* The wordmark is always one line (founder, 2026-12-12; replaces
             R8's two-line wrap). Below sm the cluster makes room instead:
             the spool shows its number only and the pen name becomes an

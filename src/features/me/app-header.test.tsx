@@ -754,7 +754,7 @@ describe("AppHeader narrow-width structure", () => {
        the wordmark shares the text edge with the threads below; under
        360px it insets less so the one-line wordmark fits. */
     const bar = screen.getByText("Stitched Thoughts").parentElement;
-    expect(bar?.className).toContain("pl-5");
+    expect(bar?.className).toContain("pl-4");
     expect(bar?.className).toContain("xs:pl-10");
     expect(bar?.className).toContain("sm:pl-12");
     expect(bar?.className).toContain("wide:pl-6");
