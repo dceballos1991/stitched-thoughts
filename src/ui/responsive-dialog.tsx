@@ -4,11 +4,15 @@ import {
   cloneElement,
   createContext,
   isValidElement,
+  useCallback,
   useContext,
+  useEffect,
+  useRef,
   type CSSProperties,
   type MouseEvent,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Button } from "./button";
 import { cx } from "./cx";
@@ -49,6 +53,7 @@ export type ResponsiveDialogProps = {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onOpenChangeComplete?: (open: boolean) => void;
   dismissible?: boolean;
   closeOnOutsidePress?: boolean;
   modal?: boolean | "trap-focus";
@@ -68,17 +73,114 @@ const ResponsiveContext = createContext<{
   narrow: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-}>({ narrow: false });
+  /* The narrow sheet element and its caller's initialFocus setting,
+     kept for the delayed field focus in ResponsiveDialog (below). */
+  sheetRef: RefObject<HTMLElement | null>;
+  initialFocusRef: RefObject<unknown>;
+}>({ narrow: false, sheetRef: { current: null }, initialFocusRef: { current: null } });
 
 function useNarrow(): boolean {
   return useContext(ResponsiveContext).narrow;
 }
 
-export function ResponsiveDialog({ children, ...props }: ResponsiveDialogProps) {
+/* The first field or control inside the sheet, never the resize
+   handle (a11y#12): the handle is out of the tab order (pointer and
+   programmatic focus still work). Used by the delayed narrow focus. */
+const FIRST_CONTROL_SELECTOR =
+  'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]):not([data-slot="drawer-handle"]), [tabindex="0"]:not([data-slot="drawer-handle"])';
+
+/*
+ * On narrow screens the sheet opens with focus on the sheet itself,
+ * and the field takes focus only once the open animation has settled
+ * (onOpenChangeComplete, with a timed fallback for sheets the SDK
+ * mounts already open and does not animate). Focusing a field at
+ * mount raised the phone keyboard during the sheet's own spring, so
+ * the keyboard's viewport settle stacked on the enter animation and
+ * the sheet flew. Delayed, the keyboard arrives after the sheet is
+ * at rest and the sheet simply settles above it. An explicit
+ * initialFocus from the caller still names the field; "content"
+ * keeps focus on the sheet, as the SDK would.
+ */
+export function ResponsiveDialog({ children, onOpenChangeComplete, ...props }: ResponsiveDialogProps) {
   const narrow = useIsNarrow();
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const initialFocusRef = useRef<unknown>(null);
+
+  const focusSheetField = useCallback(() => {
+    const root = sheetRef.current ?? document.querySelector<HTMLElement>('[data-slot="drawer-content"]');
+    if (root === null) {
+      return;
+    }
+    const active = document.activeElement;
+    /* Focus already resting on a control inside the sheet (the
+       caller focused it, or the reader tabbed in during the open):
+       never pull it away. Focus on the sheet itself is the resting
+       state the delayed focus replaces. */
+    if (active !== null && active !== root && root.contains(active)) {
+      return;
+    }
+    const setting = initialFocusRef.current;
+    if (setting === "content" || setting === "none") {
+      return;
+    }
+    let target: HTMLElement | null = null;
+    if (typeof setting === "string") {
+      target = root.querySelector<HTMLElement>(setting);
+    } else if (typeof setting === "function") {
+      const resolved = (setting as () => unknown)();
+      target =
+        resolved instanceof HTMLElement
+          ? resolved
+          : typeof resolved === "string"
+            ? root.querySelector<HTMLElement>(resolved)
+            : null;
+    } else if (setting instanceof HTMLElement) {
+      target = setting;
+    }
+    target ??= root.querySelector<HTMLElement>(FIRST_CONTROL_SELECTOR);
+    target?.focus({ preventScroll: true });
+  }, []);
+
+  const handleOpenChangeComplete = (open: boolean) => {
+    onOpenChangeComplete?.(open);
+    if (open && narrow) {
+      /* The complete callback tracks the presence transition (the
+         sheet's 120ms fade), not the sheet's travel, so a short
+         grace lets the rise itself finish first. The fallback timer
+         below lands in the same window; whichever runs first wins
+         and the other no-ops on the focus guard. */
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.setTimeout(focusSheetField, reduced ? 0 : 250);
+    }
+  };
+
+  /* Sheets mounted open skip the enter animation (and its complete
+     callback) in the SDK; refocus from a timer so the field still
+     lands after mount. Cleared on close and unmount. The delay sits
+     past the sheet's own settle (~400ms spring); with reduced motion
+     there is no enter to wait out. */
+  useEffect(() => {
+    if (!props.open || !narrow) {
+      return;
+    }
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(focusSheetField, reduced ? 0 : 450);
+    return () => window.clearTimeout(timer);
+  }, [props.open, narrow, focusSheetField]);
+
   return (
-    <ResponsiveContext.Provider value={{ narrow, open: props.open, onOpenChange: props.onOpenChange }}>
-      {narrow ? <Drawer {...props}>{children}</Drawer> : <Dialog {...props}>{children}</Dialog>}
+    <ResponsiveContext.Provider
+      value={{ narrow, open: props.open, onOpenChange: props.onOpenChange, sheetRef, initialFocusRef }}
+    >
+      {narrow ? (
+        <Drawer {...props} onOpenChangeComplete={handleOpenChangeComplete}>
+          {children}
+        </Drawer>
+      ) : (
+        <Dialog {...props} onOpenChangeComplete={handleOpenChangeComplete}>
+          {children}
+        </Dialog>
+      )}
     </ResponsiveContext.Provider>
   );
 }
@@ -145,21 +247,28 @@ export function ResponsiveDialogTrigger({
   return narrow ? <DrawerTrigger {...triggerProps} /> : <DialogTrigger {...triggerProps} />;
 }
 
-/*
- * Narrow drawers open with focus on the first field or control, never the
- * resize handle (a11y#12): the handle is out of the tab order (pointer and
- * programmatic focus still work) and initialFocus names the first control.
- */
-const FIRST_CONTROL_SELECTOR =
-  'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]):not([data-slot="drawer-handle"]), [tabindex="0"]:not([data-slot="drawer-handle"])';
-
 export function ResponsiveDialogContent({ children, ...props }: ResponsiveDialogContentProps) {
   const narrow = useNarrow();
+  const { sheetRef, initialFocusRef } = useContext(ResponsiveContext);
+  /* Hand the caller's focus setting to the root's delayed focus (see
+     ResponsiveDialog): the narrow sheet itself takes focus at open
+     ("content", never the resize handle, a11y#12), and the named
+     field — or the first control when the caller named none — takes
+     it once the open animation settles. */
+  useEffect(() => {
+    initialFocusRef.current = props.initialFocus ?? null;
+  }, [props.initialFocus, initialFocusRef]);
   if (narrow) {
     return (
       <>
         <DrawerBackdrop />
-        <DrawerContent {...props} initialFocus={props.initialFocus ?? FIRST_CONTROL_SELECTOR}>
+        <DrawerContent
+          {...props}
+          initialFocus="content"
+          ref={(el) => {
+            sheetRef.current = el;
+          }}
+        >
           {/* Fixed handle row (audit G3): full-height sheets keep a
               visible drag pill instead of collapsing it to nothing. */}
           <div className="flex h-6 items-start justify-center">
