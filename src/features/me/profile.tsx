@@ -51,6 +51,8 @@ import { FollowButton, PenNameLink } from "@/features/people";
 import { LetterPreferences } from "@/features/letters";
 import { KeptDays } from "./kept-days";
 import { ReadLanguagesControl } from "./languages";
+import { CalmMePage } from "./me-a";
+import { useMePrototype } from "./prototype";
 
 function Section({
   title,
@@ -141,7 +143,7 @@ function timezoneOptions(): string[] {
 }
 
 /** Timezone control (http only): monthly-guarded, audited server-side. */
-function TimezoneControl(): ReactNode {
+export function TimezoneControl(): ReactNode {
   const toast = useToast();
   const [timezone, setTimezoneValue] = useState(browserTimezone);
   const [busy, setBusy] = useState(false);
@@ -217,7 +219,7 @@ function base64UrlBytes(value: string): Uint8Array {
  * side); sign-out-everywhere rides the client so the 14a store wipe
  * runs on its response, then the route refreshes (plan 14b).
  */
-function SessionsControl(): ReactNode {
+export function SessionsControl(): ReactNode {
   const client = useClient();
   const toast = useToast();
   const router = useRouter();
@@ -417,8 +419,8 @@ function SessionsControl(): ReactNode {
   );
 }
 
-/** The /me page: pen name first, then the day record, threads, and settings. */
-export function MePage(): ReactNode {
+/** The default /me page: pen name first, then the day record, threads, and settings. */
+function MePageDefault(): ReactNode {
   const client = useClient();
   const mode = useClientMode();
   const gate = useSignInGate();
@@ -864,4 +866,18 @@ export function MePage(): ReactNode {
       <SafetyLinks />
     </div>
   );
+}
+
+/**
+ * /me entry: behind the direction-a switch (?me=a, remembered in
+ * localStorage + cookie) the calm column renders; otherwise the
+ * default page above, unchanged. The server snapshot is false, so
+ * the default paints first and the calm column settles in after.
+ */
+export function MePage(): ReactNode {
+  const proto = useMePrototype();
+  if (proto) {
+    return <CalmMePage />;
+  }
+  return <MePageDefault />;
 }

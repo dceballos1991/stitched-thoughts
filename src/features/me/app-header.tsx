@@ -27,10 +27,12 @@ import {
   Text,
   useToast,
 } from "@/ui";
+import { HandMarkView } from "@/features/hand";
 import { SearchEntry } from "@/features/search";
 import { moderationCategorySentence } from "@/lib/notifications/bell-payload";
 import { ago, bellStitchStartsStrand, quoteLead, stitchActorName, strandEndForStitch, truncateWords } from "../reading/format";
 import { useNotificationSounds } from "./notification-sounds";
+import { useMePrototype } from "./prototype";
 import { SignInDialog } from "./sign-in-dialog";
 
 function threadLabel(thread: Thread | undefined): string {
@@ -393,6 +395,63 @@ function NotificationsButton(): ReactNode {
   );
 }
 
+/**
+ * Direction-a account menu (behind ?me=a): identity first — the hand
+ * mark and pen name with the kept-days count under it — then four
+ * quiet destinations. Without a hand mark the head shows the pen
+ * name's first letter in a hollow ring instead of leaving a gap.
+ */
+function AccountMenuA({ me, onSignOut }: { me: Me; onSignOut: () => void }): ReactNode {
+  const keptCount = new Set(me.keptDates).size;
+  return (
+    <Menu
+      onAction={(value) => {
+        if (value === "sign-out") {
+          onSignOut();
+        }
+      }}
+    >
+      <MenuTrigger
+        variant="quiet"
+        aria-label={me.penName}
+        className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2"
+      >
+        <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
+        <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
+      </MenuTrigger>
+      <MenuContent align="end" sideOffset={8} className="w-64 p-0">
+        <div className="flex items-center gap-3 border-b border-rule px-4 py-3">
+          {me.handMark ? (
+            <HandMarkView mark={me.handMark} penName={me.penName} size="note" className="w-10 shrink-0" />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="flex size-10 shrink-0 items-center justify-center rounded-full border border-rule-strong font-serif text-title text-ink-soft"
+            >
+              {me.penName.charAt(0)}
+            </span>
+          )}
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate font-serif text-title text-ink">{me.penName}</span>
+            <span className="font-mono text-meta text-ink-faint">
+              {keptCount === 0
+                ? "no days kept yet."
+                : `${keptCount} kept ${keptCount === 1 ? "day" : "days"}.`}
+            </span>
+          </div>
+        </div>
+        <div className="p-1">
+          <MenuItem render={<Link href="/me" />}>your page</MenuItem>
+          <MenuItem render={<Link href="/garden" />}>word garden</MenuItem>
+          <MenuItem render={<Link href="/settings" />}>settings</MenuItem>
+          <MenuSeparator />
+          <MenuItem value="sign-out">sign out</MenuItem>
+        </div>
+      </MenuContent>
+    </Menu>
+  );
+}
+
 /** Sticky app header: wordmark, then the spool meter, notifications and the pen-name menu (sign in when signed out). */
 export function AppHeader(): ReactNode {
   const client = useClient();
@@ -402,7 +461,20 @@ export function AppHeader(): ReactNode {
   const ready = useStitched((state) => state.ready);
   const stateNow = useStitched((state) => state.now);
   const [signInOpen, setSignInOpen] = useState(false);
+  const proto = useMePrototype();
   useNotificationSounds();
+
+  const handleSignOut = (): void => {
+    void client
+      .signOut()
+      .then(() => {
+        // Server components re-read the cleared session cookie from the next look (plan 14b step 3).
+        router.refresh();
+      })
+      .catch(() => {
+        toast("something went wrong. try again.");
+      });
+  };
 
   const wordsLeft = wordsLeftToday(me);
 
@@ -448,36 +520,31 @@ export function AppHeader(): ReactNode {
             <div className="flex shrink-0 items-center gap-0 sm:gap-2">
               <SoundToggle />
               <NotificationsButton />
-              <Menu
-                onAction={(value) => {
-                  if (value === "sign-out") {
-                    void client
-                      .signOut()
-                      .then(() => {
-                        // Server components re-read the cleared session
-                        // cookie from the next look (plan 14b step 3).
-                        router.refresh();
-                      })
-                      .catch(() => {
-                        toast("something went wrong. try again.");
-                      });
-                  }
-                }}
-              >
-                <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2">
-                  <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
-                  <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
-                </MenuTrigger>
-                <MenuContent align="end" sideOffset={8}>
-                  <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
-                  <MenuItem render={<Link href="/me" />}>your page</MenuItem>
-                  <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
-                  <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
-                  <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
-                  <MenuSeparator />
-                  <MenuItem value="sign-out">sign out</MenuItem>
-                </MenuContent>
-              </Menu>
+              {proto ? (
+                <AccountMenuA me={me} onSignOut={handleSignOut} />
+              ) : (
+                <Menu
+                  onAction={(value) => {
+                    if (value === "sign-out") {
+                      handleSignOut();
+                    }
+                  }}
+                >
+                  <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2">
+                    <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
+                    <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
+                  </MenuTrigger>
+                  <MenuContent align="end" sideOffset={8}>
+                    <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
+                    <MenuItem render={<Link href="/me" />}>your page</MenuItem>
+                    <MenuItem render={<Link href="/me#kept" />}>kept days</MenuItem>
+                    <MenuItem render={<Link href="/me#hand" />}>your hand</MenuItem>
+                    <MenuItem render={<Link href="/me#languages" />}>languages i read</MenuItem>
+                    <MenuSeparator />
+                    <MenuItem value="sign-out">sign out</MenuItem>
+                  </MenuContent>
+                </Menu>
+              )}
             </div>
           </div>
         )}
