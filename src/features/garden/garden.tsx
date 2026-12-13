@@ -278,7 +278,10 @@ export function Garden() {
       const now = Date.now();
       drawNow(now);
       drawGroundNow(now);
-      const animating = plantsRef.current.some((plant) => plantIsAnimating(plant, now));
+      // finished plants keep breathing with the shared wind field, so
+      // the loop rests only under reduced motion
+      const animating =
+        !reducedRef.current || plantsRef.current.some((plant) => plantIsAnimating(plant, now));
       if (animating) {
         rafRef.current = requestAnimationFrame(step);
       }
@@ -432,7 +435,11 @@ export function Garden() {
   }, [keepCaretAboveBand, measureCaret]);
 
   const addPlants = useCallback(
-    (specs: PlantSpec[], at: CaretLine, place: { bottom?: boolean; paragraph?: boolean } = {}) => {
+    (
+      specs: PlantSpec[],
+      at: CaretLine,
+      place: { bottom?: boolean; paragraph?: boolean; word?: string } = {},
+    ) => {
       if (specs.length === 0 || plantsRef.current.length >= GARDEN_MAX_PLANTS) {
         return;
       }
@@ -556,6 +563,8 @@ export function Garden() {
           tier: placed.tier,
           seed: Math.floor(rand() * 4294967296) >>> 0,
           accent: placed.accent,
+          // the first plant of a cluster carries the word that seeded it
+          word: fresh.length === 0 ? place.word : undefined,
           bornAt: reducedRef.current ? 0 : now + fresh.length * 90,
           openedAt: placed.kind === "flower" ? 0 : null,
         });
@@ -635,7 +644,8 @@ export function Garden() {
         const specs = plantsForPaste(delta, rand);
         const here = specs.slice(0, 2);
         const foot = specs.slice(2);
-        addPlants(here, at);
+        const pasted = next.slice(Math.max(0, caret - delta), caret).trim().split(/\s+/).pop();
+        addPlants(here, at, { word: pasted });
         if (foot.length > 0) {
           addPlants(foot, at, { bottom: true });
         }
@@ -655,17 +665,24 @@ export function Garden() {
           );
         } else {
           const spec = plantForNewline(paragraph, rand);
-          addPlants([spec], { line: Math.max(0, at.line - 1), frac: 0.85, lh: at.lh, bottom: at.bottom }, { paragraph });
+          const lastWord = wordBefore(next, caret - 1);
+          addPlants(
+            [spec],
+            { line: Math.max(0, at.line - 1), frac: 0.85, lh: at.lh, bottom: at.bottom },
+            { paragraph, word: lastWord === "" ? undefined : lastWord },
+          );
         }
       } else if (ch === " ") {
-        const spec = plantForWord(wordBefore(next, caret).length, rand);
+        const completed = wordBefore(next, caret);
+        const spec = plantForWord(completed.length, rand);
         if (spec !== null) {
-          addPlants([spec], at);
+          addPlants([spec], at, { word: completed === "" ? undefined : completed });
         }
       } else if (/^[.!?,;:…—]$/.test(ch)) {
         const spec = plantForPunct(ch, rand);
         if (spec !== null) {
-          addPlants([spec], at);
+          const token = `${wordBefore(next, caret - 1)}${ch}`;
+          addPlants([spec], at, { word: token });
         }
       }
     },

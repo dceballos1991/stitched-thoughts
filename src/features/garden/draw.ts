@@ -4,7 +4,13 @@
 // three shallow rows along the foot of the sheet, ground plants in two
 // rows in the phone band, and narrow gutters shrink margin plants to
 // small variants that still grow alongside the lines in view.
-import { mulberry32, type Plant } from "./plants";
+import { mulberry32, seedFromString, type Plant } from "./plants";
+import {
+  growBorderPlant,
+  type BorderPart,
+  type BorderSpecies,
+  type GrownBorderPlant,
+} from "./grow/p8-border";
 
 export type GardenPalette = {
   ink: string;
@@ -528,8 +534,388 @@ function drawPebbles(
   void unit;
 }
 
+/* ------------------------------------------------------------------ */
+/* p8 planted border: a grown species plant, cached as a bitmap once   */
+/* finished, vector-drawn while it grows, swaying gently as a whole.   */
+/* ------------------------------------------------------------------ */
+
+export type BorderDrawOptions = {
+  x: number;
+  y: number;
+  /** drawing pixels per height unit */
+  unitPx: number;
+  growth?: number;
+  open?: number;
+  squashX?: number;
+  /** radians, rotation about the base */
+  sway?: number;
+};
+
+function partProgress(order: number, growth: number): number {
+  if (growth >= 1) return 1;
+  return clamp01((growth - order * 0.72) / Math.max(0.12, 1 - order * 0.72));
+}
+
+function drawLeafShape(
+  ctx: CanvasRenderingContext2D,
+  palette: GardenPalette,
+  bx: number,
+  by: number,
+  tx: number,
+  ty: number,
+  width: number,
+  curve: number,
+  alpha: number,
+  rib: boolean,
+): void {
+  const dx = tx - bx;
+  const dy = ty - by;
+  const len = Math.max(0.001, Math.hypot(dx, dy));
+  const px = (-dy / len) * curve;
+  const py = (dx / len) * curve;
+  const cx = (bx + tx) / 2 + px;
+  const cy = (by + ty) / 2 + py;
+  const hw = width / 2;
+  const ox = (-dy / len) * hw;
+  const oy = (dx / len) * hw;
+  ctx.fillStyle = palette.ink;
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.quadraticCurveTo(cx + ox, cy + oy, tx, ty);
+  ctx.quadraticCurveTo(cx - ox, cy - oy, bx, by);
+  ctx.closePath();
+  ctx.fill();
+  if (rib && width > 2.2) {
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.32;
+    ctx.strokeStyle = palette.paper;
+    ctx.lineWidth = Math.max(0.7, width * 0.14);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.quadraticCurveTo(cx, cy, tx, ty);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawGrownVector(
+  ctx: CanvasRenderingContext2D,
+  palette: GardenPalette,
+  grown: GrownBorderPlant,
+  x: number,
+  y: number,
+  unitPx: number,
+  growth: number,
+  open: number,
+  squashX: number,
+): void {
+  const sx = (u: number) => x + u * unitPx * squashX;
+  const sy = (u: number) => y - u * unitPx;
+  const isFlower = grown.species === "flower";
+  for (const part of grown.parts) {
+    const lp = partProgress(part.order, growth);
+    if (lp <= 0.01 && part.type !== "wash") {
+      continue;
+    }
+    switch (part.type) {
+      case "wash": {
+        withAlpha(ctx, part.alpha, () => {
+          ctx.fillStyle = palette.ink;
+          ctx.beginPath();
+          ctx.ellipse(sx(part.x), sy(part.y), Math.max(1, part.rx * unitPx * squashX), Math.max(0.8, part.ry * unitPx), 0, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        break;
+      }
+      case "stem": {
+        // stems lead the growth: the tip arrives well before the leaves
+        const stemLp = growth >= 1 ? 1 : clamp01(growth * 1.35 - part.order * 0.25);
+        void lp;
+        // partial polyline by arc length, tapering toward the tip
+        const pts = part.points;
+        if (pts.length < 2) break;
+        let total = 0;
+        const segs: number[] = [];
+        for (let i = 1; i < pts.length; i += 1) {
+          const a = pts[i - 1] as [number, number];
+          const b = pts[i] as [number, number];
+          const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          segs.push(d);
+          total += d;
+        }
+        let budget = total * stemLp;
+        withAlpha(ctx, part.alpha, () => {
+          ctx.strokeStyle = palette.ink;
+          ctx.lineCap = "round";
+          for (let i = 1; i < pts.length; i += 1) {
+            if (budget <= 0) break;
+            const a = pts[i - 1] as [number, number];
+            const b = pts[i] as [number, number];
+            const d = segs[i - 1] as number;
+            const t = d <= 0 ? 1 : Math.min(1, budget / d);
+            const ex = a[0] + (b[0] - a[0]) * t;
+            const ey = a[1] + (b[1] - a[1]) * t;
+            const atTip = i / (pts.length - 1);
+            ctx.lineWidth = Math.max(0.7, part.w * unitPx * (1 - atTip * 0.55));
+            ctx.beginPath();
+            ctx.moveTo(sx(a[0]), sy(a[1]));
+            ctx.lineTo(sx(ex), sy(ey));
+            ctx.stroke();
+            budget -= d;
+          }
+        });
+        break;
+      }
+      case "leaf":
+      case "blade": {
+        const e = 1 - Math.pow(1 - lp, 2);
+        const tx = part.base[0] + (part.tip[0] - part.base[0]) * e;
+        const ty = part.base[1] + (part.tip[1] - part.base[1]) * e;
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * e), () => {
+          drawLeafShape(
+            ctx,
+            palette,
+            sx(part.base[0]),
+            sy(part.base[1]),
+            sx(tx),
+            sy(ty),
+            part.width * unitPx * (0.35 + 0.65 * e),
+            part.curve * unitPx * e,
+            part.alpha,
+            part.type === "leaf",
+          );
+        });
+        break;
+      }
+      case "petal": {
+        if (!isFlower || open < 0.45) break;
+        const len = part.len * unitPx * (0.5 + 0.55 * open) * lp;
+        withAlpha(ctx, part.alpha * (0.6 + 0.4 * open), () => {
+          ctx.fillStyle = palette.ink;
+          brushPetal(ctx, sx(part.cx), sy(part.cy), part.angle, len, part.wid * unitPx * (0.5 + 0.5 * open));
+        });
+        break;
+      }
+      case "bud": {
+        if (!isFlower || open >= 0.62) break;
+        const r = lp;
+        const arrived = growth >= 1 ? 1 : clamp01((growth - 0.52) / 0.22);
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * r) * arrived, () => {
+          ctx.fillStyle = palette.ink;
+          ctx.beginPath();
+          ctx.ellipse(sx(part.cx), sy(part.cy), Math.max(0.8, part.rx * unitPx * (0.5 + 0.5 * r)), Math.max(1, part.ry * unitPx * r), part.lean, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        break;
+      }
+      case "bell": {
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp), () => {
+          ctx.fillStyle = palette.ink;
+          const bx = sx(part.cx);
+          const by = sy(part.cy);
+          const rr = Math.max(0.8, part.r * unitPx);
+          ctx.beginPath();
+          ctx.moveTo(bx - rr * 0.55, by - rr * 1.1);
+          ctx.quadraticCurveTo(bx, by - rr * 1.5, bx + rr * 0.55, by - rr * 1.1);
+          ctx.quadraticCurveTo(bx + rr * 0.8, by + rr * 0.5, bx, by + rr * 0.55);
+          ctx.quadraticCurveTo(bx - rr * 0.8, by + rr * 0.5, bx - rr * 0.55, by - rr * 1.1);
+          ctx.closePath();
+          ctx.fill();
+        });
+        break;
+      }
+      case "dot": {
+        if (isFlower && part.order >= 0.72 && open < 0.45) break;
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp), () => {
+          ctx.fillStyle = part.seal ? palette.seal : palette.ink;
+          ctx.beginPath();
+          ctx.arc(sx(part.x), sy(part.y), Math.max(0.7, part.r * unitPx), 0, Math.PI * 2);
+          ctx.fill();
+        });
+        break;
+      }
+    }
+  }
+}
+
+/** Draw one grown border plant with ink on paper. Used by the specimen page and the garden cache. */
+export function drawBorderPlant(
+  ctx: CanvasRenderingContext2D,
+  palette: GardenPalette,
+  grown: GrownBorderPlant,
+  opts: BorderDrawOptions,
+): void {
+  const growth = opts.growth ?? 1;
+  const open = opts.open ?? 1;
+  const squashX = opts.squashX ?? 1;
+  ctx.save();
+  if (opts.sway) {
+    ctx.translate(opts.x, opts.y);
+    ctx.rotate(opts.sway);
+    ctx.translate(-opts.x, -opts.y);
+  }
+  drawGrownVector(ctx, palette, grown, opts.x, opts.y, opts.unitPx, growth, open, squashX);
+  ctx.restore();
+}
+
+const bitmapCache = new Map<string, HTMLCanvasElement>();
+
+function bitmapFor(
+  grown: GrownBorderPlant,
+  cacheWord: string,
+  palette: GardenPalette,
+  unitPx: number,
+  squashX: number,
+  openBucket: number,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const unitBucket = Math.round(unitPx / 4);
+  const squashBucket = Math.round(squashX * 20);
+  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|${palette.ink}|${palette.seal}`;
+  const hit = bitmapCache.get(key);
+  if (hit) return hit;
+  const pad = Math.max(6, unitPx * 0.24);
+  const wPx = Math.max(2, grown.width * unitPx * squashX);
+  const hPx = Math.max(2, grown.height * unitPx);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(wPx + pad * 2);
+  canvas.height = Math.ceil(hPx + pad * 2);
+  const cctx = canvas.getContext("2d");
+  if (cctx === null) return null;
+  drawGrownVector(cctx, palette, grown, pad + wPx / 2, pad + hPx, unitPx, 1, openBucket === 0 ? 0 : openBucket === 1 ? 0.5 : 1, squashX);
+  if (bitmapCache.size > 260) {
+    bitmapCache.clear();
+  }
+  bitmapCache.set(key, canvas);
+  return canvas;
+}
+
+const KIND_SPECIES: Record<string, BorderSpecies> = {
+  grass: "grass",
+  sprout: "bush",
+  seedhead: "reed",
+  bud: "flower",
+  flower: "flower",
+};
+
 /** Draw one plant at its grown fraction for `now`. `forceOpen` blooms buds (the printed postcard). */
 export function drawPlant(
+  ctx: CanvasRenderingContext2D,
+  palette: GardenPalette,
+  plant: Plant,
+  geom: GardenGeom,
+  now: number,
+  forceOpen: boolean,
+): void {
+  if (plant.kind === "stone" || plant.kind === "pebbles") {
+    drawLegacyPlant(ctx, palette, plant, geom, now, forceOpen);
+    return;
+  }
+  const growth = growthOf(plant, now);
+  if (growth <= 0.01) {
+    return;
+  }
+  const unit = geom.unit;
+  const base = plantBase(plant, geom);
+  const hasWord = typeof plant.word === "string" && plant.word.trim() !== "";
+  const grown = hasWord
+    ? growBorderPlant(plant.word as string)
+    : growBorderPlant(`${plant.kind}${plant.seed % 7}`, {
+        occurrence: plant.seed % 5,
+        forceSpecies: KIND_SPECIES[plant.kind] ?? "grass",
+      });
+  const open =
+    grown.species === "flower"
+      ? Math.max(openingOf(plant, now, forceOpen), plant.kind === "flower" ? 1 : 0)
+      : 1;
+  // Deep margin (fracX toward the sheet edge) is the back of the border:
+  // taller there, low at the front near the text so words stay clear.
+  let layerScale = 0.82 + plant.fracX * 0.42;
+  if (plant.side === "bottom" || plant.side === "ground") {
+    layerScale = 0.88 + (plant.seed % 3) * 0.14;
+  }
+  let zoneScale = 1;
+  if (plant.side === "left") {
+    zoneScale = Math.min(1, Math.max(0.36, geom.textLeft / (58 * unit)));
+  } else if (plant.side === "right") {
+    zoneScale = Math.min(1, Math.max(0.36, (geom.w - geom.textRight) / (58 * unit)));
+  } else if (plant.side === "ground" && geom.ground === true) {
+    zoneScale = 0.6;
+  }
+  let unitPx = 78 * unit * plant.tier * zoneScale * layerScale;
+  // fit inside the gutter horizontally by squashing, never over the text
+  let squashX = 1;
+  const gutter =
+    plant.side === "left"
+      ? geom.textLeft
+      : plant.side === "right"
+        ? geom.w - geom.textRight
+        : Number.POSITIVE_INFINITY;
+  if (Number.isFinite(gutter)) {
+    const want = grown.width * unitPx * 1.25 + 6 * unit;
+    squashX = Math.min(1, Math.max(0.34, (gutter * 0.94) / Math.max(1, want)));
+  }
+  const estH = grown.height * unitPx * growth;
+  // foot plants shrink to fit below the text block
+  const atFoot =
+    plant.side === "bottom" ||
+    plant.side === "ground" ||
+    (plant.side === "left" && geom.textLeft < MIN_GUTTER * unit) ||
+    (plant.side === "right" && geom.w - geom.textRight < MIN_GUTTER * unit);
+  if (atFoot && geom.textBottom !== undefined && estH > 0) {
+    const avail = Math.max(8 * unit, base.y - (geom.textBottom + 6 * unit));
+    if (estH > avail) {
+      unitPx *= Math.min(1, Math.max(0.2, avail / estH));
+    }
+  }
+  if (geom.ground === true) {
+    const avail = Math.max(8 * unit, base.y - 3 * unit);
+    const gh = grown.height * unitPx;
+    if (gh > avail) {
+      unitPx *= Math.min(1, Math.max(0.22, avail / gh));
+    }
+  }
+  // never grow through the header band
+  const minTop = geom.ground === true ? 3 * unit : (geom.topPad ?? 14 * unit);
+  const fullH = grown.height * unitPx;
+  if (base.y - fullH < minTop && fullH > 0) {
+    unitPx *= Math.min(1, Math.max(0.25, (base.y - minTop) / fullH));
+  }
+  // centre the plant inside its gutter so canopy never crosses the text
+  let drawX = base.x;
+  if (plant.side === "left" || plant.side === "right") {
+    const lo = plant.side === "left" ? 0 : geom.textRight;
+    const hi = plant.side === "left" ? geom.textLeft : geom.w;
+    const wPx = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2;
+    drawX = hi - lo > wPx ? Math.min(hi - wPx / 2, Math.max(lo + wPx / 2, base.x)) : (lo + hi) / 2;
+  }
+  const y = base.y + (geom.ground === true ? (1 - growth) * 9 * unit : 0);
+  const sway =
+    now > 1e12 || growth < 0.999
+      ? 0
+      : Math.sin(now * 0.0009 + base.x * 0.02 + (seedFromString(grown.word) % 628) / 100) * 0.016;
+  if (growth >= 0.999) {
+    const openBucket = grown.species !== "flower" ? 2 : open < 0.45 ? 0 : open < 0.85 ? 1 : 2;
+    const bmp = bitmapFor(grown, hasWord ? (plant.word as string) : `${plant.kind}-${plant.seed % 35}`, palette, unitPx, squashX, openBucket);
+    if (bmp !== null) {
+      const pad = Math.max(6, unitPx * 0.24);
+      const wPx = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2;
+      const drawOpen = openBucket === 0 ? 0 : openBucket === 1 ? 0.5 : 1;
+      void drawOpen;
+      ctx.save();
+      ctx.translate(drawX, y);
+      ctx.rotate(sway);
+      ctx.drawImage(bmp, -pad - wPx / 2, -(bmp.height - pad));
+      ctx.restore();
+      return;
+    }
+  }
+  drawBorderPlant(ctx, palette, grown, { x: drawX, y, unitPx, growth, open, squashX, sway });
+}
+
+/** The legacy ink plant, kept for stones and pebbles in the border. */
+function drawLegacyPlant(
   ctx: CanvasRenderingContext2D,
   palette: GardenPalette,
   plant: Plant,

@@ -35,6 +35,8 @@ export type Plant = {
   bornAt: number;
   /** ms epoch the bud opened; null while still closed */
   openedAt: number | null;
+  /** the word (with any trailing punctuation) that seeded this plant; the p8 border grows from it */
+  word?: string;
 };
 
 /** Deterministic small PRNG (mulberry32): same seed, same plant, every visit. */
@@ -211,6 +213,7 @@ export function starterPlants(now: number): Plant[] {
       accent: false,
       bornAt: now,
       openedAt: null,
+      word: "quietly",
     },
     {
       id: "starter-stone",
@@ -237,6 +240,7 @@ export function starterPlants(now: number): Plant[] {
       accent: false,
       bornAt: now + 480,
       openedAt: null,
+      word: "rain",
     },
   ];
 }
@@ -294,6 +298,7 @@ export function sanitizePlants(raw: unknown): Plant[] {
       accent: value.accent === true,
       bornAt: 0,
       openedAt: value.openedAt === null || typeof value.openedAt === "number" ? 0 : null,
+      word: typeof value.word === "string" && value.word.trim() !== "" ? value.word.slice(0, 40) : undefined,
     });
   }
   return out.slice(0, GARDEN_MAX_PLANTS);
