@@ -66,9 +66,9 @@ describe("Toaster placement (flows#3)", () => {
       </Toaster>,
     );
     await fire(user);
-    expect(region().className).toContain("bottom-4");
+    expect(region().className).toContain("toast-lift");
     expect(region().className).toContain("left-1/2");
-    expect(region().className).toContain("max-w-80");
+    expect(region().className).toContain("max-w-88");
     expect(region().className).toContain("w-max");
     expect(region().className).not.toContain("top-16");
     expect(region().getAttribute("data-side")).toBe("bottom");
@@ -83,7 +83,7 @@ describe("Toaster placement (flows#3)", () => {
       </Toaster>,
     );
     await fire(user);
-    expect(region().className).toContain("bottom-4");
+    expect(region().className).toContain("toast-lift");
     expect(region().className).toContain("right-4");
     expect(region().className).toContain("max-w-80");
     expect(region().className).toContain("w-max");
@@ -117,20 +117,43 @@ describe("Toaster placement (flows#3)", () => {
       </Toaster>,
     );
     await fire(user);
-    expect(region().className).toContain("bottom-4");
+    expect(region().className).toContain("toast-lift");
     expect(region().className).not.toContain("top-16");
 
+    /* jsdom has no layout: give the sheet a rect so the lift measures. */
+    const rectSpy = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        top: 200,
+        height: 400,
+        width: 300,
+        bottom: 600,
+        left: 0,
+        right: 300,
+        x: 0,
+        y: 200,
+        toJSON: () => ({}),
+      } as DOMRect);
     await user.click(screen.getByRole("button", { name: "open sheet" }));
     expect(await screen.findByText("share this thread.")).toBeTruthy();
-    await waitFor(() => expect(region().className).toContain("bottom-4"));
+    await waitFor(() => expect(region().className).toContain("toast-lift"));
     expect(region().className).not.toContain("top-16");
     expect(region().getAttribute("data-side")).toBe("bottom");
     expect(screen.getByText("stitched.")).toBeTruthy();
+    /* While the sheet is open the region lifts above its top edge
+       (audit G2), so the toast never covers the sheet's actions. */
+    await waitFor(() =>
+      expect(document.documentElement.style.getPropertyValue("--toast-lift")).not.toBe(""),
+    );
 
-    /* Closing the sheet keeps the same bottom placement (UXME-29):
-       geometry no longer swings between top and bottom. */
+    /* Closing the sheet drops the lift and keeps the same bottom
+       placement (UXME-29). */
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(region().className).toContain("bottom-4"));
+    await waitFor(() => expect(region().className).toContain("toast-lift"));
+    await waitFor(() =>
+      expect(document.documentElement.style.getPropertyValue("--toast-lift")).toBe(""),
+    );
+    rectSpy.mockRestore();
     expect(region().className).not.toContain("top-16");
     expect(region().getAttribute("data-side")).toBe("bottom");
   });
@@ -144,7 +167,7 @@ describe("Toaster placement (flows#3)", () => {
       </Toaster>,
     );
     await fire(user);
-    expect(region().className).toContain("bottom-4");
+    expect(region().className).toContain("toast-lift");
     expect(region().className).toContain("left-1/2");
     expect(region().className).toContain("-translate-x-1/2");
   });

@@ -1134,7 +1134,8 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("button", { name: "start a thread" }));
     const box = await screen.findByPlaceholderText("begin the thread...");
     await user.type(box, "word ".repeat(51).trim());
-    expect(screen.getByText("51 / 50 words").className).toContain("text-danger");
+    /* The sheet footer meter is compact (wave 4 sheets): "51/50". */
+    expect(screen.getByText("51/50").className).toContain("text-danger");
     /* F-16: the sentence, in both composers. */
     expect(screen.getByText("a stitch is at most 50 words and 400 characters.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(true);
@@ -1181,9 +1182,9 @@ describe("NewThreadButton", () => {
     await user.click(screen.getByRole("button", { name: "start a thread" }));
     await user.type(await screen.findByPlaceholderText("begin the thread..."), "one two three");
 
-    expect(screen.getByText("3 / 50 words")).toBeTruthy();
+    expect(screen.getByText("3/50")).toBeTruthy();
     expect(screen.getByText("your spool has 10 words left today.")).toBeTruthy();
-    expect(screen.getByText("7 words left today")).toBeTruthy();
+    expect(screen.getByText("7 left today")).toBeTruthy();
     expect((screen.getByRole("button", { name: "open thread" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -1507,9 +1508,10 @@ describe("new-thread summary, draft and read back", () => {
       },
       { timeout: 3000 },
     );
-    /* F-15/F-24: a 2-row floor, and a focus state stronger than a hairline shift. */
+    /* F-15/F-24 + audit N7: a 3-row floor (near-parity with the pinned
+       daily-line surface), and a focus state stronger than a hairline shift. */
     const box = screen.getByPlaceholderText("begin the thread...") as HTMLTextAreaElement;
-    expect(box.getAttribute("rows")).toBe("2");
+    expect(box.getAttribute("rows")).toBe("3");
     expect(box.className).toContain("focus:placeholder:text-ink");
     /* The bordered wrapper firms on focus-within (the float mirror
        wraps the textarea inside it since wave 2b). */
@@ -2598,8 +2600,8 @@ describe("today's line composer and published sheet (daily line round, WP2)", ()
     await user.type(box, "we waited");
     expect(box.textContent).toBe("we waited");
     /* Only the continuation counts: the head's six words spend nothing. */
-    expect(screen.getByText("2 / 50 words")).toBeTruthy();
-    expect(screen.getByText("98 words left today")).toBeTruthy();
+    expect(screen.getByText("2/50")).toBeTruthy();
+    expect(screen.getByText("98 left today")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "open thread" }));
     expect(client.openThread).toHaveBeenCalledWith(expect.objectContaining({ dailyLineId: LINE.id, text: "we waited" }));

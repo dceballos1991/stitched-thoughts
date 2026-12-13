@@ -127,6 +127,18 @@
   padding-bottom: max(--spacing(--value(integer)), env(safe-area-inset-bottom));
 }
 
+/* Tall sheets keep a 1rem frame margin instead of bleeding to the
+   top and bottom glass (spacing audit G5). */
+@utility sheet-frame {
+  max-height: calc(100dvh - 2rem);
+}
+
+/* Bottom placement for the toast region: the safe-area floor, lifted
+   above any open sheet by --toast-lift when one is open (audit G2). */
+@utility toast-lift {
+  bottom: var(--toast-lift, max(1rem, env(safe-area-inset-bottom)));
+}
+
 @utility mask-fade-b {
   mask-image: linear-gradient(to bottom, black 55%, transparent 98%);
 }

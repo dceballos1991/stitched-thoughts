@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Toast as SdkToast,
   ToastAction as SdkToastAction,
@@ -16,6 +16,7 @@ import {
 } from "@ui-sdk/react/toast";
 import { buttonClassName } from "./button";
 import { cx } from "./cx";
+import { useOverlayOpen } from "./overlay-open";
 import { WIDE_MEDIA_QUERY, useMediaQuery } from "./media-query";
 
 export { createToaster, globalToast as toast };
@@ -42,7 +43,7 @@ export function Toast({ className, ...props }: ToastProps) {
     <SdkToast
       {...props}
       className={cx(
-        "pointer-events-auto relative flex flex-wrap items-center gap-x-3 gap-y-1 overflow-hidden rounded-xs border border-rule bg-paper-raised px-4 py-3 font-mono text-ui text-ink shadow-float transition-opacity duration-calm ease-ink select-none data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "pointer-events-auto relative flex flex-wrap items-start gap-x-3 gap-y-2 overflow-hidden rounded-xs border border-rule bg-paper-raised px-4 py-3 font-mono text-ui text-ink shadow-float transition-opacity duration-calm ease-ink select-none data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />
@@ -67,7 +68,7 @@ export function ToastAction({ className, render, ...props }: ToastActionProps) {
     <SdkToastAction
       {...props}
       render={render}
-      className={render ? className : buttonClassName("quiet", "sm", cx("shrink-0", className))}
+      className={render ? className : buttonClassName("quiet", "sm", cx("shrink-0 px-2", className))}
     />
   );
 }
@@ -77,7 +78,7 @@ export function ToastClose({ className, render, ...props }: ToastCloseProps) {
     <SdkToastClose
       {...props}
       render={render}
-      className={render ? className : buttonClassName("quiet", "sm", cx("shrink-0", className))}
+      className={render ? className : buttonClassName("quiet", "sm", cx("shrink-0 px-2", className))}
     />
   );
 }
@@ -96,26 +97,88 @@ export function ToastProgress({ className, ...props }: ToastProgressProps) {
  * bottom-right, outside the centred column, so they never cover the
  * composer or dialogs; below wide they sit bottom-centre above the
  * safe area instead of as a top banner over the header (and over the
- * spool count a publish toast refers to). While any dialog or drawer
- * is open the same bottom placement keeps them above the scrim and
- * clear of its title. An explicit `side` keeps the old centred
- * placement.
+ * spool count a publish toast refers to). An explicit `side` keeps
+ * the old centred placement.
+ *
+ * While a sheet is open below the wide breakpoint the region lifts
+ * above the sheet's top edge (audit G2: toasts never cover an open
+ * sheet's actions). The lift measures the open `[role="dialog"]` and
+ * rides the `--toast-lift` variable on the root element, the same
+ * setProperty pattern the garden ground band uses; `toast-lift`
+ * falls back to the safe-area bottom when no sheet is open.
  */
 export function ToastRegion({ className, side, align, children, ...props }: ToastRegionProps) {
   const wide = useMediaQuery(WIDE_MEDIA_QUERY);
   const responsive = side === undefined;
   const resolvedSide = side ?? "bottom";
+  const overlayOpen = useOverlayOpen();
+
+  useEffect(() => {
+    if (!responsive || wide || !overlayOpen) {
+      return;
+    }
+    const root = document.documentElement;
+    let frame = 0;
+    let observed: HTMLElement | null = null;
+    let observer: ResizeObserver | null = null;
+    const apply = () => {
+      const found: HTMLElement[] = [];
+      document
+        .querySelectorAll<HTMLElement>('[role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"]')
+        .forEach((el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.height > 0 && rect.width > 0) {
+          found.push(el);
+        }
+      });
+      const sheet = found[found.length - 1] ?? null;
+      if (sheet === null) {
+        return;
+      }
+      const rect = sheet.getBoundingClientRect();
+      /* Above the sheet's top edge, but never so high the toast
+         itself leaves the viewport when the sheet fills it: the
+         toast then overlaps the sheet's top instead of its actions. */
+      const lift = Math.min(
+        Math.max(0, window.innerHeight - rect.top) + 12,
+        Math.max(0, window.innerHeight - 72),
+      );
+      root.style.setProperty("--toast-lift", `${lift}px`);
+      if (observed !== sheet && typeof ResizeObserver !== "undefined") {
+        observer?.disconnect();
+        observer = new ResizeObserver(() => apply());
+        observer.observe(sheet);
+        observed = sheet;
+      }
+    };
+    apply();
+    frame = window.requestAnimationFrame(apply);
+    /* The sheet animates in (transform), which ResizeObserver cannot
+       see: re-measure once the opening animation has settled, and on
+       visual-viewport changes (keyboard) too. */
+    const settle = window.setTimeout(() => apply(), 400);
+    window.addEventListener("resize", apply);
+    window.visualViewport?.addEventListener("resize", apply);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(settle);
+      window.removeEventListener("resize", apply);
+      window.visualViewport?.removeEventListener("resize", apply);
+      observer?.disconnect();
+      root.style.removeProperty("--toast-lift");
+    };
+  }, [responsive, wide, overlayOpen]);
+
   const placement = !responsive
     ? cx(
         "left-1/2 w-max max-w-80 -translate-x-1/2",
-        resolvedSide === "top" ? "top-4" : "bottom-4",
+        resolvedSide === "top" ? "top-4" : "toast-lift",
       )
     : wide
-      ? "bottom-4 right-4 w-max max-w-80"
+      ? "toast-lift right-4 w-max max-w-80"
       : // Phone placement (UXME-29): bottom-centre with a gutter, capped
-        // at the column width; overlay-open keeps the same spot above
-        // the scrim, so `overlayOpen` no longer changes geometry.
-        "bottom-4 left-1/2 w-max max-w-80 -translate-x-1/2 px-4";
+        // at the column width; lifted above any open sheet (G2 above).
+        "toast-lift left-1/2 w-max max-w-88 -translate-x-1/2 px-4";
   return (
     <SdkToastRegion
       {...props}
