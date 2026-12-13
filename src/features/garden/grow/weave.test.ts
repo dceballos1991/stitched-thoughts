@@ -85,9 +85,13 @@ describe("weave planner densities", () => {
     }
   });
 
+  it("plans no tendrils on the live sheet while they are parked", () => {
+    expect(byLayer(planWeave(syntheticLayout(12, 7)), "tendril")).toHaveLength(0);
+  });
+
   it("plants tendrils about one per 70 words in the leading band", () => {
     const layout = syntheticLayout(12, 7);
-    const tendrils = byLayer(planWeave(layout), "tendril");
+    const tendrils = byLayer(planWeave(layout, { tendrils: true }), "tendril");
     expect(tendrils.length).toBeGreaterThanOrEqual(3);
     for (let i = 1; i < tendrils.length; i += 1) {
       const prev = tendrils[i - 1] as Extract<WeavePlant, { layer: "tendril" }>;

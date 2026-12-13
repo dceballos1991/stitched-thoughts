@@ -99,7 +99,16 @@ function clamp01(v: number): number {
  * spacing strides below already keep behind plants a whole screen
  * apart, so two are never in view at once.
  */
-export function planWeave(layout: WeaveLayout): WeavePlant[] {
+/* Leading tendrils are parked (Opus review, 2026-12-13): drawn as thin
+   runners in the leading they read as underlines or editing marks under
+   the words. The geometry stays tested; the live sheet and the postcard
+   plan without them until a redesign lands. */
+export const WEAVE_TENDRILS_ENABLED = false;
+
+export function planWeave(
+  layout: WeaveLayout,
+  { tendrils = WEAVE_TENDRILS_ENABLED }: { tendrils?: boolean } = {},
+): WeavePlant[] {
   const { lines, textLeft, textRight, lh, unit } = layout;
   if (lines.length === 0 || lh <= 0) return [];
   const colW = Math.max(1, textRight - textLeft);
@@ -161,7 +170,7 @@ export function planWeave(layout: WeaveLayout): WeavePlant[] {
   // 2. Into the text: a tendril in the leading above the word's line,
   // ~1 per 70 words, spaced at least 62 words apart.
   let lastTendril = -1000;
-  for (const { box, line } of words) {
+  for (const { box, line } of tendrils ? words : []) {
     if (line < 1 || box.index - lastTendril < 62) continue;
     if (hash01(box.word, box.index, "tendril") >= 0.5) continue;
     lastTendril = box.index;
