@@ -52,6 +52,10 @@ export type Plant = {
   animTo?: number;
   animStartAt?: number;
   animDurationMs?: number;
+  /** tier before an at-target grow beat (garden-look): the beat holds
+   *  growth at its target and eases tier from here to `tier`, instead
+   *  of shrinking growth back and regrowing it (a visible pop) */
+  animTierFrom?: number;
   /** logical growth destination earned from typing, 0..1 (segments chase it) */
   growthTarget?: number;
   /** a pause asked this bud to bloom once it has grown enough */
@@ -68,7 +72,11 @@ export type BorderSpeciesName =
   | "flower"
   | "herb"
   | "umbel"
-  | "seedhead";
+  | "seedhead"
+  | "fern"
+  | "clover"
+  | "oats"
+  | "clock";
 
 /** Deterministic small PRNG (mulberry32): same seed, same plant, every visit. */
 export function mulberry32(seed: number): () => number {
@@ -497,6 +505,7 @@ export function sanitizePlants(raw: unknown): Plant[] {
       typeof value[key] === "number" && Number.isFinite(value[key] as number) ? (value[key] as number) : fallback;
     const speciesNames: BorderSpeciesName[] = [
       "bush", "reed", "grass", "creeper", "tree", "vine", "flower", "herb", "umbel", "seedhead",
+      "fern", "clover", "oats", "clock",
     ];
     const occurrenceRaw = num("occurrence", -1);
     out.push({

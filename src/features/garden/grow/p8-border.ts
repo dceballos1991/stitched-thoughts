@@ -26,10 +26,23 @@ export type BorderSpecies =
   | "flower"
   | "herb"
   | "umbel"
-  | "seedhead";
+  | "seedhead"
+  | "fern"
+  | "clover"
+  | "oats"
+  | "clock";
 
 /** Species small enough for a phone gutter; the rest belong in the ground band there. */
-export const SMALL_BORDER_SPECIES: BorderSpecies[] = ["grass", "herb", "creeper", "flower", "umbel"];
+export const SMALL_BORDER_SPECIES: BorderSpecies[] = [
+  "grass",
+  "herb",
+  "creeper",
+  "flower",
+  "umbel",
+  "fern",
+  "clover",
+  "oats",
+];
 
 export type Pt = [number, number];
 
@@ -142,31 +155,45 @@ export function speciesForWord(rawWord: string): BorderSpecies {
   }
   // The longest words carry the phyllotaxis seed head (p3), a rare
   // special: a disc of seeds wound by the golden angle on one stem.
+  // The very longest of them sometimes blow a dandelion clock instead:
+  // one stem, a halo of hairlines ending in single seeds.
   if (f.len >= 11) {
-    return "seedhead";
+    return hash >= 700 ? "clock" : "seedhead";
   }
   // Long nouns carry umbels (p6): everything-thing words among them.
   if (f.clean.endsWith("thing") && f.len >= 7) {
     return "umbel";
   }
+  // Descender-heavy words frond out like a fern: arching ribs with
+  // paired leaflets, a silhouette no other species carries. (After the
+  // -thing rule: everything carries two descenders but stays an umbel.)
+  if (f.len >= 5 && f.descenders >= 2) {
+    return "fern";
+  }
   if (f.len >= 9 || (f.len >= 8 && f.endingLong)) {
     // long words full of tall letters stand like reeds; some carry
-    // umbels; the rest branch out as trees
+    // umbels; some hang loose panicles of oats; the rest branch as trees
     if (f.ascenders >= 4) return "reed";
     if (hash < 28) return "reed";
-    return hash < 58 ? "umbel" : "tree";
+    if (hash < 58) return "umbel";
+    if (hash < 120) return "oats";
+    return "tree";
   }
   if (f.endingLong && f.len >= 7) {
     return "tree";
   }
   if (f.len <= 2) {
-    // a lone vowel creeps along the ground; a lone consonant stands as grass
+    // a lone vowel creeps along the ground; a lone consonant stands as
+    // grass, and some short words settle as low clover
     if (f.vowels > 0 && f.vowels >= f.len - f.vowels) return "creeper";
-    return hash < 55 ? "grass" : "creeper";
+    if (hash < 170) return "grass";
+    return hash < 260 ? "clover" : "creeper";
   }
   if (f.len === 3) {
     if (f.descenders > 0) return "grass";
-    return hash < 50 ? "grass" : "creeper";
+    const h100 = hash % 100;
+    if (h100 < 45) return "grass";
+    return h100 < 70 ? "clover" : "creeper";
   }
   if (f.consonantClusters >= 2 && f.vowelRatio < 0.4) {
     return "reed";
@@ -199,8 +226,8 @@ export function speciesForWord(rawWord: string): BorderSpecies {
 }
 
 function layerOf(species: BorderSpecies): GrownBorderPlant["layer"] {
-  if (species === "tree" || species === "reed" || species === "vine" || species === "umbel" || species === "seedhead") return "back";
-  if (species === "creeper" || species === "grass") return "front";
+  if (species === "tree" || species === "reed" || species === "vine" || species === "umbel" || species === "seedhead" || species === "oats") return "back";
+  if (species === "creeper" || species === "grass" || species === "clover") return "front";
   return "mid";
 }
 
@@ -238,53 +265,80 @@ function pointOn(pts: Pt[], t: number): Pt {
 }
 
 function growBush(rng: Rng, parts: BorderPart[], accent: boolean): { height: number; width: number } {
-  const stems = 3 + Math.floor(rng() * 3);
-  const domeH = 0.46 + rng() * 0.12;
-  const domeW = 0.44 + rng() * 0.12;
-  const domeTips: Pt[] = [];
+  // A small branching shrub: shoots rise from staggered feet, each
+  // throws two twiglets in its upper half, and tiny leaves sit ON the
+  // twiglets (their bases are points of the twig itself), so the plant
+  // reads as twigs with leaves rather than sticks under confetti.
+  const stems = 4 + Math.floor(rng() * 3);
+  const domeH = 0.44 + rng() * 0.14;
+  const domeW = 0.42 + rng() * 0.12;
+  const twigEnds: Pt[] = [];
   for (let i = 0; i < stems; i += 1) {
     const t = stems === 1 ? 0.5 : i / (stems - 1);
     const tip: Pt = [
-      (t - 0.5) * domeW * 2 * 0.82 + (rng() - 0.5) * 0.16,
-      domeH * (0.7 + Math.sin(t * Math.PI) * 0.36 + (rng() - 0.5) * 0.2),
+      (t - 0.5) * domeW * 2 * 0.62 + (rng() - 0.5) * 0.12,
+      domeH * (0.72 + Math.sin(t * Math.PI) * 0.34 + (rng() - 0.5) * 0.18),
     ];
-    domeTips.push(tip);
-    // staggered stem feet (never one shared fountain point): the dome
-    // reads as separate shoots with air between, not a repeated fan
-    const bx = (rng() - 0.5) * 0.34;
+    // feet spread under their tips, so shoots rise instead of crossing
+    const bx = (t - 0.5) * 0.3 + (rng() - 0.5) * 0.12;
     const raw = curvedStem(rng, tip[0], tip[1], rng() * 6.3, 4);
     const pts = raw.map((p, k): Pt => [p[0] + bx * (1 - k / (raw.length - 1)), p[1]]);
     parts.push(stemPart(pts, 0.009, 0.5, 0.05 + i * 0.03));
-  }
-  const leaves = 16 + Math.floor(rng() * 7);
-  for (let i = 0; i < leaves; i += 1) {
-    const a = rng() * Math.PI * 2;
-    const rr = Math.sqrt(rng());
-    const cx = Math.cos(a) * domeW * rr;
-    const cy = domeH * 0.78 + Math.sin(a) * domeH * 0.42 * rr;
-    if (cy < 0.08) continue;
-    const out = a + (rng() - 0.5) * 0.7;
-    const len = 0.1 + rng() * 0.07;
-    const tip: Pt = [cx + Math.cos(out) * len, cy + Math.sin(out) * len * 0.9];
+    const outSide = tip[0] >= bx ? 1 : -1;
+    for (let tw = 0; tw < 2; tw += 1) {
+      const at = 0.34 + tw * 0.26 + rng() * 0.06;
+      const base = pointOn(pts, at);
+      const side = tw === 0 ? outSide : -outSide;
+      const tlen = 0.13 + rng() * 0.07;
+      const end: Pt = [
+        base[0] + side * tlen * (0.55 + rng() * 0.3),
+        base[1] + tlen * (0.75 + rng() * 0.3),
+      ];
+      const twig: Pt[] = [
+        base,
+        [(base[0] + end[0]) / 2 + (rng() - 0.5) * 0.03, (base[1] + end[1]) / 2],
+        end,
+      ];
+      parts.push(stemPart(twig, 0.006, 0.46, 0.22 + i * 0.02 + tw * 0.05));
+      twigEnds.push(end);
+      const onTwig = 3 + Math.floor(rng() * 2);
+      for (let j = 0; j < onTwig; j += 1) {
+        const p = pointOn(twig, 0.25 + (j / Math.max(1, onTwig - 1)) * 0.7);
+        const lside = j % 2 === 0 ? -1 : 1;
+        const llen = 0.09 + rng() * 0.06;
+        parts.push(
+          leafPart(
+            p,
+            [p[0] + lside * llen * (0.45 + rng() * 0.35), p[1] + llen * (0.65 + rng() * 0.3)],
+            0.045 + rng() * 0.025,
+            lside * 0.02,
+            0.5 + rng() * 0.22,
+            0.32 + at * 0.3 + j * 0.03,
+          ),
+        );
+      }
+    }
+    // a leaf or two right at the shoot tip
+    const tt = pointOn(pts, 0.96);
     parts.push(
-      leafPart([cx, cy], tip, 0.05 + rng() * 0.03, (rng() - 0.5) * 0.05, 0.46 + rng() * 0.26, 0.25 + rr * 0.4 + rng() * 0.1),
+      leafPart(tt, [tt[0] + outSide * 0.07, tt[1] + 0.09], 0.05, outSide * 0.02, 0.55, 0.55 + i * 0.02),
     );
   }
-  const berries = accent ? 3 : rng() < 0.3 ? 2 : 0;
-  for (let i = 0; i < berries; i += 1) {
-    const a = rng() * Math.PI;
+  const berries = accent ? 3 : rng() < 0.5 ? 2 + Math.floor(rng() * 2) : 0;
+  for (let i = 0; i < berries && twigEnds.length > 0; i += 1) {
+    const end = twigEnds[Math.floor(rng() * twigEnds.length)] as Pt;
     parts.push({
       type: "dot",
-      x: Math.cos(a) * domeW * 0.85,
-      y: domeH * 0.8 + Math.sin(a) * domeH * 0.4,
-      r: 0.016 + rng() * 0.008,
-      alpha: 0.7,
+      x: end[0] + (rng() - 0.5) * 0.05,
+      y: end[1] + (rng() - 0.5) * 0.04,
+      r: 0.015 + rng() * 0.006,
+      alpha: 0.8,
       seal: accent && i === 0,
-      order: 0.8,
+      order: 0.82,
     });
   }
   parts.push({ type: "wash", x: 0, y: 0.015, rx: domeW * 0.8, ry: 0.07, alpha: 0.022, order: 0 });
-  return { height: domeH + 0.18, width: domeW * 2 + 0.24 };
+  return { height: domeH + 0.2, width: domeW * 2 + 0.24 };
 }
 
 function growReed(rng: Rng, parts: BorderPart[], foxglove: boolean): { height: number; width: number } {
@@ -368,11 +422,40 @@ function growGrass(rng: Rng, parts: BorderPart[]): { height: number; width: numb
       type: "blade",
       base: [spread * 0.05 + (rng() - 0.5) * 0.05, 0],
       tip,
-      width: 0.013 + rng() * 0.009,
+      width: 0.02 + rng() * 0.01,
       curve: spread * 0.09 + (rng() - 0.5) * 0.08,
-      alpha: 0.5 + rng() * 0.25,
+      alpha: 0.52 + rng() * 0.25,
       order: 0.08 + Math.abs(spread) * 0.15 + rng() * 0.1,
     });
+  }
+  // some tufts carry a seed spike or two above the blades: one thin
+  // stem with a short dotted head, the meadow-grass silhouette
+  if (rng() < 0.45) {
+    const spikes = 1 + Math.floor(rng() * 2);
+    for (let sI = 0; sI < spikes; sI += 1) {
+      const bx = (rng() - 0.5) * 0.1;
+      const sh = maxH * (1.25 + rng() * 0.3);
+      const sx = bx + plantLean * sh + (rng() - 0.5) * 0.12;
+      const pts = curvedStem(rng, sx, sh, rng() * 6.3, 5).map(
+        (p, k, arr): Pt => [p[0] + bx * (1 - k / (arr.length - 1)), p[1]],
+      );
+      parts.push(stemPart(pts, 0.007, 0.5, 0.3 + sI * 0.06));
+      const grains = 4 + Math.floor(rng() * 3);
+      for (let gI = 0; gI < grains; gI += 1) {
+        const p = pointOn(pts, 0.68 + (gI / Math.max(1, grains - 1)) * 0.3);
+        const side = gI % 2 === 0 ? -1 : 1;
+        parts.push({
+          type: "dot",
+          x: p[0] + side * (0.015 + rng() * 0.015),
+          y: p[1] + rng() * 0.015,
+          r: 0.011 + rng() * 0.005,
+          alpha: 0.65,
+          seal: false,
+          order: 0.68 + gI * 0.02,
+        });
+      }
+      maxH = Math.max(maxH, sh);
+    }
   }
   parts.push({ type: "wash", x: 0, y: 0.012, rx: 0.2, ry: 0.05, alpha: 0.02, order: 0 });
   return { height: maxH + 0.05, width: 0.72 };
@@ -399,21 +482,22 @@ function growCreeper(rng: Rng, parts: BorderPart[], accent: boolean): { height: 
     }
     parts.push(stemPart(pts, 0.009, 0.44, 0.08 + rI * 0.06));
     maxX = Math.max(maxX, reach + 0.24);
-    // small round leaves alternate along the runner, each side catching
-    // the light in turn, so the spray reads leafy rather than bare
-    const leaves = 4 + Math.floor(rng() * 3);
+    // few, larger round leaves alternate along the runner and lift
+    // clear of the soil line, each side catching the light in turn;
+    // crowded small leaves here read as one dark ground smudge
+    const leaves = 3 + Math.floor(rng() * 2);
     for (let lI = 0; lI < leaves; lI += 1) {
-      const p = pointOn(pts, 0.16 + (lI / Math.max(1, leaves - 1)) * 0.74);
+      const p = pointOn(pts, 0.18 + (lI / Math.max(1, leaves - 1)) * 0.68);
       const side = lI % 2 === 0 ? -1 : 1;
-      const len = 0.11 + rng() * 0.06;
+      const len = 0.14 + rng() * 0.06;
       parts.push(
         leafPart(
           p,
-          [p[0] + side * len * 0.5 + dir * len * (0.15 + rng() * 0.3), p[1] + len * (0.65 + rng() * 0.25)],
-          0.085 + rng() * 0.03,
+          [p[0] + side * len * 0.45 + dir * len * (0.1 + rng() * 0.25), p[1] + len * (0.95 + rng() * 0.35)],
+          len * (0.72 + rng() * 0.12),
           (rng() - 0.5) * 0.03,
-          0.44 + rng() * 0.22,
-          0.3 + lI * 0.08,
+          0.42 + rng() * 0.2,
+          0.3 + lI * 0.1,
         ),
       );
     }
@@ -469,16 +553,24 @@ function growTree(rng: Rng, parts: BorderPart[], accent: boolean): { height: num
     const pts: Pt[] = [fork, [(fork[0] + tip[0]) / 2 + (rng() - 0.5) * 0.12, (fork[1] + tip[1]) / 2], tip];
     parts.push(stemPart(pts, 0.013, 0.48, 0.18 + i * 0.05));
     maxX = Math.max(maxX, Math.abs(tip[0]) + 0.2);
-    const cluster = 5 + Math.floor(rng() * 3);
+    // Leaves grow FROM the branch tip outward (base at the tip, never
+    // scattered around it), with a pair midway along the branch, so the
+    // canopy hangs on the wood instead of floating past it.
+    const outAngle = Math.atan2(tip[1] - fork[1], tip[0] - fork[0]);
+    const cluster = 4 + Math.floor(rng() * 3);
     for (let j = 0; j < cluster; j += 1) {
-      const a = rng() * Math.PI * 2;
-      const rr = Math.sqrt(rng()) * 0.2;
-      const cx = tip[0] + Math.cos(a) * rr;
-      const cy = tip[1] + Math.sin(a) * rr * 0.8;
-      const len = 0.1 + rng() * 0.07;
-      const out = a + (rng() - 0.5) * 0.8;
+      const a = outAngle + (j / Math.max(1, cluster - 1) - 0.5) * 1.9 + (rng() - 0.5) * 0.35;
+      const len = 0.12 + rng() * 0.07;
       parts.push(
-        leafPart([cx, cy], [cx + Math.cos(out) * len, cy + Math.sin(out) * len], 0.042 + rng() * 0.024, (rng() - 0.5) * 0.04, 0.44 + rng() * 0.22, 0.38 + rng() * 0.35),
+        leafPart(tip, [tip[0] + Math.cos(a) * len, tip[1] + Math.sin(a) * len], 0.055 + rng() * 0.03, (rng() - 0.5) * 0.04, 0.48 + rng() * 0.22, 0.4 + rng() * 0.3),
+      );
+    }
+    const midP = pointOn(pts, 0.62);
+    for (const s of [-1, 1]) {
+      const a = outAngle + s * (0.9 + rng() * 0.3);
+      const len = 0.1 + rng() * 0.05;
+      parts.push(
+        leafPart(midP, [midP[0] + Math.cos(a) * len, midP[1] + Math.sin(a) * len], 0.05 + rng() * 0.02, s * 0.03, 0.46 + rng() * 0.2, 0.36 + rng() * 0.2),
       );
     }
     if (rng() < 0.5) {
@@ -489,7 +581,7 @@ function growTree(rng: Rng, parts: BorderPart[], accent: boolean): { height: num
   return { height: canopyH + 0.14, width: maxX * 2 };
 }
 
-function growVine(rng: Rng, parts: BorderPart[]): { height: number; width: number } {
+function growVine(rng: Rng, parts: BorderPart[], accent: boolean): { height: number; width: number } {
   const hgt = 0.88 + rng() * 0.2;
   const wander = 0.1 + rng() * 0.08;
   const pts: Pt[] = [];
@@ -510,6 +602,27 @@ function growVine(rng: Rng, parts: BorderPart[]): { height: number; width: numbe
       leafPart(p, [p[0] + side * len * 0.85, p[1] + len * 0.45], 0.055 + rng() * 0.025, side * 0.03, 0.44 + rng() * 0.22, 0.25 + i * 0.07),
     );
     maxX = Math.max(maxX, Math.abs(p[0]) + len);
+    // flowering vine: small five-petal blooms ride two of the nodes on
+    // a short stalk, so the climber carries flowers, not only tendrils
+    if (i === 1 || i === leafCount - 1) {
+      const fx = p[0] - side * 0.05 + (rng() - 0.5) * 0.04;
+      const fy = p[1] + 0.11 + rng() * 0.04;
+      parts.push(stemPart([p, [fx, fy - 0.04], [fx, fy]], 0.006, 0.46, 0.5 + i * 0.04));
+      for (let pI = 0; pI < 5; pI += 1) {
+        const angle = -Math.PI / 2 + (pI * Math.PI * 2) / 5 + (rng() - 0.5) * 0.2;
+        const plen = 0.042 + rng() * 0.012;
+        parts.push({ type: "petal", cx: fx, cy: fy, angle, len: plen, wid: plen * 0.55, alpha: 0.34, order: 0.62 + i * 0.04 });
+      }
+      parts.push({
+        type: "dot",
+        x: fx,
+        y: fy,
+        r: 0.016,
+        alpha: 0.9,
+        seal: accent && i === 1,
+        order: 0.8,
+      });
+    }
     if (i % 3 === 1) {
       const curl: Pt[] = [];
       for (let j = 0; j <= 6; j += 1) {
@@ -888,6 +1001,234 @@ function growHerb(
   return { height: Math.max(0.3, lp.height * s), width: Math.max(0.3, lp.width * s) };
 }
 
+/** A fern: arching fronds, each a rib with paired leaflets shrinking to the drooping tip. */
+function growFern(rng: Rng, parts: BorderPart[]): { height: number; width: number } {
+  const fronds = 5 + Math.floor(rng() * 2);
+  let maxX = 0.3;
+  let maxY = 0.35;
+  for (let i = 0; i < fronds; i += 1) {
+    const t = fronds === 1 ? 0.5 : i / (fronds - 1);
+    const dir = (t - 0.5) * 2;
+    const len = (0.55 + rng() * 0.25) * (1 - Math.abs(dir) * 0.22);
+    const foot: Pt = [(rng() - 0.5) * 0.12, 0];
+    const ctrl: Pt = [foot[0] + dir * len * 0.3, len * (0.85 + rng() * 0.15)];
+    const tip: Pt = [foot[0] + dir * len * (0.62 + rng() * 0.18), len * (0.7 + rng() * 0.16)];
+    const pts: Pt[] = [];
+    for (let k = 0; k <= 5; k += 1) {
+      const u = k / 5;
+      const a = (1 - u) * (1 - u);
+      const b = 2 * (1 - u) * u;
+      const c = u * u;
+      pts.push([a * foot[0] + b * ctrl[0] + c * tip[0], a * foot[1] + b * ctrl[1] + c * tip[1]]);
+    }
+    parts.push(stemPart(pts, 0.008, 0.5, 0.05 + i * 0.03));
+    maxX = Math.max(maxX, Math.abs(tip[0]) + 0.12);
+    maxY = Math.max(maxY, ctrl[1]);
+    const pairs = 6;
+    for (let j = 0; j < pairs; j += 1) {
+      const at = 0.16 + (j / (pairs - 1)) * 0.78;
+      const p = pointOn(pts, at);
+      const llen = 0.14 * (0.45 + Math.sin(Math.PI * Math.min(1, at * 1.15)) * 0.75) * (0.85 + rng() * 0.3);
+      for (const side of [-1, 1] as const) {
+        parts.push(
+          leafPart(
+            p,
+            [p[0] + side * llen * 0.82, p[1] + llen * 0.38],
+            0.03 + rng() * 0.012,
+            side * 0.02,
+            0.5 + rng() * 0.2,
+            0.24 + at * 0.42,
+          ),
+        );
+      }
+    }
+  }
+  parts.push({ type: "wash", x: 0, y: 0.012, rx: 0.24, ry: 0.05, alpha: 0.02, order: 0 });
+  return { height: maxY + 0.1, width: maxX * 2 };
+}
+
+/** Low clover: flat creeping stems close to the soil, trefoil leaves at the nodes, the odd round head. */
+function growClover(rng: Rng, parts: BorderPart[], accent: boolean): { height: number; width: number } {
+  const runners = 3 + Math.floor(rng() * 2);
+  let maxX = 0.3;
+  for (let rI = 0; rI < runners; rI += 1) {
+    const dir = rI % 2 === 0 ? -1 : 1;
+    const reach = (0.3 + rng() * 0.16) * (rI === 0 ? 1 : 0.78);
+    const wavePhase = rng() * Math.PI * 2;
+    const pts: Pt[] = [];
+    for (let i = 0; i <= 6; i += 1) {
+      const t = i / 6;
+      pts.push([dir * reach * t, Math.sin(t * Math.PI * 2 + wavePhase) * 0.018 * t + t * t * 0.03]);
+    }
+    parts.push(stemPart(pts, 0.008, 0.48, 0.08 + rI * 0.05));
+    maxX = Math.max(maxX, reach + 0.14);
+    for (const at of [0.35, 0.72]) {
+      const p = pointOn(pts, at * (0.9 + rng() * 0.12));
+      const s = 1.1 + rng() * 0.35;
+      // two wide-spaced trefoils per runner, leaflets narrow and lifted:
+      // crowded fat leaflets here read as one dark strip along the soil
+      const offs: Array<[number, number]> = [
+        [-0.085 * s, 0.09 * s],
+        [0.085 * s, 0.09 * s],
+        [0, 0.155 * s],
+      ];
+      for (const [dx, dy] of offs) {
+        parts.push(
+          leafPart(p, [p[0] + dx, p[1] + dy], 0.042 + rng() * 0.012, dx * 0.2, 0.42 + rng() * 0.15, 0.3 + at * 0.3),
+        );
+      }
+    }
+    if (rI < 2 && (accent || rng() < 0.65)) {
+      const base = pointOn(pts, 0.45 + rI * 0.2);
+      const hx = base[0] + dir * 0.04;
+      const hy = base[1] + 0.18 + rng() * 0.04;
+      parts.push(stemPart([base, [hx, hy - 0.04], [hx, hy]], 0.006, 0.46, 0.5 + rI * 0.06));
+      for (let dI = 0; dI < 5; dI += 1) {
+        const a = (dI / 5) * Math.PI * 2 + rng() * 0.4;
+        parts.push({
+          type: "dot",
+          x: hx + Math.cos(a) * 0.021,
+          y: hy + Math.sin(a) * 0.018,
+          r: 0.011 + rng() * 0.004,
+          alpha: 0.72,
+          seal: accent && rI === 0 && dI === 0,
+          order: 0.72,
+        });
+      }
+      parts.push({ type: "dot", x: hx, y: hy, r: 0.013, alpha: 0.75, seal: false, order: 0.78 });
+    }
+  }
+  parts.push({ type: "wash", x: 0, y: 0.01, rx: maxX * 0.85, ry: 0.04, alpha: 0.018, order: 0 });
+  return { height: 0.36, width: maxX * 2 };
+}
+
+/** Wild oats: tall thin stems carrying a loose panicle of hanging oat grains. */
+function growOats(rng: Rng, parts: BorderPart[], accent: boolean): { height: number; width: number } {
+  const stems = 3 + Math.floor(rng() * 2);
+  let maxX = 0.3;
+  let maxY = 0.9;
+  for (let i = 0; i < stems; i += 1) {
+    const hgt = 0.9 + rng() * 0.22;
+    const lean = (rng() - 0.5) * 0.24;
+    const bx = (rng() - 0.5) * 0.22;
+    const raw = curvedStem(rng, lean, hgt, rng() * 6.3, 6);
+    const pts = raw.map((p, k, arr): Pt => [p[0] + bx * (1 - k / (arr.length - 1)), p[1]]);
+    parts.push(stemPart(pts, 0.009, 0.5, 0.05 + i * 0.03));
+    maxY = Math.max(maxY, hgt);
+    // two basal blades for company
+    for (let bI = 0; bI < 2; bI += 1) {
+      const side = bI === 0 ? -1 : 1;
+      const blen = 0.2 + rng() * 0.1;
+      parts.push({
+        type: "blade",
+        base: [bx + side * 0.02, 0.01],
+        tip: [bx + side * blen * 0.7, blen * 0.6],
+        width: 0.02,
+        curve: side * 0.04,
+        alpha: 0.4 + rng() * 0.14,
+        order: 0.2 + bI * 0.06,
+      });
+    }
+    const branches = 3 + Math.floor(rng() * 2);
+    for (let bI = 0; bI < branches; bI += 1) {
+      const at = 0.52 + (bI / Math.max(1, branches - 1)) * 0.42;
+      const p = pointOn(pts, at);
+      const side = bI % 2 === 0 ? -1 : 1;
+      const blen = (0.2 + rng() * 0.12) * (1 - Math.abs(at - 0.72) * 0.5);
+      const end: Pt = [p[0] + side * blen * 0.85, p[1] + blen * 0.5];
+      const mid: Pt = [p[0] + side * blen * 0.45, p[1] + blen * 0.42];
+      parts.push(stemPart([p, mid, end], 0.006, 0.46, 0.34 + bI * 0.03));
+      maxX = Math.max(maxX, Math.abs(end[0]) + 0.08);
+      maxY = Math.max(maxY, end[1]);
+      // hanging grains: a tapered leaf shape drooping from the branch
+      // end (tipped with one sharp dot) and a smaller one midway
+      for (const [gp, gr, dotted] of [[end, 1, true], [mid, 0.8, false]] as Array<[Pt, number, boolean]>) {
+        parts.push(
+          leafPart(
+            [gp[0], gp[1]],
+            [gp[0] + side * 0.014 * gr, gp[1] - 0.058 * gr],
+            0.03 * gr,
+            side * 0.012,
+            0.55,
+            0.58 + bI * 0.03,
+          ),
+        );
+        if (dotted) {
+          parts.push({
+            type: "dot",
+            x: gp[0],
+            y: gp[1] - 0.055 * gr,
+            r: 0.01 * gr,
+            alpha: 0.7,
+            seal: accent && i === 0 && bI === 0,
+            order: 0.8,
+          });
+        }
+      }
+    }
+  }
+  parts.push({ type: "wash", x: 0, y: 0.015, rx: 0.2, ry: 0.05, alpha: 0.02, order: 0 });
+  return { height: maxY + 0.08, width: maxX * 2 };
+}
+
+/** A dandelion clock: one stem, jagged basal leaves, a halo of hairlines each ending in a single seed. */
+function growClock(rng: Rng, parts: BorderPart[], accent: boolean): { height: number; width: number } {
+  const lean = (rng() - 0.5) * 0.18;
+  const stemH = 0.62 + rng() * 0.12;
+  const pts = curvedStem(rng, lean, stemH, rng() * 6.3, 6);
+  parts.push(stemPart(pts, 0.009, 0.5, 0.05));
+  const basal = 3 + Math.floor(rng() * 2);
+  for (let i = 0; i < basal; i += 1) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const len = 0.24 + rng() * 0.12;
+    parts.push({
+      type: "blade",
+      base: [side * 0.02, 0.01],
+      tip: [side * len * (0.75 + rng() * 0.3), len * (0.35 + rng() * 0.2)],
+      width: 0.03 + rng() * 0.014,
+      curve: side * 0.05,
+      alpha: 0.38 + rng() * 0.14,
+      order: 0.18 + i * 0.05,
+    });
+  }
+  const cx = lean;
+  const cy = stemH + 0.12;
+  const radius = 0.16 + rng() * 0.045;
+  const rays = 22 + Math.floor(rng() * 6);
+  for (let i = 0; i < rays; i += 1) {
+    const a = (i / rays) * Math.PI * 2 + rng() * 0.12;
+    const rr = radius * (0.85 + rng() * 0.3);
+    const ex = cx + Math.cos(a) * rr;
+    const ey = cy + Math.sin(a) * rr * 0.86;
+    parts.push(stemPart([[cx, cy], [(cx + ex) / 2, (cy + ey) / 2], [ex, ey]], 0.0045, 0.4, 0.62));
+    parts.push({
+      type: "dot",
+      x: ex,
+      y: ey,
+      r: 0.009 + rng() * 0.004,
+      alpha: 0.8,
+      seal: false,
+      order: 0.8,
+    });
+  }
+  for (let i = 0; i < 10; i += 1) {
+    const a = (i / 10) * Math.PI * 2 + 0.3 + rng() * 0.2;
+    const rr = radius * 0.52;
+    parts.push({
+      type: "dot",
+      x: cx + Math.cos(a) * rr,
+      y: cy + Math.sin(a) * rr * 0.86,
+      r: 0.012 + rng() * 0.004,
+      alpha: 0.6,
+      seal: false,
+      order: 0.74,
+    });
+  }
+  parts.push({ type: "dot", x: cx, y: cy, r: 0.018, alpha: 0.85, seal: accent, order: 0.9 });
+  parts.push({ type: "wash", x: 0, y: 0.015, rx: 0.15, ry: 0.045, alpha: 0.02, order: 0 });
+  return { height: cy + radius * 0.86 + 0.05, width: radius * 2 + 0.4 };
+}
+
 export type GrowOptions = {
   occurrence?: number;
   forceSpecies?: BorderSpecies;
@@ -926,7 +1267,7 @@ export function growBorderPlant(rawWord: string, opts: GrowOptions = {}): GrownB
       size = growTree(rng, parts, accent);
       break;
     case "vine":
-      size = growVine(rng, parts);
+      size = growVine(rng, parts, accent);
       break;
     case "flower":
       size = growFlower(rng, parts, accent);
@@ -939,6 +1280,18 @@ export function growBorderPlant(rawWord: string, opts: GrowOptions = {}): GrownB
       break;
     case "seedhead":
       size = growSeedheadDisc(rng, parts, features.len, accent);
+      break;
+    case "fern":
+      size = growFern(rng, parts);
+      break;
+    case "clover":
+      size = growClover(rng, parts, accent);
+      break;
+    case "oats":
+      size = growOats(rng, parts, accent);
+      break;
+    case "clock":
+      size = growClock(rng, parts, accent);
       break;
   }
   if (opts.mature === true) {

@@ -143,6 +143,15 @@ export type GardenPerfStats = {
   vineChunkMsMax: number;
   bakeSliceMsMax: number;
   layoutMsMax: number;
+  /** Per-frame growth advance of animating plants (garden-look harness):
+   *  samples counted, frames spent stalled (segment running, growth
+   *  unmoved), backward steps (growth went down), and the largest
+   *  single-frame growth jump seen. */
+  growthSamples: number;
+  growthStallFrames: number;
+  growthBackwardSteps: number;
+  growthStepMax: number;
+  growthStepSum: number;
 };
 
 const subscribeNoop = () => () => {};
@@ -237,7 +246,13 @@ export function Garden() {
     vineChunkMsMax: 0,
     bakeSliceMsMax: 0,
     layoutMsMax: 0,
+    growthSamples: 0,
+    growthStallFrames: 0,
+    growthBackwardSteps: 0,
+    growthStepMax: 0,
+    growthStepSum: 0,
   });
+  const prevGrowthRef = useRef(new Map<string, number>());
   // Word-earned plants awaiting their first visible growth, for the
   // word-to-plant lag counters above.
   const pendingVisibleRef = useRef(new Map<string, { at: number; plant: Plant }>());
@@ -1088,7 +1103,36 @@ export function Garden() {
         rawGrowthOf(plant, now) < 0.999;
       if (segmentActive || legacyActive) {
         animCount += 1;
+        // Growth-advance telemetry (garden-look): how far this plant's
+        // growth moved since the previous frame while its segment runs.
+        // Flat at-target beats (growth held while tier eases) are not
+        // stalls and stay out of the samples.
+        const g = growthOf(plant, now);
+        const prev = prevGrowthRef.current.get(plant.id);
+        const flatBeat =
+          plant.animFrom !== undefined &&
+          plant.animTo !== undefined &&
+          Math.abs(plant.animTo - plant.animFrom) <= 0.001;
+        if (prev !== undefined && !flatBeat) {
+          const stats0 = perfStatsRef.current;
+          const delta = g - prev;
+          stats0.growthSamples += 1;
+          stats0.growthStepSum += Math.abs(delta);
+          if (Math.abs(delta) > 0.0005 && Math.abs(delta) > stats0.growthStepMax) {
+            stats0.growthStepMax = Math.abs(delta);
+          }
+          if (Math.abs(delta) <= 0.0005) {
+            stats0.growthStallFrames += 1;
+          }
+          if (delta < -0.001) {
+            stats0.growthBackwardSteps += 1;
+          }
+        }
+        prevGrowthRef.current.set(plant.id, g);
       }
+      // Last growth is kept while the plant rests between segments, so a
+      // segment that starts from a different value (a shrink-back) still
+      // registers as one backward step instead of a fresh start.
       if (narrow && plant.side === "ground") {
         continue;
       }

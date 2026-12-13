@@ -41,6 +41,10 @@ export type GrowthEventInput = {
   /** coalescing survival: higher wins when the queue must shed events */
   priority: number;
   enqueuedAt: number;
+  /** chained continuation of this plant's own just-finished segment:
+   *  starts as soon as a slot frees, with no stagger gap (garden-look,
+   *  so a growing stem never pauses between its stages) */
+  chain?: boolean;
 };
 
 type QueuedEvent = GrowthEventInput & { seq: number; seed: number };
@@ -180,6 +184,7 @@ export class GrowthScheduler {
         continue;
       }
       if (
+        event.chain !== true &&
         this.lastStartAt !== null &&
         now < this.lastStartAt + startGapMs(event.seed)
       ) {
@@ -337,6 +342,7 @@ export class GrowthScheduler {
     started: string[],
   ): boolean {
     const held = growthOf(plant, now);
+    plant.animTierFrom = undefined;
     let from: number;
     let to: number;
     if (event.kind === "sprout") {
@@ -344,11 +350,14 @@ export class GrowthScheduler {
       to = Math.min(targetOf(plant), sproutTargetFor(plant.kind));
       plant.bornAt = this.reduced ? 0 : now;
     } else if (held >= 0.999) {
-      // At target: a grow beat is taller/fuller (tier) or a bloom,
-      // with a shallow unfurl so the step reads as new growth. Merged
-      // grows carry their summed step, earning that many beats.
-      from = 0.88;
+      // At target: a grow beat is taller/fuller (tier) or a bloom.
+      // Growth holds flat at its target while tier eases up (draw.ts
+      // tierForPlant), instead of shrinking growth back to 0.88 and
+      // regrowing it, which popped visibly on every such beat.
+      // Merged grows carry their summed step, earning that many beats.
+      from = held;
       to = 1;
+      plant.animTierFrom = plant.tier;
       const beats = Math.min(
         3,
         Math.max(1, Math.round((event.step ?? growStepFor(plant)) / 0.2)),
@@ -408,6 +417,7 @@ export class GrowthScheduler {
     plant.animTo = held;
     plant.animStartAt = undefined;
     plant.animDurationMs = undefined;
+    plant.animTierFrom = undefined;
     completed.push(plant.id);
     if (plant.bloomPending === true && held >= 0.9 && plant.openedAt === null) {
       plant.openedAt = this.reduced ? 0 : now;
@@ -420,7 +430,9 @@ export class GrowthScheduler {
       );
       if (queuedGrow === undefined) {
         // Append, fairness first: the chain waits its turn behind
-        // sprouts already queued, so new plants stay prompt.
+        // sprouts already queued, so new plants stay prompt. It is
+        // marked chain so no stagger gap pauses this stem between
+        // stages once its turn comes.
         this.queue.push({
           kind: "grow",
           plantId: plant.id,
@@ -428,10 +440,13 @@ export class GrowthScheduler {
           bloom: plant.bloomPending === true,
           priority: 3,
           enqueuedAt: now,
+          chain: true,
           seq: this.seq,
           seed: plant.seed,
         });
         this.seq += 1;
+      } else {
+        queuedGrow.chain = true;
       }
       return;
     }

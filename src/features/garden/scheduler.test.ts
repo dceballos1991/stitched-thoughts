@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { growthOf } from "./draw";
+import { easeSegment, growthOf, tierForPlant } from "./draw";
 import type { Plant, PlantKind } from "./plants";
 import {
   autoGrowDelayMs,
@@ -271,5 +271,118 @@ describe("growth scheduler", () => {
       };
     };
     expect(run()).toEqual(run());
+  });
+
+  it("keeps growth moving at segment ends instead of stalling to zero speed", () => {
+    // easeSegment ends keep 65% of mean speed; pure ease-in-out ends at 0,
+    // which read as stop-then-catch-up at every stage join.
+    expect(easeSegment(0)).toBe(0);
+    expect(easeSegment(1)).toBe(1);
+    expect(easeSegment(0.5)).toBeCloseTo(0.5, 9);
+    const plant = makePlant({
+      id: "p",
+      animFrom: 0,
+      animTo: 1,
+      animStartAt: 1000,
+      animDurationMs: 1000,
+    });
+    const startStep = growthOf(plant, 1016) - growthOf(plant, 1000);
+    const midStep = growthOf(plant, 516) - growthOf(plant, 500);
+    const endStep = growthOf(plant, 2000) - growthOf(plant, 1984);
+    expect(startStep).toBeGreaterThan(midStep * 0.4);
+    expect(endStep).toBeGreaterThan(midStep * 0.4);
+  });
+
+  it("holds growth flat at an at-target beat and eases tier instead of shrinking", () => {
+    const plant = makePlant({
+      id: "p",
+      seed: 31,
+      bornAt: 0,
+      animFrom: 1,
+      animTo: 1,
+      growthTarget: 1,
+    });
+    const scheduler = new GrowthScheduler({ maxConcurrent: 2, maxQueue: 20 });
+    const lookup = world([plant]);
+    scheduler.enqueue({ kind: "grow", plantId: "p", step: 0.2, priority: 2, enqueuedAt: 0 }, lookup);
+    const { started } = scheduler.tick(2000, lookup);
+    expect(started).toEqual(["p"]);
+    // No shrink-back: the beat runs 1 -> 1 (the old 0.88 dip popped).
+    expect(plant.animFrom).toBe(1);
+    expect(plant.animTo).toBe(1);
+    expect(plant.animTierFrom).toBe(1);
+    expect(plant.tier).toBeGreaterThan(1);
+    const dur = plant.animDurationMs as number;
+    expect(growthOf(plant, 2000 + Math.floor(dur / 2))).toBe(1);
+    // Tier eases from the old value to the boosted one across the beat.
+    expect(tierForPlant(plant, 2000)).toBeCloseTo(1, 6);
+    const mid = tierForPlant(plant, 2000 + Math.floor(dur / 2));
+    expect(mid).toBeGreaterThan(1);
+    expect(mid).toBeLessThan(plant.tier);
+    expect(tierForPlant(plant, 2000 + dur)).toBe(plant.tier);
+    // Sampling the whole beat: growth never goes backwards, ever.
+    let prev = -Infinity;
+    for (let now = 2000; now <= 2000 + dur; now += 16) {
+      const g = growthOf(plant, now);
+      expect(g).toBeGreaterThanOrEqual(prev);
+      prev = g;
+    }
+  });
+
+  it("starts a chained stage at once when a slot frees, with no stagger stall", () => {
+    const a = makePlant({ id: "a", seed: 42 });
+    const b = makePlant({ id: "b", seed: 43 });
+    const scheduler = new GrowthScheduler({ maxConcurrent: 2, maxQueue: 20 });
+    const lookup = world([a, b]);
+    scheduler.enqueue(sprout("a"), lookup);
+    // A grow landing on the queued sprout raises its target, so finishing
+    // the sprout segment chains a grow stage for the remainder.
+    scheduler.enqueue({ kind: "grow", plantId: "a", step: 0.3, priority: 2, enqueuedAt: 1 }, lookup);
+    expect(scheduler.tick(1000, lookup).started).toEqual(["a"]);
+    const aEnd = 1000 + segmentDurationMs(0, sproutTargetFor("grass"), a.seed, true);
+    // b starts 10 ms before a's sprout segment ends: without the chain
+    // exemption the stagger gap (90-270 ms) would stall a's stem here.
+    scheduler.enqueue(sprout("b", 2, aEnd - 20), lookup);
+    expect(scheduler.tick(aEnd - 10, lookup).started).toEqual(["b"]);
+    const atEnd = scheduler.tick(aEnd, lookup);
+    expect(atEnd.completed).toContain("a");
+    expect(atEnd.started).toContain("a");
+  });
+
+  it("advances growth evenly frame by frame through chained stages", () => {
+    const plant = makePlant({ id: "p", seed: 777 });
+    const scheduler = new GrowthScheduler({ maxConcurrent: 2, maxQueue: 20 });
+    const lookup = world([plant]);
+    scheduler.enqueue(sprout("p"), lookup);
+    scheduler.enqueue({ kind: "grow", plantId: "p", step: 0.55, priority: 2, enqueuedAt: 1 }, lookup);
+    let prev = growthOf(plant, 1000);
+    let samples = 0;
+    let stalls = 0;
+    let maxJump = 0;
+    for (let now = 1016; now <= 30_000; now += 16) {
+      scheduler.tick(now, lookup);
+      const active =
+        plant.animStartAt !== undefined &&
+        plant.animDurationMs !== undefined &&
+        now >= plant.animStartAt &&
+        now < plant.animStartAt + plant.animDurationMs &&
+        Math.abs(((plant.animTo ?? 1) - (plant.animFrom ?? 1))) > 0.001;
+      const g = growthOf(plant, now);
+      if (active) {
+        const delta = g - prev;
+        samples += 1;
+        if (Math.abs(delta) <= 0.0005) stalls += 1;
+        maxJump = Math.max(maxJump, Math.abs(delta));
+        expect(delta).toBeGreaterThanOrEqual(-1e-9);
+      }
+      prev = g;
+      if (g >= 1 && !scheduler.hasWork()) break;
+    }
+    expect(growthOf(plant, 30_000)).toBe(1);
+    expect(samples).toBeGreaterThan(50);
+    // The old per-segment ease-in-out stalled ~1 frame in 5 at the joins.
+    expect(stalls / samples).toBeLessThan(0.05);
+    // and no single frame leaps (the old at-target shrink-back was 0.12).
+    expect(maxJump).toBeLessThan(0.04);
   });
 });
