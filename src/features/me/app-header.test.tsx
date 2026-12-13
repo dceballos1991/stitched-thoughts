@@ -303,6 +303,9 @@ describe("AppHeader notifications", () => {
     // The second hand's colour rules the row, and only the row links.
     expect(row.getAttribute("data-thread")).toBe("2");
     expect(row.className).toContain("border-thread");
+    // The rule breathes: rail-to-text matches the thread seam (0.75rem, 1.5rem from sm).
+    expect(row.className).toContain("pl-3");
+    expect(row.className).toContain("sm:pl-6");
     expect(screen.getAllByRole("link", { hidden: true }).filter((link) => link.getAttribute("href")?.startsWith("/t/t1"))).toHaveLength(1);
     expect(screen.queryByRole("link", { name: "moth", hidden: true })).toBeNull();
     // Quote keeps the stitch's own casing, in serif italic, with relative time under it.

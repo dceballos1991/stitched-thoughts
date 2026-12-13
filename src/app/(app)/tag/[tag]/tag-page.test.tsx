@@ -66,6 +66,18 @@ describe("TagPage (perf-nav P2/P4)", () => {
     expect(document.querySelector('[data-shell="tag"]')).toBeNull();
   });
 
+  it("lists only-open threads with no empty-state line above them", () => {
+    const openOnly: Thread = { ...knotted, id: "t-tag-2", knottedAt: null };
+    const client = makeFakeStitchedClient(makeState({ threads: [openOnly] }));
+    render(
+      <StitchedProvider client={client}>
+        <TagPage tag="loom" />
+      </StitchedProvider>,
+    );
+    expect(screen.getByRole("link", { name: "tagged words" })).toBeTruthy();
+    expect(screen.queryByText(/nothing knotted under/)).toBeNull();
+  });
+
   it("stands in the tag shell while nothing is known, never blank", () => {
     const client = makeFakeStitchedClient(makeState({ ready: false, threads: [] }));
     render(
