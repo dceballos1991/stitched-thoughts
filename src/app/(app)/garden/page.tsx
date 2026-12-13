@@ -3,7 +3,7 @@ import { Garden } from "@/features/garden";
 
 export const metadata: Metadata = {
   title: "word garden",
-  description: "a quiet page to write in. nothing is posted, and the words stay in this browser.",
+  description: "a quiet page to write in.",
   alternates: { canonical: "/garden" },
 };
 

@@ -74,14 +74,16 @@ async function readyTextarea(): Promise<HTMLTextAreaElement> {
 }
 
 describe("word garden", () => {
-  it("shows the trimmed intro and one quiet first-line chip on a blank sheet", async () => {
+  it("shows one quiet line and one quiet first-line chip on a blank page", async () => {
     renderGarden();
-    expect(screen.getByText("write anything, and watch the margins grow.")).toBeTruthy();
-    expect(screen.getByText("never posted. kept only in this browser.")).toBeTruthy();
+    expect(screen.getByText("just write. no pressure.")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("never posted");
+    expect(document.body.textContent).not.toContain("stays here");
     expect(screen.queryByText(/line breaks plant stems/)).toBeNull();
     const chip = await screen.findByRole("button", { name: "a first line." });
     await userEvent.click(chip);
     const area = await readyTextarea();
+    expect(area.getAttribute("placeholder")).toBe("begin anywhere.");
     await waitFor(() => expect(area.value).toContain("the light came back slowly"));
   }, 15000);
 
@@ -112,12 +114,22 @@ describe("word garden", () => {
   it("carries the phone ground band and one baseline-aligned clock row", async () => {
     renderGarden();
     await readyTextarea();
-    expect(screen.getByTestId("garden-ground")).toBeTruthy();
+    const band = screen.getByTestId("garden-ground");
+    expect(band).toBeTruthy();
+    // the writing surface is the page itself: no sheet chrome anywhere.
+    // The band keeps the page's own paper (no visible container) so foot
+    // ink and passing text stay behind it while it is pinned.
+    expect(band.className).not.toContain("border-t");
+    expect(band.className).toContain("bg-texture-paper");
+    const sheet = document.querySelector("canvas")?.parentElement;
+    expect(sheet?.className).not.toContain("border");
+    expect(sheet?.className).not.toContain("bg-paper-raised");
+    expect(sheet?.className).not.toContain("shadow-sheet");
     const clock = screen.getByLabelText(/words?$/);
-    // digits and labels share one baseline row at one size, tabular
+    // digits and labels share one baseline row at one quiet size, tabular
     expect(clock.className).toContain("items-baseline");
     expect(clock.className).toContain("tabular-nums");
-    expect(clock.className).toContain("text-meta");
+    expect(clock.className).toContain("text-micro");
   }, 15000);
 
   it("does not roll digits under reduced motion", async () => {

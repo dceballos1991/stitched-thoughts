@@ -1,10 +1,10 @@
 "use client";
 
-// Word garden: a private practice page. Type anything; the margins grow
+// Word garden: a quiet page to write in. Type anything; the margins grow
 // ink plants from the typing itself — word length, punctuation, line
-// breaks — and buds open when the writer pauses. Nothing is posted:
-// words and garden rest only in this browser's local storage. The
-// session timer and word count roll quietly beside the controls (W12).
+// breaks — and buds open when the writer pauses. Words and garden rest
+// in this browser's local storage. The session timer and word count
+// roll quietly beside the controls (W12).
 import {
   useCallback,
   useEffect,
@@ -52,7 +52,7 @@ import {
 const STORAGE_KEY = "st-garden";
 const PAUSE_OPEN_MS = 1050;
 const OPEN_STAGGER_MS = 240;
-/** Below this sheet width the ground band carries the newest growth. */
+/** Below this width the ground band carries the newest growth. */
 const NARROW_SHEET_CSS_PX = 640;
 
 type CaretLine = { line: number; frac: number; lh: number; bottom: number };
@@ -211,8 +211,8 @@ export function Garden() {
       };
     }
     const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
-    // On a narrow sheet the ground band canvas draws ground plants; on
-    // a wide sheet (band hidden) they settle along the sheet foot here.
+    // On a narrow page the ground band canvas draws ground plants; on
+    // a wide page (band hidden) they settle along the page foot here.
     const narrow = sheetRect.width < NARROW_SHEET_CSS_PX;
     for (const plant of plantsRef.current) {
       if (narrow && plant.side === "ground") {
@@ -233,10 +233,12 @@ export function Garden() {
       paletteRef.current = readGardenPalette();
     }
     const palette = paletteRef.current;
-    const bandRect = band.getBoundingClientRect();
+    // Size from the canvas itself: the band's safe-area padding is not
+    // part of the drawing surface, so plants keep their true height.
+    const canvasRect = canvas.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const targetW = Math.round(bandRect.width * dpr);
-    const targetH = Math.round(bandRect.height * dpr);
+    const targetW = Math.round(canvasRect.width * dpr);
+    const targetH = Math.round(canvasRect.height * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -246,12 +248,12 @@ export function Garden() {
       return;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, bandRect.width, bandRect.height);
+    ctx.clearRect(0, 0, canvasRect.width, canvasRect.height);
     const geom: GardenGeom = {
-      w: bandRect.width,
-      h: bandRect.height,
-      textLeft: bandRect.width,
-      textRight: bandRect.width,
+      w: canvasRect.width,
+      h: canvasRect.height,
+      textLeft: canvasRect.width,
+      textRight: canvasRect.width,
       textTop: 0,
       lh: 29.6,
       unit: 1,
@@ -318,7 +320,7 @@ export function Garden() {
     return () => cancelAnimationFrame(frame);
   }, [kick]);
 
-  // Keep the ink fitted to the sheet as it grows and the window moves.
+  // Keep the ink fitted to the page as it grows and the window moves.
   useEffect(() => {
     const sheet = sheetRef.current;
     if (sheet === null) {
@@ -438,7 +440,7 @@ export function Garden() {
       }
       const rand = mulberry32((Date.now() ^ Math.floor(Math.random() * 4294967296)) >>> 0);
       const now = Date.now();
-      // A narrow (phone) sheet divides new growth three ways: small
+      // A narrow (phone) page divides new growth three ways: small
       // margin plants alongside the lines in view, paragraph plants in
       // the gap, and the newest sprouts in the pinned ground band, so
       // something is always visible while typing.
@@ -506,7 +508,7 @@ export function Garden() {
                   side = "ground";
                 } else if (rand() < 0.65) {
                   // Both margins and the band are full at this line:
-                  // mostly rest here. The plant never goes to the sheet
+                  // mostly rest here. The plant never goes to the page
                   // foot, where a phone writer would never see it.
                   continue;
                 }
@@ -798,12 +800,9 @@ export function Garden() {
         <Text as="h1" variant="title">
           word garden
         </Text>
-        <p className="font-serif text-piece italic text-ink-soft">
-          write anything, and watch the margins grow.
+        <p className="font-serif text-piece italic text-ink-faint">
+          just write. no pressure.
         </p>
-        <Text variant="meta" className="text-ink-faint">
-          never posted. kept only in this browser.
-        </Text>
       </div>
 
       {words === 0 ? (
@@ -815,16 +814,13 @@ export function Garden() {
       ) : null}
 
       <div className="relative left-1/2 w-screen max-w-6xl -translate-x-1/2 px-3 sm:px-6">
-        <div
-          ref={sheetRef}
-          className="relative overflow-clip rounded-xs border border-rule bg-paper-raised bg-texture-paper shadow-sheet"
-        >
+        <div ref={sheetRef} className="relative overflow-clip">
           <canvas
             ref={canvasRef}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full rounded-xs"
+            className="pointer-events-none absolute inset-0 h-full w-full"
           />
-          <div className="relative px-6 pb-24 pt-10 sm:px-16 sm:pb-24">
+          <div className="relative pl-8 pr-4 pb-24 pt-10 sm:px-16 sm:pb-24">
             <div className="relative mx-auto w-full max-w-column">
               <Textarea
                 id="garden-write"
@@ -836,7 +832,7 @@ export function Garden() {
                 rows={12}
                 value={text}
                 readOnly={!ready}
-                placeholder="begin anywhere. it stays here."
+                placeholder="begin anywhere."
                 onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => typingSound.onKeyDown(event)}
                 onInput={onInput}
                 onBlur={onBlur}
@@ -848,15 +844,17 @@ export function Garden() {
               />
             </div>
           </div>
-          {/* Phone ground band: pinned to the foot of the visible sheet
+          {/* Phone ground band: pinned to the foot of the visible page
               while typing, lifted above the keyboard by visualViewport.
-              The sheet content carries bottom padding equal to this band
-              (pb-24 against h-24), so text never hides behind it. */}
+              The content carries bottom padding equal to this band
+              (pb-24 against h-24), so text never hides behind it. Its
+              paper matches the page, so no container shows; it only
+              keeps foot ink and passing text behind the pinned band. */}
           <div
             ref={groundBandRef}
             data-testid="garden-ground"
             aria-hidden="true"
-            className="garden-ground-band sticky z-10 h-24 rounded-b-xs border-t border-rule bg-texture-paper sm:hidden"
+            className="garden-ground-band sticky z-10 h-24 bg-texture-paper pb-safe-6 sm:hidden"
           >
             <div className="relative h-full w-full">
               <canvas
