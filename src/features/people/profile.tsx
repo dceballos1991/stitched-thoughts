@@ -157,6 +157,14 @@ export function ProfilePage(props: {
         <Text as="h1" variant="display">
           {profile.penName}
         </Text>
+        {profile.profileNote ? (
+          <Text
+            variant="piece"
+            className="max-w-md whitespace-pre-line italic text-ink-soft"
+          >
+            {profile.profileNote}
+          </Text>
+        ) : null}
         {statsLine !== null && publicStats !== null ? (
           <Text variant="meta" className="text-ink-faint" title={`as of ${publicStats.asOf}`}>
             {statsLine}

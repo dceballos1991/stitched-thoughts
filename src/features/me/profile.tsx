@@ -22,13 +22,21 @@ import {
   useSignInGate,
   useStitched,
 } from "@/data/provider";
-import { errorCode } from "@/data/errors";
-import { keptDays, localDate } from "@/domain/rules";
+import { StitchedError, errorCode } from "@/data/errors";
+import {
+  PROFILE_NOTE_MAX_GRAPHEMES,
+  countGraphemes,
+  keptDays,
+  localDate,
+  normalizeProfileNote,
+  profileNoteProblem,
+} from "@/domain/rules";
 import type { FeedCard, HandMark, Thread } from "@/domain/types";
 import type { PrivateStats } from "@/data/client";
 import {
   Button,
   Glyph,
+  Textarea,
   Select,
   SelectContent,
   SelectItem,
@@ -406,6 +414,150 @@ export function HandMarkControl({ mark }: { mark: HandMark | null }): ReactNode 
   );
 }
 
+/**
+ * The profile-note control (wave 8), shared by /me and /settings:
+ * on /me it rests under the pen name — a quiet placeholder action
+ * when empty, the note in serif with an edit door when kept.
+ * Editing is inline: esc cancels, cmd/ctrl+enter saves, and saving
+ * is optimistic — a refusal reopens the editor with the words
+ * intact and says why, quietly.
+ */
+export function ProfileNoteControl(): ReactNode {
+  const client = useClient();
+  const toast = useToast();
+  const me = useStitched((state) => state.me);
+  const saved = me?.profileNote ?? null;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [optimistic, setOptimistic] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+
+  const note = optimistic !== undefined ? optimistic : saved;
+
+  const open = (): void => {
+    setDraft(note ?? "");
+    setEditing(true);
+  };
+  const cancel = (): void => {
+    if (busy) return;
+    setEditing(false);
+  };
+  const save = async (): Promise<void> => {
+    if (busy) return;
+    const normalized = normalizeProfileNote(draft);
+    if (profileNoteProblem(normalized) !== null) return;
+    setBusy(true);
+    setOptimistic(normalized);
+    setEditing(false);
+    try {
+      const saveNote = client.setProfileNote;
+      if (saveNote === undefined) {
+        throw new StitchedError("unknown");
+      }
+      await saveNote.call(client, normalized);
+      setOptimistic(undefined);
+    } catch (error) {
+      setOptimistic(undefined);
+      setEditing(true);
+      const code = errorCode(error);
+      toast(
+        code === "too-long"
+          ? "a note can be at most 280 characters, with three line breaks."
+          : code === "not-a-stitch"
+            ? "this note could not be saved as written. try different words."
+            : code === "signed-out"
+              ? "sign in to keep your note."
+              : "something went wrong. try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (me === null) {
+    return null;
+  }
+
+  if (editing) {
+    const normalizedDraft = normalizeProfileNote(draft);
+    const graphemes = normalizedDraft === null ? 0 : countGraphemes(normalizedDraft);
+    const problem = profileNoteProblem(normalizedDraft);
+    const remaining = PROFILE_NOTE_MAX_GRAPHEMES - graphemes;
+    const counter =
+      problem === "too-many-line-breaks"
+        ? "three line breaks at most."
+        : problem === "too-long"
+          ? `over by ${graphemes - PROFILE_NOTE_MAX_GRAPHEMES} ${graphemes - PROFILE_NOTE_MAX_GRAPHEMES === 1 ? "character" : "characters"}.`
+          : `${remaining} characters left.`;
+    return (
+      <div className="flex max-w-md flex-col gap-3">
+        <div className="border-b border-rule-strong pb-2">
+          <Textarea
+            autosize
+            autoFocus
+            rows={3}
+            value={draft}
+            aria-label="your note"
+            placeholder="a note for your readers."
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                cancel();
+              } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                void save();
+              }
+            }}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            disabled={busy || problem !== null}
+            onClick={() => void save()}
+          >
+            save
+          </Button>
+          <Button type="button" variant="quiet" size="sm" disabled={busy} onClick={cancel}>
+            cancel
+          </Button>
+          {problem !== null || remaining <= 60 ? (
+            <Text variant="meta" className={problem !== null ? "text-ink-soft" : "text-ink-faint"}>
+              {counter}
+            </Text>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  if (note === null) {
+    return (
+      <button
+        type="button"
+        onClick={open}
+        className="inline-flex min-h-11 items-center self-start font-serif text-piece italic text-ink-faint underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink-soft hover:underline"
+      >
+        a note for your readers.
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <Text variant="piece" className="max-w-md whitespace-pre-line italic text-ink-soft">
+        {note}
+      </Text>
+      <Button type="button" variant="quiet" size="sm" className="-ml-3" onClick={open}>
+        edit
+      </Button>
+    </div>
+  );
+}
+
 function SectionHead({ title, aside }: { title: string; aside?: string }): ReactNode {
   return (
     <div className="flex items-baseline justify-between gap-4">
@@ -715,6 +867,7 @@ export function MePage(): ReactNode {
             </button>
           ) : null}
         </div>
+        <ProfileNoteControl />
         {!me.handMark ? (
           <div
             data-testid="hand-mark-invitation"

@@ -244,7 +244,7 @@ export const COMPOSE_ERROR_COPY: Record<StitchedErrorCode, string> = {
   "not-allowed": "that is not allowed here.",
   "rate-limited": "slow down a moment, then try again.",
   offline: "you appear to be offline.",
-  "invalid-hand-mark": "that hand mark does not work. try drawing it again.",
+  "invalid-hand-mark": "that hand mark could not be kept. draw it larger, with fewer, simpler strokes.",
   "not-a-stitch": "this one doesn't read as a stitch yet. your words are kept.",
   "second-read": "this one is waiting for a second read. your words are kept.",
   // Strands (ST0): shown only if the collision sheet (ST3) cannot

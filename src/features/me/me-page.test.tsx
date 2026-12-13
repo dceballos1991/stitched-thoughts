@@ -358,6 +358,35 @@ describe("MePage", () => {
     expect(await screen.findByText("this year: 10 kept days.")).toBeTruthy();
   });
 
+  it("invites a note for readers when none is kept, and saves one inline", async () => {
+    const { client } = makeClient(baseState());
+    renderMe(client);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "a note for your readers." }));
+    const editor = screen.getByLabelText("your note");
+    await user.type(editor, "quiet pieces, mostly.");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(await screen.findByText("quiet pieces, mostly.")).toBeTruthy();
+    expect(screen.queryByLabelText("your note")).toBeNull();
+    expect(screen.getByRole("button", { name: "edit" })).toBeTruthy();
+  });
+
+  it("shows a kept note under the pen name and esc cancels an edit", async () => {
+    const { client } = makeClient(
+      baseState({ me: makeMe({ profileNote: "night pieces, tenderly.", keptDates: dec([1]) }) }),
+    );
+    renderMe(client);
+    const user = userEvent.setup();
+    expect(screen.getByText("night pieces, tenderly.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "edit" }));
+    const editor = screen.getByLabelText("your note");
+    await user.clear(editor);
+    await user.type(editor, "something else entirely.");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("your note")).toBeNull();
+    expect(screen.getByText("night pieces, tenderly.")).toBeTruthy();
+  });
+
   it("shows quiet empty states and the today panel for a fresh account", async () => {
     const { client } = makeClient(
       baseState({ me: makeMe({ keptDates: [], following: [], keeps: [] }) }),

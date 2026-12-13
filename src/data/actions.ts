@@ -24,6 +24,7 @@ import { addStitchCore } from "@/lib/writes/stitch";
 import { knotCore } from "@/lib/writes/knot";
 import { inviteCore } from "@/lib/writes/invite";
 import { deleteAccountCore } from "@/lib/writes/account";
+import { setProfileNoteCore } from "@/lib/writes/profile-note";
 import { toggleFollowCore, toggleKeepCore } from "@/lib/writes/keep-follow";
 import { blockCore, reportCore } from "@/lib/writes/block-report";
 import {
@@ -219,6 +220,14 @@ export async function setReadLanguages(
   headers?: Headers,
 ): Promise<void> {
   await setReadLanguagesCore(langs, await writeDeps(headers));
+}
+
+/** Set (or clear with null) my profile note for readers (wave 8). */
+export async function setProfileNote(
+  note: string | null,
+  headers?: Headers,
+): Promise<void> {
+  await setProfileNoteCore(note, await writeDeps(headers));
 }
 
 /**

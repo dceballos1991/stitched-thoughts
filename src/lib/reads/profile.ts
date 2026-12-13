@@ -89,10 +89,11 @@ export async function getWriterProfilePage(
 ): Promise<ProfilePage> {
   const exec = resolveExec(deps);
   const writerRows = (await exec`
-    select user_id, status from writer_profiles
+    select user_id, status, profile_note from writer_profiles
     where pen_name = ${penName} limit 1`) as unknown as {
     user_id: string;
     status: string;
+    profile_note: string | null;
   }[];
   const writer = writerRows[0];
   if (writer === undefined || writer.status === "deleted") {
@@ -189,6 +190,7 @@ export async function getWriterProfilePage(
     threads: cards,
     namedStitchCount,
     handMark,
+    profileNote: writer.profile_note ?? null,
     publicStats,
   };
   const last = pageRows[pageRows.length - 1];

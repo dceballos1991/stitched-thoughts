@@ -224,6 +224,8 @@ export type HttpTransport = {
   markThreadRead(threadId: string): Promise<void>;
   setReadLanguages(langs: string[]): Promise<void>;
   setHandMark(mark: { width: number; height: number; strokes: number[][] } | null): Promise<void>;
+  /** Optional: transports predating the wave-8 profile note may omit it. */
+  setProfileNote?(note: string | null): Promise<void>;
   claimPenName(input: {
     penName: string;
     timezone: string;
@@ -286,6 +288,7 @@ export function defaultHttpTransport(): HttpTransport {
     markThreadRead: (threadId) => mutationActions.markThreadRead(threadId),
     setReadLanguages: (langs) => mutationActions.setReadLanguages(langs),
     setHandMark: (mark) => handmarkActions.setHandMark(mark),
+    setProfileNote: (note) => mutationActions.setProfileNote(note),
     claimPenName: (input) => claimActions.claimPenName(input),
     checkPenNameAvailability: (penName, token) =>
       claimActions.checkPenNameAvailability(penName, token),
@@ -987,6 +990,14 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     async setHandMark(mark) {
       if (!(await transportReady())) throw new StitchedError("offline");
       await guard(() => transport.setHandMark(mark));
+      await refreshMe();
+    },
+
+    async setProfileNote(note) {
+      if (!(await transportReady())) throw new StitchedError("offline");
+      const save = transport.setProfileNote;
+      if (save === undefined) throw new StitchedError("unknown");
+      await guard(() => save(note));
       await refreshMe();
     },
 
