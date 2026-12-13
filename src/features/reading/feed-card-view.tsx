@@ -129,7 +129,7 @@ export function FeedCardView({ card }: { card: FeedCard }) {
     index,
   }));
 
-  const ribbonReserve = ribbonReservation(thread, me, titled);
+  const ribbonReserve = ribbonReservation(thread, me);
 
   /* Card hierarchy (ui1): title, then the body excerpt, then the one
      footer row (meta left, actions right), then the faint tags row.
