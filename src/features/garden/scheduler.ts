@@ -60,7 +60,11 @@ export type PlantLookup = (plantId: string) => Plant | undefined;
 
 /** How many growth segments may run at once on a sheet this wide. */
 export function growthCapForWidth(sheetWidthPx: number): number {
-  return sheetWidthPx < 640 ? 3 : 5;
+  // garden-tall raised the phone cap 3 → 4: sprout segments run
+  // 1.6–2.7 s now, and at cap 3 the queue wait alone put the median
+  // word-to-visible lag near 3 s at 20 cps. Four concurrent vector
+  // plants still measured ~1–2 ms/frame at 4x CPU throttle.
+  return sheetWidthPx < 640 ? 4 : 5;
 }
 
 const EPS = 1e-6;

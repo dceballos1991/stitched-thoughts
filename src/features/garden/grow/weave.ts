@@ -153,12 +153,12 @@ function pickTendrilOrigin(
   const { lh, unit: u, textLeft, textRight } = layout;
   let x =
     side === "left"
-      ? Math.max(6.5 * u, textLeft - (9 + rng() * 4) * u)
-      : textRight + (9 + rng() * 4) * u;
+      ? Math.max(6.5 * u, textLeft - (12 + rng() * 4) * u)
+      : textRight + (12 + rng() * 4) * u;
   if (layout.sheetRight !== undefined && side === "right") {
     x = Math.min(x, layout.sheetRight - 5 * u);
   }
-  if (side === "left") x = Math.min(x, textLeft - 4 * u);
+  if (side === "left") x = Math.min(x, textLeft - 7 * u);
   return { x, y: lineTop + lh * (0.72 + rng() * 0.35), fromMarginPlant: false };
 }
 

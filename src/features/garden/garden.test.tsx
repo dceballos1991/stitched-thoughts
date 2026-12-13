@@ -120,9 +120,14 @@ describe("word garden", () => {
     // The band has no background of its own (garden-v2): transparent,
     // with a soft mask fading its top edge so there is no visible box
     // or harsh cut where the band meets the text above it.
+    // garden-tall: the mask now rides the tall canvas itself (384px,
+    // rising behind the text); the band box stays h-32 for layout.
     expect(band.className).not.toContain("border-t");
     expect(band.className).not.toContain("bg-texture-paper");
-    expect(band.className).toContain("garden-ground-fade");
+    expect(band.className).not.toContain("garden-ground-fade");
+    const bandCanvas = band.querySelector("canvas");
+    expect(bandCanvas?.className).toContain("garden-ground-fade");
+    expect(bandCanvas?.className).toContain("h-96");
     const sheet = document.querySelector("canvas")?.parentElement;
     expect(sheet?.className).not.toContain("border");
     expect(sheet?.className).not.toContain("bg-paper-raised");

@@ -366,17 +366,18 @@ export function targetOf(plant: Plant): number {
 
 /**
  * One segment's duration (garden-tall): a sprout lifts its first
- * stem over ~2.4–4 s; grow steps scale with their delta on the same
- * slow clock, so a tall plant takes ~8–20 s to reach full height
- * across its stages, leaves and nodes arriving along the way.
- * Deterministic from the plant's own seed.
+ * stem visibly over ~1.6–2.7 s (prompt, so the word-to-visible lag
+ * stays short even though the plant is slow overall); grow steps
+ * scale with their delta on the slow clock, so a tall plant takes
+ * ~8–16 s to reach full height across its stages, leaves and nodes
+ * arriving along the way. Deterministic from the plant's own seed.
  */
 export function segmentDurationMs(from: number, to: number, seed: number, sprout: boolean): number {
   if (sprout) {
-    return 2400 + (seed % 1600);
+    return 1600 + (seed % 1100);
   }
   const delta = Math.max(0, to - from);
-  return Math.round(1500 + delta * 4200 + (seed % 600));
+  return Math.round(1700 + delta * 4600 + (seed % 700));
 }
 
 /** Organic stagger between animation starts (slot-frees plus this gap). */
