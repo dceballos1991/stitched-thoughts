@@ -34,10 +34,12 @@ import {
   LIMITS,
   myStats as computeMyStats,
   normalizePenName,
+  normalizeProfileNote,
   normalizeReadLanguages,
   normalizeTag,
   openFeed,
   penNameSkeleton,
+  profileNoteProblem,
   primaryLanguageSubtag,
   publicStats as computePublicStats,
   signupCadence,
@@ -254,6 +256,12 @@ type InternalState = Omit<ClientState, "threads" | "me"> & {
   /** Fake AI moderation records (plan 20, WP-E), shaped like the real
    * tables' projections; vanish with src/sim. */
   moderation: SimModerationState;
+  /**
+   * Other writers' profile notes by pen name (wave 8), seeded from
+   * the seed writers; my own note rides my InternalMe and mirrors
+   * into this map on save so my profile page reads one way.
+   */
+  profileNotes: Record<string, string>;
 };
 
 type Identity = {
@@ -359,6 +367,7 @@ function snapshotMe(internal: InternalState): Me | null {
     claimed: rest.claimed ?? true,
     spoolByUnit: rest.spoolByUnit ?? { word: rest.wordsUsedToday ?? 0, char: 0 },
     handMark: resolveMark(internal, handMarkRef),
+    profileNote: rest.profileNote ?? null,
   };
 }
 
@@ -781,6 +790,17 @@ function buildSeedThread(
     return thread;
 }
 
+/** The seeded writers' profile notes by pen name (wave 8). */
+function seededProfileNotes(): Record<string, string> {
+  const notes: Record<string, string> = {};
+  for (const writer of WRITERS) {
+    if (writer.note !== undefined) {
+      notes[writer.penName] = writer.note;
+    }
+  }
+  return notes;
+}
+
 function buildSeedState(now: Date): InternalState {
   const handMarks: Record<string, HandMark> = {};
   const threads: InternalThread[] = SEED_THREADS.map((seedThread) =>
@@ -846,6 +866,7 @@ function buildSeedState(now: Date): InternalState {
     publicStatsAsOf: asOf,
     frozenRanks: computeFrozenRanks(threads, keepsBy, asOf),
     mutationIds: {},
+    profileNotes: seededProfileNotes(),
     feedRotationKey: randomId("feedrot"),
     feedRotationDay: localDate(now.toISOString()),
     moderation: emptySimModerationState(),
@@ -1270,6 +1291,10 @@ function migrateState(raw: unknown): InternalState | null {
       Array.isArray(raw.moderation.jobs)
         ? (clone(raw.moderation) as SimModerationState)
         : emptySimModerationState(),
+    // Profile notes (wave 8): older payloads gain the seeded notes.
+    profileNotes: isRecord(raw.profileNotes)
+      ? (clone(raw.profileNotes) as Record<string, string>)
+      : seededProfileNotes(),
   } as InternalState;
 }
 
@@ -3585,6 +3610,7 @@ export function createSimClient(): SimClient {
         snap(state),
         penName,
         stats === undefined ? null : clone(stats),
+        state.profileNotes?.[penName] ?? null,
       );
       if (profile === null) return { profile: null, nextCursor: null };
       const { page, nextCursor } = pageOf(profile.threads, cursor);
@@ -3806,6 +3832,43 @@ export function createSimClient(): SimClient {
         strokes: clone(mark.strokes),
         createdAt: stampIso(draft.now),
       });
+      commit(draft);
+    },
+
+    async setProfileNote(note) {
+      const draft = freshDraft();
+      const me = requireMe(draft);
+      const normalized = normalizeProfileNote(note);
+      if (profileNoteProblem(normalized) !== null) {
+        throw new StitchedError("too-long", "that note is too long");
+      }
+      if (normalized !== null) {
+        // The same fake tier 1 stitches ride (plan 20), before any
+        // state mutates: a reject or quarantine refuses the save.
+        const tier1Input = {
+          candidateText: normalized,
+          previousText: null,
+          sameHandAsPrevious: false,
+          form: "fragment",
+        };
+        const outcome = await moderateSimAtWrite(
+          fakeModerator,
+          tier1Input,
+          simScreenFlags(tier1Input, {
+            writerRecentTexts: writerRecentTexts(draft, me.penName),
+          }),
+        );
+        if (outcome.disposition === "reject" || outcome.disposition === "quarantine") {
+          throw new StitchedError("not-a-stitch", "this note could not be saved as written");
+        }
+      }
+      me.profileNote = normalized;
+      draft.profileNotes ??= seededProfileNotes();
+      if (normalized === null) {
+        delete draft.profileNotes[me.penName];
+      } else {
+        draft.profileNotes[me.penName] = normalized;
+      }
       commit(draft);
     },
 

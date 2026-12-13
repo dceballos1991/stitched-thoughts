@@ -38,6 +38,10 @@ export const writerProfiles = pgTable(
       () => handMarks.id,
       { onDelete: "set null" },
     ),
+    // The owner's note for readers (wave 8): plain text, trimmed,
+    // at most 280 characters with 3 line breaks (domain rules enforce
+    // graphemes; these checks bound the stored code points).
+    profileNote: text("profile_note"),
     timezone: text("timezone"),
     status: text("status").notNull().default("active"),
     role: text("role").notNull().default("writer"),
@@ -76,6 +80,14 @@ export const writerProfiles = pgTable(
     check(
       "writer_profiles_last_signature_shape",
       sql`${table.lastSignature} IS NULL OR ${table.lastSignature} IN ('named', 'anonymous')`,
+    ),
+    check(
+      "writer_profiles_profile_note_length",
+      sql`${table.profileNote} IS NULL OR char_length(${table.profileNote}) <= 280`,
+    ),
+    check(
+      "writer_profiles_profile_note_line_breaks",
+      sql`${table.profileNote} IS NULL OR length(${table.profileNote}) - length(replace(${table.profileNote}, chr(10), '')) <= 3`,
     ),
     check(
       "writer_profiles_threads_stitched_nonnegative",

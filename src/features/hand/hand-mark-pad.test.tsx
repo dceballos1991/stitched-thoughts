@@ -324,6 +324,21 @@ describe("HandMarkPad", () => {
     expect(keepButton().disabled).toBe(true);
   });
 
+  it("makes a keepable mark from three many-part letters (hhh)", async () => {
+    const onSave = vi.fn();
+    render(<HandMarkPad onSave={onSave} onCancel={() => {}} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("type your initials"), "hhh");
+    await user.click(screen.getByRole("button", { name: "make a mark" }));
+    expect(screen.queryByText("keep initials to three letters.")).toBeNull();
+    expect(keepButton().disabled).toBe(false);
+    await user.click(keepButton());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const mark = onSave.mock.calls[0][0] as HandMarkDraft;
+    expect(mark.strokes.length).toBeGreaterThan(0);
+    expect(mark.strokes.length).toBeLessThanOrEqual(6);
+  });
+
   it("previews the mark at colophon size while drawing", () => {
     render(<HandMarkPad onSave={() => {}} onCancel={() => {}} penName="moth light" />);
     expect(screen.queryByRole("img", { name: "moth light's hand mark" })).toBeNull();

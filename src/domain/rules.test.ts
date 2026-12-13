@@ -46,7 +46,9 @@ import {
   myHand,
   myStats,
   normalizePenName,
+  normalizeProfileNote,
   normalizeReadLanguages,
+  profileNoteProblem,
   normalizeTag,
   openBucket,
   openFeed,
@@ -1463,6 +1465,7 @@ describe("writerProfile", () => {
       threads: [],
       namedStitchCount: 0,
       handMark: null,
+      profileNote: null,
       publicStats: null,
     });
   });
@@ -3077,5 +3080,45 @@ describe("lifecycle email preferences", () => {
       "bound-month",
       "product-notes",
     ]);
+  });
+});
+
+describe("profile note rules (wave 8)", () => {
+  it("trims the ends, folds CRLF to LF, and keeps the writer's case", () => {
+    expect(normalizeProfileNote("  Quiet pieces, mostly.  ")).toBe("Quiet pieces, mostly.");
+    expect(normalizeProfileNote("one.\r\ntwo.\rthree.")).toBe("one.\ntwo.\nthree.");
+    expect(normalizeProfileNote("\n\n  kept inner\n\nblank lines  \n")).toBe(
+      "kept inner\n\nblank lines",
+    );
+  });
+
+  it("reads empty, whitespace-only, and null as cleared", () => {
+    expect(normalizeProfileNote("")).toBeNull();
+    expect(normalizeProfileNote("   \n\t ")).toBeNull();
+    expect(normalizeProfileNote(null)).toBeNull();
+    expect(normalizeProfileNote(undefined)).toBeNull();
+  });
+
+  it("allows 280 graphemes and refuses 281 as too-long", () => {
+    expect(profileNoteProblem("a".repeat(280))).toBeNull();
+    expect(profileNoteProblem("a".repeat(281))).toBe("too-long");
+    // Graphemes, not code points: a family emoji is one character here.
+    expect(profileNoteProblem("👨‍👩‍👧‍👦".repeat(280))).toBeNull();
+    expect(profileNoteProblem("👨‍👩‍👧‍👦".repeat(281))).toBe("too-long");
+  });
+
+  it("allows three line breaks and refuses a fourth", () => {
+    expect(profileNoteProblem("one.\ntwo.\nthree.\nfour.")).toBeNull();
+    expect(profileNoteProblem("one.\ntwo.\nthree.\nfour.\nfive.")).toBe(
+      "too-many-line-breaks",
+    );
+    // Leading and trailing breaks trim away before counting.
+    expect(profileNoteProblem("\n\none.\ntwo.\nthree.\nfour.\n\n")).toBeNull();
+  });
+
+  it("never fails a cleared note", () => {
+    expect(profileNoteProblem(null)).toBeNull();
+    expect(profileNoteProblem("")).toBeNull();
+    expect(profileNoteProblem("  \n  ")).toBeNull();
   });
 });
