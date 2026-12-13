@@ -30,8 +30,11 @@ const variantClasses: Record<ButtonVariant, string> = {
     "border border-transparent bg-transparent text-ink-soft decoration-rule-strong underline-offset-4 hover:text-ink hover:underline active:text-ink data-disabled:text-ink-faint disabled:text-ink-faint",
 };
 
+/* Press feedback rides duration-quick (perf-nav P6): the active state
+   itself lands in the same frame as the press; only its colour settles
+   over 140 ms, so a tap never waits on a 260 ms calm transition. */
 const baseClasses =
-  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xs font-mono transition-colors duration-calm ease-ink select-none data-pending:opacity-60";
+  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xs font-mono transition-colors duration-quick ease-ink select-none data-pending:opacity-60";
 
 export function buttonClassName(
   variant: ButtonVariant = "secondary",

@@ -1,31 +1,29 @@
 "use client";
 
-// The /me page (plan 14b; wave 2 W11 hierarchy): pen name first
-// with the hand mark beside it, then the kept-days calendar with
-// its per-day private record and the quiet yearly totals, then
-// your threads, your anonymous stitches, kept threads and
-// following, then settings (languages, timezone, sessions and
-// passkeys) and the safety/legal links. Nothing reads the
-// whole-corpus snapshot: named threads come from useProfilePage,
-// keeps/anonymous from fetchThread / fetchMyAnonymousThreads, and
-// the day record from getPrivateStats — owner-only, anonymous work
-// counted only under recent auth (its absence hides the anonymous
-// section behind a re-auth prompt, never a fabricated list).
-// Own-endpoint data only (P4).
+// /me: one calm column. Identity first (pen name, hand mark, one
+// summary line), then the kept-days record sheet, then your writing,
+// kept threads and following as quiet lists with worded counts.
+// Everything configurable — hand editing, languages, letters,
+// account, safety, sign out — lives on /settings; the hand pad alone
+// opens right here, from the identity block. Data rides owner-only
+// seams: useProfilePage for named threads, fetchThread for keeps,
+// getPrivateStats for the day record, fetchMyAnonymousThreads in
+// parallel but shown only once recent auth allows it. Snapshot-first
+// (perf-nav): the known account paints at once and each section
+// shows a quiet shell until its own read lands.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import {
   useClient,
-  useClientMode,
   useProfilePage,
   useSignInGate,
   useStitched,
 } from "@/data/provider";
 import { errorCode } from "@/data/errors";
-import { keptDays, languageName, localDate, normalizeReadLanguages } from "@/domain/rules";
-import type { Thread } from "@/domain/types";
+import { keptDays, localDate } from "@/domain/rules";
+import type { FeedCard, HandMark, Thread } from "@/domain/types";
 import type { PrivateStats } from "@/data/client";
 import {
   Button,
@@ -45,78 +43,10 @@ import {
 import { setTimezone } from "@/lib/auth/set-timezone";
 import { listMySessions, type MySessionInfo } from "@/lib/auth/sessions";
 import { HandMarkDialog, HandMarkView } from "@/features/hand";
-import { ThreadView } from "@/features/reading";
-import { FeedCardView } from "@/features/reading/feed-card-view";
+import { MeShell, SectionBlank } from "@/features/reading/shells";
 import { FollowButton, PenNameLink } from "@/features/people";
-import { LetterPreferences } from "@/features/letters";
-import { KeptDays } from "./kept-days";
-import { ReadLanguagesControl } from "./languages";
-import { CalmMePage } from "./me-a";
-import { useMePrototype } from "./prototype";
-
-function Section({
-  title,
-  emptyText,
-  isEmpty,
-  children,
-  id,
-}: {
-  title: string;
-  emptyText: string;
-  isEmpty: boolean;
-  children: ReactNode;
-  id?: string;
-}): ReactNode {
-  return (
-    <section id={id} className="flex flex-col gap-6 border-t border-rule pt-8">
-      <Text as="h2" variant="micro">
-        {title}
-      </Text>
-      {isEmpty ? (
-        <Text variant="meta" className="font-serif italic text-ink-soft">
-          {emptyText}
-        </Text>
-      ) : children}
-    </section>
-  );
-}
-
-function ThreadList({ threads }: { threads: Thread[] }): ReactNode {
-  if (threads.length === 0) {
-    return null;
-  }
-  return (
-    <div className="flex flex-col gap-10">
-      {threads.map((thread) => (
-        <ThreadView key={thread.id} thread={thread} variant="card" />
-      ))}
-    </div>
-  );
-}
-
-function SafetyLinks(): ReactNode {
-  const links: { href: string; label: string }[] = [
-    { href: "/safety", label: "safety" },
-    { href: "/privacy", label: "privacy" },
-    { href: "/terms", label: "terms" },
-  ];
-  return (
-    <Section title="safety and terms" emptyText="" isEmpty={false}>
-      <ul className="flex flex-col">
-        {links.map((link) => (
-          <li key={link.href}>
-            <Link
-              href={link.href}
-              className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
-            >
-              {link.label}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
+import { ago, truncateWords } from "../reading/format";
+import { RecordCalendar } from "./record-calendar";
 
 function browserTimezone(): string {
   try {
@@ -419,26 +349,155 @@ export function SessionsControl(): ReactNode {
   );
 }
 
-/** The default /me page: pen name first, then the day record, threads, and settings. */
-function MePageDefault(): ReactNode {
+/**
+ * The hand-mark control for /settings: one plain line on what the
+ * mark does, then draw/redraw/remove. Owns its dialog state.
+ */
+export function HandMarkControl({ mark }: { mark: HandMark | null }): ReactNode {
   const client = useClient();
-  const mode = useClientMode();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const remove = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await client.setHandMark(null);
+      toast("your hand mark is removed.");
+    } catch {
+      toast("something went wrong. try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Text variant="meta" className="text-ink-soft">
+        {mark
+          ? "your hand marks your named stitches, your page, and the colophon when a thread knots."
+          : "no hand mark yet. draw a small mark and it signs your named stitches, your page, and the colophon."}
+      </Text>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(true)}>
+          {mark ? "redraw" : "draw your hand mark"}
+        </Button>
+        {mark ? (
+          <Button
+            type="button"
+            variant="quiet"
+            size="sm"
+            disabled={busy}
+            onClick={() => void remove()}
+          >
+            remove
+          </Button>
+        ) : null}
+      </div>
+      <HandMarkDialog open={open} onOpenChange={setOpen} />
+    </div>
+  );
+}
+
+function SectionHead({ title, aside }: { title: string; aside?: string }): ReactNode {
+  return (
+    <div className="flex items-baseline justify-between gap-4">
+      <Text as="h2" variant="micro">
+        {title}
+      </Text>
+      {aside !== undefined ? (
+        <Text variant="meta" className="text-ink-faint">
+          {aside}
+        </Text>
+      ) : null}
+    </div>
+  );
+}
+
+function EmptyLine({ children }: { children: ReactNode }): ReactNode {
+  return (
+    <Text variant="meta" className="font-serif italic text-ink-soft">
+      {children}
+    </Text>
+  );
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function threadHeading(thread: Thread): string {
+  if (thread.title !== null) {
+    return thread.title;
+  }
+  const opening = thread.stitches[0]?.text.trim() ?? "";
+  const { text, hasMore } = truncateWords(opening, 7);
+  return hasMore ? `${text}…` : text;
+}
+
+/** One quiet list row: the thread's words in serif, its shape in mono meta beneath. */
+function ThreadRow({
+  href,
+  heading,
+  meta,
+}: {
+  href: string;
+  heading: string;
+  meta: string;
+}): ReactNode {
+  return (
+    <li>
+      <Link
+        href={href}
+        className="group flex min-h-11 flex-col justify-center gap-0.5 rounded-xs py-2.5 outline-offset-2 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash"
+      >
+        <span className="truncate font-serif text-ui text-ink decoration-rule-strong underline-offset-4 group-hover:underline">
+          {heading}
+        </span>
+        <span className="font-mono text-micro text-ink-faint">{meta}</span>
+      </Link>
+    </li>
+  );
+}
+
+function namedMeta(card: FeedCard, now: string): string {
+  const parts = [card.form, plural(card.stitchCount, "stitch", "stitches")];
+  if (card.knottedAt !== null) {
+    parts.push("knotted");
+  } else {
+    parts.push(ago(card.lastStitchAt, now).long);
+  }
+  return parts.join(" · ");
+}
+
+function anonMeta(thread: Thread, now: string): string {
+  const last = thread.stitches[thread.stitches.length - 1];
+  const parts = [thread.form, plural(thread.stitches.length, "stitch", "stitches")];
+  if (thread.knottedAt !== null) {
+    parts.push("knotted");
+  } else if (last !== undefined) {
+    parts.push(ago(last.createdAt, now).long);
+  }
+  return parts.join(" · ");
+}
+
+const quietLink =
+  "inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+
+export function MePage(): ReactNode {
+  const client = useClient();
   const gate = useSignInGate();
   const toast = useToast();
   const me = useStitched((state) => state.me);
   const ready = useStitched((state) => state.ready);
+  const snapshotThreads = useStitched((state) => state.threads);
   const now = useStitched((state) => state.now);
-  const readLanguages = useStitched((state) => state.readLanguages);
   const [handOpen, setHandOpen] = useState(false);
-  const [removingHand, setRemovingHand] = useState(false);
-  const [showLanguages, setShowLanguages] = useState(false);
 
   const myProfile = useProfilePage(me?.penName ?? "");
 
-  // My per-day record (W11; code#19 shape): refetch when the writing
-  // behind it changes — keyed on spool, keeps and kept days, never
-  // on the ticking clock. A client without the method reads as an
-  // empty (named-only) record rather than failing the page.
+  // Per-day private record, refetched when the writing behind it
+  // changes (same key as before): spool, keeps and kept days.
   const statsKey =
     me === null
       ? ""
@@ -461,8 +520,7 @@ function MePageDefault(): ReactNode {
     const load = client.getPrivateStats;
     (load === undefined
       ? Promise.resolve({ days: [], includesAnonymous: false } satisfies PrivateStats)
-      : load.call(client)
-    )
+      : load.call(client))
       .then((mine) => {
         if (live) {
           setStatsState({ key, stats: mine });
@@ -479,16 +537,16 @@ function MePageDefault(): ReactNode {
       live = false;
     };
   }, [client, me, statsKey, toast]);
-  const stats =
-    statsState !== null && statsState.key === statsKey ? statsState.stats : null;
+  const stats = statsState !== null && statsState.key === statsKey ? statsState.stats : null;
   const statsFailed = statsFailedKey !== null && statsFailedKey === statsKey;
   const statsByDate = useMemo(
     () => new Map((stats?.days ?? []).map((day) => [day.date, day])),
     [stats],
   );
 
-  // Kept threads: whole threads fetched per kept id, in keep order
-  // (the corpus order the page always showed is creation order).
+  // Kept threads, fetched per kept id in keep order. Snapshot-first:
+  // keeps already in the store paint at once; the fetch replaces
+  // them wholesale, authoritative.
   const keepsKey = me?.keeps.join(",") ?? "";
   const [keptState, setKeptState] = useState<{ key: string; threads: Thread[] } | null>(null);
   useEffect(() => {
@@ -498,8 +556,8 @@ function MePageDefault(): ReactNode {
     let live = true;
     const key = keepsKey;
     const ids = keepsKey === "" ? [] : keepsKey.split(",");
-    void Promise.all(ids.map((threadId) => client.fetchThread(threadId).catch(() => null)))
-      .then((fetched) => {
+    void Promise.all(ids.map((threadId) => client.fetchThread(threadId).catch(() => null))).then(
+      (fetched) => {
         if (!live) {
           return;
         }
@@ -509,245 +567,187 @@ function MePageDefault(): ReactNode {
             a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt),
           );
         setKeptState({ key, threads });
-      });
+      },
+    );
     return () => {
       live = false;
     };
   }, [client, me, keepsKey]);
-  const keptThreads =
-    keptState !== null && keptState.key === keepsKey ? keptState.threads : [];
+  const snapshotKept = useMemo((): Thread[] => {
+    if (me === null) {
+      return [];
+    }
+    const keptIds = new Set(me.keeps);
+    return snapshotThreads
+      .filter((thread) => keptIds.has(thread.id))
+      .sort((a, b) =>
+        a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt),
+      );
+  }, [me, snapshotThreads]);
+  const keptSettled = keptState !== null && keptState.key === keepsKey;
+  const keptThreads = keptSettled ? keptState.threads : snapshotKept;
 
-  // Anonymous threads: only fetched once the day record says recent
-  // auth allows it; without it the section is the re-auth prompt
-  // below, never a fabricated list.
+  // Anonymous threads, fetched in parallel with the day record, but
+  // only shown once the record says recent auth allows it — without
+  // it the section stays the re-auth prompt, never a fabricated list.
   const anonAllowed = stats !== null && stats.includesAnonymous;
-  const anonKey = anonAllowed ? `${me?.id ?? ""}|${statsKey}` : "";
+  const meId = me?.id ?? null;
   const [anonState, setAnonState] = useState<{ key: string; threads: Thread[] } | null>(null);
   useEffect(() => {
-    if (me === null || !anonAllowed || client.fetchMyAnonymousThreads === undefined) {
+    if (meId === null || client.fetchMyAnonymousThreads === undefined) {
       return;
     }
     let live = true;
-    const key = anonKey;
     void client
       .fetchMyAnonymousThreads()
       .then((threads) => {
         if (live) {
-          setAnonState({ key, threads });
+          setAnonState({ key: meId, threads });
         }
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [client, me, anonAllowed, anonKey]);
-  const anonymousThreads =
-    anonState !== null && anonState.key === anonKey ? anonState.threads : [];
+  }, [client, meId]);
+  const anonSettled =
+    client.fetchMyAnonymousThreads === undefined ||
+    (anonState !== null && anonState.key === meId);
+  const anonymousThreads = anonSettled && anonState !== null ? anonState.threads : [];
 
-  if (!ready) {
-    return null;
+  /* Snapshot-first: the known account renders the page at once,
+     while each section shows its own blank until its read lands.
+     Only with no account known does the shell stand. */
+  if (!ready && me === null) {
+    return <MeShell />;
   }
 
-  const saveReadLanguages = async (langs: string[]): Promise<void> => {
-    try {
-      await client.setReadLanguages(langs);
-    } catch {
-      toast("something went wrong. try again.");
-    }
-  };
-
-  /* Signed in, the choice rests as one quiet line ("english."); the
-     full list waits behind "change." instead of standing as a wall
-     of checkboxes. An empty stored list reads "all languages.". */
-  const storedLanguages = normalizeReadLanguages(readLanguages);
-  const languagesSummary =
-    storedLanguages.length === 0
-      ? "all languages."
-      : `${storedLanguages.map((code) => languageName(code).toLowerCase()).join(", ")}.`;
-  const languagesBlock = (
-    <div id="languages" className="flex scroll-mt-20 flex-col gap-6">
-      <Text variant="micro">languages i read</Text>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Text variant="ui" className="text-ink-soft">
-          {languagesSummary}
-        </Text>
-        <Button
-          type="button"
-          variant="quiet"
-          size="sm"
-          aria-expanded={showLanguages}
-          onClick={() => setShowLanguages((show) => !show)}
-        >
-          {showLanguages ? "hide." : "change."}
-        </Button>
-      </div>
-      {showLanguages ? (
-        <ReadLanguagesControl
-          value={readLanguages}
-          onChange={(langs) => void saveReadLanguages(langs)}
-        />
-      ) : null}
-    </div>
-  );
-
   if (me === null) {
-    // UXME-12: signed out, the sign-in act leads and languages rest
-    // behind a closed disclosure below safety, not a 24-row wall.
     return (
       <div className="flex flex-col gap-12">
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-5">
           <Text as="h1" variant="display">
-            your page
+            your page.
           </Text>
-          <Text variant="meta">
-            sign in to see your kept days, your threads, the threads you keep, your hand mark, and
-            who you follow.
+          <Text variant="meta" className="text-ink-soft">
+            sign in to see your kept days, your writing, and the threads you keep.
           </Text>
           <div>
-            <Button
-              variant="primary"
-              className="min-h-11"
-              onClick={() => void gate.requestSignIn()}
-            >
+            <Button variant="primary" className="min-h-11" onClick={() => void gate.requestSignIn()}>
               sign in
             </Button>
           </div>
         </div>
-        <SafetyLinks />
-        <section className="flex flex-col gap-6 border-t border-rule pt-8">
-          <div>
-            <Button
-              type="button"
-              variant="quiet"
-              size="sm"
-              className="min-h-11"
-              aria-expanded={showLanguages}
-              onClick={() => setShowLanguages((show) => !show)}
-            >
-              languages i read
-            </Button>
-          </div>
-          {showLanguages ? (
-            <ReadLanguagesControl
-              value={readLanguages}
-              onChange={(langs) => void saveReadLanguages(langs)}
-            />
-          ) : null}
-        </section>
+        <footer className="flex items-center justify-between gap-4 border-t border-rule pt-6">
+          <Link href="/settings" className={quietLink}>
+            settings.
+          </Link>
+          <Text variant="meta" className="text-ink-faint">
+            only you see this page.
+          </Text>
+        </footer>
       </div>
     );
   }
 
-  const kept = keptDays(me.keptDates, now);
   const today = localDate(now);
+  const kept = keptDays(me.keptDates, now);
   const myCards = myProfile.profile?.threads ?? [];
+  const fromDate = me.keptDates.length > 0 ? [...me.keptDates].sort()[0] : today;
 
-  // Ruling R3: kept-days count only, never streak language ("in a
-  // row"); every stat line ends with its period like the rest of /me.
-  const keptLine = `${kept.total} kept ${kept.total === 1 ? "day" : "days"}.`;
-  const freezesText = `${kept.freezesLeftThisMonth} ${kept.freezesLeftThisMonth === 1 ? "freeze" : "freezes"} left this month.`;
+  // One-line identity summary.
+  const since =
+    me.keptDates.length > 0
+      ? new Date(Number(fromDate.slice(0, 4)), Number(fromDate.slice(5, 7)) - 1, 1)
+          .toLocaleDateString("en-US", { month: "long", year: "numeric" })
+          .toLowerCase()
+      : null;
+  const summary =
+    kept.total === 0
+      ? "no days kept yet."
+      : `${plural(kept.total, "kept day", "kept days")} since ${since}.`;
 
-  // This year's quiet totals (W11): summed from the day record,
-  // kept days counted from the spool record itself. No run is ever
-  // named (no streaks); a failed record hides the line behind its
-  // failure line instead of showing zeros.
+  // This-year line under the record. Zero parts hide: a fresh year
+  // reads as silence, not a row of zeros.
   const yearPrefix = `${today.slice(0, 4)}-`;
   const yearDays = (stats?.days ?? []).filter((day) => day.date.startsWith(yearPrefix));
   const keptThisYear = me.keptDates.filter((date) => date.startsWith(yearPrefix)).length;
-  const yearWords = yearDays.reduce((sum, day) => sum + day.words, 0);
-  const yearStitches = yearDays.reduce((sum, day) => sum + day.stitches, 0);
-  const yearThreads = yearDays.reduce((sum, day) => sum + day.threadsOpened, 0);
-  const yearlyLine =
-    stats === null
-      ? null
-      : `this year: ${yearWords} ${yearWords === 1 ? "word" : "words"} · ` +
-        `${yearStitches} ${yearStitches === 1 ? "stitch" : "stitches"} · ` +
-        `${yearThreads} ${yearThreads === 1 ? "thread" : "threads"} opened · ` +
-        `${keptThisYear} kept ${keptThisYear === 1 ? "day" : "days"}.`;
-  const fromDate = me.keptDates.length > 0 ? [...me.keptDates].sort()[0] : today;
-
-  const removeHandMark = async (): Promise<void> => {
-    setRemovingHand(true);
-    try {
-      await client.setHandMark(null);
-      toast("your hand mark is removed.");
-    } catch {
-      toast("something went wrong. try again.");
-    } finally {
-      setRemovingHand(false);
+  let yearlyLine: string | null = null;
+  if (stats !== null) {
+    const yearWords = yearDays.reduce((sum, day) => sum + day.words, 0);
+    const yearStitches = yearDays.reduce((sum, day) => sum + day.stitches, 0);
+    const yearThreads = yearDays.reduce((sum, day) => sum + day.threadsOpened, 0);
+    const parts = [
+      yearWords > 0 ? plural(yearWords, "word", "words") : null,
+      yearStitches > 0 ? plural(yearStitches, "stitch", "stitches") : null,
+      yearThreads > 0 ? plural(yearThreads, "thread opened", "threads opened") : null,
+      keptThisYear > 0 ? plural(keptThisYear, "kept day", "kept days") : null,
+    ].filter((part): part is string => part !== null);
+    if (parts.length > 0) {
+      yearlyLine = `this year: ${parts.join(" · ")}.`;
     }
-  };
+  }
+
+  const namedReady = myProfile.status === "ready";
 
   return (
-    <div className="flex flex-col gap-12">
-      <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-10">
+      {/* Identity: name, hand mark, one summary line. The hand pad
+          opens right here; editing beyond redraw lives in /settings. */}
+      <header className="flex flex-col gap-4">
+        <Text variant="micro">your page.</Text>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <Text as="h1" variant="display">
             {me.penName}
           </Text>
           {me.handMark ? (
-            <HandMarkView mark={me.handMark} penName={me.penName} size="note" />
+            <button
+              type="button"
+              aria-label="redraw your hand mark"
+              onClick={() => setHandOpen(true)}
+              className="rounded-xs outline-offset-4 transition-colors duration-calm ease-ink hover:bg-ink-wash focus-visible:bg-ink-wash"
+            >
+              <HandMarkView mark={me.handMark} penName={me.penName} size="note" />
+            </button>
           ) : null}
         </div>
-        <nav aria-label="on this page" className="flex flex-wrap gap-x-5">
-          {[
-            { href: "#kept", label: "kept days" },
-            { href: "#hand", label: "your hand" },
-            { href: "#languages", label: "languages i read" },
-            { href: "#following", label: "following" },
-          ].map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="inline-flex min-h-11 items-center font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
-            >
-              {item.label}
-            </Link>
-          ))}
-        </nav>
-      </div>
-
-      <section id="hand" className="flex flex-col gap-6 border-t border-rule pt-8">
-        <Text as="h2" variant="micro">
-          your hand
+        <Text variant="meta" className="text-ink-soft">
+          {summary}
         </Text>
-
-        {me.handMark ? (
-          <div className="flex flex-col gap-3">
-            <Text variant="meta" className="text-ink-soft">
-              your hand mark signs your stitches.
-            </Text>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setHandOpen(true)}>
-                redraw
-              </Button>
-              <Button
-                variant="quiet"
-                size="sm"
-                disabled={removingHand}
-                onClick={() => void removeHandMark()}
-              >
-                remove
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <Text variant="meta" className="text-ink-soft">
-              your hand mark signs your stitches. draw one.
-            </Text>
-            <div>
-              <Button variant="secondary" size="sm" onClick={() => setHandOpen(true)}>
-                draw your hand mark
-              </Button>
-            </div>
-          </div>
+        {me.handMark ? null : (
+          <Text variant="meta" className="text-ink-soft">
+            your hand mark signs your named stitches.{" "}
+            <Button
+              type="button"
+              variant="quiet"
+              size="sm"
+              className="h-auto min-h-0 px-0 py-0 align-baseline font-mono text-meta underline decoration-rule-strong underline-offset-4 hover:text-ink"
+              onClick={() => setHandOpen(true)}
+            >
+              draw it.
+            </Button>
+          </Text>
         )}
         <HandMarkDialog open={handOpen} onOpenChange={setHandOpen} />
-      </section>
+      </header>
 
-      <div id="kept" className="flex flex-col gap-4">
-        <KeptDays month={kept.month} today={today} fromDate={fromDate} statsByDate={statsByDate} />
+      {/* The record: year strip, month, day panel, legend. */}
+      <div className="flex flex-col gap-4">
+        {kept.total === 0 ? (
+          <div className="flex flex-col items-start gap-2">
+            <EmptyLine>one stitch today keeps the day.</EmptyLine>
+            <Link href="/" className={quietLink}>
+              start a thread.
+            </Link>
+          </div>
+        ) : null}
+        <RecordCalendar
+          keptDates={me.keptDates}
+          today={today}
+          fromDate={fromDate}
+          freezesLeft={kept.freezesLeftThisMonth}
+          statsByDate={statsByDate}
+        />
         {yearlyLine !== null ? (
           <Text variant="meta" className="text-ink-soft">
             {yearlyLine}
@@ -758,126 +758,143 @@ function MePageDefault(): ReactNode {
             your counts could not load. try again in a moment.
           </Text>
         ) : null}
-        <Text variant="meta" className="text-ink-faint">
-          {freezesText}
-        </Text>
-        <Text variant="meta">{keptLine}</Text>
-        {kept.total === 0 ? (
-          <div>
-            <Link
-              href="/"
-              className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
-            >
-              start a thread
-            </Link>
-          </div>
-        ) : null}
       </div>
 
-      {/* No sound block on /me (wave 2 fix): the header sound
-          control is the one place, signed in or out. */}
-
-      <Section
-        title="your threads"
-        emptyText={
-          anonymousThreads.length > 0
-            ? "no named stitches yet. anonymous stitches rest below."
-            : "you have not stitched a thread yet."
-        }
-        isEmpty={myProfile.status === "ready" && myCards.length === 0}
-      >
-        <div className="flex flex-col divide-y divide-rule">
-          {myCards.map((card) => (
-            <div key={card.id} className="py-10 first:pt-4 last:pb-2">
-              <FeedCardView card={card} />
-            </div>
-          ))}
-        </div>
-      </Section>
-
-      {stats !== null && !stats.includesAnonymous ? (
-        <Section
-          title="your anonymous stitches — only you see these."
-          emptyText=""
-          isEmpty={false}
-        >
-          <Text variant="meta" className="text-ink-soft">
-            sign in again to see your anonymous stitches. it takes a fresh link.
-          </Text>
-          <div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void gate.requestSignIn()}
-            >
-              sign in again
-            </Button>
+      {/* Your writing: named threads, then anonymous stitches. */}
+      <section className="flex flex-col gap-6 border-t border-rule pt-8">
+        <SectionHead
+          title="your writing."
+          aside={
+            namedReady && myCards.length > 0
+              ? plural(myCards.length, "named thread", "named threads")
+              : undefined
+          }
+        />
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-3">
+            <Text variant="micro" className="text-ink-soft">
+              named threads.
+            </Text>
+            {myProfile.status === "loading" ? (
+              <SectionBlank />
+            ) : namedReady && myCards.length === 0 ? (
+              <EmptyLine>
+                {anonymousThreads.length > 0
+                  ? "no named stitches yet. your anonymous stitches are below."
+                  : "you have not written in a thread yet."}
+              </EmptyLine>
+            ) : (
+              <ul className="flex flex-col divide-y divide-rule">
+                {myCards.map((card) => (
+                  <ThreadRow
+                    key={card.id}
+                    href={`/t/${card.id}`}
+                    heading={card.title ?? card.openingSnippet ?? "untitled thread."}
+                    meta={namedMeta(card, now)}
+                  />
+                ))}
+              </ul>
+            )}
           </div>
-        </Section>
-      ) : (
-        <Section
-          title="your anonymous stitches — only you see these."
-          emptyText="you have no anonymous stitches yet."
-          isEmpty={anonAllowed && anonymousThreads.length === 0 && anonState !== null}
-        >
-          <ThreadList threads={anonymousThreads} />
-        </Section>
-      )}
 
-      <Section
-        title="kept threads"
-        emptyText="nothing kept yet."
-        isEmpty={keptState !== null && keptState.key === keepsKey && keptThreads.length === 0}
-      >
-        <ThreadList threads={keptThreads} />
-      </Section>
+          <div className="flex flex-col gap-3">
+            <div className="flex items-baseline justify-between gap-4">
+              <Text variant="micro" className="text-ink-soft">
+                anonymous stitches.
+              </Text>
+              <Text variant="meta" className="text-ink-faint">
+                only you see these.
+              </Text>
+            </div>
+            {stats !== null && !stats.includesAnonymous ? (
+              <div className="flex flex-col items-start gap-2">
+                <Text variant="meta" className="text-ink-soft">
+                  sign in again to see your anonymous stitches.
+                </Text>
+                <Button variant="secondary" size="sm" onClick={() => void gate.requestSignIn()}>
+                  sign in again
+                </Button>
+              </div>
+            ) : stats === null || (anonAllowed && !anonSettled) ? (
+              <SectionBlank />
+            ) : anonymousThreads.length === 0 ? (
+              <EmptyLine>no anonymous stitches yet.</EmptyLine>
+            ) : (
+              <ul className="flex flex-col divide-y divide-rule">
+                {anonymousThreads.map((thread) => (
+                  <ThreadRow
+                    key={thread.id}
+                    href={`/t/${thread.id}`}
+                    heading={threadHeading(thread)}
+                    meta={anonMeta(thread, now)}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
 
-      <Section
-        id="following"
-        title="following"
-        emptyText="no pen names followed yet."
-        isEmpty={me.following.length === 0}
-      >
-        {me.following.length === 0 ? null : (
+      {/* Kept threads. */}
+      <section className="flex flex-col gap-6 border-t border-rule pt-8">
+        <SectionHead
+          title="kept threads."
+          aside={
+            keptSettled && keptThreads.length > 0
+              ? plural(keptThreads.length, "thread kept", "threads kept")
+              : undefined
+          }
+        />
+        {keptSettled && keptThreads.length === 0 ? (
+          <EmptyLine>nothing kept yet. tap keep on a thread and it rests here.</EmptyLine>
+        ) : !keptSettled && keptThreads.length === 0 ? (
+          <SectionBlank />
+        ) : (
+          <ul className="flex flex-col divide-y divide-rule">
+            {keptThreads.map((thread) => (
+              <ThreadRow
+                key={thread.id}
+                href={`/t/${thread.id}`}
+                heading={threadHeading(thread)}
+                meta={`kept by you · ${anonMeta(thread, now)}`}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Following. */}
+      <section className="flex flex-col gap-6 border-t border-rule pt-8">
+        <SectionHead
+          title="following."
+          aside={
+            me.following.length > 0
+              ? plural(me.following.length, "pen name", "pen names")
+              : undefined
+          }
+        />
+        {me.following.length === 0 ? (
+          <EmptyLine>no pen names followed yet. follow a writer from their stitches.</EmptyLine>
+        ) : (
           <ul className="flex flex-col divide-y divide-rule">
             {me.following.map((penName) => (
-              <li key={penName} className="flex items-center justify-between gap-4 py-3">
+              <li key={penName} className="flex items-center justify-between gap-4 py-1">
                 <PenNameLink penName={penName} className="font-mono text-ui" />
                 <FollowButton penName={penName} />
               </li>
             ))}
           </ul>
         )}
-      </Section>
+      </section>
 
-      <LetterPreferences />
-
-      <Section title="settings" emptyText="" isEmpty={false}>
-        <div className="flex flex-col gap-10">
-          {languagesBlock}
-          {mode === "http" ? (
-            <>
-              <TimezoneControl />
-              <SessionsControl />
-            </>
-          ) : null}
-        </div>
-      </Section>
-      <SafetyLinks />
+      <footer className="flex items-center justify-between gap-4 border-t border-rule pt-6">
+        <Link href="/settings" className={quietLink}>
+          settings.
+        </Link>
+        <Text variant="meta" className="text-ink-faint">
+          only you see this page.
+        </Text>
+      </footer>
     </div>
   );
-}
-
-/**
- * /me entry: behind the direction-a switch (?me=a, remembered in
- * localStorage + cookie) the calm column renders; otherwise the
- * default page above, unchanged. The server snapshot is false, so
- * the default paints first and the calm column settles in after.
- */
-export function MePage(): ReactNode {
-  const proto = useMePrototype();
-  if (proto) {
-    return <CalmMePage />;
-  }
-  return <MePageDefault />;
 }

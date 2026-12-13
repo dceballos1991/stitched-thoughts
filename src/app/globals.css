@@ -42,6 +42,12 @@
     outline: 1.5px solid var(--st-ink);
     outline-offset: 3px;
   }
+  /* Press feedback (perf-nav P6): every link answers the press in the
+     same frame, before any navigation commits. Kit buttons carry their
+     own active colours; bare anchors settle to full ink while pressed. */
+  a:active {
+    color: var(--st-ink);
+  }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
@@ -78,6 +84,12 @@
 /* fades long feed cards into the paper (a colour overlay shows a hard edge on the texture) */
 @utility mask-fade-b {
   mask-image: linear-gradient(to bottom, black 55%, transparent 98%);
+}
+
+/* The garden's phone ground band sticks to the visible sheet's foot;
+   its lift above the on-screen keyboard is set from visualViewport. */
+.garden-ground-band {
+  bottom: var(--garden-ground-lift, 0px);
 }
 
 /* fades a single-row overflow (card tags) into the paper at the right edge */

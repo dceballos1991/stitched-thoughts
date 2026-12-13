@@ -58,3 +58,56 @@ describe("useDrawOn", () => {
     });
   });
 });
+
+describe("useDrawOn start conditions", () => {
+  it("waits until the target is on screen and the tab visible, then a beat, then draws", async () => {
+    const { vi } = await import("vitest");
+    vi.useFakeTimers();
+    const observers: Array<{ cb: IntersectionObserverCallback }> = [];
+    class FakeIO {
+      cb: IntersectionObserverCallback;
+      constructor(cb: IntersectionObserverCallback) {
+        this.cb = cb;
+        observers.push(this);
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    const original = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = FakeIO as unknown as typeof IntersectionObserver;
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const target = { current: document.createElement("div") };
+    let starts = 0;
+    try {
+      const { result } = renderHook(() =>
+        useDrawOn(true, DRAW_ON_TOTAL_MS, { target, delayMs: 350, onStart: () => (starts += 1) }),
+      );
+      expect(result.current.drawn).toBe(false);
+      // Seen while the tab is hidden: still waiting.
+      observers[0]?.cb([{ isIntersecting: true } as IntersectionObserverEntry], observers[0] as unknown as IntersectionObserver);
+      vi.advanceTimersByTime(1000);
+      expect(starts).toBe(0);
+      // Tab becomes visible: the beat, then the draw.
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersByTime(349);
+      expect(starts).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(starts).toBe(1);
+    } finally {
+      globalThis.IntersectionObserver = original;
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("never waits when disabled (reduced motion)", () => {
+    const target = { current: document.createElement("div") };
+    const { result } = renderHook(() => useDrawOn(false, DRAW_ON_TOTAL_MS, { target, delayMs: 350 }));
+    expect(result.current).toEqual({ drawn: true, finished: true });
+  });
+});

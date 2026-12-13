@@ -29,7 +29,7 @@ export function HoverCardTrigger({ className, ...props }: HoverCardTriggerProps)
     <SdkHoverCardTrigger
       {...props}
       className={cx(
-        "cursor-pointer text-ink underline decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:decoration-ink",
+        "cursor-pointer text-ink underline decoration-rule-strong underline-offset-4 transition-colors duration-quick ease-ink hover:decoration-ink active:decoration-ink",
         className,
       )}
     />
@@ -41,7 +41,7 @@ export function HoverCardContent({ className, ...props }: HoverCardContentProps)
     <SdkHoverCardContent
       {...props}
       className={cx(
-        "w-72 max-w-(--available-width) rounded-xs border border-rule border-l-2 border-l-thread bg-paper-raised p-4 text-ink shadow-float outline-none transition-all duration-calm ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none",
+        "w-72 max-w-(--available-width) rounded-xs border border-rule border-l-2 border-l-thread bg-paper-raised p-4 text-ink shadow-float outline-none transition-all duration-overlay ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none",
         className,
       )}
     />

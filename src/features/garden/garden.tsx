@@ -1,0 +1,837 @@
+"use client";
+
+// Word garden: a private practice page. Type anything; the margins grow
+// ink plants from the typing itself — word length, punctuation, line
+// breaks — and buds open when the writer pauses. Nothing is posted:
+// words and garden rest only in this browser's local storage. The
+// session timer and word count roll quietly beside the controls (W12).
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import { Button, Text, Textarea, useSoundOptional, useToast } from "@/ui";
+import { useTypingSound } from "@/features/compose/sound-hooks";
+import { drawPlant, plantIsAnimating, type GardenGeom, type GardenPalette } from "./draw";
+import {
+  gardenPngFileName,
+  readGardenFonts,
+  readGardenPalette,
+  renderGardenPngBlob,
+} from "./export-png";
+import {
+  formatGardenTimer,
+  gardenTimerActivity,
+  gardenTimerElapsed,
+  newGardenTimer,
+} from "./garden-timer";
+import { GardenClock } from "./garden-clock";
+import {
+  GARDEN_GROUND_MAX,
+  GARDEN_MAX_PLANTS,
+  firstLineAt,
+  mulberry32,
+  plantForNewline,
+  plantForPunct,
+  plantForWord,
+  plantsForPaste,
+  sanitizePlants,
+  starterPlants,
+  type Plant,
+  type PlantSide,
+  type PlantSpec,
+} from "./plants";
+
+const STORAGE_KEY = "st-garden";
+const PAUSE_OPEN_MS = 1050;
+const OPEN_STAGGER_MS = 240;
+/** Below this sheet width the ground band carries the newest growth. */
+const NARROW_SHEET_CSS_PX = 640;
+
+type CaretLine = { line: number; frac: number; lh: number; bottom: number };
+
+const subscribeNoop = () => () => {};
+
+function wordBefore(text: string, caret: number): string {
+  const before = text.slice(0, Math.max(0, caret - 1));
+  const parts = before.split(/\s+/);
+  return parts[parts.length - 1] ?? "";
+}
+
+export function Garden() {
+  const toast = useToast();
+  const sound = useSoundOptional();
+  const typingSound = useTypingSound();
+
+  const [text, setText] = useState("");
+  const [plants, setPlants] = useState<Plant[]>([]);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  // Web Share differs per browser; the server snapshot stays silent.
+  const canShare = useSyncExternalStore(
+    subscribeNoop,
+    () => typeof navigator !== "undefined" && "share" in navigator,
+    () => false,
+  );
+
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const groundBandRef = useRef<HTMLDivElement | null>(null);
+  const groundCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const plantsRef = useRef<Plant[]>([]);
+  const textRef = useRef("");
+  const reducedRef = useRef(false);
+  const paletteRef = useRef<GardenPalette | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const pauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blobRef = useRef<Blob | null>(null);
+  const blobPlantsRef = useRef(0);
+  const timerRef = useRef(newGardenTimer());
+  const firstLineIndexRef = useRef(0);
+
+  const words = text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
+
+  // Reduced motion: plants simply appear, buds already open, digits still.
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") {
+      return;
+    }
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const apply = () => {
+      reducedRef.current = query.matches;
+      setReducedMotion(query.matches);
+    };
+    apply();
+    query.addEventListener("change", apply);
+    return () => query.removeEventListener("change", apply);
+  }, []);
+
+  // The session clock ticks twice a second; the pure timer decides what
+  // counts, so a long idle rest never advances the dial.
+  useEffect(() => {
+    const tick = () => setElapsedMs(gardenTimerElapsed(timerRef.current, Date.now()));
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, []);
+
+  // Persist quietly on this device only, debounced.
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            text: textRef.current,
+            plants: plantsRef.current.map((plant) => ({
+              ...plant,
+              bornAt: 0,
+              openedAt: plant.openedAt === null ? null : 0,
+            })),
+          }),
+        );
+      } catch {
+        /* storage unavailable: the garden still grows for this visit */
+      }
+    }, 350);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, [ready, plants, text]);
+
+  const drawNow = useCallback((now: number) => {
+    const canvas = canvasRef.current;
+    const sheet = sheetRef.current;
+    if (canvas === null || sheet === null) {
+      return;
+    }
+    if (paletteRef.current === null) {
+      paletteRef.current = readGardenPalette();
+    }
+    const palette = paletteRef.current;
+    const sheetRect = sheet.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(sheetRect.width * dpr);
+    const targetH = Math.round(sheetRect.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext("2d");
+    if (ctx === null) {
+      return;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, sheetRect.width, sheetRect.height);
+    const area = document.getElementById("garden-write");
+    let geom: GardenGeom;
+    if (area !== null) {
+      const areaRect = area.getBoundingClientRect();
+      const lineHeight = Number.parseFloat(getComputedStyle(area).lineHeight) || 29.6;
+      geom = {
+        w: sheetRect.width,
+        h: sheetRect.height,
+        textLeft: areaRect.left - sheetRect.left,
+        textRight: areaRect.right - sheetRect.left,
+        textTop: areaRect.top - sheetRect.top,
+        textBottom: areaRect.bottom - sheetRect.top,
+        lh: lineHeight,
+        unit: 1,
+        topPad: 26,
+      };
+    } else {
+      geom = {
+        w: sheetRect.width,
+        h: sheetRect.height,
+        textLeft: sheetRect.width * 0.3,
+        textRight: sheetRect.width * 0.7,
+        textTop: 40,
+        lh: 29.6,
+        unit: 1,
+      };
+    }
+    const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
+    // On a narrow sheet the ground band canvas draws ground plants; on
+    // a wide sheet (band hidden) they settle along the sheet foot here.
+    const narrow = sheetRect.width < NARROW_SHEET_CSS_PX;
+    for (const plant of plantsRef.current) {
+      if (narrow && plant.side === "ground") {
+        continue;
+      }
+      drawPlant(ctx, palette, plant, geom, at, false);
+    }
+  }, []);
+
+  /** The phone ground band: ground plants in two shallow rows, small. */
+  const drawGroundNow = useCallback((now: number) => {
+    const canvas = groundCanvasRef.current;
+    const band = groundBandRef.current;
+    if (canvas === null || band === null || band.clientWidth === 0) {
+      return;
+    }
+    if (paletteRef.current === null) {
+      paletteRef.current = readGardenPalette();
+    }
+    const palette = paletteRef.current;
+    const bandRect = band.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(bandRect.width * dpr);
+    const targetH = Math.round(bandRect.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext("2d");
+    if (ctx === null) {
+      return;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, bandRect.width, bandRect.height);
+    const geom: GardenGeom = {
+      w: bandRect.width,
+      h: bandRect.height,
+      textLeft: bandRect.width,
+      textRight: bandRect.width,
+      textTop: 0,
+      lh: 29.6,
+      unit: 1,
+      ground: true,
+    };
+    const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
+    for (const plant of plantsRef.current) {
+      if (plant.side === "ground") {
+        drawPlant(ctx, palette, plant, geom, at, false);
+      }
+    }
+  }, []);
+
+  const kick = useCallback(() => {
+    if (rafRef.current !== null || reducedRef.current) {
+      drawNow(Date.now());
+      drawGroundNow(Date.now());
+      return;
+    }
+    // Plant times are epoch ms (Date.now); the rAF stamp is not, so the
+    // loop reads the wall clock itself.
+    const step = () => {
+      rafRef.current = null;
+      const now = Date.now();
+      drawNow(now);
+      drawGroundNow(now);
+      const animating = plantsRef.current.some((plant) => plantIsAnimating(plant, now));
+      if (animating) {
+        rafRef.current = requestAnimationFrame(step);
+      }
+    };
+    rafRef.current = requestAnimationFrame(step);
+  }, [drawNow, drawGroundNow]);
+
+  // Load the resting garden once, on the first frame after mount; a first
+  // visit gets three quiet starters that grow in.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      let loadedText = "";
+      let loadedPlants: Plant[] = [];
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw !== null) {
+          const parsed = JSON.parse(raw) as { text?: unknown; plants?: unknown };
+          if (typeof parsed.text === "string") {
+            loadedText = parsed.text;
+          }
+          loadedPlants = sanitizePlants(parsed.plants);
+        }
+      } catch {
+        loadedPlants = [];
+      }
+      if (loadedPlants.length === 0) {
+        loadedPlants = starterPlants(Date.now());
+      }
+      textRef.current = loadedText;
+      plantsRef.current = loadedPlants;
+      setText(loadedText);
+      setPlants(loadedPlants);
+      setReady(true);
+      paletteRef.current = readGardenPalette();
+      kick();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [kick]);
+
+  // Keep the ink fitted to the sheet as it grows and the window moves.
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    if (sheet === null) {
+      return;
+    }
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => kick());
+      observer.observe(sheet);
+      if (groundBandRef.current !== null) {
+        observer.observe(groundBandRef.current);
+      }
+    }
+    let dark: MediaQueryList | null = null;
+    const onTheme = () => {
+      paletteRef.current = readGardenPalette();
+      kick();
+    };
+    if (typeof window.matchMedia === "function") {
+      dark = window.matchMedia("(prefers-color-scheme: dark)");
+      dark.addEventListener("change", onTheme);
+    }
+    return () => {
+      observer?.disconnect();
+      dark?.removeEventListener("change", onTheme);
+    };
+  }, [kick]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+      }
+      if (pauseTimerRef.current !== null) {
+        clearTimeout(pauseTimerRef.current);
+      }
+      if (clearTimerRef.current !== null) {
+        clearTimeout(clearTimerRef.current);
+      }
+    };
+  }, []);
+
+  /** Wrapped line and offset of the caret, measured on an invisible twin. */
+  const measureCaret = useCallback((value: string, caret: number): CaretLine => {
+    const area = document.getElementById("garden-write") as HTMLTextAreaElement | null;
+    const mirror = mirrorRef.current;
+    const fallback: CaretLine = { line: 0, frac: 0, lh: 29.6, bottom: 0 };
+    if (area === null || mirror === null) {
+      return fallback;
+    }
+    const lh = Number.parseFloat(getComputedStyle(area).lineHeight) || 29.6;
+    mirror.textContent = "";
+    mirror.appendChild(document.createTextNode(value.slice(0, caret)));
+    const marker = document.createElement("span");
+    marker.textContent = "​";
+    mirror.appendChild(marker);
+    const mirrorRect = mirror.getBoundingClientRect();
+    const markerRect = marker.getBoundingClientRect();
+    const top = markerRect.top - mirrorRect.top;
+    const lineFloat = lh > 0 ? top / lh : 0;
+    return {
+      line: Math.max(0, Math.floor(lineFloat)),
+      frac: lineFloat - Math.floor(lineFloat),
+      lh,
+      bottom: markerRect.bottom,
+    };
+  }, []);
+
+  /** Keep the caret line clear of the pinned ground band while typing. */
+  const keepCaretAboveBand = useCallback((caretBottom: number) => {
+    if (caretBottom <= 0) {
+      return;
+    }
+    const bandH = groundBandRef.current?.offsetHeight ?? 0;
+    if (bandH === 0) {
+      return;
+    }
+    const viewport = window.visualViewport;
+    const vvBottom = viewport !== null && viewport !== undefined ? viewport.offsetTop + viewport.height : window.innerHeight;
+    const limit = vvBottom - bandH - 6;
+    if (caretBottom > limit) {
+      window.scrollBy(0, caretBottom - limit);
+    }
+  }, []);
+
+  // The ground band sits above the on-screen keyboard: the visual
+  // viewport leaves a gap at the layout foot, and the band lifts by it.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const band = groundBandRef.current;
+    if (viewport === null || viewport === undefined || band === null) {
+      return;
+    }
+    const apply = () => {
+      const gap = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      band.style.setProperty("--garden-ground-lift", `${gap}px`);
+      if (document.activeElement?.id === "garden-write") {
+        const area = document.getElementById("garden-write") as HTMLTextAreaElement | null;
+        if (area !== null) {
+          keepCaretAboveBand(measureCaret(textRef.current, area.selectionStart ?? textRef.current.length).bottom);
+        }
+      }
+    };
+    apply();
+    viewport.addEventListener("resize", apply);
+    viewport.addEventListener("scroll", apply);
+    return () => {
+      viewport.removeEventListener("resize", apply);
+      viewport.removeEventListener("scroll", apply);
+    };
+  }, [keepCaretAboveBand, measureCaret]);
+
+  const addPlants = useCallback(
+    (specs: PlantSpec[], at: CaretLine, place: { bottom?: boolean; paragraph?: boolean } = {}) => {
+      if (specs.length === 0 || plantsRef.current.length >= GARDEN_MAX_PLANTS) {
+        return;
+      }
+      const rand = mulberry32((Date.now() ^ Math.floor(Math.random() * 4294967296)) >>> 0);
+      const now = Date.now();
+      // A narrow (phone) sheet divides new growth three ways: small
+      // margin plants alongside the lines in view, paragraph plants in
+      // the gap, and the newest sprouts in the pinned ground band, so
+      // something is always visible while typing.
+      const narrow = (sheetRef.current?.clientWidth ?? NARROW_SHEET_CSS_PX + 1) < NARROW_SHEET_CSS_PX;
+      const fresh: Plant[] = [];
+      const groundCount = () =>
+        [...plantsRef.current, ...fresh].filter((plant) => plant.side === "ground").length;
+      const crowdedOn = (side: PlantSide) =>
+        [...plantsRef.current, ...fresh].some(
+          (plant) =>
+            plant.side === side &&
+            Math.abs(plant.line - at.line) <= 1 &&
+            plant.kind !== "stone" &&
+            plant.kind !== "pebbles",
+        );
+      for (const spec of specs) {
+        if (plantsRef.current.length + fresh.length >= GARDEN_MAX_PLANTS) {
+          break;
+        }
+        let side: PlantSide;
+        const light = spec.kind === "bud" || spec.kind === "seedhead" || place.paragraph === true;
+        if (place.paragraph === true) {
+          // In the paragraph gap, alongside the gap line itself.
+          side = rand() < 0.5 ? "left" : "right";
+        } else if (place.bottom === true) {
+          side =
+            narrow && groundCount() >= GARDEN_GROUND_MAX
+              ? rand() < 0.5
+                ? "left"
+                : "right"
+              : narrow
+                ? "ground"
+                : "bottom";
+        } else if (narrow) {
+          // Alternate ground and margin so early words bloom in both
+          // places in view; the band holds a dozen, then margins take over.
+          const total = plantsRef.current.length + fresh.length;
+          if (groundCount() < GARDEN_GROUND_MAX && total % 2 === 0) {
+            side = "ground";
+          } else {
+            side = rand() < 0.5 ? "left" : "right";
+            if (!light && crowdedOn(side)) {
+              const other: PlantSide = side === "left" ? "right" : "left";
+              if (crowdedOn(other)) {
+                if (groundCount() < GARDEN_GROUND_MAX) {
+                  side = "ground";
+                } else if (rand() < 0.65) {
+                  // Both margins and the band are full at this line:
+                  // mostly rest here. The plant never goes to the sheet
+                  // foot, where a phone writer would never see it.
+                  continue;
+                }
+              } else {
+                side = other;
+              }
+            }
+          }
+        } else {
+          side = rand() < 0.5 ? "left" : "right";
+          if (!light && crowdedOn(side)) {
+            const other: PlantSide = side === "left" ? "right" : "left";
+            const otherCrowded = [...plantsRef.current, ...fresh].some(
+              (plant) => plant.side === other && Math.abs(plant.line - at.line) <= 1,
+            );
+            // Both margins are full at this line: often settle along
+            // the foot, sometimes simply rest, so the foot stays a
+            // border rather than a hedge.
+            if (otherCrowded) {
+              if (rand() >= 0.55) {
+                continue;
+              }
+              side = "bottom";
+            } else {
+              side = other;
+            }
+          }
+        }
+        fresh.push({
+          id: `${now.toString(36)}-${Math.floor(rand() * 4294967296).toString(36)}`,
+          kind: spec.kind,
+          side,
+          line: at.line,
+          frac: Math.min(1, Math.max(0, at.frac * (0.55 + rand() * 0.4))),
+          fracX:
+            side === "bottom" || side === "ground"
+              ? Math.min(0.97, Math.max(0.03, rand()))
+              : 0.08 + rand() * 0.7,
+          tier: spec.tier,
+          seed: Math.floor(rand() * 4294967296) >>> 0,
+          accent: spec.accent,
+          bornAt: reducedRef.current ? 0 : now + fresh.length * 90,
+          openedAt: spec.kind === "flower" ? 0 : null,
+        });
+      }
+      if (fresh.length > 0) {
+        plantsRef.current = [...plantsRef.current, ...fresh];
+        blobRef.current = null;
+        setPlants(plantsRef.current);
+        kick();
+      }
+    },
+    [kick],
+  );
+
+  const openBudsNear = useCallback(
+    (caretLine: number) => {
+      const buds = plantsRef.current
+        .filter((plant) => plant.kind === "bud" && plant.openedAt === null)
+        .sort((a, b) => Math.abs(a.line - caretLine) - Math.abs(b.line - caretLine))
+        .slice(0, 3);
+      if (buds.length === 0) {
+        return;
+      }
+      const now = Date.now();
+      buds.forEach((bud, index) => {
+        bud.openedAt = reducedRef.current ? 0 : now + index * OPEN_STAGGER_MS;
+      });
+      setPlants([...plantsRef.current]);
+      blobRef.current = null;
+      // A gentle sound on growth, only when sound is on (the engine
+      // itself stays silent otherwise).
+      sound?.play("seed.reveal");
+      kick();
+    },
+    [kick, sound],
+  );
+
+  const schedulePauseOpen = useCallback(
+    (caretLine: number) => {
+      if (pauseTimerRef.current !== null) {
+        clearTimeout(pauseTimerRef.current);
+      }
+      pauseTimerRef.current = setTimeout(() => openBudsNear(caretLine), reducedRef.current ? 500 : PAUSE_OPEN_MS);
+    },
+    [openBudsNear],
+  );
+
+  const handleValue = useCallback(
+    (next: string, caret: number) => {
+      const prev = textRef.current;
+      textRef.current = next;
+      setText(next);
+      blobRef.current = null;
+      timerRef.current = gardenTimerActivity(timerRef.current, Date.now());
+      setElapsedMs(gardenTimerElapsed(timerRef.current, Date.now()));
+      const at = measureCaret(next, caret);
+      keepCaretAboveBand(at.bottom);
+      schedulePauseOpen(at.line);
+      if (next.length <= prev.length) {
+        return;
+      }
+      const delta = next.length - prev.length;
+      const rand = mulberry32((Date.now() ^ Math.floor(Math.random() * 4294967296)) >>> 0);
+      if (delta > 20) {
+        // A paste lands as a small cluster, the far parts along the foot.
+        const specs = plantsForPaste(delta, rand);
+        const here = specs.slice(0, 2);
+        const foot = specs.slice(2);
+        addPlants(here, at);
+        if (foot.length > 0) {
+          addPlants(foot, at, { bottom: true });
+        }
+        return;
+      }
+      const ch = next[caret - 1] ?? "";
+      if (ch === "\n") {
+        const paragraph = caret >= 2 && next[caret - 2] === "\n";
+        const spec = plantForNewline(paragraph, rand);
+        addPlants([spec], { line: Math.max(0, at.line - 1), frac: 0.85, lh: at.lh, bottom: at.bottom }, { paragraph });
+      } else if (ch === " ") {
+        const spec = plantForWord(wordBefore(next, caret).length, rand);
+        if (spec !== null) {
+          addPlants([spec], at);
+        }
+      } else if (/^[.!?,;:…—]$/.test(ch)) {
+        const spec = plantForPunct(ch, rand);
+        if (spec !== null) {
+          addPlants([spec], at);
+        }
+      }
+    },
+    [addPlants, keepCaretAboveBand, measureCaret, schedulePauseOpen],
+  );
+
+  const onInput = (event: FormEvent<HTMLTextAreaElement>) => {
+    typingSound.onInput(event);
+    handleValue(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length);
+  };
+
+  const onBlur = () => {
+    if (pauseTimerRef.current !== null) {
+      const at = measureCaret(textRef.current, textRef.current.length);
+      openBudsNear(at.line);
+    }
+  };
+
+  /** The chip: borrow a first line from g2, then keep writing. */
+  const insertFirstLine = () => {
+    const line = firstLineAt(firstLineIndexRef.current);
+    firstLineIndexRef.current += 1;
+    const current = textRef.current;
+    const next =
+      current === "" || current.endsWith("\n") || current.endsWith(" ")
+        ? current + line
+        : `${current} ${line}`;
+    handleValue(next, next.length);
+    requestAnimationFrame(() => {
+      const area = document.getElementById("garden-write") as HTMLTextAreaElement | null;
+      area?.focus();
+      area?.setSelectionRange(next.length, next.length);
+    });
+  };
+
+  const makeBlob = useCallback(async (): Promise<Blob> => {
+    if (blobRef.current !== null && blobPlantsRef.current === plantsRef.current.length) {
+      return blobRef.current;
+    }
+    const { serifFamily, monoFamily } = readGardenFonts();
+    const currentText = textRef.current;
+    const blob = await renderGardenPngBlob({
+      text: currentText,
+      plants: plantsRef.current,
+      palette: readGardenPalette(),
+      serifFamily,
+      monoFamily,
+      at: new Date(),
+      wordCount: currentText.trim() === "" ? 0 : currentText.trim().split(/\s+/).length,
+      timerLabel: formatGardenTimer(gardenTimerElapsed(timerRef.current, Date.now())),
+    });
+    blobRef.current = blob;
+    blobPlantsRef.current = plantsRef.current.length;
+    return blob;
+  }, []);
+
+  const saveImage = async () => {
+    setBusy(true);
+    try {
+      const blob = await makeBlob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = gardenPngFileName(new Date());
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      sound?.play("share");
+      toast("saved. a print of your garden.");
+    } catch {
+      sound?.play("error");
+      toast("couldn't make the image. try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const shareImage = async () => {
+    setBusy(true);
+    try {
+      const blob = await makeBlob();
+      const file = new File([blob], gardenPngFileName(new Date()), { type: "image/png" });
+      if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: "word garden." });
+      } else if ("share" in navigator) {
+        await navigator.share({ title: "word garden.", text: textRef.current.slice(0, 280) });
+      }
+      sound?.play("share");
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) {
+        sound?.play("error");
+        toast("couldn't share. try saving instead.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const newSheet = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      if (clearTimerRef.current !== null) {
+        clearTimeout(clearTimerRef.current);
+      }
+      clearTimerRef.current = setTimeout(() => setConfirmClear(false), 3500);
+      return;
+    }
+    if (clearTimerRef.current !== null) {
+      clearTimeout(clearTimerRef.current);
+    }
+    setConfirmClear(false);
+    textRef.current = "";
+    setText("");
+    timerRef.current = newGardenTimer();
+    setElapsedMs(0);
+    const fresh = starterPlants(Date.now());
+    plantsRef.current = fresh;
+    setPlants(fresh);
+    blobRef.current = null;
+    sound?.play("sheet.close");
+    toast("a fresh sheet.");
+    kick();
+    document.getElementById("garden-write")?.focus();
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3">
+        <Text as="h1" variant="title">
+          word garden
+        </Text>
+        <p className="font-serif text-piece italic text-ink-soft">
+          write anything, and watch the margins grow.
+        </p>
+        <Text variant="meta" className="text-ink-faint">
+          never posted. kept only in this browser.
+        </Text>
+      </div>
+
+      {words === 0 ? (
+        <div>
+          <Button type="button" variant="quiet" size="sm" onClick={insertFirstLine}>
+            a first line.
+          </Button>
+        </div>
+      ) : null}
+
+      <div className="relative left-1/2 w-screen max-w-6xl -translate-x-1/2 px-3 sm:px-6">
+        <div
+          ref={sheetRef}
+          className="relative overflow-clip rounded-xs border border-rule bg-paper-raised bg-texture-paper shadow-sheet"
+        >
+          <canvas
+            ref={canvasRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full rounded-xs"
+          />
+          <div className="relative px-6 pb-20 pt-10 sm:px-16 sm:pb-24">
+            <div className="relative mx-auto w-full max-w-column">
+              <Textarea
+                id="garden-write"
+                className="min-h-80"
+                aria-label="write in the garden"
+                autoFocus
+                autosize
+                spellCheck={false}
+                rows={12}
+                value={text}
+                readOnly={!ready}
+                placeholder="begin anywhere. it stays here."
+                onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => typingSound.onKeyDown(event)}
+                onInput={onInput}
+                onBlur={onBlur}
+              />
+              <div
+                ref={mirrorRef}
+                aria-hidden="true"
+                className="invisible pointer-events-none absolute left-0 top-0 w-full whitespace-pre-line break-words font-serif text-piece"
+              />
+            </div>
+          </div>
+          {/* Phone ground band: pinned to the foot of the visible sheet
+              while typing, lifted above the keyboard by visualViewport.
+              The sheet content carries bottom padding equal to this band
+              (pb-20 against h-20), so text never hides behind it. */}
+          <div
+            ref={groundBandRef}
+            data-testid="garden-ground"
+            aria-hidden="true"
+            className="garden-ground-band sticky z-10 h-20 rounded-b-xs border-t border-rule bg-texture-paper sm:hidden"
+          >
+            <div className="relative h-full w-full">
+              <canvas
+                ref={groundCanvasRef}
+                className="pointer-events-none absolute inset-0 h-full w-full"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <GardenClock words={words} elapsedMs={elapsedMs} animated={!reducedMotion} />
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="quiet" onClick={newSheet}>
+            {confirmClear ? "clear for certain." : "new sheet"}
+          </Button>
+          {canShare ? (
+            <Button type="button" variant="secondary" disabled={busy || words === 0} onClick={() => void shareImage()}>
+              share
+            </Button>
+          ) : null}
+          <Button type="button" variant="primary" disabled={busy || words === 0} onClick={() => void saveImage()}>
+            {busy ? "making the image..." : "save as image"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

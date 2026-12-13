@@ -41,7 +41,7 @@ export function SegmentedControlItem({ casing = "uppercase", className, ...props
     <SdkSegmentedControlItem
       {...props}
       className={cx(
-        "relative z-10 inline-flex h-8 cursor-pointer items-center justify-center rounded-xs px-3 font-mono text-meta text-ink-soft transition-colors duration-calm ease-ink pointer-coarse:h-11 hover:text-ink data-checked:text-paper data-disabled:text-ink-faint",
+        "relative z-10 inline-flex h-8 cursor-pointer items-center justify-center rounded-xs px-3 font-mono text-meta text-ink-soft transition-colors duration-quick ease-ink pointer-coarse:h-11 hover:text-ink active:text-ink data-checked:text-paper data-disabled:text-ink-faint",
         casing === "none" ? "normal-case tracking-normal" : "tracking-wider uppercase",
         className,
       )}

@@ -12,6 +12,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useStitched } from "@/data/provider";
 import { Text } from "@/ui";
 import { SearchPanel } from "./search-panel";
+import { SearchShell } from "@/features/reading/shells";
 
 const PAGE_LIMIT = 20;
 
@@ -45,7 +46,7 @@ export function SearchPage(): ReactNode {
   }
 
   if (!ready) {
-    return null;
+    return <SearchShell />;
   }
 
   return (

@@ -21,6 +21,7 @@ import { getModerationPool } from "@/lib/moderation/reveal-client";
 import { STEWARDS_CANNOT_REVEAL_SENTENCE } from "@/lib/moderation/safety-content";
 import { QueueClient } from "./queue-client";
 import { NOINDEX_ROBOTS } from "@/lib/seo/indexing";
+import { FormShell } from "@/features/reading/shells";
 
 // Steward/owner moderation queue (plan 10, D-31). Server page: the
 // role is re-read fresh via requireWriter, the queue loads only for
@@ -57,7 +58,7 @@ async function moderationDeps(): Promise<ModerationDeps> {
 // never hydrates.
 export default function ModerationPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<section className="mx-auto max-w-column"><FormShell /></section>}>
       <ModerationContent />
     </Suspense>
   );

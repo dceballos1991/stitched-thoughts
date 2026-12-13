@@ -154,9 +154,9 @@ function makeClient(options: FakeOptions = {}) {
   return client;
 }
 
-function renderEntry(client: StitchedClient) {
+function renderEntry(client: StitchedClient, mode?: "sim" | "http") {
   return render(
-    <StitchedProvider client={client}>
+    <StitchedProvider client={client} mode={mode}>
       <SearchEntry />
     </StitchedProvider>,
   );
@@ -261,7 +261,9 @@ describe("SearchEntry", () => {
       </StitchedProvider>,
     );
     const button = screen.getByRole("button", { name: "search" });
-    const meter = screen.getByRole("meter", { name: "words left today" });
+    /* b2: the bar meter is first in the DOM; the phone thread row's
+       meter follows the whole header. */
+    const meter = screen.getAllByRole("meter", { name: "words left today" })[0];
     expect(button.compareDocumentPosition(meter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const user = userEvent.setup();
     await user.keyboard("/");
@@ -300,6 +302,53 @@ describe("SearchEntry", () => {
     expect(screen.queryByLabelText("search", { selector: "input" })).toBeNull();
   });
 
+  it("opens with Cmd+K and Ctrl+K (item 10)", async () => {
+    renderEntry(makeClient());
+    const user = userEvent.setup();
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(await screen.findByLabelText("search", { selector: "input" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByLabelText("search", { selector: "input" })).toBeNull());
+    await user.keyboard("{Control>}k{/Control}");
+    expect(await screen.findByLabelText("search", { selector: "input" })).toBeTruthy();
+  });
+
+  it("opens with Cmd+K from inside a text field (a chord is never text)", async () => {
+    renderEntry(makeClient());
+    const user = userEvent.setup();
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    field.focus();
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(await screen.findByLabelText("search", { selector: "input" })).toBeTruthy();
+    field.remove();
+  });
+
+  it("does not open with Cmd+K over another open dialog (code#17)", async () => {
+    render(
+      <StitchedProvider client={makeClient()}>
+        <SearchEntry />
+        <div role="dialog" aria-label="compose">
+          <button type="button">inside a sheet</button>
+        </div>
+      </StitchedProvider>,
+    );
+    const user = userEvent.setup();
+    screen.getByRole("button", { name: "inside a sheet" }).focus();
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(screen.queryByLabelText("search", { selector: "input" })).toBeNull();
+  });
+
+  it("warms tag suggestions on search-button hover (item 5)", async () => {
+    const client = makeClient();
+    renderEntry(client);
+    const user = userEvent.setup();
+    const suggest = client.suggestTags as ReturnType<typeof vi.fn>;
+    suggest.mockClear();
+    await user.hover(screen.getByRole("button", { name: "search" }));
+    expect(suggest).toHaveBeenCalledWith("");
+  });
+
   it("opens with the slash key while another dialog is only closing (F-25)", async () => {
     render(
       <StitchedProvider client={makeClient()}>
@@ -316,23 +365,58 @@ describe("SearchEntry", () => {
 });
 
 describe("search sheet", () => {
-  it("debounces typing, then searches once with the words and no client limit", async () => {
+  it("searches immediately in sim mode, with no client limit (item 3)", async () => {
     const client = makeClient({ search: async () => harbourResults });
     renderEntry(client);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "search" }));
     const input = await screen.findByLabelText("search", { selector: "input" });
-    fireEvent.change(input, { target: { value: "h" } });
-    fireEvent.change(input, { target: { value: "ha" } });
     fireEvent.change(input, { target: { value: "harbour" } });
-    expect(client.search).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(client.search).toHaveBeenCalledWith({ q: "harbour", allLanguages: false }),
-    );
+    // No debounce in sim: the local index answers on the microtask.
+    expect(client.search).toHaveBeenCalledWith({ q: "harbour", allLanguages: false });
     expect(await screen.findByText("moth light")).toBeTruthy();
     expect(screen.getByText("#harbour")).toBeTruthy();
     expect(screen.getByText("Harbour lights")).toBeTruthy();
+  });
+
+  it("fires the first HTTP character at once, then debounces the rest to one settled search (item 3)", async () => {
+    const client = makeClient({ search: async () => harbourResults });
+    renderEntry(client, "http");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "search" }));
+    const input = await screen.findByLabelText("search", { selector: "input" });
+    fireEvent.change(input, { target: { value: "h" } });
+    // Leading edge: the first character of a session fires now.
     expect(client.search).toHaveBeenCalledTimes(1);
+    expect(client.search).toHaveBeenCalledWith({ q: "h", allLanguages: false });
+    fireEvent.change(input, { target: { value: "ha" } });
+    fireEvent.change(input, { target: { value: "harbour" } });
+    // Trailing debounce: still only the leading call so far.
+    expect(client.search).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(client.search).toHaveBeenLastCalledWith({ q: "harbour", allLanguages: false }),
+    );
+    expect(client.search).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText("Harbour lights")).toBeTruthy();
+  });
+
+  it("paints a cached HTTP answer without the debounce wait (items 2+3)", async () => {
+    const client = makeClient({ search: async () => harbourResults });
+    client.cachedSearch = vi.fn((query) => (query.q === "harbour" ? harbourResults : null));
+    renderEntry(client, "http");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "search" }));
+    const input = await screen.findByLabelText("search", { selector: "input" });
+    fireEvent.change(input, { target: { value: "h" } });
+    await waitFor(() => expect(client.search).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, { target: { value: "harbour" } });
+    expect(await screen.findByText("Harbour lights")).toBeTruthy();
+    // Past the trailing debounce window: the cache served it, so no
+    // transport search for "harbour" ever fired.
+    await new Promise((done) => setTimeout(done, 180));
+    expect(client.search).not.toHaveBeenCalledWith(
+      expect.objectContaining({ q: "harbour" }),
+    );
   });
 
   it("shows the scope as a quiet line for tag and writer prefixes", async () => {
@@ -481,7 +565,7 @@ describe("search sheet", () => {
     expect((reopened as HTMLInputElement).value).toBe("");
   });
 
-  it("shows searching for the new words, never the previous rows (code#7)", async () => {
+  it("keeps previous rows dimmed and inert while new words are pending (code#7, item 4)", async () => {
     let calls = 0;
     const pendingSecond: Array<(value: SearchResults) => void> = [];
     const client = makeClient({
@@ -500,12 +584,27 @@ describe("search sheet", () => {
     const input = await openAndType(user, "harbour");
     await screen.findByText("Harbour lights");
     fireEvent.change(input, { target: { value: "harbourx" } });
-    // While the new search is pending the old rows stand down.
-    expect(await screen.findByText("searching.")).toBeTruthy();
-    expect(screen.queryByText("Harbour lights")).toBeNull();
-    await waitFor(() => expect(client.search).toHaveBeenCalledTimes(2));
-    pendingSecond[0]?.(harbourResults);
+    // The previous answer still paints, dimmed and inert — never as
+    // current (code#7), never blank (item 4).
     expect(await screen.findByText("Harbour lights")).toBeTruthy();
+    expect(screen.queryByText("searching.")).toBeNull();
+    const listbox = screen.getByRole("listbox");
+    expect(listbox.getAttribute("aria-busy")).toBe("true");
+    expect(listbox.className).toContain("opacity-stale");
+    expect(listbox.className).toContain("pointer-events-none");
+    // The live region stays silent until the fresh answer settles.
+    expect(screen.queryByText("1 writer, 1 tag, 1 thread.")).toBeNull();
+    // Arrows cannot activate a stale row.
+    input.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+    await waitFor(() => expect(client.search).toHaveBeenCalledTimes(2));
+    // Enter submits the current words; it never opens a stale row.
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(nav.push).toHaveBeenCalledWith("/search?q=harbourx"),
+    );
+    pendingSecond[0]?.(harbourResults);
   });
 
   it("keeps the newer answer when the older search resolves late (code#7)", async () => {

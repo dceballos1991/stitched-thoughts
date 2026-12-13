@@ -147,7 +147,7 @@ describe("LetterPreferences", () => {
     await user.click(screen.getByRole("button", { name: "pause for a month" }));
     expect(
       screen.getByText(
-        `letters are paused until ${expected}. pausing is not withdrawing consent — your ticks stay as they are.`,
+        `letters are paused until ${expected}. your ticks stay as they are.`,
       ),
     ).toBeTruthy();
     await user.click(saveButton());

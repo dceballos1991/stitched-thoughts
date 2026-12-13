@@ -279,7 +279,7 @@ describe("ProfilePage", () => {
     expect(screen.queryByText(/0 named stitches · 0 threads/)).toBeNull();
     expect(screen.getByText(/this is your named work/)).toBeTruthy();
     /* UXME-21: no mark yet invites one, anchored on /me. */
-    expect(screen.getByRole("link", { name: "make your hand mark" }).getAttribute("href")).toBe("/me#hand");
+    expect(screen.getByRole("link", { name: "make your hand mark" }).getAttribute("href")).toBe("/me");
     expect(screen.getByText("no named stitches yet.")).toBeTruthy();
   });
 
@@ -400,5 +400,13 @@ describe("ProfilePage", () => {
     renderPage(bare.client, "moth");
     expect(screen.queryByText(/threads? stitched/)).toBeNull();
     expect(screen.queryByText(/kept \d+ times?/)).toBeNull();
+  });
+
+  it("stands in the writer shell while the profile page is pending (perf-nav P4)", () => {
+    const { client } = makeClient(makeState({ threads: [makeThread("t1")] }));
+    client.fetchProfilePage = () => new Promise(() => {});
+    renderPage(client, "moth");
+    expect(document.querySelector('[data-shell="writer"]')).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "moth" })).toBeNull();
   });
 });

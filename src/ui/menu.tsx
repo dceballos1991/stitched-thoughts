@@ -51,7 +51,7 @@ export type MenuContextTriggerProps = Omit<ComponentProps<typeof SdkMenuContextT
 export type MenuSubProps = ComponentProps<typeof SdkMenuSub>;
 
 const itemClasses =
-  "flex min-h-9 cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-calm ease-ink pointer-coarse:min-h-11 data-highlighted:bg-ink-wash data-disabled:text-ink-faint data-disabled:opacity-60 data-destructive:text-danger";
+  "flex min-h-9 cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 font-mono text-ui text-ink outline-none transition-colors duration-quick ease-ink pointer-coarse:min-h-11 active:bg-ink-wash data-highlighted:bg-ink-wash data-disabled:text-ink-faint data-disabled:opacity-60 data-destructive:text-danger";
 
 /*
  * The menu sounds its own opening and closing (W2): a trigger press
@@ -87,7 +87,7 @@ export function MenuContextTrigger({ className, ...props }: MenuContextTriggerPr
 }
 
 const contentClasses =
-  "z-50 max-h-(--available-height) min-w-48 max-w-(--available-width) overflow-y-auto rounded-xs border border-rule bg-paper-raised p-1 text-ink shadow-float outline-none transition-all duration-calm ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none";
+  "z-50 max-h-(--available-height) min-w-48 max-w-(--available-width) overflow-y-auto rounded-xs border border-rule bg-paper-raised p-1 text-ink shadow-float outline-none transition-all duration-overlay ease-ink origin-(--transform-origin) data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none";
 
 export function MenuContent({ className, ...props }: MenuContentProps) {
   return <SdkMenuContent {...props} className={cx(contentClasses, className)} />;

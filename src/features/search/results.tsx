@@ -9,7 +9,7 @@
 // matches show the words and nothing else — no pen name, no hand, no
 // "by". There is no rank anywhere in a search payload to render, and
 // blocked hands never reach these rows (filtered client/server-side).
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import Link from "next/link";
 import { foldForSearch, parseSearch } from "@/domain/rules";
 import type { SearchResults } from "@/domain/types";
@@ -88,14 +88,16 @@ const rowActive = "bg-ink-wash";
 type RowProps = {
   id: string;
   active: boolean;
-  onActivate: () => void;
+  rowIndex: number;
+  onActivate: (index: number) => void;
   onNavigate?: () => void;
 };
 
-export function WriterRow({
+function WriterRowInner({
   writer,
   id,
   active,
+  rowIndex,
   onActivate,
   onNavigate,
 }: RowProps & { writer: SearchResults["writers"][number] }): ReactNode {
@@ -107,7 +109,7 @@ export function WriterRow({
       aria-selected={active}
       href={`/w/${encodeURIComponent(writer.penName)}`}
       onClick={onNavigate}
-      onMouseEnter={onActivate}
+      onMouseEnter={() => onActivate(rowIndex)}
       className={active ? `${rowLink} ${rowActive}` : rowLink}
     >
       <span className="flex min-w-0 items-center gap-3">
@@ -125,10 +127,14 @@ export function WriterRow({
   );
 }
 
-export function TagRow({
+/** Memoized (item 10): re-renders only when its row data/active changes. */
+export const WriterRow = memo(WriterRowInner);
+
+function TagRowInner({
   tag,
   id,
   active,
+  rowIndex,
   onActivate,
   onNavigate,
 }: RowProps & { tag: string }): ReactNode {
@@ -140,7 +146,7 @@ export function TagRow({
       aria-selected={active}
       href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
       onClick={onNavigate}
-      onMouseEnter={onActivate}
+      onMouseEnter={() => onActivate(rowIndex)}
       className={active ? `${rowLink} ${rowActive}` : rowLink}
     >
       <span className="font-mono text-ui text-ink">{`#${tag}`}</span>
@@ -148,10 +154,14 @@ export function TagRow({
   );
 }
 
-export function ThreadRow({
+/** Memoized (item 10): re-renders only when its row data/active changes. */
+export const TagRow = memo(TagRowInner);
+
+function ThreadRowInner({
   result,
   id,
   active,
+  rowIndex,
   onActivate,
   onNavigate,
   query = "",
@@ -187,7 +197,7 @@ export function ThreadRow({
       aria-selected={active}
       href={`/t/${card.id}`}
       onClick={onNavigate}
-      onMouseEnter={onActivate}
+      onMouseEnter={() => onActivate(rowIndex)}
       className={active ? `${rowLink} ${rowActive}` : rowLink}
     >
       <span className="block font-serif text-title text-ink">{heading}</span>
@@ -208,6 +218,9 @@ export function ThreadRow({
   );
 }
 
+/** Memoized (item 10): re-renders only when its row data/active changes. */
+export const ThreadRow = memo(ThreadRowInner);
+
 export type TruncatedGroups = { writers: boolean; tags: boolean; threads: boolean };
 
 type ResultsGroupsProps = {
@@ -222,6 +235,8 @@ type ResultsGroupsProps = {
   activeIndex: number;
   onActivate: (index: number) => void;
   onNavigate?: () => void;
+  /** Dimmed, inert paint of a previous answer while revalidating (item 4). */
+  stale?: boolean;
 };
 
 const DIALOG_GROUP_MAX = 5;
@@ -231,6 +246,12 @@ const DIALOG_GROUP_MAX = 5;
  * search, where the threads carrying the tag come first and the tag
  * row last (flows#4). Shared by the groups and flatRowIds so arrow-key
  * order always matches what is on screen.
+ *
+ * While `stale`, the previous answer paints dimmed and inert
+ * (pointer-events off, aria-busy on the listbox, no see-all): it is
+ * never activatable — the panel keys arrows/Enter off the current
+ * request only — so code#7 holds for interaction while the panel
+ * never blanks during a revalidation (item 4).
  */
 function groupOrderFor(query: string): SearchResultKind[] {
   return parseSearch(query).scope === "tags"
@@ -253,8 +274,12 @@ export function ResultsGroups({
   activeIndex,
   onActivate,
   onNavigate,
+  stale = false,
 }: ResultsGroupsProps): ReactNode {
   const cap = variant === "dialog" ? DIALOG_GROUP_MAX : Number.POSITIVE_INFINITY;
+  // Stale rows were produced by earlier words: the tag chip computes
+  // against the producing query, so stale rows get none (item 4).
+  const rowQuery = stale ? "" : query;
   const writers = results.writers.slice(0, cap);
   const tags = results.tags.slice(0, cap);
   const threads = results.threads.slice(0, cap);
@@ -273,6 +298,7 @@ export function ResultsGroups({
   }
 
   const seeAll = (kind: SearchResultKind): ReactNode => {
+    if (stale) return null;
     const groupKey =
       kind === "writer" ? "writers" : kind === "tag" ? "tags" : "threads";
     return variant === "dialog" && truncated[groupKey] ? (
@@ -304,7 +330,8 @@ export function ResultsGroups({
                   writer={writer}
                   id={searchRowId(idPrefix, "writer", index)}
                   active={rowIndex === activeIndex}
-                  onActivate={() => onActivate(rowIndex)}
+                  rowIndex={rowIndex}
+                  onActivate={onActivate}
                   onNavigate={onNavigate}
                 />
               );
@@ -329,7 +356,8 @@ export function ResultsGroups({
                   tag={tag.tag}
                   id={searchRowId(idPrefix, "tag", index)}
                   active={rowIndex === activeIndex}
-                  onActivate={() => onActivate(rowIndex)}
+                  rowIndex={rowIndex}
+                  onActivate={onActivate}
                   onNavigate={onNavigate}
                 />
               );
@@ -351,10 +379,11 @@ export function ResultsGroups({
               <ThreadRow
                 key={result.card.id}
                 result={result}
-                query={query}
+                query={rowQuery}
                 id={searchRowId(idPrefix, "thread", index)}
                 active={rowIndex === activeIndex}
-                onActivate={() => onActivate(rowIndex)}
+                rowIndex={rowIndex}
+                onActivate={onActivate}
                 onNavigate={onNavigate}
               />
             );
@@ -372,7 +401,13 @@ export function ResultsGroups({
 
   return (
     <>
-      <div id={listId} role="listbox" aria-label="results" className="flex flex-col">
+      <div
+        id={listId}
+        role="listbox"
+        aria-label="results"
+        aria-busy={stale || undefined}
+        className={stale ? "pointer-events-none flex flex-col opacity-stale" : "flex flex-col"}
+      >
         <div className="flex flex-col gap-6" role="presentation">
           {groups}
         </div>

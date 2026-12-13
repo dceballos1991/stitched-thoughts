@@ -187,7 +187,8 @@ describe("no rank reaches the DOM (privacy F4)", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    expect(screen.getByText("your anonymous stitches — only you see these.")).toBeTruthy();
+    expect(screen.getByText("anonymous stitches.")).toBeTruthy();
+    expect(screen.getByText("only you see these.")).toBeTruthy();
     expectNoRank(container);
   });
 });

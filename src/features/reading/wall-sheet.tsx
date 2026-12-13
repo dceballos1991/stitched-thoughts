@@ -13,13 +13,13 @@
 // Sounds: the dialog's own sheet.open / sheet.close only — the wall is
 // otherwise silent, like search (docs/SOUND.md, plan ruling T6).
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { DAILY_WALL_MAX } from "@/domain/rules";
 import type { DailyWallCard } from "@/domain/types";
 import { errorCode } from "@/data/errors";
 import { useClient, useStitched } from "@/data/provider";
 import {
   Button,
+  IntentLink,
   ResponsiveDialog,
   ResponsiveDialogClose,
   ResponsiveDialogContent,
@@ -47,6 +47,10 @@ export function WallSheet({
   const toast = useToast();
   const threads = useStitched((state) => state.threads);
   const [open, setOpen] = useState(false);
+  /* The dialog tree mounts on first intent (perf-nav F8): until the
+     door is pressed the trigger stands alone, and a reader who never
+     opens the wall never pays for its sheet. */
+  const [everOpened, setEverOpened] = useState(false);
   /* Each opening is one fetch cycle; its result lands keyed by cycle, so
      a stale answer can never pose as the current sample (null result, or
      a result from an older cycle, still reads as loading). */
@@ -61,6 +65,7 @@ export function WallSheet({
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (next) {
+      setEverOpened(true);
       setCycle((current) => current + 1);
     }
   };
@@ -126,6 +131,21 @@ export function WallSheet({
     }
   }
 
+  if (!everOpened) {
+    return (
+      <Button
+        type="button"
+        variant="quiet"
+        className="min-h-11 justify-start px-0"
+        aria-haspopup="dialog"
+        aria-expanded={false}
+        onClick={() => handleOpenChange(true)}
+      >
+        {WALL_DOOR_COPY}
+      </Button>
+    );
+  }
+
   return (
     <ResponsiveDialog open={open} onOpenChange={handleOpenChange}>
       <ResponsiveDialogTrigger variant="quiet" className="min-h-11 justify-start px-0">
@@ -156,14 +176,14 @@ export function WallSheet({
           <ul data-daily-wall="" className="flex max-h-96 flex-col divide-y divide-rule overflow-y-auto">
             {shown.map((card) => (
               <li key={card.threadId} className="flex items-start gap-3 py-3">
-                <Link
+                <IntentLink
                   href={{ pathname: `/t/${card.threadId}`, hash: "add" }}
                   onClick={() => setOpen(false)}
                   aria-label={`open this thread: ${card.text}`}
-                  className="line-clamp-5 min-w-0 flex-1 font-serif text-piece wrap-anywhere text-ink underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
+                  className="line-clamp-5 min-w-0 flex-1 font-serif text-piece wrap-anywhere text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink pointer-coarse:-my-2 pointer-coarse:py-2"
                 >
                   {card.text}
-                </Link>
+                </IntentLink>
                 <Button
                   type="button"
                   variant="quiet"

@@ -1767,21 +1767,29 @@ describe("knot sound gates", () => {
     expect(played?.opts?.via).toBe("focus");
   });
 
-  it("replays thread.open on pageshow and popstate revisits, and silences the restored focus pluck", () => {
+  it("replays thread.open on pageshow and popstate revisits, and silences the restored focus pluck", async () => {
     const { fake } = renderWithSound(makeState(), <ThreadView thread={openThread} variant="full" />);
-    expect(fake.count("thread.open")).toBeGreaterThanOrEqual(1);
+    /* The open play defers one tick out of the navigation commit
+       (perf-nav F9), so it lands asynchronously, still exactly once. */
+    await waitFor(() => {
+      expect(fake.count("thread.open")).toBeGreaterThanOrEqual(1);
+    });
 
     fake.plays.length = 0;
     act(() => {
       window.dispatchEvent(new Event("pageshow"));
     });
-    expect(fake.count("thread.open")).toBe(1);
+    await waitFor(() => {
+      expect(fake.count("thread.open")).toBe(1);
+    });
 
     fake.plays.length = 0;
     act(() => {
       window.dispatchEvent(new Event("popstate"));
     });
-    expect(fake.count("thread.open")).toBe(1);
+    await waitFor(() => {
+      expect(fake.count("thread.open")).toBe(1);
+    });
 
     // Focus restored by that same pageshow must not pluck.
     const knot = screen.getByRole("button", { name: "stitch 1 of 3 by anonymous" });
@@ -2035,5 +2043,34 @@ describe("meta line tags and language (round 3 WP1)", () => {
     );
     expect(screen.queryByText("spanish")).toBeNull();
     expect(screen.getByRole("link", { name: "search #faros" })).toBeTruthy();
+  });
+});
+
+describe("below-fold machinery mounts after paint (perf-nav F8/F11)", () => {
+  it("stands the composer shell first, then mounts the composer without a hash landing", async () => {
+    renderWith(makeState({ threads: [openThread] }), <ThreadView thread={openThread} variant="full" />);
+    expect(document.querySelector("[data-composer-shell]")).toBeTruthy();
+    expect(screen.queryByLabelText("add a stitch")).toBeNull();
+    expect(await screen.findByLabelText("add a stitch")).toBeTruthy();
+    expect(document.querySelector("[data-composer-shell]")).toBeNull();
+  });
+
+  it("mounts the composer at once on an add-hash landing so focus lands first try", async () => {
+    window.history.pushState(null, "", "/t/open-1#" + "add");
+    renderWith(makeState({ threads: [openThread] }), <ThreadView thread={openThread} variant="full" />);
+    expect(screen.getByLabelText("add a stitch")).toBeTruthy();
+    expect(document.querySelector("[data-composer-shell]")).toBeNull();
+  });
+
+  it("mounts the knot dialog on first intent, not at page mount", async () => {
+    const user = userEvent.setup();
+    renderWith(makeState({ threads: [inviteThread] }), <ThreadView thread={inviteThread} variant="full" />);
+    const trigger = screen.getByRole("button", { name: "knot it" });
+    expect(trigger.getAttribute("aria-haspopup")).toBeNull();
+    expect(screen.queryByText("knot this thread?")).toBeNull();
+    await user.click(trigger);
+    expect(await screen.findByText("knot this thread?")).toBeTruthy();
+    const mounted = screen.getAllByRole("button", { name: "knot it", hidden: true })[0];
+    expect(mounted?.getAttribute("aria-haspopup")).toBe("dialog");
   });
 });

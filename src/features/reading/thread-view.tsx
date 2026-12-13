@@ -6,7 +6,6 @@
 // composer all share the column's left edge (the tabs/intro edge); the seam,
 // knots and stitch numbers hang outside that edge to the left.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Bookmark } from "lucide-react";
 import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches, type StitchBlock } from "@/domain/rules";
@@ -15,6 +14,7 @@ import { useClient, useStitched } from "@/data/provider";
 import { ThreadDiagram } from "@/ui/thread-diagram";
 import {
   Button,
+  IntentLink,
   ResponsiveDialog,
   ResponsiveDialogClose,
   ResponsiveDialogContent,
@@ -37,6 +37,7 @@ import { InviteControl } from "./invite-control";
 import { KnotMark } from "./knot-mark";
 import { forkRailFromThread } from "./fork-rail";
 import { WallSheet } from "./wall-sheet";
+import { DeferredMount } from "./deferred-mount";
 import { ThreadBody } from "./thread-body";
 import { FORM_LABELS, ago, cardStitches, errorToastCopy, handCount, handsLabel, languageLabel, openingWords, strandsLabel, threadLabel, threadLangAttrs } from "./format";
 import { ForkChooser } from "./strands/fork-chooser";
@@ -115,13 +116,13 @@ export function MetaLine({
         ·
       </span>
       {part.href !== undefined ? (
-        <Link
+        <IntentLink
           href={part.href}
           aria-label={part.ariaLabel}
-          className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
+          className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline active:text-ink pointer-coarse:min-h-11"
         >
           {part.text}
-        </Link>
+        </IntentLink>
       ) : (
         part.text
       )}
@@ -202,7 +203,7 @@ export function DailyLineHead({
 }
 
 const quietLinkBase =
-  "inline-flex min-h-11 items-center gap-2 whitespace-nowrap font-mono text-ui underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+  "inline-flex min-h-11 items-center gap-2 whitespace-nowrap font-mono text-ui underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline active:text-ink";
 
 export const quietLink = `${quietLinkBase} text-ink-soft`;
 
@@ -210,12 +211,12 @@ export const quietLink = `${quietLinkBase} text-ink-soft`;
 export function CardTitle({ threadId, title }: { threadId: string; title: string }) {
   return (
     <h2 className="font-serif text-title text-ink">
-      <Link
+      <IntentLink
         href={`/t/${threadId}`}
-        className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline pointer-coarse:-my-2 pointer-coarse:py-2"
+        className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink pointer-coarse:-my-2 pointer-coarse:py-2"
       >
         {title}
-      </Link>
+      </IntentLink>
     </h2>
   );
 }
@@ -312,17 +313,17 @@ export function CardFooter({
     <>
       <div className="flex flex-nowrap items-center justify-between gap-x-5 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
-          <Link href={`/t/${thread.id}`} aria-label={readAriaLabel} className={`${quietLinkBase} text-ink`}>
+          <IntentLink href={`/t/${thread.id}`} aria-label={readAriaLabel} className={`${quietLinkBase} text-ink`}>
             {readLabel}
-          </Link>
+          </IntentLink>
           {door ? (
-            <Link
+            <IntentLink
               href={{ pathname: `/t/${thread.id}`, hash: "add" }}
               aria-label={`add a stitch to ${threadLabel(thread)}`}
               className={`${quietLinkBase} text-ink underline`}
             >
               add a stitch.
-            </Link>
+            </IntentLink>
           ) : reason ? (
             <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY[reason]}</p>
           ) : null}
@@ -347,13 +348,13 @@ export function CardFooter({
             <span aria-hidden="true" className="mx-2">
               ·
             </span>
-            <Link
+            <IntentLink
               href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
               aria-label={`search #${tag}`}
-              className="inline-flex items-center whitespace-nowrap py-1 underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline pointer-coarse:min-h-11"
+              className="inline-flex items-center whitespace-nowrap py-1 underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline active:text-ink pointer-coarse:min-h-11"
             >
               {`#${tag}`}
-            </Link>
+            </IntentLink>
           </span>
         ))}
       </p>
@@ -733,13 +734,21 @@ function KnotButton({
  * plan §3): the column settles out and the new path settles in over
  * duration-calm. Keyed by strand in the caller through `strandKey`;
  * reduced motion removes the transition (motion-reduce class).
+ *
+ * Perf-nav P3: the first mount stands lit — page content never fades
+ * in on open — and only a later strand switch replays the cross-fade.
+ * Decorative motion (the diagram's draw-on) runs while the writing
+ * below is already readable.
  */
 function StrandFade({ strandKey, children }: { strandKey: string; children: ReactNode }) {
-  const [litKey, setLitKey] = useState<string | null>(null);
+  const [litKey, setLitKey] = useState(strandKey);
   useEffect(() => {
+    if (litKey === strandKey) {
+      return;
+    }
     const id = requestAnimationFrame(() => setLitKey(strandKey));
     return () => cancelAnimationFrame(id);
-  }, [strandKey]);
+  }, [strandKey, litKey]);
   return (
     <div
       data-strand-fade=""
@@ -753,6 +762,18 @@ function StrandFade({ strandKey, children }: { strandKey: string; children: Reac
   );
 }
 
+/** Does this entry land on the composer? (add hash, new hash, ?next.) */
+function landingWantsComposer(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return (
+    window.location.hash === "#" + "add" ||
+    window.location.hash === "#" + "new" ||
+    new URLSearchParams(window.location.search).has("next")
+  );
+}
+
 function FullThread({ thread }: { thread: Thread }) {
   const client = useClient();
   const sound = useSoundOptional();
@@ -761,6 +782,9 @@ function FullThread({ thread }: { thread: Thread }) {
   /* The knot sheet stays mounted while open even after knotting makes
      canKnot false, so its delayed close (and sheet.close) can land. */
   const [knotOpen, setKnotOpen] = useState(false);
+  /* The knot dialog tree mounts on first intent (perf-nav F8): a
+     reader who never knots never pays for the sheet. */
+  const [knotMounted, setKnotMounted] = useState(false);
   const articleRef = useRef<HTMLElement | null>(null);
   /* What was new when I entered this thread, frozen for the visit: the
      entry effect below then marks the thread read, so the rule and the
@@ -830,6 +854,26 @@ function FullThread({ thread }: { thread: Thread }) {
      composer (ST3 owns publish targeting; see the seam note at the
      composer below). Cleared on revisit and by its cancel. */
   const [strandTarget, setStrandTarget] = useState<string | null>(null);
+  /* The composer mounts after first paint (perf-nav F8), unless this
+     entry lands on it: add-hash, new-hash and ?next arrivals (F11) ask
+     for it at once, hash changes while here ask again, and starting
+     a strand asks below. The check reads window.location, never the
+     prerender (guarded), so a plain read mounts only when scrolled
+     near or the browser idles. */
+  const [composerWanted, setComposerWanted] = useState<boolean>(landingWantsComposer);
+  useEffect(() => {
+    const ask = () => {
+      if (landingWantsComposer()) {
+        setComposerWanted(true);
+      }
+    };
+    window.addEventListener("hashchange", ask);
+    window.addEventListener("popstate", ask);
+    return () => {
+      window.removeEventListener("hashchange", ask);
+      window.removeEventListener("popstate", ask);
+    };
+  }, []);
 
   /* Opening a thread lifts a fresh sheet (docs/SOUND.md). Keyed on the
      pathname rather than mount: the router cache keeps a visited thread
@@ -865,13 +909,32 @@ function FullThread({ thread }: { thread: Thread }) {
       window.removeEventListener("popstate", revisit);
     };
   }, []);
+  /* The play is deferred one tick out of the navigation commit
+     (perf-nav F9): with sound on, the first play builds the audio
+     graph synchronously, and that work must never hold the thread's
+     first paint. A tick of audio lag is inaudible under the open. */
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (openTimerRef.current !== null) {
+        clearTimeout(openTimerRef.current);
+        openTimerRef.current = null;
+      }
+    };
+  }, []);
   useEffect(() => {
     const path = window.location.pathname;
     if (openedRef.current === path) {
       return;
     }
     openedRef.current = path;
-    sound?.play("thread.open");
+    if (sound === null || sound === undefined) {
+      return;
+    }
+    openTimerRef.current = setTimeout(() => {
+      openTimerRef.current = null;
+      sound.play("thread.open");
+    }, 0);
   });
   const visible = visibleStitches(thread, me);
   /* Strands (ST2): the reading column is one strand path. The URL
@@ -939,14 +1002,37 @@ function FullThread({ thread }: { thread: Thread }) {
       document.getElementById("thread-writing")?.scrollIntoView?.({ block: "start" });
     });
   };
+  const composerFocusPendingRef = useRef(false);
   const handleStartStrand = (stitch: Stitch) => {
     setStrandTarget(stitch.id);
-    requestAnimationFrame(() => {
-      const root = document.getElementById("add");
-      root?.scrollIntoView?.({ block: "center" });
-      root?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true });
-    });
+    setComposerWanted(true);
+    composerFocusPendingRef.current = true;
   };
+  /* The strand-start focus (F11): lands once the lazily mounted
+     composer stands, retrying per frame until its textarea exists. */
+  useEffect(() => {
+    if (!composerFocusPendingRef.current) {
+      return;
+    }
+    let frame = 0;
+    let tries = 0;
+    const attempt = () => {
+      const root = document.getElementById("add");
+      const area = root?.querySelector<HTMLTextAreaElement>("textarea");
+      if (area !== null && area !== undefined) {
+        composerFocusPendingRef.current = false;
+        root?.scrollIntoView?.({ block: "center" });
+        area.focus({ preventScroll: true });
+        return;
+      }
+      if (tries < 20) {
+        tries += 1;
+        frame = requestAnimationFrame(attempt);
+      }
+    };
+    frame = requestAnimationFrame(attempt);
+    return () => cancelAnimationFrame(frame);
+  }, [composerWanted, strandTarget]);
   const forkIndex = split ? forkIndexOf(views) : null;
   const forkSlot = split ? (
     <ForkChooser tabs={forkTabs(views)} activeEndId={activeEndId ?? ""} onPick={pickFromChooser} />
@@ -1082,10 +1168,10 @@ function FullThread({ thread }: { thread: Thread }) {
 
   return (
     <article ref={articleRef} {...threadLangAttrs(thread)}>
-      <Link href="/" className={quietLink}>
+      <IntentLink href="/" className={quietLink}>
         <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
         back to all threads
-      </Link>
+      </IntentLink>
 
       <div className="mt-8">
         {/* The daily-line naming stands beside the head below (F10),
@@ -1178,14 +1264,16 @@ function FullThread({ thread }: { thread: Thread }) {
       {coarsePointer ? null : (
         <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">{actionRow}</div>
       )}
-      <ShareButton
-        thread={thread}
-        me={me}
-        open={shareOpen}
-        onOpenChange={handleShareOpenChange}
-        hideTrigger
-        justKnotted={justKnotted}
-      />
+      {shareOpen || justKnotted ? (
+        <ShareButton
+          thread={thread}
+          me={me}
+          open={shareOpen}
+          onOpenChange={handleShareOpenChange}
+          hideTrigger
+          justKnotted={justKnotted}
+        />
+      ) : null}
 
       {canKnot(thread, me, split ? (activeEndId ?? undefined) : undefined) || knotOpen ? (
         <div className="mt-8 flex items-center gap-x-6 border-t border-rule pt-5">
@@ -1195,20 +1283,32 @@ function FullThread({ thread }: { thread: Thread }) {
               : "you opened this thread. knot it when it feels complete."}
           </p>
           <div className="shrink-0">
-            <KnotButton
-            thread={thread}
-            open={knotOpen}
-            onOpenChange={setKnotOpen}
-            onKnotted={() => {
-              /* The slip is offered when the thread completes; knotting
-                 one strand of several leaves the others open. */
-              if (!split) {
-                setJustKnotted(true);
-                setShareOpen(true);
-              }
-            }}
-            endStitchId={split ? activeEndId : null}
-            />
+            {knotMounted ? (
+              <KnotButton
+                thread={thread}
+                open={knotOpen}
+                onOpenChange={setKnotOpen}
+                onKnotted={() => {
+                  /* The slip is offered when the thread completes; knotting
+                     one strand of several leaves the others open. */
+                  if (!split) {
+                    setJustKnotted(true);
+                    setShareOpen(true);
+                  }
+                }}
+                endStitchId={split ? activeEndId : null}
+              />
+            ) : (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setKnotMounted(true);
+                  setKnotOpen(true);
+                }}
+              >
+                knot it
+              </Button>
+            )}
           </div>
         </div>
       ) : null}
@@ -1228,12 +1328,17 @@ function FullThread({ thread }: { thread: Thread }) {
                 </Button>
               </p>
             ) : null}
-            <StitchComposer
-              thread={composerThread}
-              strandTargetId={strandTarget}
-              onStrandPublished={() => setStrandTarget(null)}
-              onCollisionChange={handleCollisionChange}
-            />
+            <DeferredMount
+              when={composerWanted}
+              placeholder={<div data-composer-shell="" aria-hidden="true" className="min-h-40" />}
+            >
+              <StitchComposer
+                thread={composerThread}
+                strandTargetId={strandTarget}
+                onStrandPublished={() => setStrandTarget(null)}
+                onCollisionChange={handleCollisionChange}
+              />
+            </DeferredMount>
           </>
         )}
       </div>

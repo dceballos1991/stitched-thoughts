@@ -196,15 +196,13 @@ function PreferencesForm({
         letters.
       </Text>
       <Text variant="meta" className="text-ink-soft">
-        letters reach your inbox only where you tick them here. nothing sends
-        by default, and no letter quotes a stitch — the line letter carries
-        today&apos;s line only.
+        letters reach your inbox only where you tick them here.
       </Text>
 
       <div className="flex flex-col gap-3">
         <StreamRow
           label="today's line letter."
-          description="today's line, in your inbox. weekly is the gentle default; daily is one tap more."
+          description="today's line, in your inbox."
           checked={draft.lineCadence !== "off"}
           onChecked={(next) =>
             patch(
@@ -258,8 +256,7 @@ function PreferencesForm({
               ))}
             </SegmentedControl>
             <Text variant="meta" className="text-ink-faint">
-              in the timezone on your page, even when you travel. nothing
-              sends between 21:00 and 07:00.
+              in the timezone on your page. nothing sends between 21:00 and 07:00.
             </Text>
             {needsWindow ? (
               <Text variant="meta" className="text-ink-soft">
@@ -272,25 +269,25 @@ function PreferencesForm({
 
       <StreamRow
         label="a thread you are in moved."
-        description="at most one letter a day, carrying the memory of your bell since you last read. no words from the thread ride along."
+        description="at most one a day. no words from the thread ride along."
         checked={draft.digest}
         onChecked={(next) => patch({ digest: next })}
       />
       <StreamRow
         label="you were invited to add a stitch."
-        description="one quiet prompt, two days after an invite you have not opened. never repeated."
+        description="one quiet prompt, two days after an invite you did not open."
         checked={draft.invites}
         onChecked={(next) => patch({ invites: next })}
       />
       <StreamRow
         label="your month, bound."
-        description="at month end, a link to your page. nothing is attached."
+        description="at month end, a link to your page."
         checked={draft.boundMonth}
         onChecked={(next) => patch({ boundMonth: next })}
       />
       <StreamRow
         label="product notes."
-        description="rare and plain, when something material changes. at most quarterly."
+        description="rare and plain, at most quarterly."
         checked={draft.productNotes}
         onChecked={(next) => patch({ productNotes: next })}
       />
@@ -298,8 +295,8 @@ function PreferencesForm({
       <div className="flex flex-col gap-3">
         <Text variant="meta" className="text-ink-soft">
           {paused
-            ? `letters are paused until ${draft.pausedUntil}. pausing is not withdrawing consent — your ticks stay as they are.`
-            : "resting letters does not withdraw consent. your ticks stay as they are."}
+            ? `letters are paused until ${draft.pausedUntil}. your ticks stay as they are.`
+            : "resting letters keeps your ticks as they are."}
         </Text>
         <div>
           {paused ? (
@@ -325,9 +322,7 @@ function PreferencesForm({
       </div>
 
       <Text variant="meta" className="text-ink-faint">
-        withdrawing is just as easy: untick here, use the link in any
-        letter&apos;s footer, or the one-click unsubscribe in your inbox.
-        none of them asks you to sign in.
+        untick here, or use the link in any letter&apos;s footer.
       </Text>
 
       <div>

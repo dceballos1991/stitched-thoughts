@@ -10,6 +10,7 @@ import {
   NOINDEX_ROBOTS,
   resolveRequestIndexing,
 } from "@/lib/seo/indexing";
+import { TagShell } from "@/features/reading/shells";
 import { TagPage } from "./tag-page";
 
 type Params = Promise<{ tag: string }>;
@@ -150,7 +151,7 @@ async function ResolvedTag({ params }: { params: Params }) {
 // the hole request-time instead of erroring on the clock read.
 export default function TagRoute({ params }: { params: Params }) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<TagShell />}>
       <ResolvedTag params={params} />
     </Suspense>
   );

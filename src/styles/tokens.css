@@ -140,11 +140,20 @@
 
   --container-column: 38rem;
   --container-sheet: 30rem;
+  /* the garden session timer keeps its m:ss width while digits roll */
+  --min-width-garden-clock: 5ch;
+
+  /* Dimmed stale search rows while a revalidation is pending (perf item 4). */
+  --opacity-stale: 0.45;
 
   --ease-ink: cubic-bezier(0.22, 0.61, 0.36, 1);
   --duration-quick: 140ms;
   --duration-calm: 260ms;
   --duration-slow: 520ms;
+  /* Sheets, menus and popovers (perf-nav P6): open within 150 ms and
+     close within 120 ms, so one 120 ms settle serves both directions
+     and no animation ever delays the content inside. */
+  --duration-overlay: 120ms;
 
   --animate-toast-progress: toast-progress var(--toast-duration, 5000ms) linear forwards;
   @keyframes toast-progress {

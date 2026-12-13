@@ -1,4 +1,5 @@
 export { cx } from "./cx";
+export { IntentLink, type IntentLinkProps } from "./intent-link";
 export {
   Checkbox,
   CheckboxIndicator,

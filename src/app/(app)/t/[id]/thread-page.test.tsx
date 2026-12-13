@@ -110,10 +110,27 @@ beforeAll(() => {
 });
 
 describe("ThreadPage readiness", () => {
-  it("stands in the loading line before the thread loads instead of 404ing a missing thread", () => {
+  it("stands in the thread shell before the thread loads instead of 404ing a missing thread", () => {
     renderPage(makeState({ ready: false, threads: [] }), "created-this-session");
-    expect(screen.getByText("loading.")).toBeTruthy();
+    expect(document.querySelector('[data-shell="thread"]')).toBeTruthy();
+    expect(screen.queryByText("loading.")).toBeNull();
     expect(screen.queryByText(/isn't here/)).toBeNull();
+  });
+
+  it("renders from the snapshot without a loading line while the hook fetch is still pending (perf-nav P2)", () => {
+    const client = makeFakeStitchedClient(makeState({ ready: false }));
+    client.fetchThread = () => new Promise<Thread | null>(() => {});
+    render(
+      <StitchedProvider client={client}>
+        <Toaster>
+          <ThreadPage id="t-1" />
+        </Toaster>
+      </StitchedProvider>,
+    );
+    expect(screen.getByRole("heading", { name: "A ready thread" })).toBeTruthy();
+    expect(screen.getByText("Words that are here.")).toBeTruthy();
+    expect(screen.queryByText("loading.")).toBeNull();
+    expect(document.querySelector('[data-shell="thread"]')).toBeNull();
   });
 
   it("404s once loaded when the thread is truly absent, titled for the thread not-found", async () => {
