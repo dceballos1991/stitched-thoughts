@@ -105,6 +105,28 @@ describe("final border additions: herb, umbel, seed head", () => {
     expect(JSON.stringify(sibling.parts)).not.toBe(JSON.stringify(herb.parts));
   });
 
+  it("chains herb turtle steps into path-length stems, no per-step fragments", () => {
+    // garden-tall regression: per-step stem fragments each took the
+    // growth budget's partial reveal, leaving a bare gap at every
+    // joint while growing (a dashed stem at tall heights). The main
+    // stem is now one chained part.
+    const herb = growBorderPlant("light");
+    const stems = herb.parts.filter((p) => p.type === "stem");
+    const main = stems.filter((p) => p.type === "stem" && p.points.length >= 7);
+    expect(main.length).toBeGreaterThanOrEqual(1);
+    // chained stems connect end to end: every point after the first
+    // pair continues from the previous point (no jumps between paths)
+    for (const part of stems) {
+      if (part.type !== "stem") continue;
+      for (let i = 2; i < part.points.length; i += 1) {
+        const prev = part.points[i - 1] as [number, number];
+        const cur = part.points[i] as [number, number];
+        expect(Number.isFinite(cur[0]) && Number.isFinite(cur[1])).toBe(true);
+        expect(Math.hypot(cur[0] - prev[0], cur[1] - prev[1])).toBeLessThan(0.6);
+      }
+    }
+  });
+
   it("carries umbels on long nouns and rare flower nouns", () => {
     expect(speciesForWord("everything")).toBe("umbel");
     expect(speciesForWord("window")).toBe("umbel");

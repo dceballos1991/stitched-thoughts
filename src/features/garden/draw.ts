@@ -1025,6 +1025,7 @@ function drawBrushStem(
   cheap: boolean,
   fadeTop = 0,
   fadeHeight = 0,
+  widthScale = 1,
 ): void {
   if (pts.length < 2 || stemLp <= 0) {
     return;
@@ -1085,7 +1086,7 @@ function drawBrushStem(
     }
     const halfAt = (t: number): number => {
       const pool = 1 + 0.1 * Math.exp(-t * 5.5);
-      return Math.max(0.35, wUnits * unitPx * look.stemWidth * 0.5 * (1 - t * look.taper) * pool);
+      return Math.max(0.35, wUnits * unitPx * widthScale * look.stemWidth * 0.5 * (1 - t * look.taper) * pool);
     };
     let wMul = 1;
     let a = Math.min(0.92, alpha * look.stemAlpha);
@@ -1156,7 +1157,10 @@ function drawGrownVector(
   // garden-tall: stems and nodes stretch vertically; leaf bodies
   // stretch less (below), so tall plants keep leaf-shaped leaves.
   const sy = (_u: number, v: number) => y - v * unitPx * stretchY;
-  const leafStretch = 1 + (stretchY - 1) * 0.45;
+  const leafStretch = 1 + (stretchY - 1) * 0.62;
+  // Tall plants carry a larger unit; stem ink width stays at the old
+  // pixel weight so a 4x stem does not become a 4x-thick stem.
+  const stemWScale = fadeTop > 0 ? Math.min(1, 110 / Math.max(1, unitPx)) : 1;
   const fadeAt = (vUnits: number): number =>
     grown.height > 0 ? heightFadeFor(vUnits / grown.height, fadeTop) : 1;
   const isFlower =
@@ -1185,7 +1189,7 @@ function drawGrownVector(
         // stems lead the growth: the tip arrives well before the leaves
         const stemLp = growth >= 1 ? 1 : clamp01(growth * 1.35 - part.order * 0.25);
         void lp;
-        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp, look, cheap, fadeTop, grown.height);
+        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp, look, cheap, fadeTop, grown.height, stemWScale);
         break;
       }
       case "leaf":
