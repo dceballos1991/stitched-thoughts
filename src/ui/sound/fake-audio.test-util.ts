@@ -20,6 +20,9 @@ class FakeNode {
   Q = new FakeParam();
   pan = new FakeParam();
   playbackRate = new FakeParam();
+  detune = new FakeParam();
+  delayTime = new FakeParam();
+  onended: (() => void) | null = null;
   threshold = new FakeParam();
   knee = new FakeParam();
   ratio = new FakeParam();
@@ -73,6 +76,9 @@ export class FakeAudioContext {
     return new FakeNode();
   }
   createOscillator(): FakeNode {
+    return new FakeNode();
+  }
+  createDelay(): FakeNode {
     return new FakeNode();
   }
   createBuffer(channels: number, length: number, sampleRate: number): FakeBuffer {

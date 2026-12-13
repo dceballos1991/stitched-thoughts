@@ -1112,8 +1112,9 @@ function FullThread({ thread }: { thread: Thread }) {
     setDiagramOpen(diagramIsOpen);
     replaceStrandParam(endId);
   };
-  /* "skip to the writing." (ruling R4): fold without choosing — no
-     ?s= is written, the default strand keeps reading below. */
+  /* "skip to the writing.": fold without choosing — no ?s= is
+     written, and the default strand (selected on arrival, see
+     below) keeps reading below, lit on the folded strip. */
   const skipToWriting = () => {
     setDiagramOpen(false);
     requestAnimationFrame(() => {
@@ -1330,14 +1331,17 @@ function FullThread({ thread }: { thread: Thread }) {
       {split ? (
         diagramIsOpen ? (
           <div className="mt-6" data-strand-diagram="">
-            {/* Arrives unpicked (ruling R4): until a ?s= names a
-                strand, no ending is elevated or lit as chosen. The
-                default strand still reads below the drawing. */}
+            {/* Arrives with the default strand selected (new ruling,
+                superseding R4's unpicked arrival): the strand whose
+                writing shows below is lit on the map and pressed in
+                the endings list, so map and list always agree. A
+                ?s= arrival selects that strand instead (folded to
+                the strip below, which carries the same pick). */}
             <ThreadDiagram
               key={visitKey}
               strands={diagram.strands}
               hands={diagram.hands}
-              activeEndId={paramValid !== null ? activeEndId : null}
+              activeEndId={activeEndId}
               onPick={pickFromDiagram}
               variant="full"
               onSkip={skipToWriting}

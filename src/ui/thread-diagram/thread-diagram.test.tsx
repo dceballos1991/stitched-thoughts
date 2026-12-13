@@ -242,7 +242,7 @@ describe("ThreadDiagram full", () => {
         <ThreadDiagram strands={threeStrands()} hands={hands} activeEndId={null} onPick={onPick} />
       </FakeSoundProvider>,
     );
-    // The growth begins a beat after the map is seen, plucking per level.
+    // The growth begins a beat after the map is seen, with one pad.
     await waitFor(() => expect(fake.count("strand.draw")).toBeGreaterThanOrEqual(1));
     fireEvent.click(screen.getByLabelText(/read the strand ending In spring/));
     expect(onPick).toHaveBeenCalledWith("h");
@@ -252,7 +252,9 @@ describe("ThreadDiagram full", () => {
     });
     const drawPlays = fake.plays.filter((play) => play.name === "strand.draw");
     expect(drawPlays.length).toBeGreaterThanOrEqual(1);
-    expect(drawPlays[0]).toEqual({ name: "strand.draw", opts: { step: 0 } });
+    const padMs = drawPlays[0]?.opts?.durationMs ?? 0;
+    expect(padMs).toBeGreaterThanOrEqual(1800);
+    expect(padMs).toBeLessThanOrEqual(2400);
   });
 
   it("ties the knotted strand's tassel and leaves the open ones loose", () => {
@@ -409,12 +411,21 @@ describe("ThreadDiagram draw-on growth", () => {
     expect(container.querySelectorAll("[data-draw-on-segment]")).toHaveLength(11);
     expect(first?.getAttribute("stroke-dashoffset")).toBe("100");
     expect(container.querySelector('[data-stitch-dot="c"]')?.getAttribute("class")).toContain("opacity-0");
+    // Organic growth styles: eased (not linear) segments, dots still
+    // scaled to nothing before their bloom.
+    const segStyle = (first as unknown as HTMLElement | null)?.style;
+    expect(segStyle?.transitionTimingFunction).toContain("cubic-bezier");
+    expect(segStyle?.transitionTimingFunction).not.toContain("linear");
+    const dotStyle = (
+      container.querySelector('[data-stitch-dot="c"]') as unknown as HTMLElement | null
+    )?.style;
+    expect(dotStyle?.transform).toContain("scale(0)");
     await waitFor(() => {
       expect(container.querySelector('[data-diagram-segment="b"]')?.getAttribute("stroke-dashoffset")).toBe("0");
     });
   });
 
-  it("plucks one strand.draw per growth level on open when sound is on, and not again on a strand switch", async () => {
+  it("plays one rising pad for the whole growth on open when sound is on, and not again on a strand switch", async () => {
     const fake = makeFakeSound();
     const view = render(
       <FakeSoundProvider api={fake.api}>
@@ -423,11 +434,12 @@ describe("ThreadDiagram draw-on growth", () => {
     );
     // Silent until the growth actually begins (a beat after it is seen).
     expect(fake.count("strand.draw")).toBe(0);
-    await waitFor(() => expect(fake.count("strand.draw")).toBeGreaterThanOrEqual(1));
-    // twoStrands grows 3 levels deep: plucks walk steps 0,2,4,6.
-    await waitFor(() => expect(fake.count("strand.draw")).toBe(4), { timeout: 3000 });
-    const steps = fake.plays.filter((play) => play.name === "strand.draw").map((play) => play.opts?.step);
-    expect(steps).toEqual([0, 2, 4, 6]);
+    await waitFor(() => expect(fake.count("strand.draw")).toBe(1));
+    // The pad rises across the growth's total (1.8–2.4 s by depth).
+    const pad = fake.plays.find((play) => play.name === "strand.draw");
+    const padMs = pad?.opts?.durationMs ?? 0;
+    expect(padMs).toBeGreaterThanOrEqual(1800);
+    expect(padMs).toBeLessThanOrEqual(2400);
     view.rerender(
       <FakeSoundProvider api={fake.api}>
         <ThreadDiagram strands={twoStrands()} hands={hands} activeEndId="s5" onPick={() => undefined} />
@@ -436,7 +448,7 @@ describe("ThreadDiagram draw-on growth", () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-lit-path="s5"]')).not.toBeNull();
     });
-    expect(fake.count("strand.draw")).toBe(4);
+    expect(fake.count("strand.draw")).toBe(1);
   });
 
   it("does not replay the growth or its sound when the same strands remount (unfold)", async () => {
