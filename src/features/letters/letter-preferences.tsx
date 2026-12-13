@@ -173,7 +173,7 @@ function PreferencesForm({
               type="button"
               variant="quiet"
               size="sm"
-              glyph="arrow-right"
+
               className="-ml-3"
               onClick={() => setAttempt((n) => n + 1)}
             >
@@ -301,9 +301,9 @@ function PreferencesForm({
           {paused ? (
             <Button
               type="button"
-              variant="muted"
+              variant="quiet"
               size="sm"
-              glyph="arrow-right"
+
               className="-ml-3"
               onClick={() => patch({ pausedUntil: null })}
             >
@@ -312,9 +312,9 @@ function PreferencesForm({
           ) : (
             <Button
               type="button"
-              variant="muted"
+              variant="quiet"
               size="sm"
-              glyph="pause"
+
               className="-ml-3"
               onClick={() => patch({ pausedUntil: pauseForAMonth(new Date()) })}
             >

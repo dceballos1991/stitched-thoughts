@@ -13,7 +13,6 @@ import {
 } from "@ui-sdk/react/drawer";
 import type { ButtonSize, ButtonVariant } from "./button";
 import { buttonClassName } from "./button";
-import { Glyph, type GlyphName } from "./glyph";
 import { cx } from "./cx";
 import { useRegisterOverlayOpen } from "./overlay-open";
 import { useSheetSound } from "./sound/use-sheet-sound";
@@ -27,13 +26,11 @@ export type DrawerHandleProps = Omit<ComponentProps<typeof SdkDrawerHandle>, "cl
 export type DrawerTriggerProps = Omit<ComponentProps<typeof SdkDrawerTrigger>, "className"> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  glyph?: GlyphName;
   className?: string;
 };
 export type DrawerCloseProps = Omit<ComponentProps<typeof SdkDrawerClose>, "className"> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  glyph?: GlyphName;
   className?: string;
 };
 
@@ -56,24 +53,15 @@ export function Drawer(props: DrawerProps) {
   return <SdkDrawer {...props} onOpenChange={onOpenChange as DrawerProps["onOpenChange"]} />;
 }
 
-export function DrawerTrigger({ variant = "secondary", size = "md", glyph, className, render, children, ...props }: DrawerTriggerProps) {
+export function DrawerTrigger({ variant = "secondary", size = "md", className, render, children, ...props }: DrawerTriggerProps) {
   /* A render element owns its styling; never stack button classes on it (code#4). */
-  const content =
-    glyph !== undefined && !render && typeof children !== "function" ? (
-      <>
-        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
-        {children}
-      </>
-    ) : (
-      children
-    );
   return (
     <SdkDrawerTrigger
       {...props}
       render={render}
-      className={render ? className : buttonClassName(variant, size, className, glyph !== undefined)}
+      className={render ? className : buttonClassName(variant, size, className)}
     >
-      {content}
+      {children}
     </SdkDrawerTrigger>
   );
 }
@@ -121,23 +109,14 @@ export function DrawerDescription({ className, ...props }: DrawerDescriptionProp
   );
 }
 
-export function DrawerClose({ variant = "secondary", size = "md", glyph, className, render, children, ...props }: DrawerCloseProps) {
-  const content =
-    glyph !== undefined && !render && typeof children !== "function" ? (
-      <>
-        <Glyph name={glyph} className={variant === "moment" ? "text-seal" : undefined} />
-        {children}
-      </>
-    ) : (
-      children
-    );
+export function DrawerClose({ variant = "secondary", size = "md", className, render, children, ...props }: DrawerCloseProps) {
   return (
     <SdkDrawerClose
       {...props}
       render={render}
-      className={render ? className : buttonClassName(variant, size, className, glyph !== undefined)}
+      className={render ? className : buttonClassName(variant, size, className)}
     >
-      {content}
+      {children}
     </SdkDrawerClose>
   );
 }

@@ -378,7 +378,7 @@ function NotificationList({
       </ul>
       {nextCursor !== null ? (
         <div className="flex justify-center">
-          <Button type="button" variant="muted" size="sm" glyph="chevron-down" onClick={() => void loadMore()}>
+          <Button type="button" variant="quiet" size="sm" onClick={() => void loadMore()}>
             more.
           </Button>
         </div>
@@ -680,7 +680,7 @@ export function AppHeader(): ReactNode {
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
             <SearchEntry />
             <SoundToggle />
-            <Button variant="quiet" glyph="arrow-right" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
+            <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
               sign in
             </Button>
           </div>

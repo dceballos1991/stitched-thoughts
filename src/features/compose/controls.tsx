@@ -17,8 +17,8 @@ import { KnotMark } from "@/features/reading/knot-mark";
 import { dailyShareText } from "@/features/share/daily-share";
 import {
   Button,
-  Glyph,
   cx,
+  inlineLinkClassName,
   ResponsiveDialog,
   ResponsiveDialogClose,
   ResponsiveDialogContent,
@@ -199,7 +199,7 @@ export function resolveSignature(
  */
 export function ClearButton({ onClear }: { onClear: () => void }) {
   return (
-    <Button type="button" variant="muted" size="sm" glyph="x" className="-mx-3" onClick={onClear}>
+    <Button type="button" variant="quiet" size="sm" className="-mx-3" onClick={onClear}>
       {CLEAR_COPY}
     </Button>
   );
@@ -287,7 +287,7 @@ export function SecondReadOffer({
   }
   return (
     <p className="font-mono text-meta text-ink-soft">
-      <Button type="button" variant="muted" size="sm" glyph="arrow-right" className="-ml-3" disabled={busy} onClick={onAsk}>
+      <Button type="button" variant="quiet" size="sm" className="-ml-3" disabled={busy} onClick={onAsk}>
         {SECOND_READ_OFFER_COPY}
       </Button>
     </p>
@@ -571,7 +571,7 @@ export function SeedInsert({
       >
         <SeedWord seed={seed} className="shrink-0 font-mono text-meta text-ink-soft" />
       </span>
-      <Button type="button" variant="secondary" size="sm" glyph="plus" className="shrink-0 whitespace-nowrap" onClick={onUseSeed}>
+      <Button type="button" variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onUseSeed}>
         use seed
       </Button>
     </div>
@@ -599,16 +599,12 @@ export function SeedWord({ seed, className }: { seed: string; className?: string
     <>
       <button
         type="button"
-        className={cx(
-          "inline-flex cursor-pointer items-center gap-1.5 transition-colors duration-quick ease-ink hover:text-ink active:text-ink pointer-coarse:min-h-11",
-          className,
-        )}
+        className={cx(inlineLinkClassName("pointer-coarse:min-h-11"), className)}
         aria-expanded={open}
         aria-controls={glossId}
         aria-label={`the seed ${seed}, ${open ? "hide its meaning" : "show its meaning"}`}
         onClick={() => setOpen((value) => !value)}
       >
-        <Glyph name="chevron-down" />
         {seed}
       </button>
       {open ? (
@@ -814,8 +810,8 @@ export function DailyShareSheet({
           )}
         </div>
         <div className="flex items-center justify-end gap-3">
-          <ResponsiveDialogClose variant="muted" glyph="x">close</ResponsiveDialogClose>
-          <Button type="button" variant="primary" glyph="copy" onClick={() => void copy()}>
+          <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
+          <Button type="button" variant="primary" onClick={() => void copy()}>
             copy
           </Button>
         </div>

@@ -23,12 +23,14 @@ import {
 } from "lucide-react";
 import { cx } from "./cx";
 
-/* btn-c (GLYPH-LED): every standalone text action leads with a small
-   purposeful glyph in the mono UI face. The glyph inherits the label's
-   ink tier (currentColor), sizes itself to the label (1.05em in
+/* Established symbols only (btn-redo): text actions carry no leading
+   glyph — the fine underline is the touch signal. A glyph remains
+   where it is the app's established symbol: the back arrow on back
+   links, menu-row icons, disclosure chevrons, the follow toggle's
+   state pair, icon-only buttons. The glyph inherits the label's ink
+   tier (currentColor), sizes itself to the label (1.05em in
    globals.css), and nudges toward its direction on press — see the
-   [data-glyph] rules in globals.css. Inline prose links never carry
-   one; their underline is the affordance. */
+   [data-glyph] rules in globals.css. */
 export type GlyphName =
   | "arrow-right"
   | "arrow-left"

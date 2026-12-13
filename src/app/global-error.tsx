@@ -39,7 +39,7 @@ export default function GlobalError({
           <p className="mt-6 text-ui">try again in a moment.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             {reset !== undefined ? (
-              <Button type="button" variant="secondary" glyph="arrow-right" onClick={reset}>
+              <Button type="button" variant="secondary" onClick={reset}>
                 try again
               </Button>
             ) : null}
