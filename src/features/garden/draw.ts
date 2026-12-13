@@ -75,8 +75,23 @@ function easeOutBack(p: number): number {
   return 1 + c3 * q * q * q + c1 * q * q;
 }
 
-/** Raw linear growth 0..1 over the plant's own 3–6 s; restored plants are grown. */
+/**
+ * Raw linear growth 0..1. Segment plants (wave 8) move `animFrom →
+ * animTo` over their segment window and hold at `animTo` between
+ * segments; legacy plants rise over their own `growDurationMs`.
+ * Restored plants (bornAt 0, no segment) are grown.
+ */
 export function rawGrowthOf(plant: Plant, now: number): number {
+  if (plant.animTo !== undefined) {
+    const from = plant.animFrom ?? plant.animTo;
+    const start = plant.animStartAt;
+    const dur = plant.animDurationMs ?? 0;
+    if (start === undefined || dur <= 0) {
+      return plant.animTo;
+    }
+    const p = clamp01((now - start) / dur);
+    return from + (plant.animTo - from) * p;
+  }
   if (plant.bornAt <= 0) {
     return 1;
   }
@@ -84,11 +99,24 @@ export function rawGrowthOf(plant: Plant, now: number): number {
 }
 
 /**
- * Growth 0..1 from the planting instant, eased in-out so the stages
- * (seedling, stem, leaves one by one, bud, bloom) spread across the
- * whole 3–6 s instead of bunching at the start.
+ * Growth 0..1, eased in-out so the stages (seedling, stem, leaves one
+ * by one, bud, bloom) spread across the whole rise instead of bunching
+ * at the start. Segment plants hold their stage between segments.
  */
 export function growthOf(plant: Plant, now: number): number {
+  if (plant.animTo !== undefined) {
+    const from = plant.animFrom ?? plant.animTo;
+    const start = plant.animStartAt;
+    const dur = plant.animDurationMs ?? 0;
+    if (start === undefined || dur <= 0) {
+      return plant.animTo;
+    }
+    if (now <= start) {
+      return from;
+    }
+    const p = clamp01((now - start) / dur);
+    return from + (plant.animTo - from) * easeInOutCubic(p);
+  }
   return easeInOutCubic(rawGrowthOf(plant, now));
 }
 
@@ -1561,7 +1589,15 @@ function drawLegacyPlant(
 
 /** True while anything is still growing or unfolding at `now`. */
 export function plantIsAnimating(plant: Plant, now: number): boolean {
-  if (plant.bornAt > 0 && now - plant.bornAt < growDurationMs(plant) + 60) {
+  if (plant.animStartAt !== undefined && plant.animDurationMs !== undefined) {
+    if (now < plant.animStartAt + plant.animDurationMs) {
+      return true;
+    }
+  } else if (
+    plant.animTo === undefined &&
+    plant.bornAt > 0 &&
+    now - plant.bornAt < growDurationMs(plant) + 60
+  ) {
     return true;
   }
   if (plant.openedAt !== null && plant.openedAt > 0 && now - plant.openedAt < OPEN_MS + 60) {
@@ -1722,7 +1758,13 @@ export function drawVinePlan(
   layout: WeaveLayout,
   totalWords: number,
   now: number,
-  opts: { instant?: boolean; cullTop?: number; cullBottom?: number } = {},
+  opts: {
+    instant?: boolean;
+    cullTop?: number;
+    cullBottom?: number;
+    /** paint only this vine index (chunked idle rendering) */
+    onlyVine?: number;
+  } = {},
 ): void {
   const vines = vinePlanMemo(layout);
   if (vines.length === 0) return;
@@ -1735,7 +1777,9 @@ export function drawVinePlan(
       ? Math.max(...vines.map((v) => (v.side === "left" ? layout.textLeft : sheetW - layout.textRight)))
       : 0;
   const small = gutterW < 44 * unit;
-  for (const vine of vines) {
+  for (let vineIndex = 0; vineIndex < vines.length; vineIndex += 1) {
+    if (opts.onlyVine !== undefined && vineIndex !== opts.onlyVine) continue;
+    const vine = vines[vineIndex] as VinePlant;
     const grownLines = opts.instant === true ? vine.maxLines : vineLinesGrown(vine, totalWords);
     const topY = vine.rootY - grownLines * layout.lh;
     if (opts.cullTop !== undefined && vine.rootY < opts.cullTop - 80) continue;

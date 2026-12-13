@@ -41,6 +41,21 @@ export type Plant = {
   species?: BorderSpeciesName;
   /** how many times this word was planted before: same species, varied detail */
   occurrence?: number;
+  /**
+   * Growth-scheduler segment (wave 8): the plant animates in staged
+   * segments (sprout, then grow steps) instead of one continuous rise.
+   * `animTo` is the held growth at rest; while a segment runs,
+   * `animFrom → animTo` eases from `animStartAt` over
+   * `animDurationMs`. Absent on restored plants (fully grown).
+   */
+  animFrom?: number;
+  animTo?: number;
+  animStartAt?: number;
+  animDurationMs?: number;
+  /** logical growth destination earned from typing, 0..1 (segments chase it) */
+  growthTarget?: number;
+  /** a pause asked this bud to bloom once it has grown enough */
+  bloomPending?: boolean;
 };
 
 export type BorderSpeciesName =
@@ -309,6 +324,55 @@ export function maturationOf(plant: Pick<Plant, "bornAt" | "seed">, now: number)
   return 1 - Math.pow(1 - p, 3);
 }
 
+/* ------------------------------------------------------------------ */
+/* Growth staging (wave 8): every number below is a hash of the        */
+/* plant's own seed, so the same words stage the same garden on        */
+/* every visit — timing never enters the final shape.                  */
+/* ------------------------------------------------------------------ */
+
+/** Growth a fresh sprout animates to before it waits for grow steps. */
+export function sproutTargetFor(kind: PlantKind): number {
+  return kind === "stone" || kind === "pebbles" ? 0.55 : 0.45;
+}
+
+/** One grow step: a stage of height, a leaf, a bud — never the whole plant. */
+export function growStepFor(plant: Pick<Plant, "seed">): number {
+  return 0.17 + (plant.seed % 4) * 0.025;
+}
+
+/** Tier an at-target grow adds (taller, fuller), capped where storage caps. */
+export function tierBoostFor(plant: Pick<Plant, "seed">): number {
+  return 0.07 + (plant.seed % 4) * 0.02;
+}
+
+/** Logical growth destination: earned target, else held, else grown. */
+export function targetOf(plant: Plant): number {
+  return plant.growthTarget ?? plant.animTo ?? 1;
+}
+
+/**
+ * One segment's duration: sprouts visibly unfurl over ~0.9–1.2 s;
+ * grow steps scale with their delta (~0.6–1.1 s). A plant still
+ * takes ~3–5 s to reach full form across its stages. Deterministic.
+ */
+export function segmentDurationMs(from: number, to: number, seed: number, sprout: boolean): number {
+  if (sprout) {
+    return 850 + (seed % 350);
+  }
+  const delta = Math.max(0, to - from);
+  return Math.round(550 + delta * 1500 + (seed % 220));
+}
+
+/** Organic stagger between animation starts (slot-frees plus this gap). */
+export function startGapMs(seed: number): number {
+  return 90 + (seed % 5) * 45;
+}
+
+/** Quiet delay before a young plant finishes growing on its own. */
+export function autoGrowDelayMs(seed: number): number {
+  return 1300 + (seed % 1700);
+}
+
 /** Maturation in three buckets, so cached bitmaps change shape only now and then. */
 export function maturationBucket(plant: Pick<Plant, "bornAt" | "seed">, now: number): number {
   const m = maturationOf(plant, now);
@@ -338,12 +402,7 @@ export const GARDEN_GROUND_DENSE = 16;
  * the spot a keystroke earned is already full, so the garden never
  * stops changing however long the session runs.
  */
-export function matureNearestPlant(
-  plants: Plant[],
-  line: number,
-  side: PlantSide,
-  now: number,
-): { plants: Plant[]; changed: boolean } {
+function pickGrowIndex(plants: Plant[], line: number, side: PlantSide): number {
   const suitable = (plant: Plant): boolean =>
     plant.kind !== "stone" && plant.kind !== "pebbles";
   const rank = (plant: Plant): [number, number, number] => [
@@ -360,6 +419,31 @@ export function matureNearestPlant(
       return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2];
     });
   const pick = candidates.find(({ plant }) => plant.tier < 1.82) ?? candidates[0];
+  return pick === undefined ? -1 : pick.index;
+}
+
+/**
+ * The plant a grow step would land on: same side first, then nearest
+ * line, deterministically. The scheduler grows this plant (in place)
+ * instead of copying the array the way `matureNearestPlant` does.
+ */
+export function nearestGrowPlant(
+  plants: Plant[],
+  line: number,
+  side: PlantSide,
+): Plant | undefined {
+  const index = pickGrowIndex(plants, line, side);
+  return index < 0 ? undefined : plants[index];
+}
+
+export function matureNearestPlant(
+  plants: Plant[],
+  line: number,
+  side: PlantSide,
+  now: number,
+): { plants: Plant[]; changed: boolean } {
+  const pickIndex = pickGrowIndex(plants, line, side);
+  const pick = pickIndex < 0 ? undefined : { plant: plants[pickIndex] as Plant, index: pickIndex };
   if (pick === undefined) {
     return { plants, changed: false };
   }

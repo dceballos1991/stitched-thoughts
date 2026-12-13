@@ -6,6 +6,7 @@
 // in this browser's local storage. The session timer and word count
 // roll quietly beside the controls (W12).
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -30,14 +31,17 @@ import {
   drawDriftSeeds,
   drawPlant,
   drawVinePlan,
+  growthOf,
   plantBase,
   plantIsAnimating,
+  rawGrowthOf,
   type DriftSeed,
   type GardenGeom,
   type GardenPalette,
 } from "./draw";
 import { speciesForWord, wordFeatures } from "./grow/p8-border";
 import { drawWeavePlan, type WeaveLayout } from "./grow/weave";
+import { planVines } from "./grow/vines";
 import { readGardenFonts, readGardenPalette } from "./palette";
 import {
   paletteForFormat,
@@ -52,12 +56,14 @@ import {
   newGardenTimer,
 } from "./garden-timer";
 import { GardenClock } from "./garden-clock";
+import { GrowthScheduler, growthCapForWidth } from "./scheduler";
 import {
   GARDEN_GROUND_DENSE,
   firstLineAt,
   growDurationMs,
-  matureNearestPlant,
+  growStepFor,
   mulberry32,
+  nearestGrowPlant,
   narrowClusterSide,
   narrowKind,
   narrowMarginOpen,
@@ -76,11 +82,68 @@ import {
 
 const STORAGE_KEY = "st-garden";
 const PAUSE_OPEN_MS = 1050;
-const OPEN_STAGGER_MS = 240;
+/** Growth queue depth before coalescing sheds the oldest low-value sprouts. */
+const GROWTH_QUEUE_PHONE = 20;
+const GROWTH_QUEUE_DESKTOP = 30;
+
+/** Coalescing survival by kind: blooms and buds outrank plain sprouts. */
+function sproutPriorityFor(kind: Plant["kind"]): number {
+  if (kind === "flower" || kind === "bud") {
+    return 3;
+  }
+  if (kind === "seedhead" || kind === "stone" || kind === "pebbles") {
+    return 2;
+  }
+  return 1;
+}
+
+/** Bake signature: everything that would move settled ink on the sheet. */
+function bakeSigFor(geom: GardenGeom, dpr: number): string {
+  return `${geom.w}|${geom.textLeft}|${geom.textRight}|${geom.textTop}|${geom.lh}|${dpr}`;
+}
+
+/** Resize a bake canvas keeping its settled ink (sheet grew a line). */
+function ensureBakeCanvasSize(canvas: HTMLCanvasElement, w: number, h: number): void {
+  if (canvas.width === w && canvas.height === h) {
+    return;
+  }
+  if (canvas.width === 0 || canvas.height === 0) {
+    canvas.width = w;
+    canvas.height = h;
+    return;
+  }
+  const copy = document.createElement("canvas");
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  copy.getContext("2d")?.drawImage(canvas, 0, 0);
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext("2d")?.drawImage(copy, 0, 0);
+}
 /** Below this width the ground band carries the newest growth. */
 const NARROW_SHEET_CSS_PX = 640;
 
 type CaretLine = { line: number; frac: number; lh: number; bottom: number };
+
+/**
+ * Perf counters for the wave-8 harness (garden-perf): how many plants
+ * are mid-growth, how long the scheduler queue runs, and word-to-visible
+ * lags. Read live off `window.__gardenPerf`; kept permanently because
+ * the numbers are the regression test for fast typing.
+ */
+export type GardenPerfStats = {
+  animating: number;
+  maxAnimating: number;
+  queueLength: number;
+  plants: number;
+  lagSamples: number[];
+  drawMsMax: number;
+  inputMsMax: number;
+  weaveMsMax: number;
+  vineChunkMsMax: number;
+  bakeSliceMsMax: number;
+  layoutMsMax: number;
+};
 
 const subscribeNoop = () => () => {};
 
@@ -152,7 +215,6 @@ export function Garden() {
   const bakeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bakeIdsRef = useRef<Set<string>>(new Set());
   const bakeValidRef = useRef(false);
-  const bakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Animation pauses when the tab is hidden or the sheet is off-screen.
   const pausedRef = useRef(false);
   const sheetVisibleRef = useRef(true);
@@ -163,6 +225,92 @@ export function Garden() {
     lh: number;
     layout: WeaveLayout;
   } | null>(null);
+  const perfStatsRef = useRef<GardenPerfStats>({
+    animating: 0,
+    maxAnimating: 0,
+    queueLength: 0,
+    plants: 0,
+    lagSamples: [],
+    drawMsMax: 0,
+    inputMsMax: 0,
+    weaveMsMax: 0,
+    vineChunkMsMax: 0,
+    bakeSliceMsMax: 0,
+    layoutMsMax: 0,
+  });
+  // Word-earned plants awaiting their first visible growth, for the
+  // word-to-plant lag counters above.
+  const pendingVisibleRef = useRef(new Map<string, { at: number; plant: Plant }>());
+  // Growth scheduler (wave 8): typing enqueues SPROUT/GROW events into
+  // refs only — no React state per keystroke for garden growth.
+  const schedulerRef = useRef<GrowthScheduler | null>(null);
+  const plantsVersionRef = useRef(0);
+  const bakeSigRef = useRef<string | null>(null);
+  const wakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const layoutIdleRef = useRef(false);
+  const orderedCacheRef = useRef<{ key: string; ordered: Plant[] } | null>(null);
+  const basesCacheRef = useRef<{ key: string; bases: WeaveLayout["marginBases"] } | null>(null);
+  const lhCacheRef = useRef<{ width: number; lh: number } | null>(null);
+  const weaveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const weaveKeyRef = useRef<string | null>(null);
+  const vineKeyRef = useRef<string | null>(null);
+  const vineIdleRef = useRef(false);
+  const vineCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const weaveIdleRef = useRef(false);
+  const layoutVersionRef = useRef(0);
+  const bakeTaskRef = useRef(false);
+  const bakeCursorRef = useRef<{ index: number; ids: Set<string> } | null>(null);
+  const lastBakeMaintainRef = useRef(0);
+
+  useEffect(() => {
+    (window as unknown as { __gardenPerf?: GardenPerfStats }).__gardenPerf =
+      perfStatsRef.current;
+    return () => {
+      delete (window as unknown as { __gardenPerf?: GardenPerfStats }).__gardenPerf;
+    };
+  }, []);
+
+  /** Debounced quiet persist (this device only), shared by typing and growth. */
+  const saveSoon = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            text: textRef.current,
+            plants: plantsRef.current.map((plant) => ({
+              ...plant,
+              bornAt: 0,
+              openedAt: plant.openedAt === null ? null : 0,
+            })),
+          }),
+        );
+      } catch {
+        /* storage unavailable: the garden still grows for this visit */
+      }
+    }, 350);
+  }, []);
+
+  /** Yield heavy garden bookkeeping to idle time so typing never waits on it. */
+  const scheduleIdle = useCallback((task: () => void) => {
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (
+          callback: () => void,
+          options?: { timeout: number },
+        ) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === "function") {
+      ric.call(window, () => task(), { timeout: 800 });
+    } else {
+      setTimeout(task, 24);
+    }
+  }, []);
   const caretLineRef = useRef<number | null>(null);
 
   const words = text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
@@ -190,37 +338,13 @@ export function Garden() {
     return () => clearInterval(id);
   }, []);
 
-  // Persist quietly on this device only, debounced.
+  // Persist quietly on this device only, debounced. Growth completions
+  // also call saveSoon directly, so scheduler-only changes persist too.
   useEffect(() => {
-    if (!ready) {
-      return;
+    if (ready) {
+      saveSoon();
     }
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = setTimeout(() => {
-      try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            text: textRef.current,
-            plants: plantsRef.current.map((plant) => ({
-              ...plant,
-              bornAt: 0,
-              openedAt: plant.openedAt === null ? null : 0,
-            })),
-          }),
-        );
-      } catch {
-        /* storage unavailable: the garden still grows for this visit */
-      }
-    }, 350);
-    return () => {
-      if (saveTimerRef.current !== null) {
-        clearTimeout(saveTimerRef.current);
-      }
-    };
-  }, [ready, plants, text]);
+  }, [ready, plants, text, saveSoon]);
 
   /**
    * Word and line boxes for the weave planner, measured on the mirror
@@ -250,6 +374,7 @@ export function Garden() {
       ) {
         return cache.layout;
       }
+      const layoutStart = performance.now();
       mirror.textContent = "";
       const spans: HTMLSpanElement[] = [];
       for (const segment of value.split(/(\s+)/)) {
@@ -306,6 +431,11 @@ export function Garden() {
         sheetRight: sheetRect.width,
       };
       layoutCacheRef.current = { text: value, width: sheetRect.width, left: textLeft, lh, layout };
+      layoutVersionRef.current += 1;
+      const layoutMs = performance.now() - layoutStart;
+      if (layoutMs > perfStatsRef.current.layoutMsMax) {
+        perfStatsRef.current.layoutMsMax = layoutMs;
+      }
       return layout;
     },
     [],
@@ -316,7 +446,12 @@ export function Garden() {
     const area = document.getElementById("garden-write");
     if (area !== null) {
       const areaRect = area.getBoundingClientRect();
-      const lineHeight = Number.parseFloat(getComputedStyle(area).lineHeight) || 29.6;
+      let lineHeight =
+        lhCacheRef.current?.width === sheetRect.width ? lhCacheRef.current.lh : 0;
+      if (lineHeight <= 0) {
+        lineHeight = Number.parseFloat(getComputedStyle(area).lineHeight) || 29.6;
+        lhCacheRef.current = { width: sheetRect.width, lh: lineHeight };
+      }
       return {
         w: sheetRect.width,
         h: sheetRect.height,
@@ -340,6 +475,443 @@ export function Garden() {
     };
   }, []);
 
+  const plantLookup = useCallback(
+    (plantId: string): Plant | undefined =>
+      plantsRef.current.find((plant) => plant.id === plantId),
+    [],
+  );
+
+  /** Back-first paint order, cached per plant-set version and sliver state. */
+  const orderedForGeom = useCallback((geom: GardenGeom): Plant[] => {
+    const key = `${plantsVersionRef.current}|${geom.textLeft < 18}|${geom.w - geom.textRight < 18}`;
+    const hit = orderedCacheRef.current;
+    if (hit !== null && hit.key === key) {
+      return hit.ordered;
+    }
+    const footRank = (plant: Plant): number => {
+      const sliver =
+        (plant.side === "left" && geom.textLeft < 18) ||
+        (plant.side === "right" && geom.w - geom.textRight < 18);
+      return plant.side === "bottom" || plant.side === "ground" || sliver
+        ? 2 - (plant.seed % 3)
+        : 3;
+    };
+    const ordered = [...plantsRef.current].sort((a, b) => footRank(a) - footRank(b));
+    orderedCacheRef.current = { key, ordered };
+    return ordered;
+  }, []);
+
+  /**
+   * Lift one baked plant out of the settled layer so it can grow or
+   * breathe live again: clear its ink (and neighbours', restored by
+   * repainting the baked plants that intersect the clearing).
+   */
+  const repairBakeAround = useCallback(
+    (plant: Plant) => {
+      const bakeCanvas = bakeCanvasRef.current;
+      if (
+        !bakeValidRef.current ||
+        bakeCanvas === null ||
+        !bakeIdsRef.current.has(plant.id)
+      ) {
+        return;
+      }
+      const sheet = sheetRef.current;
+      if (sheet === null) {
+        return;
+      }
+      const sheetRect = sheet.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (
+        bakeCanvas.width !== Math.round(sheetRect.width * dpr) ||
+        bakeCanvas.height !== Math.round(sheetRect.height * dpr)
+      ) {
+        return;
+      }
+      const ctx = bakeCanvas.getContext("2d");
+      if (ctx === null) {
+        return;
+      }
+      if (paletteRef.current === null) {
+        paletteRef.current = readGardenPalette();
+      }
+      const palette = paletteRef.current;
+      const geom = sheetGeom(sheetRect);
+      const base = plantBase(plant, geom);
+      const r = 130 * geom.unit * plant.tier + 50;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(base.x - r, base.y - r * 1.4, r * 2, r * 2.4);
+      bakeIdsRef.current.delete(plant.id);
+      for (const other of plantsRef.current) {
+        if (other.id === plant.id || !bakeIdsRef.current.has(other.id)) {
+          continue;
+        }
+        const otherBase = plantBase(other, geom);
+        const otherR = 130 * geom.unit * other.tier + 50;
+        const intersects =
+          Math.abs(otherBase.x - base.x) < r + otherR &&
+          otherBase.y > base.y - r * 1.4 - otherR &&
+          otherBase.y < base.y + r + otherR;
+        if (intersects) {
+          drawPlant(ctx, palette, other, geom, Number.MAX_SAFE_INTEGER, false);
+        }
+      }
+    },
+    [sheetGeom],
+  );
+
+  const getScheduler = useCallback((): GrowthScheduler => {
+    let scheduler = schedulerRef.current;
+    if (scheduler === null) {
+      scheduler = new GrowthScheduler({
+        maxConcurrent: 3,
+        maxQueue: GROWTH_QUEUE_PHONE,
+      });
+      scheduler.onSproutStart = (plant) => {
+        gardenSound.onPlantsPlanted([plant]);
+      };
+      scheduler.onGrowStart = (plant, event) => {
+        if (event.bloom === true) {
+          gardenSound.onBudsOpened([plant]);
+        }
+        if (bakeIdsRef.current.has(plant.id)) {
+          repairBakeAround(plant);
+        }
+      };
+      scheduler.onDrop = (plantId) => {
+        plantsRef.current = plantsRef.current.filter((plant) => plant.id !== plantId);
+        pendingVisibleRef.current.delete(plantId);
+        plantsVersionRef.current += 1;
+      };
+      scheduler.onPlantGrown = () => saveSoon();
+      schedulerRef.current = scheduler;
+    }
+    return scheduler;
+  }, [gardenSound, repairBakeAround, saveSoon]);
+
+  /** Advance growth segments; cap and queue depth follow the sheet width. */
+  const tickScheduler = useCallback(
+    (now: number) => {
+      const scheduler = getScheduler();
+      const width = sheetRef.current?.clientWidth ?? 1024;
+      scheduler.setCap(growthCapForWidth(width));
+      scheduler.setMaxQueue(
+        width < NARROW_SHEET_CSS_PX ? GROWTH_QUEUE_PHONE : GROWTH_QUEUE_DESKTOP,
+      );
+      scheduler.setReducedMotion(reducedRef.current);
+      scheduler.tick(now, plantLookup);
+      perfStatsRef.current.queueLength = scheduler.queueLength;
+    },
+    [getScheduler, plantLookup],
+  );
+
+  /** Settled enough for the static bake: grown, matured, nothing pending. */
+  const settledForBake = useCallback(
+    (plant: Plant, now: number, scheduler: GrowthScheduler): boolean => {
+      if (scheduler.hasPendingFor(plant.id)) {
+        return false;
+      }
+      if (growthOf(plant, Number.MAX_SAFE_INTEGER) < 0.999) {
+        return false;
+      }
+      return plant.bornAt <= 0 || now - plant.bornAt > growDurationMs(plant) + 60_000;
+    },
+    [],
+  );
+
+  // The chunked bake rebuild lives below drawNow (it refreshes through
+  // it); queue/invalidate only poke it through this ref.
+  const bakeStepRef = useRef<(() => void) | null>(null);
+  const queueBakeRebuild = useCallback(() => {
+    if (bakeTaskRef.current) {
+      return;
+    }
+    bakeTaskRef.current = true;
+    bakeCursorRef.current = null;
+    scheduleIdle(() => bakeStepRef.current?.());
+  }, [scheduleIdle]);
+
+  /** Retire the bake (theme, resize, fresh sheet); it rebuilds on idle. */
+  const invalidateBake = useCallback(() => {
+    bakeValidRef.current = false;
+    bakeIdsRef.current.clear();
+    bakeSigRef.current = null;
+    bakeTaskRef.current = false;
+    queueBakeRebuild();
+  }, [queueBakeRebuild]);
+
+  /**
+   * Idle bake upkeep (about once a second): grow the bake canvas with
+   * the sheet, evict baked plants near the caret so they breathe live,
+   * and fold newly settled far plants into the static layer. Bounded
+   * by an 8 ms deadline slice.
+   */
+  const maintainBake = useCallback(
+    (now: number, geom: GardenGeom, targetW: number, targetH: number, dpr: number) => {
+      if (!bakeValidRef.current || now - lastBakeMaintainRef.current < 1000) {
+        return;
+      }
+      lastBakeMaintainRef.current = now;
+      const bakeCanvas = bakeCanvasRef.current;
+      if (bakeCanvas === null || bakeSigRef.current !== bakeSigFor(geom, dpr)) {
+        return;
+      }
+      ensureBakeCanvasSize(bakeCanvas, targetW, targetH);
+      const ctx = bakeCanvas.getContext("2d");
+      if (ctx === null) {
+        return;
+      }
+      if (paletteRef.current === null) {
+        paletteRef.current = readGardenPalette();
+      }
+      const palette = paletteRef.current;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const scheduler = getScheduler();
+      const caret = caretLineRef.current;
+      const deadline = performance.now() + 8;
+      if (caret !== null) {
+        const byId = new Map(plantsRef.current.map((plant) => [plant.id, plant]));
+        let repairs = 0;
+        for (const id of [...bakeIdsRef.current]) {
+          const plant = byId.get(id);
+          if (plant !== undefined && Math.abs(plant.line - caret) <= 8) {
+            repairBakeAround(plant);
+            repairs += 1;
+            if (repairs >= 3 || performance.now() > deadline) {
+              break;
+            }
+          }
+        }
+      }
+      const narrow = geom.w < NARROW_SHEET_CSS_PX;
+      for (const plant of plantsRef.current) {
+        if (performance.now() > deadline) {
+          break;
+        }
+        if (bakeIdsRef.current.has(plant.id)) {
+          continue;
+        }
+        if (narrow && plant.side === "ground") {
+          continue;
+        }
+        if (caret !== null && Math.abs(plant.line - caret) <= 8) {
+          continue;
+        }
+        if (!settledForBake(plant, now, scheduler)) {
+          continue;
+        }
+        drawPlant(ctx, palette, plant, geom, Number.MAX_SAFE_INTEGER, false);
+        bakeIdsRef.current.add(plant.id);
+      }
+    },
+    [getScheduler, repairBakeAround, settledForBake],
+  );
+
+  /**
+   * Long vines ride their own static cache (wave 8): their sway is a
+   * few pixels at most, and rotated blits of tall vine bitmaps cost
+   * more software raster than everything else combined. One vine per
+   * idle slice keeps any single task small; the cached strips blit
+   * axis-aligned each frame. Keyed by layout version and word bucket.
+   */
+  const scheduleVineChunks = useCallback(
+    (palette: GardenPalette, layout: WeaveLayout, targetW: number, targetH: number, dpr: number) => {
+      if (vinesOffRef.current || vineIdleRef.current) {
+        return;
+      }
+      const vkey = `${layoutVersionRef.current}|${Math.floor(textRef.current.length / 90)}|${palette.ink}|${targetW}|${targetH}`;
+      if (vineKeyRef.current === vkey) {
+        return;
+      }
+      let canvas = vineCanvasRef.current;
+      if (canvas === null) {
+        canvas = document.createElement("canvas");
+        vineCanvasRef.current = canvas;
+      }
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      const vines = planVines(layout);
+      if (vines.length === 0) {
+        vineKeyRef.current = vkey;
+        return;
+      }
+      vineIdleRef.current = true;
+      const words =
+        textRef.current.trim() === "" ? 0 : textRef.current.trim().split(/\s+/).length;
+      let index = 0;
+      const step = () => {
+        const c = vineCanvasRef.current;
+        const wctx = c?.getContext("2d") ?? null;
+        if (c === null || wctx === null || c.width !== targetW) {
+          vineIdleRef.current = false;
+          return;
+        }
+        wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const vineStart = performance.now();
+        drawVinePlan(wctx, palette, layout, words, Number.MAX_SAFE_INTEGER, {
+          onlyVine: index,
+        });
+        const vineMs = performance.now() - vineStart;
+        if (vineMs > perfStatsRef.current.vineChunkMsMax) {
+          perfStatsRef.current.vineChunkMsMax = vineMs;
+        }
+        index += 1;
+        if (index < vines.length) {
+          scheduleIdle(step);
+        } else {
+          vineIdleRef.current = false;
+          vineKeyRef.current = vkey;
+        }
+      };
+      scheduleIdle(step);
+    },
+    [scheduleIdle],
+  );
+
+  /**
+   * Weave layers are static per (layout, caret line, palette): paint
+   * them once into a sheet-sized canvas and blit the visible band
+   * each frame. A stale key blits the old canvas and rebuilds on
+   * idle, so fast typing never waits on a weave repaint.
+   */
+  const drawWeaveCached = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      palette: GardenPalette,
+      layout: WeaveLayout,
+      targetW: number,
+      targetH: number,
+      dpr: number,
+      visibleTop: number,
+      visibleBottom: number,
+    ) => {
+      if (targetW <= 0 || targetH <= 0 || targetH > 12000 || targetW > 8000) {
+        drawWeavePlan(ctx, palette, layout, caretLineRef.current, {
+          instant: reducedRef.current,
+          tendrils: !tendrilsOffRef.current,
+          cullTop: visibleTop,
+          cullBottom: visibleBottom,
+        });
+        return;
+      }
+      const blit = (canvas: HTMLCanvasElement) => {
+        if (canvas.width !== targetW) {
+          return;
+        }
+        const hCss = canvas.height / dpr;
+        const top = Math.max(0, visibleTop);
+        const bottom = Math.min(hCss, visibleBottom);
+        if (bottom > top) {
+          ctx.drawImage(
+            canvas,
+            0,
+            top * dpr,
+            targetW,
+            (bottom - top) * dpr,
+            0,
+            top,
+            targetW / dpr,
+            bottom - top,
+          );
+        }
+      };
+      const blitVineStrips = () => {
+        if (vinesOffRef.current) {
+          return;
+        }
+        const vineCanvas = vineCanvasRef.current;
+        if (vineCanvas === null || vineCanvas.width !== targetW) {
+          return;
+        }
+        const hCss = vineCanvas.height / dpr;
+        const top = Math.max(0, visibleTop);
+        const bottom = Math.min(hCss, visibleBottom);
+        if (bottom <= top) {
+          return;
+        }
+        const bandH = (bottom - top) * dpr;
+        const leftW = Math.min(targetW, Math.round((layout.textLeft + 30) * dpr));
+        if (leftW > 0) {
+          ctx.drawImage(vineCanvas, 0, top * dpr, leftW, bandH, 0, top, leftW / dpr, bottom - top);
+        }
+        const rightX = Math.max(0, Math.round((layout.textRight - 30) * dpr));
+        const rightW = targetW - rightX;
+        if (rightW > 0) {
+          ctx.drawImage(
+            vineCanvas,
+            rightX,
+            top * dpr,
+            rightW,
+            bandH,
+            rightX / dpr,
+            top,
+            rightW / dpr,
+            bottom - top,
+          );
+        }
+      };
+      const render = (key: string) => {
+        let canvas = weaveCanvasRef.current;
+        if (canvas === null) {
+          canvas = document.createElement("canvas");
+          weaveCanvasRef.current = canvas;
+        }
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        const wctx = canvas.getContext("2d");
+        if (wctx === null) {
+          return;
+        }
+        wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        wctx.clearRect(0, 0, targetW / dpr, targetH / dpr);
+        const weaveStart = performance.now();
+        drawWeavePlan(wctx, palette, layout, caretLineRef.current, {
+          instant: reducedRef.current,
+          tendrils: !tendrilsOffRef.current,
+        });
+        const weaveMs = performance.now() - weaveStart;
+        if (weaveMs > perfStatsRef.current.weaveMsMax) {
+          perfStatsRef.current.weaveMsMax = weaveMs;
+        }
+
+        weaveKeyRef.current = key;
+      };
+      const key = `${layoutVersionRef.current}|${caretLineRef.current}|${palette.ink}|${palette.seal}|${reducedRef.current ? 1 : 0}|${dpr}|${targetW}`;
+      const existing = weaveCanvasRef.current;
+      if (existing !== null && weaveKeyRef.current === key) {
+        blit(existing);
+        blitVineStrips();
+        scheduleVineChunks(palette, layout, targetW, targetH, dpr);
+        return;
+      }
+      if (existing !== null && weaveKeyRef.current !== null && existing.width === targetW) {
+        blit(existing);
+        blitVineStrips();
+        scheduleVineChunks(palette, layout, targetW, targetH, dpr);
+        if (!weaveIdleRef.current) {
+          weaveIdleRef.current = true;
+          scheduleIdle(() => {
+            weaveIdleRef.current = false;
+            render(key);
+          });
+        }
+        return;
+      }
+      render(key);
+      const canvas = weaveCanvasRef.current;
+      if (canvas !== null) {
+        blit(canvas);
+        blitVineStrips();
+        scheduleVineChunks(palette, layout, targetW, targetH, dpr);
+      }
+    },
+    [scheduleIdle, scheduleVineChunks],
+  );
+
   const drawNow = useCallback((now: number) => {
     const canvas = canvasRef.current;
     const sheet = sheetRef.current;
@@ -357,13 +929,12 @@ export function Garden() {
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
-      bakeValidRef.current = false;
-      bakeIdsRef.current.clear();
     }
     const ctx = canvas.getContext("2d");
     if (ctx === null) {
       return;
     }
+    const drawStart = performance.now();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, sheetRect.width, sheetRect.height);
     const area = document.getElementById("garden-write");
@@ -375,37 +946,72 @@ export function Garden() {
     const viewportH = window.visualViewport?.height ?? window.innerHeight;
     const visibleTop = -sheetRect.top - 350;
     const visibleBottom = -sheetRect.top + viewportH + 350;
+    // Blit bands stay close to the viewport: the cached layers cover
+    // the whole sheet, so a fast scroll catches up next frame.
+    const blitTop = -sheetRect.top - 120;
+    const blitBottom = -sheetRect.top + viewportH + 120;
     // Weave layers first, behind everything: watermark plants, then
     // tendrils in the leading and sprouts in measured empty space.
     // The canvas sits under the transparent textarea, so the writing
     // always paints over them.
     let layout: ReturnType<typeof measureWeaveLayout> = null;
     if (area !== null) {
-      layout = measureWeaveLayout(
-        textRef.current,
-        sheetRect,
-        geom.textLeft,
-        geom.textRight,
-        geom.textTop ?? 0,
-        geom.lh,
-      );
+      const cachedLayout = layoutCacheRef.current;
+      if (cachedLayout === null) {
+        layout = measureWeaveLayout(
+          textRef.current,
+          sheetRect,
+          geom.textLeft,
+          geom.textRight,
+          geom.textTop ?? 0,
+          geom.lh,
+        );
+      } else {
+        // While typing, the weave keeps its last measured layout and
+        // re-measures on idle: a full word-span measure per keystroke
+        // is exactly the hitch fast typing cannot afford.
+        layout = cachedLayout.layout;
+        if (cachedLayout.text !== textRef.current && !layoutIdleRef.current) {
+          layoutIdleRef.current = true;
+          scheduleIdle(() => {
+            layoutIdleRef.current = false;
+            const sheetEl = sheetRef.current;
+            if (sheetEl === null || document.getElementById("garden-write") === null) {
+              return;
+            }
+            const rect = sheetEl.getBoundingClientRect();
+            const nextGeom = sheetGeom(rect);
+            measureWeaveLayout(
+              textRef.current,
+              rect,
+              nextGeom.textLeft,
+              nextGeom.textRight,
+              nextGeom.textTop ?? 0,
+              nextGeom.lh,
+            );
+          });
+        }
+      }
       if (layout !== null) {
         // Tendril stems and vine roots foot on the real margin
         // plants' bases, so the climbers read as growing out of the
-        // border beside their lines.
-        layout.marginBases = plantsRef.current.flatMap((plant) => {
-          if (plant.side !== "left" && plant.side !== "right") return [];
-          if (plant.kind === "stone" || plant.kind === "pebbles") return [];
-          const base = plantBase(plant, geom);
-          return [{ x: base.x, y: base.y, side: plant.side }];
-        });
+        // border beside their lines. Cached per plant-set and sheet.
+        const basesKey = `${plantsVersionRef.current}|${geom.w}|${geom.textLeft}|${geom.textRight}|${geom.lh}`;
+        const basesHit = basesCacheRef.current;
+        if (basesHit === null || basesHit.key !== basesKey) {
+          basesCacheRef.current = {
+            key: basesKey,
+            bases: plantsRef.current.flatMap((plant) => {
+              if (plant.side !== "left" && plant.side !== "right") return [];
+              if (plant.kind === "stone" || plant.kind === "pebbles") return [];
+              const base = plantBase(plant, geom);
+              return [{ x: base.x, y: base.y, side: plant.side }];
+            }),
+          };
+        }
+        layout.marginBases = basesCacheRef.current?.bases;
         if (!weaveOffRef.current) {
-          drawWeavePlan(ctx, palette, layout, caretLineRef.current, {
-            instant: reducedRef.current,
-            tendrils: !tendrilsOffRef.current,
-            cullTop: visibleTop,
-            cullBottom: visibleBottom,
-          });
+          drawWeaveCached(ctx, palette, layout, targetW, targetH, dpr, blitTop, blitBottom);
         }
       }
     }
@@ -415,14 +1021,25 @@ export function Garden() {
     // pixels tall, and copying all of it every frame is the frame
     // budget gone on pixels nobody can see.
     const bakeCanvas = bakeCanvasRef.current;
+    // The bake survives typing: only a signature change (width, text
+    // column, line height, pixel ratio) retires it. Sheet growth just
+    // waits for idle upkeep to extend the canvas.
+    if (bakeValidRef.current && bakeSigRef.current !== bakeSigFor(geom, dpr)) {
+      invalidateBake();
+    }
+    if (bakeValidRef.current) {
+      maintainBake(now, geom, targetW, targetH, dpr);
+    }
+    const bakeHcss =
+      bakeCanvas !== null && bakeCanvas.width === targetW ? bakeCanvas.height / dpr : 0;
     if (
       bakeValidRef.current &&
       bakeCanvas !== null &&
       bakeCanvas.width === targetW &&
-      bakeCanvas.height === targetH
+      bakeIdsRef.current.size > 0
     ) {
-      const visTop = Math.max(0, visibleTop);
-      const visBot = Math.min(sheetRect.height, visibleBottom);
+      const visTop = Math.max(0, blitTop);
+      const visBot = Math.min(sheetRect.height, bakeHcss, blitBottom);
       if (visBot > visTop) {
         ctx.drawImage(
           bakeCanvas,
@@ -436,13 +1053,10 @@ export function Garden() {
           visBot - visTop,
         );
       }
-    } else if (bakeValidRef.current) {
-      bakeValidRef.current = false;
-      bakeIdsRef.current.clear();
     }
-    // Long vines climb the gutters behind the margin plants, rooted
-    // on their bases, extending as the word count grows.
-    if (!vinesOffRef.current && layout !== null) {
+    // Long vines normally ride the weave cache above. Only the
+    // ?weave=off comparison view draws them live here.
+    if (!vinesOffRef.current && weaveOffRef.current && layout !== null) {
       const totalWords =
         textRef.current.trim() === "" ? 0 : textRef.current.trim().split(/\s+/).length;
       drawVinePlan(ctx, palette, layout, totalWords, at, {
@@ -456,32 +1070,82 @@ export function Garden() {
     const baked = bakeValidRef.current ? bakeIdsRef.current : null;
     // Foot rows paint back-first (the tall back row under the low
     // front row); margin plants paint last, over the foot corners.
-    const footRank = (plant: Plant): number => {
-      const sliver =
-        (plant.side === "left" && geom.textLeft < 18) ||
-        (plant.side === "right" && geom.w - geom.textRight < 18);
-      return plant.side === "bottom" || plant.side === "ground" || sliver
-        ? 2 - (plant.seed % 3)
-        : 3;
-    };
-    const ordered = [...plantsRef.current].sort((a, b) => footRank(a) - footRank(b));
+    const ordered = orderedForGeom(geom);
+    const scheduler = getScheduler();
+    let animCount = 0;
     for (const plant of ordered) {
-      if (narrow && plant.side === "ground") {
-        continue;
+      // Mid-segment now (held partial stages between segments do not
+      // count), or legacy continuous growth still running.
+      const segmentActive =
+        plant.animStartAt !== undefined &&
+        plant.animDurationMs !== undefined &&
+        now >= plant.animStartAt &&
+        now < plant.animStartAt + plant.animDurationMs;
+      const legacyActive =
+        plant.animTo === undefined &&
+        plant.bornAt > 0 &&
+        rawGrowthOf(plant, now) > 0.001 &&
+        rawGrowthOf(plant, now) < 0.999;
+      if (segmentActive || legacyActive) {
+        animCount += 1;
       }
-      if (baked !== null && baked.has(plant.id)) {
+      if (narrow && plant.side === "ground") {
         continue;
       }
       const base = plantBase(plant, geom);
       if (base.y < visibleTop - 300 || base.y > visibleBottom + 300) {
         continue;
       }
+      // Baked plants rest in the static layer — unless their ink has
+      // not reached this strip of sheet yet, or growth is pending on
+      // them (the segment draws live over the settled copy briefly,
+      // until idle upkeep lifts them out of the bake).
+      if (
+        baked !== null &&
+        baked.has(plant.id) &&
+        base.y <= bakeHcss + 100 &&
+        !scheduler.hasPendingFor(plant.id)
+      ) {
+        continue;
+      }
       drawPlant(ctx, palette, plant, geom, at, false);
+    }
+    const stats = perfStatsRef.current;
+    stats.animating = animCount;
+    if (animCount > stats.maxAnimating) {
+      stats.maxAnimating = animCount;
+    }
+    stats.plants = plantsRef.current.length;
+    if (pendingVisibleRef.current.size > 0) {
+      for (const [id, pending] of pendingVisibleRef.current) {
+        if (growthOf(pending.plant, now) > 0.04) {
+          stats.lagSamples.push(now - pending.at);
+          if (stats.lagSamples.length > 400) {
+            stats.lagSamples.shift();
+          }
+          pendingVisibleRef.current.delete(id);
+        } else if (now - pending.at > 120_000) {
+          pendingVisibleRef.current.delete(id);
+        }
+      }
     }
     if (!reducedRef.current) {
       drawDriftSeeds(ctx, palette, driftRef.current, plantsRef.current, geom, now);
     }
-  }, [measureWeaveLayout, sheetGeom]);
+    const drawMs = performance.now() - drawStart;
+    if (drawMs > perfStatsRef.current.drawMsMax) {
+      perfStatsRef.current.drawMsMax = drawMs;
+    }
+  }, [
+    drawWeaveCached,
+    getScheduler,
+    invalidateBake,
+    maintainBake,
+    measureWeaveLayout,
+    orderedForGeom,
+    scheduleIdle,
+    sheetGeom,
+  ]);
 
   /** The phone ground band: ground plants in two shallow rows, small. */
   const drawGroundNow = useCallback((now: number) => {
@@ -535,19 +1199,33 @@ export function Garden() {
   }, []);
 
   /**
-   * Bake fully settled plants (grown and matured past the minute)
-   * into a static layer, once, after the last change settles. Young
-   * plants keep drawing live (bitmaps, sway, gusts) on top, so the
-   * garden stays alive where the writer is looking while a long
-   * session's settled miles cost one blit.
+   * Rebuild the settled bake in idle slices (wave 8): fully grown,
+   * matured, nothing-pending plants into the static layer, a few
+   * milliseconds at a time, so a long session's bake never lands as
+   * one long task. Young plants keep drawing live on top.
    */
-  const bakeSettled = useCallback(() => {
-    bakeTimerRef.current = null;
+  const bakeStep = useCallback(() => {
+    const sliceStart = performance.now();
+    const recordSlice = () => {
+      const sliceMs = performance.now() - sliceStart;
+      if (sliceMs > perfStatsRef.current.bakeSliceMsMax) {
+        perfStatsRef.current.bakeSliceMsMax = sliceMs;
+      }
+    };
+    if (!bakeTaskRef.current) {
+      return;
+    }
+    const stop = () => {
+      bakeTaskRef.current = false;
+      bakeCursorRef.current = null;
+    };
     if (typeof document === "undefined" || document.hidden) {
+      stop();
       return;
     }
     const sheet = sheetRef.current;
     if (sheet === null) {
+      stop();
       return;
     }
     if (paletteRef.current === null) {
@@ -561,62 +1239,76 @@ export function Garden() {
     // A sheet grown past canvas limits simply stays live-drawn (the
     // viewport culling still bounds per-frame work).
     if (targetW <= 0 || targetH <= 0 || targetH > 12000 || targetW > 8000) {
+      stop();
       return;
     }
     if (bakeCanvasRef.current === null) {
       bakeCanvasRef.current = document.createElement("canvas");
     }
     const canvas = bakeCanvasRef.current;
-    if (canvas.width !== targetW || canvas.height !== targetH) {
+    const geom = sheetGeom(sheetRect);
+    const sig = bakeSigFor(geom, dpr);
+    let cursor = bakeCursorRef.current;
+    if (cursor === null) {
       canvas.width = targetW;
       canvas.height = targetH;
+      cursor = { index: 0, ids: new Set<string>() };
+      bakeCursorRef.current = cursor;
+      bakeSigRef.current = sig;
+    } else {
+      ensureBakeCanvasSize(canvas, targetW, targetH);
     }
     const ctx = canvas.getContext("2d");
     if (ctx === null) {
+      stop();
       return;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, sheetRect.width, sheetRect.height);
-    const geom = sheetGeom(sheetRect);
+    const scheduler = getScheduler();
     const now = Date.now();
     const narrow = sheetRect.width < NARROW_SHEET_CSS_PX;
-    const ids = new Set<string>();
-    const footRank = (plant: Plant): number => {
-      const sliver =
-        (plant.side === "left" && geom.textLeft < 18) ||
-        (plant.side === "right" && geom.w - geom.textRight < 18);
-      return plant.side === "bottom" || plant.side === "ground" || sliver
-        ? 2 - (plant.seed % 3)
-        : 3;
-    };
-    const ordered = [...plantsRef.current].sort((a, b) => footRank(a) - footRank(b));
-    for (const plant of ordered) {
+    const ordered = orderedForGeom(geom);
+    const deadline = performance.now() + 8;
+    while (cursor.index < ordered.length) {
+      if (performance.now() > deadline) {
+        break;
+      }
+      const plant = ordered[cursor.index] as Plant;
+      cursor.index += 1;
       if (narrow && plant.side === "ground") {
         continue;
       }
-      const settled =
-        plant.bornAt <= 0 || now - plant.bornAt > growDurationMs(plant) + 60_000;
-      if (!settled) {
+      if (!settledForBake(plant, now, scheduler)) {
         continue;
       }
       drawPlant(ctx, palette, plant, geom, Number.MAX_SAFE_INTEGER, false);
-      ids.add(plant.id);
+      cursor.ids.add(plant.id);
     }
-    bakeIdsRef.current = ids;
-    bakeValidRef.current = ids.size > 0;
+    if (cursor.index < ordered.length) {
+      recordSlice();
+      scheduleIdle(() => bakeStepRef.current?.());
+      return;
+    }
+    recordSlice();
+    bakeIdsRef.current = cursor.ids;
+    bakeSigRef.current = sig;
+    bakeValidRef.current = true;
+    stop();
     drawNow(Date.now());
     drawGroundNow(Date.now());
-  }, [drawNow, drawGroundNow, sheetGeom]);
+  }, [
+    drawNow,
+    drawGroundNow,
+    getScheduler,
+    orderedForGeom,
+    scheduleIdle,
+    settledForBake,
+    sheetGeom,
+  ]);
 
-  /** Any text or plant change retires the bake; it rebuilds after a pause. */
-  const invalidateBake = useCallback(() => {
-    bakeValidRef.current = false;
-    bakeIdsRef.current.clear();
-    if (bakeTimerRef.current !== null) {
-      clearTimeout(bakeTimerRef.current);
-    }
-    bakeTimerRef.current = setTimeout(bakeSettled, 1400);
-  }, [bakeSettled]);
+  useEffect(() => {
+    bakeStepRef.current = bakeStep;
+  }, [bakeStep]);
 
   /** Landed drift seeds sprout where they settled (small herb or grass). */
   const landSeeds = useCallback((now: number) => {
@@ -648,7 +1340,9 @@ export function Garden() {
         tier: Math.min(1.3, Math.max(0.6, source.tier * 0.85)),
         seed: seed.seed >>> 0,
         accent: false,
-        bornAt: reducedRef.current ? 0 : now,
+        bornAt: 0,
+        animFrom: 0,
+        animTo: 0,
         openedAt: null,
         word: source.word,
         species: seedFromString(`${source.word ?? "seed"}#drift`) % 5 < 3 ? "herb" : "grass",
@@ -657,50 +1351,83 @@ export function Garden() {
     }
     if (fresh.length > 0) {
       plantsRef.current = [...plantsRef.current, ...fresh];
-      invalidateBake();
-      setPlants(plantsRef.current);
-      gardenSound.onPlantsPlanted(fresh);
+      plantsVersionRef.current += 1;
+      const scheduler = getScheduler();
+      for (const plant of fresh) {
+        scheduler.enqueue(
+          { kind: "sprout", plantId: plant.id, priority: 1, enqueuedAt: now },
+          plantLookup,
+        );
+      }
+      saveSoon();
     }
-  }, [invalidateBake, gardenSound]);
+  }, [getScheduler, plantLookup, saveSoon]);
 
-  const kick = useCallback(() => {
+  const kick = useCallback(function kickNow() {
     // Paused while the tab is hidden or the sheet is off-screen: no
     // frames are spent on a garden nobody can see. The resume effect
     // below kicks again when the garden returns to view.
     if (pausedRef.current) {
       return;
     }
-    if (rafRef.current !== null || reducedRef.current) {
-      landSeeds(Date.now());
-      drawNow(Date.now());
-      drawGroundNow(Date.now());
+    const now = Date.now();
+    if (reducedRef.current) {
+      // No animation loop under reduced motion: growth applies calmly,
+      // one staggered step per wake, then a still draw.
+      landSeeds(now);
+      tickScheduler(now);
+      drawNow(now);
+      drawGroundNow(now);
+      const wake = getScheduler().nextWakeAt(now);
+      if (wake !== null && wakeTimerRef.current === null) {
+        wakeTimerRef.current = setTimeout(
+          () => {
+            wakeTimerRef.current = null;
+            kickNow();
+          },
+          Math.max(16, Math.min(1000, wake - now)),
+        );
+      }
+      return;
+    }
+    if (rafRef.current !== null) {
+      landSeeds(now);
+      tickScheduler(now);
+      drawNow(now);
+      drawGroundNow(now);
       return;
     }
     // Plant times are epoch ms (Date.now); the rAF stamp is not, so the
-    // loop reads the wall clock itself.
+    // loop reads the wall clock itself. One loop drives growth ticks,
+    // drift landings and both canvases.
     const step = () => {
       rafRef.current = null;
       if (pausedRef.current) {
         return;
       }
-      const now = Date.now();
-      landSeeds(now);
-      drawNow(now);
-      drawGroundNow(now);
+      const tickNow = Date.now();
+      landSeeds(tickNow);
+      tickScheduler(tickNow);
+      drawNow(tickNow);
+      drawGroundNow(tickNow);
       // Grown plants keep breathing and gusts keep passing, so the
-      // loop rests only under reduced motion (or while paused above).
+      // loop rests only under reduced motion with nothing left to
+      // grow (or while paused above). Under reduced motion the wake
+      // timer in kickNow drives calm growth instead.
       const animating =
-        !reducedRef.current || plantsRef.current.some((plant) => plantIsAnimating(plant, now));
+        !reducedRef.current ||
+        getScheduler().hasWork() ||
+        plantsRef.current.some((plant) => plantIsAnimating(plant, tickNow));
       if (animating && !pausedRef.current) {
         rafRef.current = requestAnimationFrame(step);
       }
     };
     rafRef.current = requestAnimationFrame(step);
-  }, [drawNow, drawGroundNow, landSeeds]);
+  }, [drawNow, drawGroundNow, getScheduler, landSeeds, tickScheduler]);
 
   // Pause the animation loop when the tab hides or the sheet scrolls
-  // wholly off-screen; resume (with a fresh bake scheduled in case
-  // plants settled meanwhile) when it returns.
+  // wholly off-screen; resume (the bake signature check in drawNow
+  // retires the bake if the sheet moved meanwhile) when it returns.
   useEffect(() => {
     const updatePaused = () => {
       const next = document.hidden || !sheetVisibleRef.current;
@@ -714,7 +1441,6 @@ export function Garden() {
           rafRef.current = null;
         }
       } else {
-        invalidateBake();
         kick();
       }
     };
@@ -738,7 +1464,7 @@ export function Garden() {
       document.removeEventListener("visibilitychange", onVisibility);
       observer?.disconnect();
     };
-  }, [invalidateBake, kick]);
+  }, [kick]);
 
   /**
    * After a pause, the nearest mature seed head releases 1-3 seeds on
@@ -814,11 +1540,30 @@ export function Garden() {
       } catch {
         loadedPlants = [];
       }
+      let starters = false;
       if (loadedPlants.length === 0) {
-        loadedPlants = starterPlants(Date.now());
+        // Starters sprout through the scheduler like any new growth:
+        // staggered starts, visible unfurl, never a pop-in.
+        loadedPlants = starterPlants(Date.now()).map((plant) => ({
+          ...plant,
+          bornAt: 0,
+          animFrom: 0,
+          animTo: 0,
+        }));
+        starters = true;
       }
       textRef.current = loadedText;
       plantsRef.current = loadedPlants;
+      plantsVersionRef.current += 1;
+      if (starters) {
+        const scheduler = getScheduler();
+        for (const plant of loadedPlants) {
+          scheduler.enqueue(
+            { kind: "sprout", plantId: plant.id, priority: 2, enqueuedAt: Date.now() },
+            plantLookup,
+          );
+        }
+      }
       setText(loadedText);
       setPlants(loadedPlants);
       setReady(true);
@@ -834,7 +1579,7 @@ export function Garden() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [invalidateBake, kick]);
+  }, [getScheduler, invalidateBake, kick, plantLookup]);
 
   // Keep the ink fitted to the page as it grows and the window moves.
   useEffect(() => {
@@ -880,9 +1625,10 @@ export function Garden() {
       if (clearTimerRef.current !== null) {
         clearTimeout(clearTimerRef.current);
       }
-      if (bakeTimerRef.current !== null) {
-        clearTimeout(bakeTimerRef.current);
+      if (wakeTimerRef.current !== null) {
+        clearTimeout(wakeTimerRef.current);
       }
+      schedulerRef.current?.clear();
     };
   }, []);
 
@@ -1172,28 +1918,58 @@ export function Garden() {
           word: fresh.length === 0 ? place.word : undefined,
           species: fresh.length === 0 ? wordSpecies : undefined,
           occurrence: fresh.length === 0 && place.word !== undefined ? baseOccurrence : undefined,
-          bornAt: reducedRef.current ? 0 : now + fresh.length * 90,
+          bornAt: 0,
+          animFrom: 0,
+          animTo: 0,
           openedAt: placed.kind === "flower" ? 0 : null,
         });
       }
-      let combined = fresh.length > 0 ? [...plantsRef.current, ...fresh] : plantsRef.current;
-      let changed = fresh.length > 0;
-      for (const event of matureEvents) {
-        const result = matureNearestPlant(combined, event.line, event.side, now);
-        combined = result.plants;
-        changed = changed || result.changed;
-      }
-      if (changed) {
-        plantsRef.current = combined;
-          invalidateBake();
-        setPlants(combined);
+      // Earned plants join the logical garden at once (refs only) and
+      // sprout through the scheduler when a slot frees; spots that are
+      // full become grow steps on the nearest plant instead. No React
+      // state and no bake invalidation here: typing never waits on
+      // the garden.
+      if (fresh.length > 0 || matureEvents.length > 0) {
         if (fresh.length > 0) {
-          gardenSound.onPlantsPlanted(fresh);
+          plantsRef.current = [...plantsRef.current, ...fresh];
+          plantsVersionRef.current += 1;
+          for (const plant of fresh) {
+            pendingVisibleRef.current.set(plant.id, { at: now, plant });
+          }
         }
+        const scheduler = getScheduler();
+        for (const plant of fresh) {
+          scheduler.enqueue(
+            {
+              kind: "sprout",
+              plantId: plant.id,
+              priority: sproutPriorityFor(plant.kind),
+              enqueuedAt: now,
+            },
+            plantLookup,
+          );
+        }
+        for (const event of matureEvents) {
+          const target = nearestGrowPlant(plantsRef.current, event.line, event.side);
+          if (target !== undefined) {
+            scheduler.enqueue(
+              {
+                kind: "grow",
+                plantId: target.id,
+                step: growStepFor(target),
+                bloom: target.kind === "bud" && target.openedAt === null,
+                priority: 2,
+                enqueuedAt: now,
+              },
+              plantLookup,
+            );
+          }
+        }
+        saveSoon();
         kick();
       }
     },
-    [invalidateBake, kick, gardenSound],
+    [getScheduler, kick, plantLookup, saveSoon],
   );
 
   const openBudsNear = useCallback(
@@ -1218,18 +1994,21 @@ export function Garden() {
       if (buds.length === 0) {
         return;
       }
+      // Blooms are grow events: the scheduler staggers them through
+      // the same cap, opens the bud as its step lands, and plays the
+      // bloom sound when the step starts.
+      const scheduler = getScheduler();
       const now = Date.now();
-      buds.forEach((bud, index) => {
-        bud.openedAt = reducedRef.current ? 0 : now + index * OPEN_STAGGER_MS;
-      });
-      invalidateBake();
-      setPlants([...plantsRef.current]);
-      // Growth sounds grown (wave 6): one bloom for the batch, only
-      // when sound is on (the engine itself stays silent otherwise).
-      gardenSound.onBudsOpened(buds);
+      for (const bud of buds) {
+        scheduler.enqueue(
+          { kind: "grow", plantId: bud.id, step: 0.12, priority: 3, bloom: true, enqueuedAt: now },
+          plantLookup,
+        );
+      }
+      saveSoon();
       kick();
     },
-    [invalidateBake, kick, releaseSeeds, gardenSound],
+    [getScheduler, kick, plantLookup, releaseSeeds, saveSoon],
   );
 
   const schedulePauseOpen = useCallback(
@@ -1244,20 +2023,29 @@ export function Garden() {
 
   const handleValue = useCallback(
     (next: string, caret: number) => {
+      const inputStart = performance.now();
+      const recordInput = () => {
+        const inputMs = performance.now() - inputStart;
+        if (inputMs > perfStatsRef.current.inputMsMax) {
+          perfStatsRef.current.inputMsMax = inputMs;
+        }
+      };
       const prev = textRef.current;
       textRef.current = next;
       setText(next);
-      // Text growth shifts the sheet below the caret: retire the bake
-      // (it rebuilds after the pause) and draw everything live meanwhile.
-      invalidateBake();
+      // Text growth alone never retires the bake (drawNow checks its
+      // signature); the weave re-measures on idle, not per keystroke.
       timerRef.current = gardenTimerActivity(timerRef.current, Date.now());
-      setElapsedMs(gardenTimerElapsed(timerRef.current, Date.now()));
+      // Elapsed state refreshes on the 500 ms interval only: setting it
+      // per keystroke would re-render the rolling digits 20 times a
+      // second for a value that changes twice a second.
       const at = measureCaret(next, caret);
       caretLineRef.current = at.line;
       keepCaretAboveBand(at.bottom);
       schedulePauseOpen(at.line);
       gardenSound.onTyping();
       if (next.length <= prev.length) {
+        recordInput();
         return;
       }
       const delta = next.length - prev.length;
@@ -1272,6 +2060,7 @@ export function Garden() {
         if (foot.length > 0) {
           addPlants(foot, at, { bottom: true });
         }
+        recordInput();
         return;
       }
       const ch = next[caret - 1] ?? "";
@@ -1308,8 +2097,9 @@ export function Garden() {
           addPlants([spec], at, { word: token });
         }
       }
+      recordInput();
     },
-    [addPlants, gardenSound, invalidateBake, keepCaretAboveBand, measureCaret, schedulePauseOpen],
+    [addPlants, gardenSound, keepCaretAboveBand, measureCaret, schedulePauseOpen],
   );
 
   const onInput = (event: FormEvent<HTMLTextAreaElement>) => {
@@ -1325,7 +2115,7 @@ export function Garden() {
   };
 
   /** The chip: borrow a first line from g2, then keep writing. */
-  const insertFirstLine = () => {
+  const insertFirstLine = useCallback(() => {
     const line = firstLineAt(firstLineIndexRef.current);
     firstLineIndexRef.current += 1;
     const current = textRef.current;
@@ -1339,7 +2129,7 @@ export function Garden() {
       area?.focus();
       area?.setSelectionRange(next.length, next.length);
     });
-  };
+  }, [handleValue]);
 
   const makePlates = useCallback(async (): Promise<Blob[]> => {
     const { serifFamily, monoFamily } = readGardenFonts();
@@ -1356,7 +2146,7 @@ export function Garden() {
     });
   }, [plateFormat]);
 
-  const saveImage = async () => {
+  const saveImage = useCallback(async () => {
     setBusy(true);
     try {
       const blobs = await makePlates();
@@ -1380,9 +2170,9 @@ export function Garden() {
     } finally {
       setBusy(false);
     }
-  };
+  }, [makePlates, plateFormat, sound, toast]);
 
-  const shareImage = async () => {
+  const shareImage = useCallback(async () => {
     setBusy(true);
     try {
       const blobs = await makePlates();
@@ -1404,9 +2194,9 @@ export function Garden() {
     } finally {
       setBusy(false);
     }
-  };
+  }, [makePlates, plateFormat, sound, toast]);
 
-  const newSheet = () => {
+  const newSheet = useCallback(() => {
     if (!confirmClear) {
       setConfirmClear(true);
       if (clearTimerRef.current !== null) {
@@ -1427,34 +2217,40 @@ export function Garden() {
     lastReleaseRef.current.clear();
     caretLineRef.current = null;
     layoutCacheRef.current = null;
-    const fresh = starterPlants(Date.now());
+    schedulerRef.current?.clear();
+    pendingVisibleRef.current.clear();
+    plantsVersionRef.current += 1;
+    const fresh = starterPlants(Date.now()).map((plant) => ({
+      ...plant,
+      bornAt: 0,
+      animFrom: 0,
+      animTo: 0,
+    }));
     plantsRef.current = fresh;
     setPlants(fresh);
+    const scheduler = getScheduler();
+    for (const plant of fresh) {
+      scheduler.enqueue(
+        { kind: "sprout", plantId: plant.id, priority: 2, enqueuedAt: Date.now() },
+        plantLookup,
+      );
+    }
     invalidateBake();
     sound?.play("sheet.close");
     toast("a fresh sheet.");
     kick();
     document.getElementById("garden-write")?.focus();
-  };
+  }, [confirmClear, getScheduler, invalidateBake, kick, plantLookup, sound, toast]);
+
+  const handlePlateFormat = useCallback((next: string | null) => {
+    if (next === "feed" || next === "story" || next === "print") {
+      setPlateFormat(next);
+    }
+  }, []);
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3">
-        <Text as="h1" variant="title">
-          word garden
-        </Text>
-        <p className="font-serif text-piece italic text-ink-faint">
-          just write. no pressure.
-        </p>
-      </div>
-
-      {words === 0 ? (
-        <div>
-          <Button type="button" variant="quiet" size="sm" onClick={insertFirstLine}>
-            a first line.
-          </Button>
-        </div>
-      ) : null}
+      <GardenHeader showChip={words === 0} onFirstLine={insertFirstLine} />
 
       {/* Full-bleed under an off-centre column: the main padding is
           uneven (more on the left for the thread rail), so the layout
@@ -1517,34 +2313,104 @@ export function Garden() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <GardenClock words={words} elapsedMs={elapsedMs} animated={!reducedMotion} />
-        <div className="flex flex-wrap gap-2">
-          <SegmentedControl
-            aria-label="image shape"
-            value={plateFormat}
-            onValueChange={(next) => {
-              if (next === "feed" || next === "story" || next === "print") setPlateFormat(next);
-            }}
-          >
-            <SegmentedControlIndicator />
-            <SegmentedControlItem value="feed" casing="none">post</SegmentedControlItem>
-            <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
-            <SegmentedControlItem value="print" casing="none">print</SegmentedControlItem>
-          </SegmentedControl>
-          <Button type="button" variant="quiet" onClick={newSheet}>
-            {confirmClear ? "clear for certain." : "new sheet"}
-          </Button>
-          {canShare ? (
-            <Button type="button" variant="secondary" disabled={busy || words === 0} onClick={() => void shareImage()}>
-              share
-            </Button>
-          ) : null}
-          <Button type="button" variant="primary" disabled={busy || words === 0} onClick={() => void saveImage()}>
-            {busy ? "making the image..." : "save as image"}
-          </Button>
-        </div>
-      </div>
+      <GardenControls
+        words={words}
+        elapsedMs={elapsedMs}
+        animated={!reducedMotion}
+        plateFormat={plateFormat}
+        onPlateFormat={handlePlateFormat}
+        confirmClear={confirmClear}
+        onNewSheet={newSheet}
+        canShare={canShare}
+        busy={busy}
+        onShare={shareImage}
+        onSave={saveImage}
+      />
     </div>
   );
 }
+
+/**
+ * Memoized chrome (wave 8): the garden re-renders per keystroke for
+ * the controlled textarea, but the title, chip and controls only
+ * change with word count, elapsed seconds or format — memoizing them
+ * keeps fast typing from re-rendering the whole page every character.
+ */
+const GardenHeader = memo(function GardenHeader({
+  showChip,
+  onFirstLine,
+}: {
+  showChip: boolean;
+  onFirstLine: () => void;
+}) {
+  return (
+    <>
+      <div className="flex flex-col gap-3">
+        <Text as="h1" variant="title">
+          word garden
+        </Text>
+        <p className="font-serif text-piece italic text-ink-faint">
+          just write. no pressure.
+        </p>
+      </div>
+      {showChip ? (
+        <div>
+          <Button type="button" variant="quiet" size="sm" onClick={onFirstLine}>
+            a first line.
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+});
+
+const GardenControls = memo(function GardenControls({
+  words,
+  elapsedMs,
+  animated,
+  plateFormat,
+  onPlateFormat,
+  confirmClear,
+  onNewSheet,
+  canShare,
+  busy,
+  onShare,
+  onSave,
+}: {
+  words: number;
+  elapsedMs: number;
+  animated: boolean;
+  plateFormat: PlateFormatId;
+  onPlateFormat: (next: string | null) => void;
+  confirmClear: boolean;
+  onNewSheet: () => void;
+  canShare: boolean;
+  busy: boolean;
+  onShare: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-3">
+      <GardenClock words={words} elapsedMs={elapsedMs} animated={animated} />
+      <div className="flex flex-wrap gap-2">
+        <SegmentedControl aria-label="image shape" value={plateFormat} onValueChange={onPlateFormat}>
+          <SegmentedControlIndicator />
+          <SegmentedControlItem value="feed" casing="none">post</SegmentedControlItem>
+          <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
+          <SegmentedControlItem value="print" casing="none">print</SegmentedControlItem>
+        </SegmentedControl>
+        <Button type="button" variant="quiet" onClick={onNewSheet}>
+          {confirmClear ? "clear for certain." : "new sheet"}
+        </Button>
+        {canShare ? (
+          <Button type="button" variant="secondary" disabled={busy || words === 0} onClick={() => void onShare()}>
+            share
+          </Button>
+        ) : null}
+        <Button type="button" variant="primary" disabled={busy || words === 0} onClick={() => void onSave()}>
+          {busy ? "making the image..." : "save as image"}
+        </Button>
+      </div>
+    </div>
+  );
+});
