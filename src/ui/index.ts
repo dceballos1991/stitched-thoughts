@@ -29,6 +29,7 @@ export { Text, type TextProps, type TextTag, type TextVariant } from "./text";
 export {
   Button,
   IconButton,
+  buttonClassName,
   type ButtonProps,
   type ButtonSize,
   type ButtonVariant,

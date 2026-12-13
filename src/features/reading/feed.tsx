@@ -102,6 +102,15 @@ function SignedOutReadingFooter({
           </div>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
+      <span aria-hidden="true" className="font-mono text-meta text-ink-faint">
+        ·
+      </span>
+      <Link
+        href="/about"
+        className="inline-flex min-h-11 items-center font-mono text-meta text-ink-faint decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+      >
+        about.
+      </Link>
     </footer>
   );
 }

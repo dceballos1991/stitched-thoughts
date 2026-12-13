@@ -786,6 +786,7 @@ describe("AppHeader account", () => {
     expect(screen.getByText("no days kept yet.")).toBeTruthy();
     expect((await screen.findByText("word garden")).closest("a")?.getAttribute("href")).toBe("/garden");
     expect((await screen.findByText("settings")).closest("a")?.getAttribute("href")).toBe("/settings");
+    expect((await screen.findByText("about")).closest("a")?.getAttribute("href")).toBe("/about");
     /* Nothing else competes: no section jumps remain. */
     expect(screen.queryByText("kept days")).toBeNull();
     expect(screen.queryByText("your hand")).toBeNull();
