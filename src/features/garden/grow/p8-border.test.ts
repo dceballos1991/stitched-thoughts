@@ -155,6 +155,130 @@ describe("creeper leaves and tiny flowers", () => {
   });
 });
 
+describe("garden-look species: fern, clover, oats, clock", () => {
+  it("maps words to the new species by shape, deterministically", () => {
+    expect(speciesForWord("poppy")).toBe("fern");
+    expect(speciesForWord("poppies")).toBe("fern");
+    expect(speciesForWord("ask")).toBe("clover");
+    expect(speciesForWord("strawberry")).toBe("oats");
+    expect(speciesForWord("underground")).toBe("clock");
+    // the -thing rule still wins over the fern descender rule
+    expect(speciesForWord("everything")).toBe("umbel");
+  });
+
+  it("grows each new species within the sane band and part budget", () => {
+    const fern = growBorderPlant("poppy", { forceSpecies: "fern" });
+    expect(fern.species).toBe("fern");
+    expect(fern.layer).toBe("mid");
+    expect(fern.height).toBeGreaterThan(0.4);
+    expect(fern.height).toBeLessThanOrEqual(1.5);
+    // paired leaflets along every frond rib
+    expect(fern.parts.filter((p) => p.type === "leaf").length).toBeGreaterThanOrEqual(30);
+    expect(fern.parts.filter((p) => p.type === "stem").length).toBeGreaterThanOrEqual(5);
+
+    const clover = growBorderPlant("ask", { forceSpecies: "clover" });
+    expect(clover.species).toBe("clover");
+    expect(clover.layer).toBe("front");
+    expect(clover.height).toBeLessThanOrEqual(0.45);
+    // trefoil leaflets at the runner nodes on every plant; the round
+    // flower heads come and go by occurrence
+    expect(clover.parts.filter((p) => p.type === "leaf").length).toBeGreaterThanOrEqual(9);
+    const cloverDots = Array.from({ length: 6 }, (_, occurrence) =>
+      growBorderPlant("ask", { forceSpecies: "clover", occurrence }),
+    );
+    expect(Math.max(...cloverDots.map((p) => p.parts.filter((x) => x.type === "dot").length))).toBeGreaterThanOrEqual(5);
+
+    const oats = growBorderPlant("strawberry", { forceSpecies: "oats" });
+    expect(oats.species).toBe("oats");
+    expect(oats.layer).toBe("back");
+    expect(oats.height).toBeGreaterThan(0.95);
+    // hanging grains with sharp tip dots on drooping branches
+    expect(oats.parts.filter((p) => p.type === "dot").length).toBeGreaterThanOrEqual(6);
+
+    const clock = growBorderPlant("underground", { forceSpecies: "clock" });
+    expect(clock.species).toBe("clock");
+    const seeds = clock.parts.filter((p) => p.type === "dot");
+    expect(seeds.length).toBeGreaterThanOrEqual(25);
+    // every seed rides its own hairline ray from the centre
+    expect(clock.parts.filter((p) => p.type === "stem").length).toBeGreaterThanOrEqual(20);
+
+    for (const plant of [fern, clover, oats, clock]) {
+      expect(plant.parts.length).toBeLessThanOrEqual(90);
+      expect(plant.width).toBeGreaterThan(0.2);
+      expect(plant.width).toBeLessThanOrEqual(2.2);
+      for (const part of plant.parts) {
+        for (const v of Object.values(part)) {
+          if (typeof v === "number") expect(Number.isFinite(v)).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("grows the flowering vine with blooms on its nodes", () => {
+    const vine = growBorderPlant("beginning", { forceSpecies: "vine" });
+    expect(vine.parts.filter((p) => p.type === "petal").length).toBeGreaterThanOrEqual(5);
+    expect(vine.parts.length).toBeLessThanOrEqual(90);
+  });
+
+  it("some grass tufts carry seed spikes above the blades", () => {
+    let spiked = 0;
+    for (let i = 0; i < 40; i += 1) {
+      const tuft = growBorderPlant("tuft", { forceSpecies: "grass", occurrence: i });
+      if (tuft.parts.some((p) => p.type === "dot")) spiked += 1;
+    }
+    expect(spiked).toBeGreaterThanOrEqual(5);
+    expect(spiked).toBeLessThanOrEqual(35);
+  });
+});
+
+/** Distance from a point to the nearest stem segment of a plant. */
+function distToStems(
+  plant: ReturnType<typeof growBorderPlant>,
+  x: number,
+  y: number,
+): number {
+  let best = Infinity;
+  for (const part of plant.parts) {
+    if (part.type !== "stem") continue;
+    for (let i = 1; i < part.points.length; i += 1) {
+      const [ax, ay] = part.points[i - 1] as [number, number];
+      const [bx, by] = part.points[i] as [number, number];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / len2));
+      best = Math.min(best, Math.hypot(x - (ax + dx * t), y - (ay + dy * t)));
+    }
+  }
+  return best;
+}
+
+describe("leaves sit on their stems", () => {
+  it("bush leaves grow from twiglets, never scattered in the dome", () => {
+    for (const word of ["kettle", "ferry", "moss", "lanterns", "salt"]) {
+      const bush = growBorderPlant(word, { forceSpecies: "bush" });
+      const leaves = bush.parts.filter((p) => p.type === "leaf");
+      expect(leaves.length).toBeGreaterThanOrEqual(10);
+      for (const leaf of leaves) {
+        if (leaf.type !== "leaf") continue;
+        expect(distToStems(bush, leaf.base[0], leaf.base[1])).toBeLessThanOrEqual(0.02);
+      }
+    }
+  });
+
+  it("tree leaves hang from branch tips and mid-branch points", () => {
+    for (const word of ["remember", "unfinished"]) {
+      const tree = growBorderPlant(word, { forceSpecies: "tree" });
+      const leaves = tree.parts.filter((p) => p.type === "leaf");
+      expect(leaves.length).toBeGreaterThanOrEqual(10);
+      for (const leaf of leaves) {
+        if (leaf.type !== "leaf") continue;
+        expect(distToStems(tree, leaf.base[0], leaf.base[1])).toBeLessThanOrEqual(0.02);
+      }
+    }
+  });
+});
+
 describe("p8 sentence border", () => {
   it("keeps word order, layers tall back and low front, tightens same-species runs", () => {
     const slots = borderForSentence("the ferry light stayed on long after the gulls came in.");

@@ -730,47 +730,247 @@ export function strokeDurationMs(points: CapturedPoint[]): number {
 }
 
 /**
+ * Stored-mark bounds, mirroring the server guard in
+ * `src/lib/handmarks/validate.ts` (and its sim copy). `buildHandMark`
+ * guarantees every mark it returns sits inside them, so a mark the pad
+ * lets the writer finish always validates: at most six stored strokes
+ * and at most 12 KB serialised, points clamped inside the box.
+ */
+export const MAX_STORED_STROKES = 6;
+export const MAX_STORED_BYTES = 12 * 1024;
+
+type PtTuple = [number, number];
+
+function flatToPoints(poly: number[]): PtTuple[] {
+  const pts: PtTuple[] = [];
+  for (let i = 0; i + 1 < poly.length; i += 2) pts.push([poly[i], poly[i + 1]]);
+  return pts;
+}
+
+function pointsToFlat(pts: PtTuple[]): number[] {
+  const flat: number[] = [];
+  for (const [x, y] of pts) flat.push(x, y);
+  return flat;
+}
+
+function signedPolygonArea(pts: PtTuple[]): number {
+  let acc = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    acc += x1 * y2 - x2 * y1;
+  }
+  return acc / 2;
+}
+
+function polygonAreaAbs(pts: PtTuple[]): number {
+  return Math.abs(signedPolygonArea(pts));
+}
+
+/** Closest vertex pair between two point loops, or null when either is empty. */
+function closestPair(a: PtTuple[], b: PtTuple[]): { i: number; j: number; d2: number } | null {
+  if (a.length === 0 || b.length === 0) return null;
+  let bi = 0;
+  let bj = 0;
+  let bd = Infinity;
+  for (let i = 0; i < a.length; i++) {
+    for (let j = 0; j < b.length; j++) {
+      const dx = a[i][0] - b[j][0];
+      const dy = a[i][1] - b[j][1];
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bd) {
+        bd = d2;
+        bi = i;
+        bj = j;
+      }
+    }
+  }
+  return { i: bi, j: bj, d2: bd };
+}
+
+/**
+ * Splice two outline loops into one at their closest vertices: the
+ * merged loop pinches through a single shared point, so both shapes
+ * fill as before and only a hairline wedge joins them. Used to fold
+ * flying-white flecks and pool blotches back into their stroke when
+ * the stored-stroke cap would otherwise be exceeded. Both loops keep
+ * their winding, so nonzero fill covers both interiors.
+ */
+function mergeTwoPolygons(aIn: PtTuple[], bIn: PtTuple[]): PtTuple[] {
+  // Stroke outlines and pool blotches wind in opposite directions;
+  // splicing opposite windings would cancel where they overlap and
+  // punch a hole, so match b's winding to a's first.
+  const a = aIn;
+  const b =
+    signedPolygonArea(a) * signedPolygonArea(bIn) < 0 ? [...bIn].reverse() : bIn;
+  const hit = closestPair(a, b);
+  if (hit === null) return a.length > 0 ? a : b;
+  const { i, j } = hit;
+  return [
+    ...a.slice(0, i + 1),
+    ...b.slice(j),
+    ...b.slice(0, j),
+    a[i],
+    ...a.slice(i + 1),
+  ];
+}
+
+/** Serialised size of the mark as the validator measures it. */
+function storedBytes(strokes: number[][]): number {
+  return new TextEncoder().encode(
+    JSON.stringify({ width: MARK_WIDTH, height: MARK_HEIGHT, strokes }),
+  ).length;
+}
+
+/** Quantise to 0.1, clamp inside the mark box, drop consecutive duplicates. */
+function quantiseClamp(pts: PtTuple[]): number[] {
+  const out: number[] = [];
+  for (const [x, y] of pts) {
+    const qx = clamp(quantise(x), 0, MARK_WIDTH);
+    const qy = clamp(quantise(y), 0, MARK_HEIGHT);
+    const lx = out[out.length - 2];
+    const ly = out[out.length - 1];
+    if (out.length === 0 || lx !== qx || ly !== qy) out.push(qx, qy);
+  }
+  // Drop a closing duplicate left by quantisation.
+  if (out.length > 4 && out[0] === out[out.length - 2] && out[1] === out[out.length - 1]) {
+    out.pop();
+    out.pop();
+  }
+  return out;
+}
+
+/**
  * Captured strokes to a stored mark: outline polygons normalised into the
  * mark box with a small margin, quantised to 0.1. Ink load carries across
  * strokes unless `startLoads` says the writer dipped between them.
+ *
+ * One drawn stroke can outline as several polygons (starved flecks, a
+ * pool blotch), so the flattened list can exceed the stored-stroke cap
+ * even when the pad allowed the drawing. When it would, polygons are
+ * pinched back together — same-stroke fragments first, then the
+ * closest pair across strokes — until the cap holds, and outlines are
+ * simplified until the serialised size fits. Marks already inside both
+ * bounds keep their exact previous form.
  */
 export function buildHandMark(
   strokes: CapturedPoint[][],
   opts: { startLoad?: number; startLoads?: number[] } = {},
 ): { width: number; height: number; strokes: number[][] } {
-  let load = clamp(opts.startLoad ?? 1, 0, 1);
-  const all: number[][] = [];
-  strokes.forEach((pts, i) => {
-    const start = opts.startLoads?.[i] !== undefined ? clamp(opts.startLoads[i], 0, 1) : load;
-    const result = strokeToPolygons(pts, start);
-    load = result.endInkLoad;
-    all.push(...result.polygons);
-  });
-  const box = polygonsBBox(all);
-  if (box === null) return { width: MARK_WIDTH, height: MARK_HEIGHT, strokes: [] };
-  const bw = Math.max(box.maxX - box.minX, 0.001);
-  const bh = Math.max(box.maxY - box.minY, 0.001);
-  const margin = 4;
-  const scale = Math.min((MARK_WIDTH - margin * 2) / bw, (MARK_HEIGHT - margin * 2) / bh);
-  const tx = (MARK_WIDTH - bw * scale) / 2 - box.minX * scale;
-  const ty = (MARK_HEIGHT - bh * scale) / 2 - box.minY * scale;
-  const normalised = all
-    .map((poly) => {
-      const out: number[] = [];
-      for (let i = 0; i + 1 < poly.length; i += 2) {
-        const qx = quantise(poly[i] * scale + tx);
-        const qy = quantise(poly[i + 1] * scale + ty);
-        const lx = out[out.length - 2];
-        const ly = out[out.length - 1];
-        if (out.length === 0 || lx !== qx || ly !== qy) out.push(qx, qy);
+  const attempt = (freshNib: boolean): number[][] => {
+    let load = clamp(opts.startLoad ?? 1, 0, 1);
+    const groups: PtTuple[][][] = [];
+    strokes.forEach((pts, i) => {
+      const start = freshNib
+        ? 1
+        : opts.startLoads?.[i] !== undefined
+          ? clamp(opts.startLoads[i], 0, 1)
+          : load;
+      const result = strokeToPolygons(pts, start);
+      load = result.endInkLoad;
+      if (result.polygons.length > 0) {
+        groups.push(result.polygons.map((poly) => flatToPoints(poly)));
       }
-      // Drop a closing duplicate left by quantisation.
-      if (out.length > 4 && out[0] === out[out.length - 2] && out[1] === out[out.length - 1]) {
-        out.pop();
-        out.pop();
+    });
+    const total = () => groups.reduce((acc, g) => acc + g.length, 0);
+
+    // Fold same-stroke fragments together until the cap holds. A pool
+    // blotch overlaps its stroke, so its pinch is invisible; flecks
+    // rejoin along the path they broke from.
+    if (total() > MAX_STORED_STROKES) {
+      for (let g = 0; g < groups.length && total() > MAX_STORED_STROKES; g++) {
+        let acc = groups[g][0];
+        for (let k = 1; k < groups[g].length; k++) {
+          acc = mergeTwoPolygons(acc, groups[g][k]);
+        }
+        groups[g] = [acc];
       }
-      return out;
-    })
-    .filter((poly) => poly.length >= 6);
-  return { width: MARK_WIDTH, height: MARK_HEIGHT, strokes: normalised };
+    }
+    // More source strokes than the cap (typed initials run to nine
+    // sub-strokes): pinch the closest pair across strokes instead.
+    while (groups.length > MAX_STORED_STROKES) {
+      let bestD2 = Infinity;
+      let bestA = -1;
+      let bestB = -1;
+      for (let a = 0; a < groups.length; a++) {
+        for (let b = a + 1; b < groups.length; b++) {
+          const hit = closestPair(groups[a][0], groups[b][0]);
+          if (hit !== null && hit.d2 < bestD2) {
+            bestD2 = hit.d2;
+            bestA = a;
+            bestB = b;
+          }
+        }
+      }
+      if (bestA < 0) break;
+      const merged = mergeTwoPolygons(groups[bestA][0], groups[bestB][0]);
+      groups[bestA] = [merged];
+      groups.splice(bestB, 1);
+    }
+
+    const flat = groups.flatMap((g) => g.map((pts) => pointsToFlat(pts)));
+    const box = polygonsBBox(flat);
+    if (box === null) return [];
+    const bw = Math.max(box.maxX - box.minX, 0.001);
+    const bh = Math.max(box.maxY - box.minY, 0.001);
+    const margin = 4;
+    const scale = Math.min((MARK_WIDTH - margin * 2) / bw, (MARK_HEIGHT - margin * 2) / bh);
+    const tx = (MARK_WIDTH - bw * scale) / 2 - box.minX * scale;
+    const ty = (MARK_HEIGHT - bh * scale) / 2 - box.minY * scale;
+    let stored = flat
+      .map((poly) =>
+        quantiseClamp(
+          flatToPoints(poly).map(([x, y]): PtTuple => [x * scale + tx, y * scale + ty]),
+        ),
+      )
+      .filter((poly) => poly.length >= 6);
+
+    // Serialised-size budget: simplify harder, then shed the smallest
+    // strokes, then decimate. Each step strictly shrinks the mark, and
+    // a three-point stroke is a few dozen bytes, so this terminates
+    // inside the cap whenever any stroke survives.
+    if (stored.length > 0 && storedBytes(stored) > MAX_STORED_BYTES) {
+      for (const epsilon of [0.4, 0.8, 1.6, 3.2, 6.4, 12.8]) {
+        stored = stored
+          .map((poly) => quantiseClamp(simplifyOutline(flatToPoints(poly), epsilon)))
+          .filter((poly) => poly.length >= 6);
+        if (stored.length === 0 || storedBytes(stored) <= MAX_STORED_BYTES) break;
+      }
+    }
+    while (stored.length > 1 && storedBytes(stored) > MAX_STORED_BYTES) {
+      let smallest = 0;
+      let smallestArea = Infinity;
+      stored.forEach((poly, i) => {
+        const area = polygonAreaAbs(flatToPoints(poly));
+        if (area < smallestArea) {
+          smallestArea = area;
+          smallest = i;
+        }
+      });
+      stored.splice(smallest, 1);
+    }
+    while (stored.length > 0 && storedBytes(stored) > MAX_STORED_BYTES) {
+      let largest = -1;
+      let largestCount = 0;
+      stored.forEach((poly, i) => {
+        const count = poly.length / 2;
+        if (count > largestCount) {
+          largestCount = count;
+          largest = i;
+        }
+      });
+      if (largest < 0 || largestCount <= 4) break;
+      const pts = flatToPoints(stored[largest]);
+      stored[largest] = quantiseClamp(pts.filter((_, i) => i % 2 === 0));
+      if (stored[largest].length < 6) stored.splice(largest, 1);
+    }
+    return stored;
+  };
+
+  let stored = attempt(false);
+  // A starved nib can outline to nothing at all; a fresh dip cannot.
+  if (stored.length === 0 && strokes.some((s) => s.length >= 2)) {
+    stored = attempt(true);
+  }
+  return { width: MARK_WIDTH, height: MARK_HEIGHT, strokes: stored };
 }

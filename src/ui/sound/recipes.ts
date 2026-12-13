@@ -20,10 +20,17 @@ import {
   type SoundName,
   type SoundPlayOptions,
 } from "@/styles/sound-tokens";
-import { bloomParams, sproutParams, type GardenWindHandle } from "./garden";
+import {
+  bloomParams,
+  kalimbaFifthHz,
+  kalimbaPitchForSeed,
+  sproutParams,
+  type GardenAmbienceHandle,
+  type GardenWindHandle,
+} from "./garden";
 import { createSeededRng } from "./music-theory";
 
-export type { GardenWindHandle };
+export type { GardenAmbienceHandle, GardenWindHandle };
 
 function dbToLin(db: number): number {
   return Math.pow(10, db / 20);
@@ -533,6 +540,77 @@ export function playRecipe(
       noise({ type: "highpass", freq: 3600, q: 0.9, attackMs: 3, decayMs: 32, at: 240 + rng() * 80, gainDb: -23 });
       break;
     }
+    /* Garden typing (garden-sound3): organic taps replacing the page
+       nib on /garden only. Softer attacks and lower band centres than
+       type.* (nothing clicky or harsh), every voice randomized per
+       play, token gains a few dB under the page typing so a long
+       session never fatigues. Letters draw from a small family
+       (twig tick, pebble click, leaf brush) so no two taps alike. */
+    case "garden.type.letter": {
+      const draw = Math.random();
+      if (draw < 0.5) {
+        /* Twig tick: woody band with a soft body under it. */
+        noise({ type: "bandpass", freq: pct(1500, 22), q: 1.2, attackMs: 4, decayMs: pct(46, 25), pan: panJitter(0.1) });
+        tone({ freq: around(190, 25), freqEnd: around(115, 15), glideMs: 35, attackMs: 3, decayMs: 32, gainDb: -8 });
+      } else if (draw < 0.8) {
+        /* Pebble click: brighter, shorter, a breath quieter. */
+        noise({ type: "bandpass", freq: pct(2200, 18), q: 2.4, attackMs: 3, decayMs: pct(28, 20), gainDb: -3, pan: panJitter(0.12) });
+        tone({ freq: around(660, 60), attackMs: 2, decayMs: 18, gainDb: -13 });
+      } else {
+        /* Leaf brush: the softest letter, air over grass. */
+        noise({
+          type: "bandpass",
+          freq: pct(800, 15),
+          freqEnd: pct(1450, 15),
+          q: 0.9,
+          glideMs: 45,
+          attackMs: 7,
+          decayMs: pct(64, 20),
+          gainDb: -2,
+          pan: panJitter(0.14),
+        });
+      }
+      break;
+    }
+    case "garden.type.space":
+      /* A soft breath of grass: slow band swell, no tick at all. */
+      noise({
+        type: "bandpass",
+        freq: pct(520, 12),
+        freqEnd: pct(920, 12),
+        q: 0.8,
+        glideMs: 130,
+        attackMs: 26,
+        decayMs: pct(165, 15),
+        pan: panJitter(0.06),
+      });
+      tone({ freq: around(125, 12), freqEnd: around(82, 8), glideMs: 110, attackMs: 8, decayMs: 100, gainDb: -11 });
+      break;
+    case "garden.type.punct":
+      /* Pebble on stone: one bright dry click, quiet. */
+      noise({ type: "bandpass", freq: pct(2400, 16), q: 2.1, attackMs: 3, decayMs: pct(30, 20), pan: panJitter(0.12) });
+      tone({ freq: around(520, 45), attackMs: 2, decayMs: pct(24, 20), gainDb: -10 });
+      break;
+    case "garden.type.newline":
+      /* A deeper wood knock: low body first, woody edge after. */
+      tone({ freq: around(145, 14), freqEnd: around(68, 8), glideMs: 95, attackMs: 4, decayMs: pct(135, 15), gainDb: -5 });
+      noise({ type: "lowpass", freq: pct(680, 12), q: 0.9, attackMs: 3, decayMs: pct(85, 15), gainDb: -2 });
+      noise({ type: "bandpass", freq: pct(950, 15), q: 1.4, attackMs: 3, decayMs: 55, at: around(42, 12), gainDb: -8 });
+      break;
+    case "garden.type.erase":
+      /* A dry leaf turned over: falling band, faint crinkle after. */
+      noise({
+        type: "bandpass",
+        freq: pct(1650, 15),
+        freqEnd: pct(920, 15),
+        q: 0.9,
+        glideMs: 85,
+        attackMs: 10,
+        decayMs: pct(115, 18),
+        pan: panJitter(0.07),
+      });
+      noise({ type: "highpass", freq: pct(3400, 12), q: 0.8, attackMs: 3, decayMs: 38, at: around(34, 14), gainDb: -13 });
+      break;
     case "seed.reveal":
       noise({ type: "highpass", freq: 1500, q: 0.9, attackMs: 3, decayMs: 60 });
       noise({ type: "bandpass", freq: 1000, freqEnd: pct(2200, 10), q: 1.7, glideMs: 180, attackMs: 15, decayMs: 160, at: 40, gainDb: -5 });
@@ -988,6 +1066,470 @@ export function startGardenWind(
         return;
       }
       stopped = true;
+      release(atTime ?? ctx.currentTime, 0.28);
+    },
+  };
+  return handle;
+}
+
+/* ------------------------------------------------------------------ */
+/* The garden ambience (garden-sound3): the breeze bed plus gentle     */
+/* water, a low breathing drone, sparse kalimba notes that answer      */
+/* growth and blooms, and distant birds, sparingly. It replaces the    */
+/* page's Dorian Room music on /garden only (the engine rests the page */
+/* music there); nowhere else changes. Ambient events (birds,          */
+/* droplets, unattended kalimba notes) are planned on seeded Poisson-  */
+/* ish gaps and scheduled on the audio clock: a lookahead timer drives */
+/* scheduleUntil live, offline renders call it once for the span, so   */
+/* nothing loops audibly and a 60 s render never becomes a pattern.    */
+/* Growth answers arrive through sprout/grow/bloom with their own      */
+/* minimum gaps and a cap on sounding note voices.                     */
+/* ------------------------------------------------------------------ */
+
+const AMBIENCE_FADE_IN_S = 2.8;
+const AMBIENCE_SEND_DB = -26;
+const WATER_REST = 0.0045; /* trickle gain re the ambience bus */
+const DRONE_REST = 0.0065; /* D drone gain re the ambience bus */
+const KALIMBA_PEAK = 0.03; /* sprout answer peak */
+const BIRD_PEAK = 0.0085; /* distant syllable peak */
+const DROPLET_PEAK = 0.011;
+const AMBIENCE_DUCK_GAIN = 0.42; /* while typing fast, about -7.5 dB */
+const EVENT_NOTE_MIN_GAP_S = 1.0; /* sprout/grow answers share this clock */
+const BLOOM_NOTE_MIN_GAP_S = 2.5;
+const MAX_NOTE_VOICES = 3;
+const AMBIENCE_LOOKAHEAD_S = 1.5;
+const AMBIENCE_TICK_MS = 400;
+
+export function startGardenAmbience(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  room: AudioNode | null,
+  startAt?: number,
+  seed?: number,
+): GardenAmbienceHandle {
+  const t0 = startAt ?? ctx.currentTime;
+  const live = startAt === undefined;
+  const rng = createSeededRng(seed ?? (Math.floor(Math.random() * 4294967296) >>> 0));
+  const fx = (): number => rng();
+  const clamp01Amb = (v: number): number => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
+
+  /* Chain: layers -> ambBus -> duckGain -> master -> dest (+room tap). */
+  const ambBus = ctx.createGain();
+  ambBus.gain.setValueAtTime(1, t0);
+  const duckGain = ctx.createGain();
+  duckGain.gain.setValueAtTime(1, t0);
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(0, t0);
+  master.gain.linearRampToValueAtTime(1, t0 + AMBIENCE_FADE_IN_S);
+  ambBus.connect(duckGain);
+  duckGain.connect(master);
+  master.connect(dest);
+  if (room) {
+    const send = ctx.createGain();
+    send.gain.value = dbToLin(AMBIENCE_SEND_DB);
+    master.connect(send);
+    send.connect(room);
+  }
+
+  /* The breeze bed (wave 6) is the ambience's body; it owns its own
+     room send, so it is started dry into ambBus. */
+  const wind = startGardenWind(ctx, ambBus, null, t0);
+
+  /* Water trickle: looped pink noise in a wandering band, swelling
+     with gusts on its own gain node (the LFO owns the base gain). */
+  const waterFilter = ctx.createBiquadFilter();
+  waterFilter.type = "bandpass";
+  waterFilter.frequency.setValueAtTime(1100, t0);
+  waterFilter.Q.setValueAtTime(0.6, t0);
+  const waterGain = ctx.createGain();
+  waterGain.gain.setValueAtTime(WATER_REST, t0);
+  const waterSwell = ctx.createGain();
+  waterSwell.gain.setValueAtTime(1, t0);
+  waterFilter.connect(waterGain);
+  waterGain.connect(waterSwell);
+  waterSwell.connect(ambBus);
+  const waterSource = ctx.createBufferSource();
+  waterSource.buffer = brushBuffer(ctx);
+  waterSource.loop = true;
+  waterSource.playbackRate.value = 0.5;
+  waterSource.connect(waterFilter);
+  waterSource.start(t0, Math.random() * 1.5);
+
+  const waterGainLfo = ctx.createOscillator();
+  waterGainLfo.type = "sine";
+  waterGainLfo.frequency.setValueAtTime(0.06, t0);
+  const waterGainDepth = ctx.createGain();
+  waterGainDepth.gain.setValueAtTime(WATER_REST * 0.4, t0);
+  waterGainLfo.connect(waterGainDepth);
+  waterGainDepth.connect(waterGain.gain);
+  waterGainLfo.start(t0);
+
+  const waterFilterLfo = ctx.createOscillator();
+  waterFilterLfo.type = "sine";
+  waterFilterLfo.frequency.setValueAtTime(0.045, t0);
+  const waterFilterDepth = ctx.createGain();
+  waterFilterDepth.gain.setValueAtTime(150, t0);
+  waterFilterLfo.connect(waterFilterDepth);
+  waterFilterDepth.connect(waterFilter.frequency);
+  waterFilterLfo.start(t0);
+
+  /* Breathing drone: D2 sine plus D3 triangle under a dark lowpass,
+     swell gain following gusts so the bed visibly breathes with them. */
+  const droneFilter = ctx.createBiquadFilter();
+  droneFilter.type = "lowpass";
+  droneFilter.frequency.setValueAtTime(300, t0);
+  droneFilter.Q.setValueAtTime(0.7, t0);
+  const droneGain = ctx.createGain();
+  droneGain.gain.setValueAtTime(DRONE_REST, t0);
+  const droneSwell = ctx.createGain();
+  droneSwell.gain.setValueAtTime(1, t0);
+  droneFilter.connect(droneGain);
+  droneGain.connect(droneSwell);
+  droneSwell.connect(ambBus);
+  const droneOscs: OscillatorNode[] = [];
+  const makeDroneOsc = (hz: number, type: OscillatorType, level: number): void => {
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(snapToDorian(hz), t0);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(level, t0);
+    osc.connect(gain);
+    gain.connect(droneFilter);
+    osc.start(t0);
+    droneOscs.push(osc);
+  };
+  makeDroneOsc(midiToHz(38), "sine", 0.8);
+  makeDroneOsc(midiToHz(50), "triangle", 0.3);
+
+  const droneLfo = ctx.createOscillator();
+  droneLfo.type = "sine";
+  droneLfo.frequency.setValueAtTime(0.05, t0);
+  const droneLfoDepth = ctx.createGain();
+  droneLfoDepth.gain.setValueAtTime(DRONE_REST * 0.25, t0);
+  droneLfo.connect(droneLfoDepth);
+  droneLfoDepth.connect(droneGain.gain);
+  droneLfo.start(t0);
+
+  /* --- Note and event builders -------------------------------------- */
+  let stopped = false;
+  let disposed = false;
+  let activeNoteVoices = 0;
+  let lastEventNoteAt = -Infinity;
+  let lastBloomNoteAt = -Infinity;
+
+  const pannerAt = (pan: number, at: number): AudioNode => {
+    if (typeof ctx.createStereoPanner !== "function" || pan === 0) {
+      return ambBus;
+    }
+    const node = ctx.createStereoPanner();
+    node.pan.setValueAtTime(pan, at);
+    node.connect(ambBus);
+    return node;
+  };
+
+  const disconnectVoice = (nodes: AudioNode[]): void => {
+    for (const node of nodes) {
+      try {
+        node.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+  };
+
+  /** One kalimba note: bright fast attack, long exponential ring. */
+  const kalimbaNote = (at: number, hz: number, pan: number, peak: number, decayS: number): void => {
+    if (activeNoteVoices >= MAX_NOTE_VOICES) {
+      return;
+    }
+    activeNoteVoices += 1;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(peak, at + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + decayS);
+    const panNode = pannerAt(pan, at);
+    env.connect(panNode);
+
+    const fund = ctx.createOscillator();
+    fund.type = "triangle";
+    fund.frequency.setValueAtTime(hz, at);
+    fund.connect(env);
+    const octave = ctx.createOscillator();
+    octave.type = "sine";
+    octave.frequency.setValueAtTime(hz * 2, at);
+    const octaveGain = ctx.createGain();
+    octaveGain.gain.setValueAtTime(0.16, at);
+    octave.connect(octaveGain);
+    octaveGain.connect(env);
+
+    const endAt = at + decayS + 0.05;
+    let ended = 0;
+    const onOneEnd = (): void => {
+      ended += 1;
+      if (ended >= 2) {
+        activeNoteVoices = Math.max(0, activeNoteVoices - 1);
+        disconnectVoice([fund, octave, octaveGain, env, panNode]);
+      }
+    };
+    fund.onended = onOneEnd;
+    octave.onended = onOneEnd;
+    fund.start(at);
+    octave.start(at);
+    fund.stop(endAt);
+    octave.stop(endAt);
+  };
+
+  /** One distant bird syllable: a small FM-ish chirp with a wobble. */
+  const birdSyllable = (at: number, baseHz: number, pan: number, peak: number): void => {
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(baseHz, at);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 1.18, at + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.94, at + 0.1);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 1.06, at + 0.16);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(peak, at + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + 0.19);
+    const panNode = pannerAt(pan, at);
+    osc.connect(env);
+    env.connect(panNode);
+    osc.onended = () => disconnectVoice([osc, env, panNode]);
+    osc.start(at);
+    osc.stop(at + 0.24);
+  };
+
+  const birdPhrase = (at: number): void => {
+    const baseHz = 2600 + fx() * 800;
+    const pan = (fx() * 2 - 1) * 0.3;
+    const peak = BIRD_PEAK * (0.7 + fx() * 0.5);
+    const syllables = 2 + Math.floor(fx() * 3);
+    let t = at;
+    for (let i = 0; i < syllables; i += 1) {
+      birdSyllable(t, baseHz * (1 + (fx() * 2 - 1) * 0.05), pan, peak * (1 - i * 0.12));
+      t += 0.15 + fx() * 0.1;
+    }
+  };
+
+  /** One water droplet: a tiny falling sine plink under the trickle. */
+  const droplet = (at: number): void => {
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    const top = 880 + fx() * 260;
+    osc.frequency.setValueAtTime(top, at);
+    osc.frequency.exponentialRampToValueAtTime(top * 0.55, at + 0.07);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(DROPLET_PEAK * (0.7 + fx() * 0.5), at + 0.003);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + 0.13);
+    const panNode = pannerAt((fx() * 2 - 1) * 0.25, at);
+    osc.connect(env);
+    env.connect(panNode);
+    osc.onended = () => disconnectVoice([osc, env, panNode]);
+    osc.start(at);
+    osc.stop(at + 0.18);
+  };
+
+  /* --- Ambient event planning (seeded gaps, audio-clock times) ------ */
+  let nextBirdAt = t0 + 10 + fx() * 8;
+  let nextDropletAt = t0 + 5 + fx() * 5;
+  let nextAmbientNoteAt = t0 + 4 + fx() * 5;
+
+  const scheduleUntil = (horizonAbs: number): void => {
+    if (stopped) {
+      return;
+    }
+    let guard = 0;
+    while (nextBirdAt <= horizonAbs && guard < 64) {
+      guard += 1;
+      birdPhrase(nextBirdAt);
+      nextBirdAt += 18 + fx() * 24;
+    }
+    guard = 0;
+    while (nextDropletAt <= horizonAbs && guard < 256) {
+      guard += 1;
+      droplet(nextDropletAt);
+      nextDropletAt += 6 + fx() * 10;
+    }
+    guard = 0;
+    while (nextAmbientNoteAt <= horizonAbs && guard < 128) {
+      guard += 1;
+      const seed = Math.floor(fx() * 4294967296) >>> 0;
+      const pitch = kalimbaPitchForSeed("ambient", seed);
+      kalimbaNote(nextAmbientNoteAt, pitch.hz, pitch.pan, KALIMBA_PEAK * 0.8, 1.6 + fx() * 0.9);
+      nextAmbientNoteAt += 7 + fx() * 8;
+    }
+  };
+
+  const masterLevelAt = (t: number): number => {
+    if (t <= t0) {
+      return 0;
+    }
+    return clamp01Amb((t - t0) / AMBIENCE_FADE_IN_S);
+  };
+
+  const disposeMaster = (): void => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    disconnectVoice([
+      waterSource, waterFilter, waterGain, waterSwell,
+      waterGainLfo, waterGainDepth, waterFilterLfo, waterFilterDepth,
+      droneFilter, droneGain, droneSwell, droneLfo, droneLfoDepth,
+      ambBus, duckGain, master, ...droneOscs,
+    ]);
+  };
+
+  let endedSources = 0;
+  const onSourceEnd = (): void => {
+    endedSources += 1;
+    /* water + two drone oscillators end together at release */
+    if (endedSources >= 3) {
+      disposeMaster();
+    }
+  };
+  waterSource.onended = onSourceEnd;
+  for (const osc of droneOscs) {
+    osc.onended = onSourceEnd;
+  }
+
+  const release = (at: number, fadeS: number): void => {
+    const cur = masterLevelAt(at);
+    master.gain.cancelScheduledValues(at);
+    master.gain.setValueAtTime(cur, at);
+    master.gain.linearRampToValueAtTime(0, at + fadeS);
+    const stopAt = at + fadeS + 0.15;
+    for (const src of [waterSource, waterGainLfo, waterFilterLfo, droneLfo, ...droneOscs]) {
+      try {
+        src.stop(stopAt);
+      } catch {
+        // already stopped
+      }
+    }
+    if (fadeS > 0.3) {
+      wind.fadeOut(at);
+    } else {
+      wind.stop(at);
+    }
+  };
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const clearTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  const tickTimer = (): void => {
+    timer = null;
+    if (stopped) {
+      return;
+    }
+    scheduleUntil(ctx.currentTime + AMBIENCE_LOOKAHEAD_S);
+    timer = setTimeout(tickTimer, AMBIENCE_TICK_MS);
+  };
+  if (live) {
+    scheduleUntil(t0 + AMBIENCE_LOOKAHEAD_S);
+    timer = setTimeout(tickTimer, AMBIENCE_TICK_MS);
+  }
+
+  let ducked = false;
+
+  const handle: GardenAmbienceHandle = {
+    get stopped(): boolean {
+      return stopped;
+    },
+    gust(strength: number, atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      const s = clamp01Amb(strength);
+      const t = atTime ?? ctx.currentTime;
+      wind.gust(s, t);
+      const swellTo = (param: AudioParam, peak: number, rest: number): void => {
+        param.cancelScheduledValues(t);
+        param.setValueAtTime(rest, t);
+        param.linearRampToValueAtTime(peak, t + 1.15);
+        param.setValueAtTime(peak, t + 1.75);
+        param.linearRampToValueAtTime(rest, t + 4.65);
+      };
+      swellTo(waterSwell.gain, 1 + s * 2, 1);
+      swellTo(droneSwell.gain, 1 + s * 0.8, 1);
+    },
+    sprout(seed: number, atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      const t = atTime ?? ctx.currentTime;
+      if (t - lastEventNoteAt < EVENT_NOTE_MIN_GAP_S) {
+        return;
+      }
+      lastEventNoteAt = t;
+      const pitch = kalimbaPitchForSeed("sprout", seed);
+      kalimbaNote(t, pitch.hz, pitch.pan, KALIMBA_PEAK, 1.5 + (seed % 5) * 0.18);
+    },
+    grow(seed: number, atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      const t = atTime ?? ctx.currentTime;
+      if (t - lastEventNoteAt < EVENT_NOTE_MIN_GAP_S) {
+        return;
+      }
+      lastEventNoteAt = t;
+      const pitch = kalimbaPitchForSeed("grow", seed);
+      kalimbaNote(t, pitch.hz, pitch.pan, KALIMBA_PEAK * 0.55, 1.1);
+    },
+    bloom(seed: number, atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      const t = atTime ?? ctx.currentTime;
+      if (t - lastBloomNoteAt < BLOOM_NOTE_MIN_GAP_S) {
+        return;
+      }
+      lastBloomNoteAt = t;
+      lastEventNoteAt = t;
+      const pitch = kalimbaPitchForSeed("bloom", seed);
+      kalimbaNote(t, pitch.hz, pitch.pan, KALIMBA_PEAK * 1.25, 2.2);
+      kalimbaNote(t + 0.12, kalimbaFifthHz(pitch.hz), pitch.pan * 0.5, KALIMBA_PEAK * 0.8, 1.7);
+    },
+    duckTyping(active: boolean, atTime?: number): void {
+      if (stopped || ducked === active) {
+        return;
+      }
+      ducked = active;
+      const t = atTime ?? ctx.currentTime;
+      const param = duckGain.gain;
+      param.cancelScheduledValues(t);
+      param.setValueAtTime(active ? 1 : AMBIENCE_DUCK_GAIN, t);
+      param.linearRampToValueAtTime(active ? AMBIENCE_DUCK_GAIN : 1, t + (active ? 0.3 : 0.9));
+    },
+    scheduleUntil,
+    finishAt(absTime: number): void {
+      if (stopped) {
+        return;
+      }
+      stopped = true;
+      clearTimer();
+      const fadeStart = Math.max(t0, absTime - 1.6);
+      release(fadeStart, Math.max(0.05, absTime - fadeStart));
+    },
+    fadeOut(atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      stopped = true;
+      clearTimer();
+      release(atTime ?? ctx.currentTime, 1.6);
+    },
+    stop(atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      stopped = true;
+      clearTimer();
       release(atTime ?? ctx.currentTime, 0.28);
     },
   };

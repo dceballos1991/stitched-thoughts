@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AppHeader } from "@/features/me";
+import { Glyph, navActionClassName } from "@/ui";
 
 export const metadata: Metadata = {
   title: "this isn't here",
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
 // F-06: the root boundary sits outside the (app) layout, so it
 // renders the app header itself (the root layout's providers wrap
 // it) instead of stranding the most lost reader on a bare page.
-// The recovery link carries its underline at rest, on touch too.
+// The recovery link is glyph-led at rest, on touch too (btn-c).
 export default function NotFound() {
   return (
     <>
@@ -19,8 +20,9 @@ export default function NotFound() {
         <p className="mt-6">
           <Link
             href="/"
-            className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink"
+            className={navActionClassName()}
           >
+            <Glyph name="arrow-left" />
             back to all threads
           </Link>
         </p>

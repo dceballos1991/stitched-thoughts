@@ -48,10 +48,73 @@
   a:active {
     color: var(--st-ink);
   }
+
+  /* Glyph-led text actions (src/ui/glyph.tsx): the glyph sizes to its
+     label and nudges toward its own direction while pressed; on fine
+     pointers hover previews half the nudge. Non-directional glyphs
+     settle down 1px. Cascade order below matters: hover preview
+     first, directional press rules last, so a held press wins. */
+  [data-glyph] {
+    width: 1.05em;
+    height: 1.05em;
+    transition: transform var(--duration-quick) var(--ease-ink);
+  }
+  button:active [data-glyph],
+  a:active [data-glyph],
+  [role="menuitem"]:active [data-glyph] {
+    transform: translateY(1px);
+  }
+  /* Hover previews half the press nudge (fine pointers only). This
+     block must stay above the directional press rules: a held mouse
+     press is hover and active at once, so at equal specificity the
+     later press rules win. */
+  @media (hover: hover) and (pointer: fine) {
+    button:hover [data-glyph="arrow-right"],
+    a:hover [data-glyph="arrow-right"] {
+      transform: translateX(1px);
+    }
+    button:hover [data-glyph="arrow-left"],
+    a:hover [data-glyph="arrow-left"] {
+      transform: translateX(-1px);
+    }
+    button:hover [data-glyph="arrow-up-right"],
+    a:hover [data-glyph="arrow-up-right"] {
+      transform: translate(0.5px, -0.5px);
+    }
+    button:hover [data-glyph="chevron-down"],
+    a:hover [data-glyph="chevron-down"] {
+      transform: translateY(1px);
+    }
+  }
+  button:active [data-glyph="arrow-right"],
+  a:active [data-glyph="arrow-right"],
+  [role="menuitem"]:active [data-glyph="arrow-right"] {
+    transform: translateX(2px);
+  }
+  button:active [data-glyph="arrow-left"],
+  a:active [data-glyph="arrow-left"],
+  [role="menuitem"]:active [data-glyph="arrow-left"] {
+    transform: translateX(-2px);
+  }
+  button:active [data-glyph="arrow-up-right"],
+  a:active [data-glyph="arrow-up-right"],
+  [role="menuitem"]:active [data-glyph="arrow-up-right"] {
+    transform: translate(1px, -1px);
+  }
+  button:active [data-glyph="chevron-down"],
+  a:active [data-glyph="chevron-down"],
+  [role="menuitem"]:active [data-glyph="chevron-down"] {
+    transform: translateY(2px);
+  }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
       transition-duration: 0.01ms !important;
+    }
+    /* The glyph press nudge is motion too: under reduced motion the
+       glyph stays put (the ink press colour still answers). */
+    [data-glyph] {
+      transform: none !important;
     }
   }
 
@@ -190,6 +253,27 @@
 @media (prefers-reduced-motion: reduce) {
   .keep-ribbon-fill {
     transition: none;
+  }
+}
+
+/* Text-action rule (btn-final): glyph-led role-3/6/7 actions carry no
+   rule at rest. Fine-pointer hover previews the rule; press draws it
+   on every pointer (touch answer alongside the glyph nudge). Ruled
+   actions thicken 1px → 2px instead. Unlayered on purpose: these
+   must beat the utility-layer decoration colours so the rule wears
+   the label's own ink tier (currentColor). */
+.tx-action:active {
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: currentColor;
+  text-underline-offset: 4px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tx-action:hover {
+    text-decoration-line: underline;
+    text-decoration-thickness: 2px;
+    text-decoration-color: currentColor;
+    text-underline-offset: 4px;
   }
 }
 

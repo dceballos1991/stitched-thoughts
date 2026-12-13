@@ -8,9 +8,10 @@
 // the colon and words never jump between baselines; the timer keeps a
 // fixed m:ss width, so rolling never shifts the count.
 import NumberFlow from "@number-flow/react";
+import { memo } from "react";
 import { formatGardenTimer, gardenTimerParts } from "./garden-timer";
 
-export function GardenClock({
+function GardenClockInner({
   words,
   elapsedMs,
   animated,
@@ -38,3 +39,6 @@ export function GardenClock({
     </span>
   );
 }
+
+/** Memoized: the garden re-renders per keystroke, the clock only on change. */
+export const GardenClock = memo(GardenClockInner);

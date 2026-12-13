@@ -131,12 +131,56 @@ describe("Button", () => {
         <Button variant="primary">Add a stitch</Button>
         <Button variant="secondary">Keep</Button>
         <Button variant="quiet">Report</Button>
+        <Button variant="muted">Close</Button>
+        <Button variant="quiet" glyph="arrow-right">
+          Read
+        </Button>
+        <Button variant="moment" size="sm" glyph="share">
+          share this thread.
+        </Button>
+        <Button variant="danger" size="sm" glyph="x">
+          clear for certain.
+        </Button>
+        <Button variant="plain" size="sm">
+          spool
+        </Button>
       </>,
     );
     expect(screen.getByRole("button", { name: "Add a stitch" }).className).toContain("bg-ink");
     expect(screen.getByRole("button", { name: "Add a stitch" }).className).toContain("h-9");
     expect(screen.getByRole("button", { name: "Keep" }).className).toContain("border-rule-strong");
-    expect(screen.getByRole("button", { name: "Report" }).className).toContain("underline-offset-4");
+    /* btn-final: glyph-less text actions take the fine rule at rest;
+       glyph-led ones drop it (the glyph affords). quiet is ink,
+       muted is the ink-soft tertiary tier. */
+    const quiet = screen.getByRole("button", { name: "Report" });
+    expect(quiet.className.split(" ")).toContain("text-ink");
+    expect(quiet.className.split(" ")).not.toContain("text-ink-soft");
+    expect(quiet.className.split(" ")).toContain("underline");
+    expect(quiet.className.split(" ")).toContain("decoration-rule-strong");
+    expect(quiet.className.split(" ")).toContain("tx-action");
+    const close = screen.getByRole("button", { name: "Close" });
+    expect(close.className.split(" ")).toContain("text-ink-soft");
+    expect(close.className.split(" ")).toContain("underline");
+    /* moment (role 4): hairline chip, paper-raised at rest, seal glyph. */
+    const moment = screen.getByRole("button", { name: "share this thread." });
+    expect(moment.className.split(" ")).toContain("border-rule-strong");
+    expect(moment.className.split(" ")).toContain("bg-paper-raised");
+    expect(moment.className.split(" ")).toContain("rounded-sm");
+    expect(moment.className.split(" ")).not.toContain("underline");
+    expect(moment.querySelector('[data-glyph="share"]')?.className).toContain("text-seal");
+    /* danger (role 7): danger ink, ruled when glyph-less, glyph-led here. */
+    const danger = screen.getByRole("button", { name: "clear for certain." });
+    expect(danger.className.split(" ")).toContain("text-danger");
+    /* plain chrome: ink-soft wash trigger, never underlined. */
+    const plain = screen.getByRole("button", { name: "spool" });
+    expect(plain.className.split(" ")).toContain("text-ink-soft");
+    expect(plain.className.split(" ")).not.toContain("underline");
+    /* The glyph leads the label, aria-hidden, so the accessible name
+       stays exactly the label. */
+    const read = screen.getByRole("button", { name: "Read" });
+    expect(read.querySelector('[data-glyph="arrow-right"]')).toBeTruthy();
+    expect(read.className.split(" ")).toContain("no-underline");
+    expect(read.textContent?.trim()).toBe("Read");
   });
 
   it("IconButton takes its name from aria-label", () => {

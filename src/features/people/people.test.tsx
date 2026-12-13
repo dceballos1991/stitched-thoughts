@@ -107,13 +107,16 @@ describe("PenNameLink", () => {
     expect(link.textContent).toBe("j. okafor");
   });
 
-  it("is quiet: thread text with a rule-strong underline on hover", () => {
+  it("is quiet: thread text, unruled at rest, rule on hover/focus (btn-final role 6)", () => {
     render(<PenNameLink penName="moth" className="font-mono text-ui" />);
     const link = screen.getByRole("link", { name: "moth" });
     expect(link.className).toContain("text-thread");
     expect(link.className).toContain("decoration-rule-strong");
     expect(link.className).toContain("underline-offset-4");
-    expect(link.className).toContain("hover:underline");
+    expect(link.className.split(" ")).toContain("tx-action");
+    expect(link.className.split(" ")).toContain("focus-visible:underline");
+    expect(link.className.split(" ")).not.toContain("hover:underline");
+    expect(link.className.split(" ")).not.toContain("underline");
     expect(link.className).toContain("font-mono");
     expect(link.className).toContain("text-ui");
   });

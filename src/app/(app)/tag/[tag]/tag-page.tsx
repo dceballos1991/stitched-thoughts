@@ -18,7 +18,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { notFound } from "next/navigation";
 import { useStitched } from "@/data/provider";
 import { visibleStitches } from "@/domain/rules";
-import { IntentLink } from "@/ui";
+import { IntentLink, navLinkClassName } from "@/ui";
 import { threadLabel } from "@/features/reading/format";
 import { TagShell } from "@/features/reading/shells";
 
@@ -79,7 +79,7 @@ export function TagPage({ tag }: { tag: string }) {
           <li key={thread.id} className="py-4">
             <IntentLink
               href={`/t/${thread.id}`}
-              className="inline-flex min-h-11 items-center font-serif text-piece text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink"
+              className={navLinkClassName("inline-flex min-h-11 items-center font-serif text-piece text-ink")}
             >
               {threadLabel({ ...thread, stitches: visible })}
             </IntentLink>
@@ -92,7 +92,7 @@ export function TagPage({ tag }: { tag: string }) {
           <li key={thread.id} className="py-4">
             <IntentLink
               href={`/t/${thread.id}`}
-              className="inline-flex min-h-11 items-center font-serif text-piece text-ink underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink"
+              className={navLinkClassName("inline-flex min-h-11 items-center font-serif text-piece text-ink")}
             >
               {threadLabel({ ...thread, stitches: visible })}
             </IntentLink>

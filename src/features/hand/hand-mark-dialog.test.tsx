@@ -181,6 +181,37 @@ describe("HandMarkDialog", () => {
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 
+  it("says why a refused mark was refused, without raw backend prose", async () => {
+    const client = makeClient(false);
+    client.setHandMark = vi.fn(async () => {
+      throw new StitchedError("invalid-hand-mark", "hand mark is too large");
+    });
+    renderDialog(client, () => {});
+    await screen.findByText("your hand mark");
+    drawOnPad();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "use this mark", hidden: true }));
+    expect(
+      await screen.findByText("that mark is too detailed to keep. draw it more simply, with fewer fine lines."),
+    ).toBeTruthy();
+    expect(screen.queryByText("hand mark is too large")).toBeNull();
+  });
+
+  it("names the likely shape of the problem when only the code arrives", async () => {
+    const client = makeClient(false);
+    client.setHandMark = vi.fn(async () => {
+      throw new StitchedError("invalid-hand-mark");
+    });
+    renderDialog(client, () => {});
+    await screen.findByText("your hand mark");
+    drawOnPad();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "use this mark", hidden: true }));
+    expect(
+      await screen.findByText("that hand mark could not be kept. draw it larger, with fewer, simpler strokes."),
+    ).toBeTruthy();
+  });
+
   it("offers removal only when a mark exists, and removes it", async () => {
     const client = makeClient(true);
     const onOpenChange = vi.fn();

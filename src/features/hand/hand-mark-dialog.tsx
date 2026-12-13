@@ -19,14 +19,35 @@ import {
 } from "@/ui";
 import { HandMarkPad, type HandMarkDraft } from "./hand-mark-pad";
 
-function errorCopy(code: StitchedErrorCode): string {
-  if (code === "invalid-hand-mark") return "that hand mark does not work. try drawing it again.";
-  if (code === "not-found") return "your hand mark could not be saved. try again.";
+function errorCopy(code: StitchedErrorCode, message = ""): string {
+  if (code === "invalid-hand-mark") {
+    // Say why the mark was refused, in plain words. The keeper's reason
+    // rides on the error where the wire carries it (the simulator keeps
+    // it verbatim); where only the code arrives, the last line still
+    // names the likely shape of the problem.
+    if (message.includes("too large")) {
+      return "that mark is too detailed to keep. draw it more simply, with fewer fine lines.";
+    }
+    if (message.includes("three outline points")) {
+      return "that mark came out too small to keep. draw it a little larger.";
+    }
+    if (message.includes("inside its box")) {
+      return "part of that mark falls outside its frame. draw it inside the pad.";
+    }
+    if (message.includes("between 1 and")) {
+      return "that mark has more strokes than can be kept. draw it with fewer, simpler strokes.";
+    }
+    if (message.includes("box")) {
+      return "that mark's frame does not work. draw it again inside the pad, away from the edges.";
+    }
+    return "that hand mark could not be kept. draw it larger, with fewer, simpler strokes.";
+  }
+  if (code === "not-found") return "your hand mark could not be saved. your account was not found, so sign in again and draw it once more.";
   if (code === "not-allowed") return "you cannot change your hand mark right now.";
   // AI moderation codes (plan 20) never arise from a hand-mark save;
   // named here so the sweep is explicit, copy stays generic.
   if (code === "not-a-stitch" || code === "second-read") return "something went wrong. try again.";
-  return "something went wrong. try again.";
+  return "your hand mark could not be saved just now. your drawing is still on the pad.";
 }
 
 export function HandMarkDialog({
@@ -65,7 +86,7 @@ export function HandMarkDialog({
       handleOpenChange(false);
     } catch (caught) {
       sound?.play("error");
-      setError(errorCopy(errorCode(caught)));
+      setError(errorCopy(errorCode(caught), caught instanceof Error ? caught.message : ""));
     }
   };
 
@@ -119,7 +140,7 @@ export function HandMarkDialog({
         ) : null}
         {existing !== null ? (
           <div className="flex justify-center">
-            <Button variant="quiet" size="sm" disabled={removing} onClick={() => void remove()}>
+            <Button variant="danger" size="sm" glyph="x" disabled={removing} onClick={() => void remove()}>
               remove hand mark
             </Button>
           </div>

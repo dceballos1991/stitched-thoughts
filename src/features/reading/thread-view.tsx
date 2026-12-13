@@ -7,13 +7,13 @@
 // knots and stitch numbers hang outside that edge to the left.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { canAddStitch, canInvite, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches, type StitchBlock } from "@/domain/rules";
 import type { HandMark, Me, Stitch, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import { ThreadDiagram } from "@/ui/thread-diagram";
 import {
   Button,
+  Glyph,
   IntentLink,
   ResponsiveDialog,
   ResponsiveDialogClose,
@@ -23,6 +23,9 @@ import {
   ResponsiveDialogTrigger,
   Text,
   cx,
+  navActionClassName,
+  navLinkClassName,
+  textActionClassName,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -127,7 +130,7 @@ export function MetaLine({
         <IntentLink
           href={part.href}
           aria-label={part.ariaLabel}
-          className="inline-flex items-center whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline active:text-ink pointer-coarse:min-h-11"
+          className={navLinkClassName("inline-flex items-center whitespace-nowrap pointer-coarse:min-h-11")}
         >
           {part.text}
         </IntentLink>
@@ -220,10 +223,9 @@ export function DailyLineHead({
   );
 }
 
-const quietLinkBase =
-  "inline-flex min-h-11 items-center gap-2 whitespace-nowrap font-mono text-ui underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline active:text-ink";
-
-export const quietLink = `${quietLinkBase} text-ink-soft`;
+/* btn-final roles: the card footer read slot is role 6 nav (muted
+   glyph door, "read all N stitches."), add-a-stitch is role 3 ink.
+   Colour + position carry the hierarchy; glyphs kept on both. */
 
 /** A card's title, linked whole (ui1 card hierarchy: title first). */
 export function CardTitle({ threadId, title }: { threadId: string; title: string }) {
@@ -231,7 +233,7 @@ export function CardTitle({ threadId, title }: { threadId: string; title: string
     <h2 className="font-serif text-title text-ink">
       <IntentLink
         href={`/t/${threadId}`}
-        className="inline-flex items-center underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:underline active:text-ink pointer-coarse:-my-2 pointer-coarse:py-2"
+        className={navLinkClassName("inline-flex items-center text-ink pointer-coarse:-my-2 pointer-coarse:py-2")}
       >
         {title}
       </IntentLink>
@@ -307,10 +309,11 @@ export function CardFooter({
     ...(thread.dailyLineId !== null ? ["began with today's line."] : []),
   ];
   /* Every visible footer label ends with its period (feed F17), and
-     both verbs stand in ink above the faint meta (feed F16): read
-     plain, add underlined at rest. The read link's accessible name
-     keeps its established forms ("read the whole thread" with no
-     stop) so existing name-based navigation is unchanged. */
+     both verbs stand in ink above the faint meta (feed F16), glyph-led
+     (btn-c): arrow into the thread, plus to add. The read link's
+     accessible name keeps its established forms ("read the whole
+     thread" with no stop) so existing name-based navigation is
+     unchanged. */
   const readLabel =
     strands !== null
       ? `read ${strands}`
@@ -331,15 +334,17 @@ export function CardFooter({
     <>
       <div className="flex flex-nowrap items-center justify-between gap-x-5 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
-          <IntentLink href={`/t/${thread.id}`} aria-label={readAriaLabel} className={`${quietLinkBase} text-ink`}>
+          <IntentLink href={`/t/${thread.id}`} aria-label={readAriaLabel} className={navActionClassName()}>
+            <Glyph name="arrow-right" />
             {readLabel}
           </IntentLink>
           {door ? (
             <IntentLink
               href={{ pathname: `/t/${thread.id}`, hash: "add" }}
               aria-label={`add a stitch to ${threadLabel(thread)}`}
-              className={`${quietLinkBase} text-ink underline`}
+              className={textActionClassName()}
             >
+              <Glyph name="plus" />
               add a stitch.
             </IntentLink>
           ) : reason ? (
@@ -374,7 +379,7 @@ export function CardFooter({
             <IntentLink
               href={`/search?q=${encodeURIComponent(`#${tag}`)}`}
               aria-label={`search #${tag}`}
-              className="inline-flex items-center whitespace-nowrap py-1 underline-offset-4 decoration-rule-strong transition-colors duration-quick ease-ink hover:text-ink hover:underline active:text-ink pointer-coarse:min-h-11"
+              className={navLinkClassName("inline-flex items-center whitespace-nowrap py-1 pointer-coarse:min-h-11")}
             >
               {`#${tag}`}
             </IntentLink>
@@ -681,7 +686,7 @@ function KnotButton({
         </ResponsiveDialogDescription>
         {knottingStrand ? null : <ColophonPreview thread={thread} />}
         <div className="flex items-center justify-end gap-3">
-          <ResponsiveDialogClose variant="quiet">not yet</ResponsiveDialogClose>
+          <ResponsiveDialogClose variant="muted" glyph="x">not yet</ResponsiveDialogClose>
           <Button
             variant="primary"
             onClick={async () => {
@@ -1100,8 +1105,10 @@ function FullThread({ thread }: { thread: Thread }) {
       {showEndShare ? (
         <Button
           type="button"
-          variant="quiet"
-          className="min-h-11 justify-start px-0"
+          variant="moment"
+          size="sm"
+          glyph="share"
+          className="justify-start px-3"
           aria-haspopup="dialog"
           aria-expanded={shareOpen}
           onClick={() => setShareOpen(true)}
@@ -1208,8 +1215,8 @@ function FullThread({ thread }: { thread: Thread }) {
 
   return (
     <article ref={articleRef} {...threadLangAttrs(thread)}>
-      <IntentLink href="/" className={quietLink}>
-        <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
+      <IntentLink href="/" className={navActionClassName()}>
+        <Glyph name="arrow-left" />
         back to all threads
       </IntentLink>
 
@@ -1298,9 +1305,11 @@ function FullThread({ thread }: { thread: Thread }) {
 
       {/* The end actions stand under the thread for every pointer:
           the repeated share (when the strand runs past one stitch),
-          then invite and the wall. */}
+          then invite and the wall. btn-c: they sit like a colophon —
+          a hairline rule above, share glyph-led in ink, the rest
+          muted beside it. */}
       {hasEndActions ? (
-        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">{endActions}</div>
+        <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-rule pt-5">{endActions}</div>
       ) : null}
       {shareOpen || justKnotted ? (
         <ShareButton
@@ -1361,7 +1370,7 @@ function FullThread({ thread }: { thread: Thread }) {
             {strandTarget !== null ? (
               <p className="mb-3 flex flex-wrap items-center gap-x-3 font-mono text-ui text-ink-soft">
                 starting a strand from this stitch.
-                <Button variant="quiet" size="sm" className="px-0" onClick={() => setStrandTarget(null)}>
+                <Button variant="muted" size="sm" glyph="x" className="-mx-3 px-3" onClick={() => setStrandTarget(null)}>
                   cancel
                 </Button>
               </p>

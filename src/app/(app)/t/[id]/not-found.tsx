@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Glyph, navActionClassName } from "@/ui";
 
 export const metadata: Metadata = {
   title: "this thread isn't here",
@@ -12,9 +13,10 @@ export default function ThreadNotFound() {
       <p className="mt-6">
         <Link
           href="/"
-          className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+          className={navActionClassName()}
         >
-          back to all threads
+            <Glyph name="arrow-left" />
+            back to all threads
         </Link>
       </p>
     </div>

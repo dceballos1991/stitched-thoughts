@@ -24,7 +24,19 @@ export {
 } from "./responsive-dialog";
 
 export { Sheet, type SheetProps } from "./sheet";
-export { Text, type TextProps, type TextTag, type TextVariant } from "./text";
+export {
+  Text,
+  dangerActionClassName,
+  inlineLinkClassName,
+  navActionClassName,
+  navLinkClassName,
+  primaryButtonClassName,
+  textActionClassName,
+  textActionRuledClassName,
+  type TextProps,
+  type TextTag,
+  type TextVariant,
+} from "./text";
 
 export {
   Button,
@@ -35,6 +47,7 @@ export {
   type ButtonVariant,
   type IconButtonProps,
 } from "./button";
+export { Glyph, type GlyphName } from "./glyph";
 
 export {
   Field,
@@ -330,7 +343,12 @@ export {
   type BrushKeyframe,
   type BrushVoiceHandle,
 } from "./sound/engine";
-export type { GardenApi, GardenWindHandle } from "./sound/garden";
+export {
+  gardenTypeKindForSound,
+  type GardenApi,
+  type GardenTypeKind,
+  type GardenWindHandle,
+} from "./sound/garden";
 export type { MusicHandle } from "./sound/music";
 export {
   SOUND_EVENTS,

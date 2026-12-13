@@ -176,6 +176,11 @@ export type SoundName =
   | "garden.rustle"
   | "garden.bloom"
   | "garden.seeds"
+  | "garden.type.letter"
+  | "garden.type.space"
+  | "garden.type.punct"
+  | "garden.type.newline"
+  | "garden.type.erase"
   | "spool.empty"
   | "error"
   | "signin"
@@ -250,6 +255,16 @@ export const SOUND_TOKENS: Record<SoundName, SoundToken> = {
   "garden.rustle": { gainDb: -14, sendDb: -30, priority: 25, minIntervalMs: 2400, durationS: 0.9 },
   "garden.bloom": { gainDb: -13, sendDb: -20, priority: 62, minIntervalMs: 3800, durationS: 2.2 },
   "garden.seeds": { gainDb: -18, sendDb: -28, priority: 35, minIntervalMs: 5500, durationS: 1.0 },
+  /* Garden typing (garden-sound3): organic taps that replace the page
+     nib on /garden only. Quieter than type.* on purpose (letter peaks
+     land under the page typing level). The engine's garden typing
+     scheduler is the primary burst guard (per-kind spacing plus a
+     rolling letter/punct cap); these intervals are the backstop. */
+  "garden.type.letter": { gainDb: -21, sendDb: -30, priority: 20, minIntervalMs: 110, durationS: 0.4 },
+  "garden.type.space": { gainDb: -19, sendDb: -30, priority: 20, minIntervalMs: 140, durationS: 0.5 },
+  "garden.type.punct": { gainDb: -22, sendDb: -30, priority: 20, minIntervalMs: 100, durationS: 0.35 },
+  "garden.type.newline": { gainDb: -22, sendDb: -28, priority: 20, minIntervalMs: 300, durationS: 0.6 },
+  "garden.type.erase": { gainDb: -20, sendDb: -30, priority: 20, minIntervalMs: 170, durationS: 0.5 },
   "spool.empty": { gainDb: -12, sendDb: null, priority: 35, minIntervalMs: 3000, durationS: 0.85 },
   error: { gainDb: -12, sendDb: null, priority: 35, minIntervalMs: 800, durationS: 0.55 },
   signin: { gainDb: -11, sendDb: -24, priority: 55, minIntervalMs: 2000, durationS: 0.85 },
@@ -298,6 +313,11 @@ export const SOUND_EVENTS: readonly SoundName[] = [
   "garden.rustle",
   "garden.bloom",
   "garden.seeds",
+  "garden.type.letter",
+  "garden.type.space",
+  "garden.type.punct",
+  "garden.type.newline",
+  "garden.type.erase",
   "spool.empty",
   "error",
   "signin",

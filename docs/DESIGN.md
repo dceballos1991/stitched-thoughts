@@ -30,7 +30,7 @@ red-and-black "dojo" palettes, gradients, glassmorphism, emoji, confetti, bounci
 - Header: wordmark left in serif, spool ("87 words left") + avatar/sign in right in mono. Sticky, paper background, hairline bottom.
 
 ## Controls (src/ui themes UI SDK parts this way)
-- Button `primary`: `bg-ink text-paper`, mono, `rounded-xs`, `px-4 h-9`; pressed → `bg-seal`. `secondary`: transparent, `border-rule-strong`, hover `bg-ink-ghost`. `quiet`: text only, underline on hover (`underline-offset-4 decoration-rule-strong`). Disabled → `text-ink-faint`, no border emphasis.
+- Buttons (btn-final, one text-action system): `primary` filled ink (`bg-ink text-paper`, pressed → `bg-seal`), one commit per surface. `secondary` outline (`border-rule-strong`). Text actions: `quiet` ink (primary tier) and `muted` ink-soft (tertiary: close, cancel, undo), glyph-led with no rule at rest — glyph-less ones take the fine 1px `decoration-rule-strong` rule (offset 4). Hover (fine pointers) and press draw/thicken the rule; the glyph nudges on press. `moment` is the hairline chip with seal share glyph, only for the thread-end "share this thread.". `danger` is the destructive text action in `text-danger`. `plain` is chrome (meters, account, sound) — ink-soft, wash on hover, never ruled. Inline prose links keep the fine rule in ink; nav/meta links (tags, timestamps, pen names) are ink-soft and unruled until hover/focus. Colour: ink = actionable, ink-soft = meta/tertiary, ink-faint = disabled/hint only. Disabled → `text-ink-faint`, no border emphasis, no rule.
 - Tabs: mono `text-meta uppercase tracking`, selected tab gets ink text + a 1px ink underline that slides (`duration-calm ease-ink`). No pills.
 - Textarea (composer): borderless, serif `text-piece`, transparent, placeholder `text-ink-faint` italic; a live word count in mono at the bottom right, turning `text-danger` only when over.
 - Segmented/toggle (Named/Anonymous, form picker): mono labels, the selected one ink-filled, `rounded-xs`, hairline group border.
@@ -59,8 +59,8 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 
 ## Your move and the seal (playtest ideas 1 and 12)
 
-- **Your-move lines**: at most three, above the tab strip, mono `text-ui` quiet links (`text-ink-soft`,
-  underline on hover), newest move first. The sentence is lowercase prose with a terminal period
+- **Your-move lines**: at most three, above the tab strip, mono `text-ui` muted nav links (`text-ink-soft`,
+  glyph-led, unruled until hover/focus), newest move first. The sentence is lowercase prose with a terminal period
   ("marrow added to warm milk at midnight."); the thread label is lowercased inside it. No counts.
 - **New-since rule** (full thread view only): a `border-rule-strong` hairline either side of mono
   `text-meta` "new since you last read", directly above the first unseen stitch. No count.
@@ -114,7 +114,7 @@ Washes fade in; dimming others = `opacity-40`. Respect reduced motion (global ru
 - **Read back**: a "read it back" toggle (pressed = ink-filled) in the composer footer area swaps
   the textarea for the thread typeset by the same ThreadBody readers get, draft in place, headed
   by mono meta "once added, a stitch stays. short is fine." Off returns focus to the textarea.
-- **Seed gloss**: the seed word is a quiet underline-on-hover button (`aria-expanded`, named
+- **Seed gloss**: the seed word is a glyph-led disclosure button (`aria-expanded`, named
   "the seed <word>, show/hide its meaning"); its gloss is one mono meta line, "word — gloss.",
   directly under it. Silent by design (SOUND.md: no token for seed hide/show). No gloss from the
   client means plain text, never a dead button.

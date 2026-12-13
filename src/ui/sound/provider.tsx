@@ -297,11 +297,22 @@ export function SoundProvider({
   const garden = useMemo<GardenApi>(
     () => ({
       sprout: (species: string, seed: number): boolean => getEngine()?.gardenSprout(species, seed) ?? false,
+      grow: (species: string, seed: number): boolean => getEngine()?.gardenGrow(species, seed) ?? false,
       bloom: (seed: number): boolean => getEngine()?.gardenBloom(seed) ?? false,
       seeds: (): boolean => getEngine()?.gardenSeeds() ?? false,
       gust: (strength: number): boolean => getEngine()?.gardenGust(strength) ?? false,
       activity: (active: boolean): void => {
         getEngine()?.gardenActivity(active);
+      },
+      type: (kind) => getEngine()?.gardenType(kind) ?? false,
+      duckTyping: (active: boolean): void => {
+        getEngine()?.gardenDuckTyping(active);
+      },
+      enterGarden: (): void => {
+        getEngine()?.enterGarden();
+      },
+      leaveGarden: (): void => {
+        getEngine()?.leaveGarden();
       },
     }),
     [getEngine],

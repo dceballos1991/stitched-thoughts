@@ -3,7 +3,10 @@
 // The drawing ritual: a borderless washi slip, an inkwell to dip the nib,
 // live bare polygons while the hand moves, edges that dry on lift. Ink
 // loads from the dip and drains with travel; the pad quietly stops taking
-// ink at six strokes or eight seconds of drawing.
+// ink at six strokes or eight seconds of drawing. That drawn-stroke cap
+// is the stored cap too: buildHandMark folds starved flecks and pool
+// blotches back into their stroke, so every mark the pad lets the writer
+// finish is one the keeper accepts.
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { HandMark } from "@/domain/types";
@@ -174,6 +177,7 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
   const [padFocused, setPadFocused] = useState(false);
   const [initials, setInitials] = useState("");
   const [initialsHint, setInitialsHint] = useState<string | null>(null);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
   const [dryingIndex, setDryingIndex] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   // Render reads this snapshot; handlers mutate the refs and re-snapshot.
@@ -188,6 +192,7 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    setSaveNote(null);
     setSnapshot({
       done: doneRef.current,
       currentPoints: currentRef.current?.points ?? null,
@@ -205,6 +210,7 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
     }
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
+      setSaveNote(null);
       setSnapshot({
         done: doneRef.current,
         currentPoints: currentRef.current?.points ?? null,
@@ -508,9 +514,12 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
       return false;
     }
     const mark = buildHandMark(strokes, { startLoads: strokes.map(() => 1) });
-    if (mark.strokes.length === 0 || mark.strokes.length > 6) {
+    // buildHandMark folds sub-strokes into the stored-stroke cap, so
+    // three letters in a many-part hand (three H letters run to nine
+    // sub-strokes) still make a keepable mark; only no letters fail.
+    if (mark.strokes.length === 0) {
       if (report) {
-        setInitialsHint("keep initials to three letters.");
+        setInitialsHint("type one to three letters.");
         playSafe("error");
       }
       return false;
@@ -579,6 +588,14 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
       doneRef.current.map((s) => s.points),
       { startLoads: doneRef.current.map((s) => s.startLoad) },
     );
+    // buildHandMark folds every finishable drawing into the stored
+    // bounds, so an empty build means the ink never landed: say so
+    // here rather than send a mark the keeper must refuse.
+    if (mark.strokes.length === 0) {
+      setSaveNote("draw a little larger to use this mark.");
+      return;
+    }
+    setSaveNote(null);
     const result = onSave(mark);
     if (result && typeof (result as Promise<void>).then === "function") {
       setSaving(true);
@@ -611,13 +628,15 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
       : null;
 
   const tooSmall = done.length > 0 && currentPoints === null && !doneMeaningful;
-  const hint = limitReached
-    ? "that's enough ink."
-    : tooSmall
-      ? "draw a little larger to use this mark."
-      : done.length === 0 && currentPoints === null
-        ? "draw something to use this mark."
-        : "";
+  const hint = saveNote !== null
+    ? saveNote
+    : limitReached
+      ? "that's enough ink."
+      : tooSmall
+        ? "draw a little larger to use this mark."
+        : done.length === 0 && currentPoints === null
+          ? "draw something to use this mark."
+          : "";
 
   return (
     <div className="flex flex-col gap-3">
@@ -752,7 +771,7 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
               aria-describedby={initialsHint !== null ? `${initialsId}-hint` : undefined}
             />
           </div>
-          <Button variant="secondary" size="md" disabled={currentPoints !== null} onClick={makeFromInitials}>
+          <Button variant="secondary" size="md" glyph="pencil" disabled={currentPoints !== null} onClick={makeFromInitials}>
             make a mark
           </Button>
         </div>
@@ -766,16 +785,16 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
       {/* One action row (audit H2): quiet actions left, the primary
           save right on the same line, never orphaned below. */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="quiet" size="sm" onClick={onCancel}>
+        <Button variant="muted" size="sm" glyph="x" onClick={onCancel}>
           {cancelLabel}
         </Button>
-        <Button variant="quiet" size="sm" disabled={currentPoints !== null || done.length === 0} onClick={undo}>
+        <Button variant="muted" size="sm" glyph="undo" disabled={currentPoints !== null || done.length === 0} onClick={undo}>
           undo stroke
         </Button>
-        <Button variant="quiet" size="sm" disabled={currentPoints === null && done.length === 0} onClick={startOver}>
+        <Button variant="muted" size="sm" glyph="undo" disabled={currentPoints === null && done.length === 0} onClick={startOver}>
           start over
         </Button>
-        <Button variant="primary" size="sm" className="ml-auto" disabled={keepDisabled} onClick={keep}>
+        <Button variant="primary" size="sm" glyph="check" className="ml-auto" disabled={keepDisabled} onClick={keep}>
           use this mark
         </Button>
       </div>

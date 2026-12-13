@@ -55,6 +55,103 @@ export type GardenGeom = {
 
 const OPEN_MS = 2400;
 
+/* ------------------------------------------------------------------ */
+/* Brush looks (garden-look): two sumi-way settings explored on the    */
+/* specimens page. Both keep the ink below text weight (alphas clamp  */
+/* under 1) and keep the depth inkScale, so back rows stay paler      */
+/* than front rows; they differ in how crisp the stem line and the    */
+/* leaf edge are. `a` is the moderate crisp-stem setting, `b` the     */
+/* full sumi setting: stronger pressure taper, no dry-brush breakup,  */
+/* no ground wash. The garden and the plates draw with                  */
+/* DEFAULT_LOOK_ID; the specimens page can preview either.             */
+/* ------------------------------------------------------------------ */
+
+export type GardenLookId = "a" | "b";
+
+export type GardenLook = {
+  /** stem ink multiplier on each part's alpha (clamped below text weight) */
+  stemAlpha: number;
+  /** stem width multiplier */
+  stemWidth: number;
+  /** fraction of base width lost by the tip (pressure taper) */
+  taper: number;
+  /** dry-brush breakup amount, 0 = an unbroken line */
+  dryness: number;
+  /** leaf wash fill multiplier */
+  leafFill: number;
+  /** midrib (vein) alpha multiplier */
+  ribAlpha: number;
+  /** midrib width multiplier */
+  ribWidth: number;
+  /** crisp edge stroke on one side of each leaf */
+  edgeAlpha: number;
+  /** petal wash fill multiplier */
+  petalFill: number;
+  /** petal vein stroke multiplier */
+  petalVein: number;
+  /** closed bud fill multiplier */
+  budAlpha: number;
+  /** seed/berry dot alpha multiplier */
+  dotAlpha: number;
+  /** foxglove bell fill multiplier */
+  bellAlpha: number;
+  /** ground wash ellipse multiplier, 0 removes the mushy pool */
+  wash: number;
+};
+
+export const GARDEN_LOOKS: Record<GardenLookId, GardenLook> = {
+  a: {
+    // Tuned down after the 400-word desktop shot: at full margin density
+    // the first setting stacked overlapping plants into near-black mass.
+    // Stems stay ~3x the old ink, but the sheet as a whole stays mid-grey.
+    stemAlpha: 1.45,
+    stemWidth: 1.35,
+    taper: 0.78,
+    dryness: 0.3,
+    leafFill: 1.15,
+    ribAlpha: 2.1,
+    ribWidth: 1.5,
+    edgeAlpha: 0.3,
+    petalFill: 1.5,
+    petalVein: 2.0,
+    budAlpha: 1.3,
+    dotAlpha: 1.3,
+    bellAlpha: 1.25,
+    wash: 0.35,
+  },
+  b: {
+    stemAlpha: 2.0,
+    stemWidth: 1.9,
+    taper: 0.88,
+    dryness: 0,
+    leafFill: 1.5,
+    ribAlpha: 3.2,
+    ribWidth: 1.8,
+    edgeAlpha: 0.5,
+    petalFill: 2.0,
+    petalVein: 3.0,
+    budAlpha: 1.5,
+    dotAlpha: 1.5,
+    bellAlpha: 1.45,
+    wash: 0,
+  },
+};
+
+/** The look the garden and saved-image plates draw with. */
+export const DEFAULT_LOOK_ID: GardenLookId = "a";
+
+export function lookById(id?: GardenLookId | GardenLook | null): GardenLook {
+  if (id === undefined || id === null) return GARDEN_LOOKS[DEFAULT_LOOK_ID];
+  return typeof id === "string" ? GARDEN_LOOKS[id] : id;
+}
+
+export function lookIdOf(id: GardenLookId | GardenLook | undefined | null): GardenLookId {
+  if (typeof id === "string") return id;
+  if (id === GARDEN_LOOKS.a) return "a";
+  if (id === GARDEN_LOOKS.b) return "b";
+  return DEFAULT_LOOK_ID;
+}
+
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
@@ -67,6 +164,20 @@ function easeInOutCubic(p: number): number {
   return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
 }
 
+/**
+ * Segment easing (garden-look): mostly linear with a soft cubic feel,
+ * so growth speed at a segment join stays near the speed either side of
+ * it. Pure ease-in-out reaches zero speed at every segment end, which
+ * read as the stem stopping dead, waiting, then jumping on (measured:
+ * a fifth of animating frames moved by nothing). Here the ends keep
+ * 65% of the mean speed and the middle peaks at about 1.2x, so a stem
+ * extends evenly through sprout and grow stages alike.
+ */
+export function easeSegment(p: number): number {
+  const c = clamp01(p);
+  return 0.65 * c + 0.35 * easeInOutCubic(c);
+}
+
 /** easeOutBack: rises past 1 near the end, then settles (stem tip overshoot). */
 function easeOutBack(p: number): number {
   const c1 = 1.70158;
@@ -75,8 +186,23 @@ function easeOutBack(p: number): number {
   return 1 + c3 * q * q * q + c1 * q * q;
 }
 
-/** Raw linear growth 0..1 over the plant's own 3–6 s; restored plants are grown. */
+/**
+ * Raw linear growth 0..1. Segment plants (wave 8) move `animFrom →
+ * animTo` over their segment window and hold at `animTo` between
+ * segments; legacy plants rise over their own `growDurationMs`.
+ * Restored plants (bornAt 0, no segment) are grown.
+ */
 export function rawGrowthOf(plant: Plant, now: number): number {
+  if (plant.animTo !== undefined) {
+    const from = plant.animFrom ?? plant.animTo;
+    const start = plant.animStartAt;
+    const dur = plant.animDurationMs ?? 0;
+    if (start === undefined || dur <= 0) {
+      return plant.animTo;
+    }
+    const p = clamp01((now - start) / dur);
+    return from + (plant.animTo - from) * p;
+  }
   if (plant.bornAt <= 0) {
     return 1;
   }
@@ -84,12 +210,26 @@ export function rawGrowthOf(plant: Plant, now: number): number {
 }
 
 /**
- * Growth 0..1 from the planting instant, eased in-out so the stages
- * (seedling, stem, leaves one by one, bud, bloom) spread across the
- * whole 3–6 s instead of bunching at the start.
+ * Growth 0..1 through easeSegment, so the stages (seedling, stem,
+ * leaves one by one, bud, bloom) spread across the whole rise while
+ * the speed stays continuous across segment joins. Segment plants
+ * hold their stage between segments.
  */
 export function growthOf(plant: Plant, now: number): number {
-  return easeInOutCubic(rawGrowthOf(plant, now));
+  if (plant.animTo !== undefined) {
+    const from = plant.animFrom ?? plant.animTo;
+    const start = plant.animStartAt;
+    const dur = plant.animDurationMs ?? 0;
+    if (start === undefined || dur <= 0) {
+      return plant.animTo;
+    }
+    if (now <= start) {
+      return from;
+    }
+    const p = clamp01((now - start) / dur);
+    return from + (plant.animTo - from) * easeSegment(p);
+  }
+  return easeSegment(rawGrowthOf(plant, now));
 }
 
 /* ------------------------------------------------------------------ */
@@ -138,6 +278,26 @@ export function gustDirection(now: number): number {
     return 1;
   }
   return Math.floor(cycle / 2) % 2 === 0 ? 1 : -1;
+}
+
+/**
+ * Effective tier at `now`: during an at-target grow beat (growth held
+ * flat at 1) the tier eases from animTierFrom to tier across the beat,
+ * so the plant swells taller smoothly instead of popping bigger, or
+ * shrinking back and regrowing. At rest it is simply plant.tier.
+ */
+export function tierForPlant(plant: Plant, now: number): number {
+  const from = plant.animTierFrom;
+  const start = plant.animStartAt;
+  const dur = plant.animDurationMs;
+  if (from === undefined || start === undefined || dur === undefined || dur <= 0) {
+    return plant.tier;
+  }
+  const p = clamp01((now - start) / dur);
+  if (p >= 1) {
+    return plant.tier;
+  }
+  return from + (plant.tier - from) * easeSegment(p);
 }
 
 /** Bud opening 0..1: closed until openedAt lands, then a slow unfold. */
@@ -273,7 +433,8 @@ export function marginHeadLean(plant: Plant, geom: GardenGeom, baseX: number, h:
 
 function withAlpha(ctx: CanvasRenderingContext2D, alpha: number, paint: () => void): void {
   ctx.save();
-  ctx.globalAlpha = alpha;
+  // Ink never reaches text weight: every plant stroke stays a shade under 1.
+  ctx.globalAlpha = Math.min(0.96, Math.max(0, alpha));
   paint();
   ctx.restore();
 }
@@ -531,11 +692,11 @@ function drawBudFlower(
     const petalLen = small
       ? headR * (1.02 + rand() * 0.16)
       : headR * (1.25 + open * 0.55) * (0.8 + rand() * 0.4);
-    withAlpha(ctx, 0.13 + open * 0.13 + (small ? 0.16 : 0), () => {
+    withAlpha(ctx, 0.2 + open * 0.16 + (small ? 0.16 : 0), () => {
       ctx.fillStyle = palette.ink;
       brushPetal(ctx, cx, cy, angle, petalLen, petalLen * (small ? 0.5 : 0.42));
     });
-    withAlpha(ctx, 0.16 + open * 0.14 + (small ? 0.14 : 0), () => {
+    withAlpha(ctx, 0.3 + open * 0.2 + (small ? 0.14 : 0), () => {
       ctx.strokeStyle = palette.ink;
       ctx.lineWidth = Math.max(1, 1 * unit);
       ctx.save();
@@ -583,13 +744,13 @@ function drawStone(
     }
   }
   ctx.closePath();
-  withAlpha(ctx, 0.13, () => {
+  withAlpha(ctx, 0.2, () => {
     ctx.fillStyle = palette.ink;
     ctx.fill();
   });
-  withAlpha(ctx, 0.34, () => {
+  withAlpha(ctx, 0.55, () => {
     ctx.strokeStyle = palette.ink;
-    ctx.lineWidth = Math.max(1, 1.2 * unit);
+    ctx.lineWidth = Math.max(1, 1.4 * unit);
     ctx.beginPath();
     ctx.ellipse(x, cy, w * 0.5, hgt * 0.5, 0, Math.PI * 0.12, Math.PI * 0.88);
     ctx.stroke();
@@ -611,14 +772,21 @@ function drawPebbles(
     [-size * 1.4, -size * 0.06, 0.5],
   ];
   for (const [dx, dy, s] of spots) {
-    withAlpha(ctx, 0.16 + rand() * 0.08, () => {
+    const rot = (rand() - 0.5) * 0.4;
+    withAlpha(ctx, 0.26 + rand() * 0.08, () => {
       ctx.fillStyle = palette.ink;
       ctx.beginPath();
-      ctx.ellipse(x + dx, y + dy, size * s, size * 0.55 * s, (rand() - 0.5) * 0.4, 0, Math.PI * 2);
+      ctx.ellipse(x + dx, y + dy, size * s, size * 0.55 * s, rot, 0, Math.PI * 2);
       ctx.fill();
     });
+    withAlpha(ctx, 0.42, () => {
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = Math.max(0.8, 1.1 * unit);
+      ctx.beginPath();
+      ctx.ellipse(x + dx, y + dy, size * s, size * 0.55 * s, rot, Math.PI * 0.15, Math.PI * 0.85);
+      ctx.stroke();
+    });
   }
-  void unit;
 }
 
 /* ------------------------------------------------------------------ */
@@ -642,6 +810,8 @@ export type BorderDrawOptions = {
   windTime?: number;
   /** gust bend in drawing px at the tip, scaled by height inside */
   gustPx?: number;
+  /** brush look (garden-look); defaults to DEFAULT_LOOK_ID */
+  look?: GardenLookId | GardenLook;
 };
 
 function partProgress(order: number, growth: number): number {
@@ -684,7 +854,11 @@ function leafProfile(t: number, blade: boolean): number {
 
 /**
  * A translucent wash leaf (p4) along a curved spine: filled shape with a
- * tapered ink midrib. `e` is its growth reveal (0..1).
+ * tapered ink midrib. `e` is its growth reveal (0..1). Under the garden
+ * looks the wash stays soft, but the midrib and one outline edge draw
+ * crisp, so the leaf reads as ink on paper rather than a grey smudge.
+ * While the plant is still growing (`cheap`) the edge and fine rib are
+ * skipped; the settled plant redraws with the full brush.
  */
 function drawWashLeaf(
   ctx: CanvasRenderingContext2D,
@@ -699,6 +873,8 @@ function drawWashLeaf(
   blade: boolean,
   e: number,
   small: boolean,
+  look: GardenLook,
+  cheap: boolean,
 ): void {
   if (e <= 0.01) {
     return;
@@ -737,7 +913,10 @@ function drawWashLeaf(
     left.push({ x: p.x - ddy * w, y: p.y + ddx * w });
     right.push({ x: p.x + ddy * w, y: p.y - ddx * w });
   }
-  const fillAlpha = Math.min(0.58, alpha * (small ? 0.44 : 0.36) * (0.45 + 0.55 * e));
+  // blades (grass, fern ribs) are single brush strokes, so their wash
+  // sits denser than a broad leaf's; broad leaves stay a soft wash
+  const fillBase = blade ? 0.54 : small ? 0.44 : 0.36;
+  const fillAlpha = Math.min(0.62, alpha * fillBase * look.leafFill * (0.45 + 0.55 * e));
   withAlpha(ctx, fillAlpha, () => {
     ctx.fillStyle = palette.ink;
     ctx.beginPath();
@@ -751,17 +930,38 @@ function drawWashLeaf(
     ctx.closePath();
     ctx.fill();
   });
-  // tapered midrib: two strokes, thinner toward the tip
+  // tapered midrib: two strokes, thinner toward the tip; crisp under the
+  // looks (a vein, not a second wash), drawn earlier and bolder than before
   const ribHalf = maxHalf * leafProfile(0.4, blade);
-  if (ribHalf > 1.6 && e > 0.4) {
-    withAlpha(ctx, Math.min(0.5, alpha * (small ? 0.28 : 0.34) * (0.4 + 0.6 * e)), () => {
+  if (ribHalf > (blade ? 0.5 : 0.9) && e > 0.3 && (!cheap || e > 0.6)) {
+    withAlpha(
+      ctx,
+      Math.min(0.78, alpha * (small ? 0.28 : 0.34) * look.ribAlpha * (0.4 + 0.6 * e)),
+      () => {
+        ctx.strokeStyle = palette.ink;
+        ctx.lineCap = "round";
+        const upto = Math.max(2, Math.floor(spine.length * 0.85));
+        ctx.lineWidth = Math.max(0.8, ribHalf * 0.22 * look.ribWidth);
+        ctx.beginPath();
+        for (let i = 0; i < upto; i += 1) {
+          const p = spine[i] as PtPx;
+          if (i === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        }
+        ctx.stroke();
+      },
+    );
+  }
+  // one crisp edge: the lit side of the leaf outline, so the wash keeps a
+  // drawn boundary without an ink cage all round
+  if (!cheap && e > 0.45 && width >= 14 && left.length > 2) {
+    withAlpha(ctx, Math.min(0.7, look.edgeAlpha * alpha * 2 * e), () => {
       ctx.strokeStyle = palette.ink;
       ctx.lineCap = "round";
-      const upto = Math.max(2, Math.floor(spine.length * 0.85));
-      ctx.lineWidth = Math.max(0.6, ribHalf * 0.22);
+      ctx.lineWidth = Math.max(0.8, width * 0.05);
       ctx.beginPath();
-      for (let i = 0; i < upto; i += 1) {
-        const p = spine[i] as PtPx;
+      for (let i = 0; i < left.length; i += 1) {
+        const p = left[i] as PtPx;
         if (i === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
@@ -774,6 +974,11 @@ function drawWashLeaf(
  * A pressure-tapered brush stem (p4): variable-width quads along the
  * spine, ink pooling where the stroke starts, gentle dry-brush breakup
  * toward the tip of long strokes, small joint circles (0.6x, never beaded).
+ * The garden looks widen and darken the line and taper it harder (thick
+ * at the base, a hairline at the tip); look `b` drops the dry-brush
+ * breakup entirely. While a plant grows (`cheap`) the spine takes
+ * coarser steps with no joint circles or breakup, so several growing
+ * plants stay inside the frame budget; the settled plant redraws full.
  */
 function drawBrushStem(
   ctx: CanvasRenderingContext2D,
@@ -787,6 +992,8 @@ function drawBrushStem(
   sy: (u: number, v: number) => number,
   unitPx: number,
   stemLp: number,
+  look: GardenLook,
+  cheap: boolean,
 ): void {
   if (pts.length < 2 || stemLp <= 0) {
     return;
@@ -811,7 +1018,10 @@ function drawBrushStem(
     const a = pts[i - 1] as [number, number];
     const b = pts[i] as [number, number];
     const d = segLens[i - 1] as number;
-    const steps = Math.min(6, Math.max(1, Math.ceil(d / Math.max(4, unitPx * 0.09))));
+    const steps = Math.min(
+      cheap ? 2 : 6,
+      Math.max(1, Math.ceil(d / Math.max(4, unitPx * 0.09))),
+    );
     for (let s = i === 1 ? 0 : 1; s <= steps; s += 1) {
       const t = s / steps;
       const u = a[0] + (b[0] - a[0]) * t;
@@ -842,12 +1052,12 @@ function drawBrushStem(
     }
     const halfAt = (t: number): number => {
       const pool = 1 + 0.1 * Math.exp(-t * 5.5);
-      return Math.max(0.4, wUnits * unitPx * 0.5 * (1 - t * 0.55) * pool);
+      return Math.max(0.35, wUnits * unitPx * look.stemWidth * 0.5 * (1 - t * look.taper) * pool);
     };
     let wMul = 1;
-    let a = alpha;
-    if (longUnits > 0.55 && ta > 0.55) {
-      const dryness = 0.5 * ((ta - 0.55) / 0.45);
+    let a = Math.min(0.92, alpha * look.stemAlpha);
+    if (!cheap && look.dryness > 0 && longUnits > 0.55 && ta > 0.55) {
+      const dryness = 0.5 * look.dryness * ((ta - 0.55) / 0.45);
       const h = hash2(det * 0.913 + i * 3.7, i * 1.31 + order * 91);
       if (h < dryness * 0.3) {
         continue;
@@ -870,9 +1080,11 @@ function drawBrushStem(
       ctx.lineTo(p0.x + dy * w0, p0.y - dx * w0);
       ctx.closePath();
       ctx.fill();
-      ctx.beginPath();
-      ctx.arc(p1.x, p1.y, w1 * 0.42, 0, Math.PI * 2);
-      ctx.fill();
+      if (!cheap) {
+        ctx.beginPath();
+        ctx.arc(p1.x, p1.y, w1 * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     });
   }
 }
@@ -890,14 +1102,23 @@ function drawGrownVector(
   windTime?: number,
   gustPx = 0,
   inkScale = 1,
+  look: GardenLook = lookById(),
 ): void {
+  // While the plant grows, the brush runs coarse (fewer spine steps, no
+  // edge, vein or breakup detail); the settled plant redraws full-size
+  // through the bitmap cache, so the growth frames stay inside budget.
+  const cheap = growth < 0.999;
   const det = seedFromString(grown.word) % 997;
   const sx = (u: number, v: number) =>
     x +
     u * unitPx * squashX +
     windOffsetPx(windTime, x, y, grown.height > 0 ? v / grown.height : 0, unitPx, gustPx);
   const sy = (_u: number, v: number) => y - v * unitPx;
-  const isFlower = grown.species === "flower" || grown.species === "herb" || grown.species === "creeper";
+  const isFlower =
+    grown.species === "flower" ||
+    grown.species === "herb" ||
+    grown.species === "creeper" ||
+    grown.species === "vine";
   const small = unitPx < 42;
   for (const part of grown.parts) {
     const lp = partProgress(part.order, growth);
@@ -906,7 +1127,8 @@ function drawGrownVector(
     }
     switch (part.type) {
       case "wash": {
-        withAlpha(ctx, part.alpha * inkScale, () => {
+        if (cheap || look.wash <= 0) break;
+        withAlpha(ctx, part.alpha * inkScale * look.wash, () => {
           ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.ellipse(sx(part.x, part.y), sy(part.x, part.y), Math.max(1, part.rx * unitPx * squashX), Math.max(0.8, part.ry * unitPx), 0, 0, Math.PI * 2);
@@ -918,7 +1140,7 @@ function drawGrownVector(
         // stems lead the growth: the tip arrives well before the leaves
         const stemLp = growth >= 1 ? 1 : clamp01(growth * 1.35 - part.order * 0.25);
         void lp;
-        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp);
+        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp, look, cheap);
         break;
       }
       case "leaf":
@@ -937,6 +1159,8 @@ function drawGrownVector(
           part.type === "blade",
           e,
           small,
+          look,
+          cheap,
         );
         break;
       }
@@ -945,11 +1169,12 @@ function drawGrownVector(
         const len = part.len * unitPx * (0.5 + 0.55 * open) * lp;
         const pcx = sx(part.cx, part.cy);
         const pcy = sy(part.cx, part.cy);
-        withAlpha(ctx, part.alpha * (0.5 + 0.4 * open) * lp * inkScale, () => {
+        withAlpha(ctx, part.alpha * (0.5 + 0.4 * open) * lp * inkScale * look.petalFill, () => {
           ctx.fillStyle = palette.ink;
           brushPetal(ctx, pcx, pcy, part.angle, len, part.wid * unitPx * (0.5 + 0.5 * open));
         });
-        withAlpha(ctx, 0.2 * open * lp * inkScale, () => {
+        if (cheap) break;
+        withAlpha(ctx, 0.2 * open * lp * inkScale * look.petalVein, () => {
           ctx.strokeStyle = palette.ink;
           ctx.lineWidth = Math.max(0.7, unitPx * 0.012);
           ctx.beginPath();
@@ -963,7 +1188,7 @@ function drawGrownVector(
         if (!isFlower || open >= 0.62) break;
         const r = lp;
         const arrived = growth >= 1 ? 1 : clamp01((growth - 0.52) / 0.22);
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * r) * arrived * inkScale, () => {
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * r) * arrived * inkScale * look.budAlpha, () => {
           ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.ellipse(sx(part.cx, part.cy), sy(part.cx, part.cy), Math.max(0.8, part.rx * unitPx * (0.5 + 0.5 * r)), Math.max(1, part.ry * unitPx * r), part.lean, 0, Math.PI * 2);
@@ -972,7 +1197,7 @@ function drawGrownVector(
         break;
       }
       case "bell": {
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp) * inkScale * 0.85, () => {
+        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp) * inkScale * 0.85 * look.bellAlpha, () => {
           ctx.fillStyle = palette.ink;
           const bx = sx(part.cx, part.cy);
           const by = sy(part.cx, part.cy);
@@ -989,7 +1214,7 @@ function drawGrownVector(
       }
       case "dot": {
         if (isFlower && part.order >= 0.72 && open < 0.45) break;
-        withAlpha(ctx, part.alpha * (0.35 + 0.5 * lp) * inkScale, () => {
+        withAlpha(ctx, part.alpha * (0.35 + 0.5 * lp) * inkScale * look.dotAlpha, () => {
           ctx.fillStyle = part.seal ? palette.seal : palette.ink;
           ctx.beginPath();
           ctx.arc(sx(part.x, part.y), sy(part.x, part.y), Math.max(0.7, part.r * unitPx), 0, Math.PI * 2);
@@ -1030,6 +1255,7 @@ export function drawBorderPlant(
     opts.windTime,
     opts.gustPx ?? 0,
     opts.inkScale ?? 1,
+    lookById(opts.look),
   );
   ctx.restore();
 }
@@ -1044,12 +1270,14 @@ function bitmapFor(
   squashX: number,
   openBucket: number,
   inkScale = 1,
+  look: GardenLook = lookById(),
+  lookId: GardenLookId = lookIdOf(look),
 ): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
   const unitBucket = Math.round(unitPx / 4);
   const squashBucket = Math.round(squashX * 20);
   const inkBucket = Math.round(inkScale * 20);
-  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|i${inkBucket}|${palette.ink}|${palette.seal}`;
+  const key = `${cacheWord}|${unitBucket}|${squashBucket}|${openBucket}|i${inkBucket}|${lookId}|${palette.ink}|${palette.seal}`;
   const hit = bitmapCache.get(key);
   if (hit) return hit;
   const pad = Math.max(6, unitPx * 0.24);
@@ -1060,7 +1288,7 @@ function bitmapFor(
   canvas.height = Math.ceil(hPx + pad * 2);
   const cctx = canvas.getContext("2d");
   if (cctx === null) return null;
-  drawGrownVector(cctx, palette, grown, pad + wPx / 2, pad + hPx, unitPx, 1, openBucket === 0 ? 0 : openBucket === 1 ? 0.5 : 1, squashX, undefined, 0, inkScale);
+  drawGrownVector(cctx, palette, grown, pad + wPx / 2, pad + hPx, unitPx, 1, openBucket === 0 ? 0 : openBucket === 1 ? 0.5 : 1, squashX, undefined, 0, inkScale, look);
   if (bitmapCache.size > 520) {
     // Evict the oldest fifth instead of clearing all: a clear-all hitch
     // would stall a long session's frame exactly when the cache fills.
@@ -1173,7 +1401,10 @@ export function drawPlant(
   geom: GardenGeom,
   now: number,
   forceOpen: boolean,
+  look: GardenLookId | GardenLook = DEFAULT_LOOK_ID,
 ): void {
+  const lookObj = lookById(look);
+  const lookId = lookIdOf(look);
   if (plant.kind === "stone" || plant.kind === "pebbles") {
     drawLegacyPlant(ctx, palette, plant, geom, now, forceOpen);
     return;
@@ -1215,9 +1446,12 @@ export function drawPlant(
     grown.species !== "flower" &&
     grown.species !== "umbel" &&
     grown.species !== "vine" &&
-    grown.species !== "creeper"
+    grown.species !== "creeper" &&
+    grown.species !== "fern" &&
+    grown.species !== "clover" &&
+    grown.species !== "oats"
   ) {
-    const picks: BorderSpecies[] = ["herb", "herb", "grass", "flower", "umbel", "vine", "creeper"];
+    const picks: BorderSpecies[] = ["herb", "grass", "flower", "umbel", "vine", "creeper", "fern", "clover", "oats"];
     const pick = picks[seedFromString(`${plant.word ?? plant.kind}#${plant.seed}`) % picks.length] as BorderSpecies;
     grown = grownForPlant(plant, pick, mature);
   }
@@ -1245,16 +1479,18 @@ export function drawPlant(
   } else if (plant.side === "bottom" || plant.side === "ground") {
     layerScale = 0.74 + (plant.seed % 3) * 0.1;
   }
-  // Ink budget by depth: back rows and deep margins rest paler, so the
-  // border layers recede instead of stacking into one dark mass. Text
-  // stays the darkest thing on the page.
+  // Ink budget by depth: back layers, back rows and deep margins rest
+  // paler, so the border recedes in layers (crisp low plants in front,
+  // soft tall ones behind) instead of stacking into one dark mass where
+  // plants overlap. Text stays the darkest thing on the page.
   let inkScale = 1;
   if (plant.side === "ground" && geom.ground === true) {
     inkScale = [0.62, 0.82, 1][plant.seed % 3] as number;
   } else if (plant.side === "bottom" || plant.side === "ground" || footFallback) {
     inkScale = [1, 0.8, 0.62][plant.seed % 3] as number;
   } else {
-    inkScale = 1 - plant.fracX * 0.32;
+    const layerInk = grown.layer === "back" ? 0.76 : grown.layer === "mid" ? 0.9 : 1;
+    inkScale = (1 - plant.fracX * 0.4) * layerInk;
     if (narrowGutter) {
       inkScale *= 0.9;
     }
@@ -1277,7 +1513,8 @@ export function drawPlant(
   if (plant.side === "ground" && geom.ground === true) {
     layerBasePx = Math.min(layerBasePx, 78);
   }
-  let unitPx = layerBasePx * unit * plant.tier * zoneScale * layerScale;
+  const effTier = tierForPlant(plant, now);
+  let unitPx = layerBasePx * unit * effTier * zoneScale * layerScale;
   // Wide-margin plants step down a touch: at full border size their
   // canopies span five lines and tangle into the neighbours.
   if ((plant.side === "left" || plant.side === "right") && !narrowGutter && !footFallback) {
@@ -1289,7 +1526,7 @@ export function drawPlant(
     // top-fit below still shrinks a plant that would grow through
     // the header band.
     const targetH =
-      Math.min(104, Math.max(54, 54 + (plant.tier - 0.85) * 40)) * unit;
+      Math.min(104, Math.max(54, 54 + (effTier - 0.85) * 40)) * unit;
     unitPx = Math.max(unitPx, targetH / Math.max(0.2, grown.height));
   }
   // Slow maturation over the following minute: the plant keeps
@@ -1403,6 +1640,8 @@ export function drawPlant(
       squashX,
       openBucket,
       inkScale,
+      lookObj,
+      lookId,
     );
     if (bmp !== null) {
       const pad = Math.max(6, unitPx * 0.24);
@@ -1429,6 +1668,7 @@ export function drawPlant(
     sway: sway + tilt + gustBend,
     windTime,
     gustPx,
+    look: lookObj,
   });
   if (atFoot) {
     drawRoots(ctx, palette, drawX, y, rootLen, plant.seed, unit, growth);
@@ -1561,7 +1801,15 @@ function drawLegacyPlant(
 
 /** True while anything is still growing or unfolding at `now`. */
 export function plantIsAnimating(plant: Plant, now: number): boolean {
-  if (plant.bornAt > 0 && now - plant.bornAt < growDurationMs(plant) + 60) {
+  if (plant.animStartAt !== undefined && plant.animDurationMs !== undefined) {
+    if (now < plant.animStartAt + plant.animDurationMs) {
+      return true;
+    }
+  } else if (
+    plant.animTo === undefined &&
+    plant.bornAt > 0 &&
+    now - plant.bornAt < growDurationMs(plant) + 60
+  ) {
     return true;
   }
   if (plant.openedAt !== null && plant.openedAt > 0 && now - plant.openedAt < OPEN_MS + 60) {
@@ -1589,10 +1837,14 @@ function paintVineVector(
   ox: number,
   oy: number,
   seed: number,
+  look: GardenLook = lookById(),
 ): void {
   const det = seed % 997;
   const sx = (u: number): number => ox + u;
   const sy = (_u: number, v: number): number => oy - v;
+  // Long vines keep the pixel weights they were tuned at (they are the
+  // pale back layer), so the look multipliers are divided back out; the
+  // harder taper still applies.
   const stem = (
     pts: Array<[number, number]>,
     widthPx: number,
@@ -1604,14 +1856,16 @@ function paintVineVector(
       ctx,
       palette,
       pts.map((p): [number, number] => [p[0], -p[1]]),
-      widthPx,
-      alpha,
+      widthPx / look.stemWidth,
+      alpha / look.stemAlpha,
       order,
       det,
       sx,
       sy,
       1,
       1,
+      look,
+      false,
     );
   };
   stem(geom.points, Math.max(1.1, 1.7 * unit), 0.5, 0.05);
@@ -1632,10 +1886,12 @@ function paintVineVector(
       oy + l.ty,
       l.width,
       l.curve,
-      alpha,
+      alpha / look.leafFill,
       false,
       1,
       small,
+      look,
+      false,
     );
   };
   for (const l of geom.leaves) leaf(l, 0.7);
@@ -1674,6 +1930,7 @@ function vineBitmapFor(
   unit: number,
   small: boolean,
   seed: number,
+  look: GardenLook = lookById(),
 ): { canvas: HTMLCanvasElement; ox: number; oy: number } | null {
   if (typeof document === "undefined") return null;
   const pad = Math.max(6, 7 * unit);
@@ -1686,7 +1943,7 @@ function vineBitmapFor(
   if (cctx === null) return null;
   const ox = -geom.bounds.minDx + pad;
   const oy = -geom.bounds.topDy + pad;
-  paintVineVector(cctx, palette, geom, unit, small, ox, oy, seed);
+  paintVineVector(cctx, palette, geom, unit, small, ox, oy, seed, look);
   return { canvas, ox, oy };
 }
 
@@ -1722,8 +1979,18 @@ export function drawVinePlan(
   layout: WeaveLayout,
   totalWords: number,
   now: number,
-  opts: { instant?: boolean; cullTop?: number; cullBottom?: number } = {},
+  opts: {
+    instant?: boolean;
+    cullTop?: number;
+    cullBottom?: number;
+    /** paint only this vine index (chunked idle rendering) */
+    onlyVine?: number;
+    /** brush look; defaults to DEFAULT_LOOK_ID */
+    look?: GardenLookId | GardenLook;
+  } = {},
 ): void {
+  const lookObj = lookById(opts.look);
+  const lookId = lookIdOf(opts.look);
   const vines = vinePlanMemo(layout);
   if (vines.length === 0) return;
   const unit = layout.unit;
@@ -1735,7 +2002,9 @@ export function drawVinePlan(
       ? Math.max(...vines.map((v) => (v.side === "left" ? layout.textLeft : sheetW - layout.textRight)))
       : 0;
   const small = gutterW < 44 * unit;
-  for (const vine of vines) {
+  for (let vineIndex = 0; vineIndex < vines.length; vineIndex += 1) {
+    if (opts.onlyVine !== undefined && vineIndex !== opts.onlyVine) continue;
+    const vine = vines[vineIndex] as VinePlant;
     const grownLines = opts.instant === true ? vine.maxLines : vineLinesGrown(vine, totalWords);
     const topY = vine.rootY - grownLines * layout.lh;
     if (opts.cullTop !== undefined && vine.rootY < opts.cullTop - 80) continue;
@@ -1761,10 +2030,10 @@ export function drawVinePlan(
           0.02 *
           gustDirection(now);
     const bucket = Math.round(grownLines * 3);
-    const key = `${vine.id}|${bucket}|${Math.round(unit * 10)}|${Math.round(vine.rootX)}|${Math.round(vine.rootY)}|${Math.round(layout.textLeft)}|${palette.ink}|${palette.seal}`;
+    const key = `${vine.id}|${bucket}|${Math.round(unit * 10)}|${Math.round(vine.rootX)}|${Math.round(vine.rootY)}|${Math.round(layout.textLeft)}|${lookId}|${palette.ink}|${palette.seal}`;
     let bmp = vineBitmapCache.get(key);
     if (bmp === undefined) {
-      const made = vineBitmapFor(geom, palette, unit, small, vine.seed);
+      const made = vineBitmapFor(geom, palette, unit, small, vine.seed, lookObj);
       if (made !== null) {
         bmp = made.canvas;
         if (vineBitmapCache.size > 240) {
@@ -1801,7 +2070,7 @@ export function drawVinePlan(
     ctx.save();
     ctx.translate(vine.rootX, vine.rootY);
     if (sway !== 0) ctx.rotate(sway);
-    paintVineVector(ctx, palette, geom, unit, small, 0, 0, vine.seed);
+    paintVineVector(ctx, palette, geom, unit, small, 0, 0, vine.seed, lookObj);
     ctx.restore();
   }
 }

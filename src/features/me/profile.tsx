@@ -22,12 +22,21 @@ import {
   useSignInGate,
   useStitched,
 } from "@/data/provider";
-import { errorCode } from "@/data/errors";
-import { keptDays, localDate } from "@/domain/rules";
+import { StitchedError, errorCode } from "@/data/errors";
+import {
+  PROFILE_NOTE_MAX_GRAPHEMES,
+  countGraphemes,
+  keptDays,
+  localDate,
+  normalizeProfileNote,
+  profileNoteProblem,
+} from "@/domain/rules";
 import type { FeedCard, HandMark, Thread } from "@/domain/types";
 import type { PrivateStats } from "@/data/client";
 import {
   Button,
+  Glyph,
+  Textarea,
   Select,
   SelectContent,
   SelectItem,
@@ -35,6 +44,10 @@ import {
   SelectTrigger,
   SelectValue,
   Text,
+  cx,
+  navActionClassName,
+  textActionClassName,
+  textActionRuledClassName,
   useToast,
 } from "@/ui";
 // Server Actions wired directly from this surface (plan 14b step 7
@@ -323,8 +336,9 @@ export function SessionsControl(): ReactNode {
                   <Text variant="meta">{passkey.name ?? "passkey"}</Text>
                   <Button
                     type="button"
-                    variant="quiet"
+                    variant="danger"
                     size="sm"
+                    glyph="x"
                     disabled={busy}
                     onClick={() => void removePasskey(passkey.id)}
                   >
@@ -339,6 +353,7 @@ export function SessionsControl(): ReactNode {
               type="button"
               variant="secondary"
               size="sm"
+              glyph="plus"
               disabled={busy}
               onClick={() => void addPasskey()}
             >
@@ -380,14 +395,15 @@ export function HandMarkControl({ mark }: { mark: HandMark | null }): ReactNode 
           : "no hand mark yet. draw a small mark and it signs your named stitches, your page, and the colophon."}
       </Text>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(true)}>
+        <Button type="button" variant="secondary" size="sm" glyph="pencil" onClick={() => setOpen(true)}>
           {mark ? "redraw" : "draw your hand mark"}
         </Button>
         {mark ? (
           <Button
             type="button"
-            variant="quiet"
+            variant="danger"
             size="sm"
+            glyph="x"
             disabled={busy}
             onClick={() => void remove()}
           >
@@ -396,6 +412,150 @@ export function HandMarkControl({ mark }: { mark: HandMark | null }): ReactNode 
         ) : null}
       </div>
       <HandMarkDialog open={open} onOpenChange={setOpen} />
+    </div>
+  );
+}
+
+/**
+ * The profile-note control (wave 8), shared by /me and /settings:
+ * on /me it rests under the pen name — a quiet placeholder action
+ * when empty, the note in serif with an edit door when kept.
+ * Editing is inline: esc cancels, cmd/ctrl+enter saves, and saving
+ * is optimistic — a refusal reopens the editor with the words
+ * intact and says why, quietly.
+ */
+export function ProfileNoteControl(): ReactNode {
+  const client = useClient();
+  const toast = useToast();
+  const me = useStitched((state) => state.me);
+  const saved = me?.profileNote ?? null;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [optimistic, setOptimistic] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+
+  const note = optimistic !== undefined ? optimistic : saved;
+
+  const open = (): void => {
+    setDraft(note ?? "");
+    setEditing(true);
+  };
+  const cancel = (): void => {
+    if (busy) return;
+    setEditing(false);
+  };
+  const save = async (): Promise<void> => {
+    if (busy) return;
+    const normalized = normalizeProfileNote(draft);
+    if (profileNoteProblem(normalized) !== null) return;
+    setBusy(true);
+    setOptimistic(normalized);
+    setEditing(false);
+    try {
+      const saveNote = client.setProfileNote;
+      if (saveNote === undefined) {
+        throw new StitchedError("unknown");
+      }
+      await saveNote.call(client, normalized);
+      setOptimistic(undefined);
+    } catch (error) {
+      setOptimistic(undefined);
+      setEditing(true);
+      const code = errorCode(error);
+      toast(
+        code === "too-long"
+          ? "a note can be at most 280 characters, with three line breaks."
+          : code === "not-a-stitch"
+            ? "this note could not be saved as written. try different words."
+            : code === "signed-out"
+              ? "sign in to keep your note."
+              : "something went wrong. try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (me === null) {
+    return null;
+  }
+
+  if (editing) {
+    const normalizedDraft = normalizeProfileNote(draft);
+    const graphemes = normalizedDraft === null ? 0 : countGraphemes(normalizedDraft);
+    const problem = profileNoteProblem(normalizedDraft);
+    const remaining = PROFILE_NOTE_MAX_GRAPHEMES - graphemes;
+    const counter =
+      problem === "too-many-line-breaks"
+        ? "three line breaks at most."
+        : problem === "too-long"
+          ? `over by ${graphemes - PROFILE_NOTE_MAX_GRAPHEMES} ${graphemes - PROFILE_NOTE_MAX_GRAPHEMES === 1 ? "character" : "characters"}.`
+          : `${remaining} characters left.`;
+    return (
+      <div className="flex max-w-md flex-col gap-3">
+        <div className="border-b border-rule-strong pb-2">
+          <Textarea
+            autosize
+            autoFocus
+            rows={3}
+            value={draft}
+            aria-label="your note"
+            placeholder="a note for your readers."
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                cancel();
+              } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                void save();
+              }
+            }}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            disabled={busy || problem !== null}
+            onClick={() => void save()}
+          >
+            save
+          </Button>
+          <Button type="button" variant="muted" size="sm" disabled={busy} onClick={cancel}>
+            cancel
+          </Button>
+          {problem !== null || remaining <= 60 ? (
+            <Text variant="meta" className={problem !== null ? "text-ink-soft" : "text-ink-faint"}>
+              {counter}
+            </Text>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  if (note === null) {
+    return (
+      <button
+        type="button"
+        onClick={open}
+        className={cx(textActionRuledClassName("self-start text-ink-soft hover:text-ink"), "font-serif text-piece italic")}
+      >
+        a note for your readers.
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <Text variant="piece" className="max-w-md whitespace-pre-line italic text-ink-soft">
+        {note}
+      </Text>
+      <Button type="button" variant="quiet" size="sm" className="-ml-3" onClick={open}>
+        edit
+      </Button>
     </div>
   );
 }
@@ -482,8 +642,8 @@ function anonMeta(thread: Thread, now: string): string {
   return parts.join(" · ");
 }
 
-const quietLink =
-  "inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline";
+/* btn-final roles: /me footers are role-6 nav doors; the
+   empty-record door below is role 3 ink (textActionClassName). */
 
 export function MePage(): ReactNode {
   const client = useClient();
@@ -640,7 +800,8 @@ export function MePage(): ReactNode {
           </div>
         </div>
         <footer className="flex items-center justify-between gap-4 border-t border-rule pt-6">
-          <Link href="/settings" className={quietLink}>
+          <Link href="/settings" className={navActionClassName()}>
+            <Glyph name="arrow-right" />
             settings.
           </Link>
           <Text variant="meta" className="text-ink-faint">
@@ -707,6 +868,7 @@ export function MePage(): ReactNode {
             </button>
           ) : null}
         </div>
+        <ProfileNoteControl />
         {!me.handMark ? (
           <div
             data-testid="hand-mark-invitation"
@@ -716,6 +878,7 @@ export function MePage(): ReactNode {
             <Button
               type="button"
               variant="primary"
+              glyph="pencil"
               className="min-h-11 shrink-0 self-start sm:self-auto"
               onClick={() => setHandOpen(true)}
             >
@@ -739,7 +902,8 @@ export function MePage(): ReactNode {
         {kept.total === 0 ? (
           <div className="flex flex-col items-start gap-2">
             <EmptyLine>one stitch today keeps the day.</EmptyLine>
-            <Link href="/" className={quietLink}>
+            <Link href="/" className={textActionClassName()}>
+              <Glyph name="plus" />
               start a thread.
             </Link>
           </div>
@@ -891,7 +1055,8 @@ export function MePage(): ReactNode {
       </section>
 
       <footer className="flex items-center justify-between gap-4 border-t border-rule pt-6">
-        <Link href="/settings" className={quietLink}>
+        <Link href="/settings" className={navActionClassName()}>
+          <Glyph name="arrow-right" />
           settings.
         </Link>
         <Text variant="meta" className="text-ink-faint">

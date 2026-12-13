@@ -18,12 +18,78 @@ import { createSeededRng } from "./music-theory";
  *  like itself and different plants differ. */
 export interface GardenApi {
   sprout(species: string, seed: number): boolean;
+  /** A non-bloom GROW beat landed: the ambience answers with a soft
+   *  kalimba note (rate-limited), so ongoing growth stays audible
+   *  without a sound per keystroke. */
+  grow(species: string, seed: number): boolean;
   bloom(seed: number): boolean;
   seeds(): boolean;
   /** Swell the breeze bed by strength 0..1 (rate-limited). */
   gust(strength: number): boolean;
   /** Wake the breeze bed while writing, or let it fade out at rest. */
   activity(active: boolean): void;
+  /** One organic typing tap by key class (garden-sound3): replaces the
+   *  page nib on /garden; burst-coalesced so fast typing taps gently
+   *  instead of piling up. */
+  type(kind: GardenTypeKind): boolean;
+  /** Duck the garden ambience while typing runs fast; release after. */
+  duckTyping(active: boolean): void;
+  /** The garden page is showing: page music rests and the garden
+   *  ambience takes its place. Idempotent; leave() reverses it. */
+  enterGarden(): void;
+  leaveGarden(): void;
+}
+
+/** Key classes for the garden's organic typing taps. */
+export type GardenTypeKind = "letter" | "space" | "punct" | "newline" | "erase";
+
+/** Key class to its garden.type token. */
+export const GARDEN_TYPE_TOKENS: Record<GardenTypeKind, SoundName> = {
+  letter: "garden.type.letter",
+  space: "garden.type.space",
+  punct: "garden.type.punct",
+  newline: "garden.type.newline",
+  erase: "garden.type.erase",
+};
+
+/** The page typing token a garden kind replaces (for callers mapping keys). */
+export function gardenTypeKindForSound(name: SoundName): GardenTypeKind | null {
+  switch (name) {
+    case "type.letter":
+      return "letter";
+    case "type.space":
+      return "space";
+    case "type.punct":
+      return "punct";
+    case "type.newline":
+      return "newline";
+    case "type.erase":
+      return "erase";
+    default:
+      return null;
+  }
+}
+
+/** Handle for the running garden ambience (recipes.ts
+ *  startGardenAmbience): the breeze bed plus water, a breathing drone,
+ *  sparse kalimba notes answering growth, and distant birds. Growth
+ *  answers are scheduled on the audio clock (atTime defaults to now)
+ *  and rate-limited inside the voice. */
+export interface GardenAmbienceHandle extends GardenWindHandle {
+  /** A sprout landed: one soft kalimba note for this plant's seed. */
+  sprout(seed: number, atTime?: number): void;
+  /** A grow beat landed: a quieter, shorter kalimba note. */
+  grow(seed: number, atTime?: number): void;
+  /** A bud opened: a brighter two-note kalimba answer. */
+  bloom(seed: number, atTime?: number): void;
+  /** Duck the whole ambience while typing runs fast. */
+  duckTyping(active: boolean, atTime?: number): void;
+  /** Schedule ambient events (birds, droplets, unattended kalimba
+   *  notes) up to an audio-clock horizon. The live voice drives this
+   *  on a lookahead timer; offline renders call it once for the span. */
+  scheduleUntil(horizonAbs: number): void;
+  /** Offline render end: fade out so silence lands at absTime. */
+  finishAt(absTime: number): void;
 }
 
 /** Handle for the running breeze bed (recipes.ts startGardenWind). */
@@ -187,6 +253,7 @@ export const SPROUT_SUPPRESSED_FOR_RUSTLE = 2;
 export const BLOOM_MIN_MS = 4000;
 export const SEEDS_MIN_MS = 6000;
 export const GUST_MIN_MS = 7000;
+export const GROW_MIN_MS = 1400;
 
 export type SproutCue = Extract<SoundName, "garden.sprout" | "garden.rustle">;
 
@@ -197,6 +264,7 @@ export class GardenScheduler {
   private lastBloomAt: number | null = null;
   private lastSeedsAt: number | null = null;
   private lastGustAt: number | null = null;
+  private lastGrowAt: number | null = null;
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
@@ -207,6 +275,16 @@ export class GardenScheduler {
     this.lastBloomAt = null;
     this.lastSeedsAt = null;
     this.lastGustAt = null;
+    this.lastGrowAt = null;
+  }
+
+  /** A grow beat may answer (kalimba) at most once per grow window. */
+  tryGrow(at: number = this.now()): boolean {
+    if (this.lastGrowAt !== null && at - this.lastGrowAt < GROW_MIN_MS) {
+      return false;
+    }
+    this.lastGrowAt = at;
+    return true;
   }
 
   /** "garden.sprout" for a lone plant, "garden.rustle" when a fast
@@ -258,5 +336,101 @@ export class GardenScheduler {
     this.lastGustAt = at;
     return clamped;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Garden typing taps (garden-sound3): per-key-class minimum spacing   */
+/* plus a rolling burst cap for letters and punctuation, so sustained  */
+/* 15 chars/s typing coalesces into a gentle tap stream instead of a   */
+/* machine gun. Pure and clock-injected like GardenScheduler; the      */
+/* token rate limits in SoundScheduler remain the aligned backstop.    */
+/* ------------------------------------------------------------------ */
+
+export const GARDEN_TYPE_MIN_MS: Record<GardenTypeKind, number> = {
+  letter: 110,
+  punct: 100,
+  space: 140,
+  newline: 300,
+  erase: 170,
+};
+
+/** Letters/punctuation sound at most this many times per rolling second. */
+export const GARDEN_TYPE_BURST_MAX = 6;
+export const GARDEN_TYPE_BURST_WINDOW_MS = 1000;
+
+const BURST_KINDS = new Set<GardenTypeKind>(["letter", "punct"]);
+
+export class GardenTypingScheduler {
+  private readonly lastByKind = new Map<GardenTypeKind, number>();
+  private burstTimes: number[] = [];
+
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  reset(): void {
+    this.lastByKind.clear();
+    this.burstTimes = [];
+  }
+
+  /** Whether a tap of this kind may sound now; records it if it may. */
+  tryTap(kind: GardenTypeKind, at: number = this.now()): boolean {
+    const last = this.lastByKind.get(kind);
+    if (last !== undefined && at - last < GARDEN_TYPE_MIN_MS[kind]) {
+      return false;
+    }
+    if (BURST_KINDS.has(kind)) {
+      this.burstTimes = this.burstTimes.filter((t) => at - t < GARDEN_TYPE_BURST_WINDOW_MS);
+      if (this.burstTimes.length >= GARDEN_TYPE_BURST_MAX) {
+        return false;
+      }
+      this.burstTimes.push(at);
+    }
+    this.lastByKind.set(kind, at);
+    return true;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Kalimba field for the ambience: a D add9 pentatonic (D E A C E      */
+/* across two octaves) nested inside D Dorian, so unattended notes,    */
+/* growth answers and blooms all stay consonant and never cycle a      */
+/* hearable pattern. Pitches are deterministic per (kind, seed).       */
+/* ------------------------------------------------------------------ */
+
+export const KALIMBA_MIDIS: readonly number[] = [50, 52, 57, 60, 64, 69, 72, 74];
+
+export interface KalimbaPitch {
+  midi: number;
+  hz: number;
+  /** pan within +-0.22 for the ambience (wider than one-shots: space) */
+  pan: number;
+}
+
+function kalimbaCandidates(minMidi: number, maxMidi: number): DorianNoteLike[] {
+  return DORIAN_TABLE.filter(
+    (note) => KALIMBA_MIDIS.includes(note.midi) && note.midi >= minMidi && note.midi <= maxMidi,
+  );
+}
+
+interface DorianNoteLike {
+  midi: number;
+  hz: number;
+}
+
+export type KalimbaKind = "ambient" | "sprout" | "grow" | "bloom";
+
+/** Deterministic kalimba pitch for one growth answer or ambient note. */
+export function kalimbaPitchForSeed(kind: KalimbaKind, seed: number): KalimbaPitch {
+  const [minMidi, maxMidi]: [number, number] =
+    kind === "bloom" ? [64, 74] : kind === "ambient" ? [50, 74] : [57, 72];
+  const candidates = kalimbaCandidates(minMidi, maxMidi);
+  const rng = createSeededRng(((seed >>> 0) ^ 0x4b414c49) >>> 0);
+  const pick = candidates[Math.min(candidates.length - 1, Math.floor(rng() * candidates.length))]
+    ?? DORIAN_TABLE[10];
+  return { midi: pick.midi, hz: pick.hz, pan: (rng() * 2 - 1) * 0.22 };
+}
+
+/** The bloom answer's fifth above a kalimba fundamental (snapped). */
+export function kalimbaFifthHz(hz: number): number {
+  return snapToDorian(hz * 1.5);
 }
 

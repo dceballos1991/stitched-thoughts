@@ -232,7 +232,7 @@ export function TagField({
                 type="button"
                 aria-label={`remove #${tag}`}
                 onClick={() => removeTag(tag)}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs text-ink-faint transition-colors duration-calm ease-ink hover:text-ink pointer-coarse:size-11"
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs text-ink-soft transition-colors duration-quick ease-ink hover:text-ink pointer-coarse:size-11"
               >
                 <X className="size-4" strokeWidth={1.25} aria-hidden="true" />
               </button>

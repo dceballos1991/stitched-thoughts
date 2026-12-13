@@ -21,8 +21,14 @@ import {
   type VoiceName,
 } from "@/styles/sound-tokens";
 import type { MusicHandle } from "./music";
-import { playRecipe, startBrushVoice, startGardenWind, type BrushVoiceHandle } from "./recipes";
-import { GardenScheduler, type GardenWindHandle } from "./garden";
+import { playRecipe, startBrushVoice, startGardenAmbience, startGardenWind, type BrushVoiceHandle } from "./recipes";
+import {
+  GARDEN_TYPE_TOKENS,
+  GardenScheduler,
+  GardenTypingScheduler,
+  type GardenAmbienceHandle,
+  type GardenTypeKind,
+} from "./garden";
 import { createSeededRng } from "./music-theory";
 
 export type { BrushVoiceHandle };
@@ -193,7 +199,9 @@ export class SoundEngine {
   private disposed = false;
   private activeBrushVoice: BrushVoiceHandle | null = null;
   private readonly gardenScheduler = new GardenScheduler();
-  private gardenWind: GardenWindHandle | null = null;
+  private readonly gardenTypingScheduler = new GardenTypingScheduler();
+  private gardenWind: GardenAmbienceHandle | null = null;
+  private gardenMode = false;
   private musicLoading = false;
   private musicTimer: ReturnType<typeof setTimeout> | null = null;
   private musicStopUntil = 0;
@@ -234,6 +242,7 @@ export class SoundEngine {
       this.stopBrushVoice();
       this.stopGardenWind(300);
       this.gardenScheduler.reset();
+      this.gardenTypingScheduler.reset();
       this.music?.stop(300);
       this.music = null;
       /* A restart inside the 300 ms fade waits it out, so two pedals never overlap (sound#13). */
@@ -274,7 +283,8 @@ export class SoundEngine {
     if (this.ctx.state === "suspended") {
       void this.ctx.resume().catch(() => {});
     }
-    if (this.setting === "music") {
+    /* In the garden the ambience replaces the page music (garden-sound3). */
+    if (this.setting === "music" && !this.gardenMode) {
       this.startMusicIfNeeded();
     }
     return true;
@@ -346,9 +356,25 @@ export class SoundEngine {
     }
     const sounded = this.play(cue, { garden: { species, seed } });
     if (sounded) {
-      this.ensureGardenWind();
+      this.ensureGardenWind()?.sprout(seed);
     }
     return sounded;
+  }
+
+  /** A grow beat from the garden scheduler: the ambience answers with
+   *  one quiet kalimba note, rate-limited here and again in the voice. */
+  gardenGrow(species: string, seed: number): boolean {
+    void species;
+    if (this.disposed || !this.scheduler.isOpen() || !this.gardenScheduler.tryGrow()) {
+      return false;
+    }
+    const ambience = this.ensureGardenWind();
+    if (ambience === null) {
+      return false;
+    }
+    ambience.grow(seed);
+    this.devLog("garden.grow");
+    return true;
   }
 
   gardenBloom(seed: number): boolean {
@@ -357,7 +383,7 @@ export class SoundEngine {
     }
     const sounded = this.play("garden.bloom", { garden: { seed } });
     if (sounded) {
-      this.ensureGardenWind();
+      this.ensureGardenWind()?.bloom(seed);
     }
     return sounded;
   }
@@ -390,6 +416,56 @@ export class SoundEngine {
     return true;
   }
 
+  /** One organic garden typing tap (replaces the page nib on /garden).
+   *  The typing scheduler coalesces bursts; play() applies the master
+   *  gates and the token backstop. Taps do not wake the ambience on
+   *  their own: the garden hook's activity path owns the bed. */
+  gardenType(kind: GardenTypeKind): boolean {
+    if (this.disposed || !this.scheduler.isOpen() || !this.gardenTypingScheduler.tryTap(kind)) {
+      return false;
+    }
+    return this.play(GARDEN_TYPE_TOKENS[kind]);
+  }
+
+  /** Duck the garden ambience while typing runs fast. */
+  gardenDuckTyping(active: boolean): void {
+    this.devLog(`garden.duckTyping:${active}`);
+    this.gardenWind?.duckTyping(active);
+  }
+
+  /**
+   * The garden page is showing (garden-sound3): rest the page music so
+   * the garden ambience is the music here, and wake the ambience when
+   * the gates allow. Idempotent; leaveGarden() reverses it. While the
+   * garden is up, unlock/start paths never start the page music.
+   */
+  enterGarden(): void {
+    if (this.disposed || this.gardenMode) {
+      return;
+    }
+    this.gardenMode = true;
+    this.devLog("garden.enter");
+    if (this.music !== null) {
+      this.music.stop(600);
+      this.music = null;
+      this.musicStopUntil = performance.now() + 600;
+    }
+    this.ensureGardenWind();
+  }
+
+  leaveGarden(): void {
+    if (this.disposed || !this.gardenMode) {
+      return;
+    }
+    this.gardenMode = false;
+    this.devLog("garden.leave");
+    this.gardenDuckTyping(false);
+    this.stopGardenWind(1200);
+    if (this.setting === "music") {
+      this.startMusicIfNeeded();
+    }
+  }
+
   /** Wake the breeze bed while the writer writes; let it fade out at rest. */
   gardenActivity(active: boolean): void {
     if (this.disposed) {
@@ -402,7 +478,7 @@ export class SoundEngine {
     }
   }
 
-  private ensureGardenWind(): GardenWindHandle | null {
+  private ensureGardenWind(): GardenAmbienceHandle | null {
     if (this.disposed) {
       return null;
     }
@@ -430,7 +506,7 @@ export class SoundEngine {
     if (this.ctx.state === "suspended") {
       void this.ctx.resume().catch(() => {});
     }
-    this.gardenWind = startGardenWind(this.ctx, this.graph.uiBus, this.graph.roomIn);
+    this.gardenWind = startGardenAmbience(this.ctx, this.graph.uiBus, this.graph.roomIn);
     this.devLog("garden.wind");
     return this.gardenWind;
   }
@@ -501,7 +577,7 @@ export class SoundEngine {
   /* The music engine loads on first need (perf#11), never in the main
      chunk; a restart waits out the outgoing fade so pedals cannot overlap. */
   private startMusicIfNeeded(): void {
-    if (this.music !== null || this.musicLoading || !this.ctx || !this.graph || this.setting !== "music") {
+    if (this.music !== null || this.musicLoading || this.gardenMode || !this.ctx || !this.graph || this.setting !== "music") {
       return;
     }
     this.musicLoading = true;
@@ -513,7 +589,11 @@ export class SoundEngine {
           if (this.disposed || this.music !== null || !this.ctx || !this.graph || this.setting !== "music") {
             return;
           }
+          if (this.gardenMode) {
+            return;
+          }
           this.music = mod.startMusic(this.ctx, this.graph.musicBus, this.graph.roomIn);
+          this.devLog("music.start");
           if (typeof document !== "undefined" && document.hidden) {
             this.music.setHidden(true);
           }
@@ -650,12 +730,88 @@ export async function renderGardenWindOffline(
 }
 
 /**
- * A 20 s garden typing session, offline through the same graph: the
- * breeze bed under soft typing, sprouts as words land, one merged
- * rustle for a fast burst, a bloom in the pause, the seed puff with
- * its gust, a stronger gust, late sprouts, then the bed fading out.
- * The timeline is scripted (seeded typing bed) so the audition file
- * is the same shape every render; see NOTES.md beside the WAVs.
+ * Realistic garden typing, offline through the same graph: words of
+ * letters with human-ish gaps, spaces between them, the odd punct,
+ * newline and erase, plus one fast burst. Seeded, so the shape is the
+ * same every render; see NOTES.md beside the WAVs.
+ */
+export async function renderGardenTypingOffline(durationS: number): Promise<AudioBuffer> {
+  const OfflineAudioContextCtor = globalThis.OfflineAudioContext;
+  if (typeof OfflineAudioContextCtor === "undefined") {
+    throw new Error("renderGardenTypingOffline needs OfflineAudioContext, which this environment lacks.");
+  }
+  const sampleRate = 44100;
+  const ctx = new OfflineAudioContextCtor(2, Math.ceil(durationS * sampleRate), sampleRate);
+  const graph = buildGraph(ctx);
+  const rng = createSeededRng(0x7e575401);
+  const cue = (name: SoundName, at: number): void => {
+    playRecipe(ctx, graph.uiBus, graph.roomIn, name, {}, at);
+  };
+  let t = 0.3;
+  while (t < durationS - 0.6) {
+    const wordLen = 3 + Math.floor(rng() * 6);
+    for (let i = 0; i < wordLen && t < durationS - 0.6; i += 1) {
+      cue("garden.type.letter", t);
+      /* Bursts tighten to ~70 ms; ordinary letters wander 130-420 ms. */
+      t += rng() < 0.22 ? 0.07 + rng() * 0.05 : 0.13 + rng() * 0.29;
+    }
+    if (t >= durationS - 0.6) {
+      break;
+    }
+    const roll = rng();
+    if (roll < 0.72) {
+      cue("garden.type.space", t);
+      t += 0.16 + rng() * 0.2;
+    } else if (roll < 0.82) {
+      cue("garden.type.punct", t);
+      t += 0.2 + rng() * 0.25;
+      if (rng() < 0.35 && t < durationS - 0.6) {
+        cue("garden.type.space", t);
+        t += 0.15 + rng() * 0.15;
+      }
+    } else if (roll < 0.9) {
+      cue("garden.type.newline", t);
+      t += 0.45 + rng() * 0.4;
+    } else {
+      cue("garden.type.erase", t);
+      cue("garden.type.erase", t + 0.18);
+      t += 0.5 + rng() * 0.3;
+    }
+  }
+  return ctx.startRendering();
+}
+
+/**
+ * The garden ambience alone, offline through the same graph: wind bed,
+ * water, drone, sparse kalimba, droplets and distant birds on seeded
+ * gaps, two gust swells, growth answers, fading out at the end. This
+ * is the bed that replaces the page music on /garden (garden-sound3).
+ */
+export async function renderGardenAmbienceOffline(durationS: number): Promise<AudioBuffer> {
+  const OfflineAudioContextCtor = globalThis.OfflineAudioContext;
+  if (typeof OfflineAudioContextCtor === "undefined") {
+    throw new Error("renderGardenAmbienceOffline needs OfflineAudioContext, which this environment lacks.");
+  }
+  const sampleRate = 44100;
+  const ctx = new OfflineAudioContextCtor(2, Math.ceil(durationS * sampleRate), sampleRate);
+  const graph = buildGraph(ctx);
+  const ambience = startGardenAmbience(ctx, graph.uiBus, graph.roomIn, 0, 0xaa11e7);
+  ambience.scheduleUntil(durationS);
+  ambience.sprout(7411, Math.min(8, durationS * 0.15));
+  ambience.gust(0.6, durationS * 0.3);
+  ambience.sprout(90210, durationS * 0.42);
+  ambience.bloom(555, durationS * 0.55);
+  ambience.gust(0.8, durationS * 0.68);
+  ambience.finishAt(durationS);
+  return ctx.startRendering();
+}
+
+/**
+ * A 30 s garden session, offline through the same graph: the ambience
+ * under organic typing, sprouts as words land, one merged rustle for a
+ * fast burst, a bloom in the pause, the seed puff with its gust, grow
+ * answers, late sprouts, then everything fading out. Scripted and
+ * seeded, so the audition file is the same shape every render.
  */
 export async function renderGardenSessionOffline(): Promise<AudioBuffer> {
   const OfflineAudioContextCtor = globalThis.OfflineAudioContext;
@@ -663,30 +819,45 @@ export async function renderGardenSessionOffline(): Promise<AudioBuffer> {
     throw new Error("renderGardenSessionOffline needs OfflineAudioContext, which this environment lacks.");
   }
   const sampleRate = 44100;
-  const durationS = 20;
+  const durationS = 30;
   const ctx = new OfflineAudioContextCtor(2, Math.ceil(durationS * sampleRate), sampleRate);
   const graph = buildGraph(ctx);
-  const wind = startGardenWind(ctx, graph.uiBus, graph.roomIn, 0);
+  const ambience = startGardenAmbience(ctx, graph.uiBus, graph.roomIn, 0, 0x5e5510);
+  ambience.scheduleUntil(durationS);
   const rng = createSeededRng(0x6a17de11);
-  let t = 0.8;
-  while (t < 7.0) {
-    playRecipe(ctx, graph.uiBus, graph.roomIn, rng() < 0.16 ? "type.space" : "type.letter", {}, t);
-    t += 0.38 + rng() * 0.46;
-  }
+  const typingUntil = (from: number, until: number, gap: () => number): void => {
+    let t = from;
+    while (t < until) {
+      playRecipe(ctx, graph.uiBus, graph.roomIn, rng() < 0.16 ? "garden.type.space" : "garden.type.letter", {}, t);
+      t += gap();
+    }
+  };
+  typingUntil(0.8, 7.0, () => 0.24 + rng() * 0.3);
   const cue = (name: SoundName, at: number, opts: SoundPlayOptions = {}): void => {
     playRecipe(ctx, graph.uiBus, graph.roomIn, name, opts, at);
   };
-  cue("garden.sprout", 1.4, { garden: { species: "herb", seed: 7411 } });
-  cue("garden.sprout", 2.9, { garden: { species: "grass", seed: 90210 } });
-  cue("garden.sprout", 4.4, { garden: { species: "reed", seed: 1234 } });
-  cue("garden.rustle", 6.05, { garden: { species: "grass", seed: 90210 } });
-  cue("garden.bloom", 9.5, { garden: { seed: 555 } });
-  cue("garden.seeds", 12.5);
-  wind.gust(0.45, 12.5);
-  wind.gust(0.8, 15.5);
-  cue("garden.sprout", 16.8, { garden: { species: "tree", seed: 777 } });
-  cue("garden.sprout", 18.2, { garden: { species: "flower", seed: 31337 } });
-  wind.fadeOut(18.4);
+  cue("garden.sprout", 1.6, { garden: { species: "herb", seed: 7411 } });
+  ambience.sprout(7411, 1.6);
+  cue("garden.sprout", 3.2, { garden: { species: "grass", seed: 90210 } });
+  ambience.sprout(90210, 3.2);
+  cue("garden.sprout", 4.8, { garden: { species: "reed", seed: 1234 } });
+  ambience.sprout(1234, 4.8);
+  /* The fast burst: typing taps tighten, growth merges to one rustle. */
+  typingUntil(7.2, 9.2, () => 0.07 + rng() * 0.06);
+  cue("garden.rustle", 8.1, { garden: { species: "grass", seed: 90210 } });
+  cue("garden.bloom", 11.5, { garden: { seed: 555 } });
+  ambience.bloom(555, 11.5);
+  cue("garden.seeds", 15.0);
+  ambience.gust(0.45, 15.0);
+  ambience.gust(0.8, 19.0);
+  typingUntil(17.0, 22.0, () => 0.3 + rng() * 0.35);
+  ambience.grow(4242, 20.2);
+  ambience.grow(777, 21.8);
+  cue("garden.sprout", 24.0, { garden: { species: "tree", seed: 777 } });
+  ambience.sprout(777, 24.0);
+  cue("garden.sprout", 26.2, { garden: { species: "flower", seed: 31337 } });
+  ambience.sprout(31337, 26.2);
+  ambience.finishAt(durationS);
   return ctx.startRendering();
 }
 
@@ -698,6 +869,8 @@ export async function renderGardenSessionOffline(): Promise<AudioBuffer> {
 interface GardenRenderHooks {
   cue(name: SoundName, opts?: SoundPlayOptions): Promise<AudioBuffer>;
   wind(durationS?: number): Promise<AudioBuffer>;
+  typing(durationS?: number): Promise<AudioBuffer>;
+  ambience(durationS?: number): Promise<AudioBuffer>;
   session(): Promise<AudioBuffer>;
 }
 
@@ -705,6 +878,8 @@ if (typeof window !== "undefined" && process.env.NODE_ENV !== "production") {
   (window as unknown as { __stGardenRender?: GardenRenderHooks }).__stGardenRender = {
     cue: (name, opts) => renderSoundOffline(name, opts),
     wind: (durationS) => renderGardenWindOffline(durationS ?? 10),
+    typing: (durationS) => renderGardenTypingOffline(durationS ?? 10),
+    ambience: (durationS) => renderGardenAmbienceOffline(durationS ?? 60),
     session: () => renderGardenSessionOffline(),
   };
 }
