@@ -261,7 +261,9 @@ describe("SearchEntry", () => {
       </StitchedProvider>,
     );
     const button = screen.getByRole("button", { name: "search" });
-    const meter = screen.getByRole("meter", { name: "words left today" });
+    /* b2: the bar meter is first in the DOM; the phone thread row's
+       meter follows the whole header. */
+    const meter = screen.getAllByRole("meter", { name: "words left today" })[0];
     expect(button.compareDocumentPosition(meter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const user = userEvent.setup();
     await user.keyboard("/");

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StitchedProvider } from "@/data/provider";
@@ -11,6 +11,7 @@ import { AppHeader } from "./index";
 
 afterEach(() => {
   cleanup();
+  window.history.pushState({}, "", "/");
 });
 
 beforeAll(() => {
@@ -146,43 +147,66 @@ function baseState(overrides: Partial<ClientState> = {}): ClientState {
 
 describe("AppHeader words left", () => {
   it("shows the words left today as a spool meter for a signed-in user", async () => {
-    renderHeader(makeClient(baseState()));
-    const meter = screen.getByRole("meter", { name: "words left today" });
-    expect(meter.getAttribute("aria-valuenow")).toBe("77");
-    expect(meter.getAttribute("aria-valuemin")).toBe("0");
-    expect(meter.getAttribute("aria-valuemax")).toBe("100");
-    expect(meter.getAttribute("aria-valuetext")).toBe("77 words left today");
-    expect(meter.textContent).toContain("77");
-    /* Below sm the spool shows its number only (one-line wordmark,
-       2026-12-12); the button's name and the popover carry the unit. The
-       desktop meter carries its caption; tapping explains it (no hover). */
-    expect(screen.getByRole("button", { name: /your spool/ }).querySelector("span.sm\\:hidden")?.textContent).toBe("77");
+    const { container } = renderHeader(makeClient(baseState()));
+    /* b2: the same spool is read twice in the DOM — the desktop bar
+       meter inside the header and the phone thread row under it — and
+       CSS shows exactly one per viewport (bar wrapper `hidden sm:block`,
+       thread row `sm:hidden`). */
+    const meters = screen.getAllByRole("meter", { name: "words left today" });
+    expect(meters).toHaveLength(2);
+    const header = container.querySelector("header");
+    const barMeter = meters.find((meter) => header?.contains(meter));
+    const threadMeter = meters.find((meter) => meter !== barMeter);
+    expect(barMeter).toBeTruthy();
+    expect(threadMeter).toBeTruthy();
+    for (const meter of meters) {
+      expect(meter.getAttribute("aria-valuenow")).toBe("77");
+      expect(meter.getAttribute("aria-valuemin")).toBe("0");
+      expect(meter.getAttribute("aria-valuemax")).toBe("100");
+      expect(meter.getAttribute("aria-valuetext")).toBe("77 words left today");
+      /* The meter stays a reading; the spool button around it is the
+         tab stop and the tap target (R7 popover). */
+      expect(meter.tabIndex).toBe(-1);
+    }
+    expect(barMeter?.textContent).toContain("77");
+    /* The bar meter carries its "words left" caption; the thread row
+       carries the count sentence with its period. */
     expect(screen.getByText("words left")).toBeTruthy();
+    expect(screen.getByText("77 words left.")).toBeTruthy();
+    const spoolButtons = screen.getAllByRole("button", { name: /your spool/ });
+    expect(spoolButtons).toHaveLength(2);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /your spool/ }));
+    await user.click(spoolButtons[0] as HTMLElement);
     expect(await screen.findByText(/77 words left today\. a new spool/)).toBeTruthy();
     expect(screen.getByText("Stitched Thoughts")).toBeTruthy();
   });
 
   it("reads one word left with a singular unit", async () => {
     renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 99 }) })));
-    const meter = screen.getByRole("meter", { name: "words left today" });
-    expect(meter.getAttribute("aria-valuetext")).toBe("1 word left today");
-    expect(meter.textContent).toContain("1");
-    expect(screen.getByRole("button", { name: "your spool. 1 word left today." })).toBeTruthy();
+    const meters = screen.getAllByRole("meter", { name: "words left today" });
+    expect(meters).toHaveLength(2);
+    for (const meter of meters) {
+      expect(meter.getAttribute("aria-valuetext")).toBe("1 word left today");
+    }
+    expect(screen.getByText("1 word left.")).toBeTruthy();
+    const buttons = screen.getAllByRole("button", { name: "your spool. 1 word left today." });
+    expect(buttons).toHaveLength(2);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /your spool/ }));
+    await user.click(buttons[0] as HTMLElement);
     expect(await screen.findByText(/1 word left today\. a new spool/)).toBeTruthy();
   });
 
   it("reads zero and turns faint when the spool is spent", () => {
     renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 100 }) })));
-    const meter = screen.getByRole("meter", { name: "words left today" });
-    expect(meter.getAttribute("aria-valuenow")).toBe("0");
-    expect(meter.getAttribute("aria-valuetext")).toBe("0 words left today");
-    expect(meter.textContent).toContain("0");
-    expect(meter.className).toContain("text-ink-faint");
-    expect(screen.getByRole("button", { name: "your spool. 0 words left today." })).toBeTruthy();
+    const meters = screen.getAllByRole("meter", { name: "words left today" });
+    expect(meters).toHaveLength(2);
+    for (const meter of meters) {
+      expect(meter.getAttribute("aria-valuenow")).toBe("0");
+      expect(meter.getAttribute("aria-valuetext")).toBe("0 words left today");
+      expect(meter.className).toContain("text-ink-faint");
+    }
+    expect(screen.getByText("0 words left.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "your spool. 0 words left today." })).toHaveLength(2);
   });
 
   it("has no write button in the header", () => {
@@ -192,12 +216,22 @@ describe("AppHeader words left", () => {
   });
 
   it("orders the meter, bell and pen name left to right", () => {
-    renderHeader(makeClient(baseState()));
-    const meter = screen.getByRole("meter", { name: "words left today" });
+    const { container } = renderHeader(makeClient(baseState()));
+    const header = container.querySelector("header");
+    const barMeter = screen
+      .getAllByRole("meter", { name: "words left today" })
+      .find((meter) => header?.contains(meter));
     const bell = screen.getByRole("button", { name: /notifications/ });
     const penName = screen.getByRole("button", { name: "late_ferry" });
-    expect(meter.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(barMeter).toBeTruthy();
+    expect((barMeter as HTMLElement).compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bell.compareDocumentPosition(penName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    /* The thread row sits after the whole header in the DOM: it is the
+       under-the-hairline row, never a bar item. */
+    const threadMeter = screen
+      .getAllByRole("meter", { name: "words left today" })
+      .find((meter) => meter !== barMeter);
+    expect((header as HTMLElement).compareDocumentPosition(threadMeter as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
@@ -650,15 +684,33 @@ describe("AppHeader notifications", () => {
 
 describe("AppHeader seal where you are", () => {
   it("shows the vermilion seal dot beside the spool once today is kept", () => {
-    renderHeader(makeClient(baseState({ me: makeMe({ keptDates: ["2026-12-11"] }) })));
-    const seal = screen.getByRole("img", { name: "today is kept." });
-    expect(seal.className).toContain("bg-seal");
-    expect(seal.className).toContain("size-2");
-    expect(seal.className).toContain("rounded-full");
-    const meter = screen.getByRole("meter", { name: "words left today" });
+    const { container } = renderHeader(makeClient(baseState({ me: makeMe({ keptDates: ["2026-12-11"] }) })));
+    /* b2: two seal dots in the DOM — the desktop bar dot and the phone
+       thread-row dot — one visible per viewport. */
+    const seals = screen.getAllByRole("img", { name: "today is kept." });
+    expect(seals).toHaveLength(2);
+    const header = container.querySelector("header");
+    const barSeal = seals.find((seal) => header?.contains(seal));
+    const threadSeal = seals.find((seal) => seal !== barSeal);
+    expect(barSeal).toBeTruthy();
+    expect(threadSeal).toBeTruthy();
+    for (const seal of seals) {
+      expect(seal.className).toContain("bg-seal");
+      expect(seal.className).toContain("size-2");
+      expect(seal.className).toContain("rounded-full");
+    }
+    /* Desktop order is unchanged: meter, seal, bell. In the thread row
+       the seal closes the line, after the meter. */
+    const barMeter = screen
+      .getAllByRole("meter", { name: "words left today" })
+      .find((meter) => header?.contains(meter));
+    const threadMeter = screen
+      .getAllByRole("meter", { name: "words left today" })
+      .find((meter) => meter !== barMeter);
     const bell = screen.getByRole("button", { name: /notifications/ });
-    expect(meter.compareDocumentPosition(seal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(seal.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((barMeter as HTMLElement).compareDocumentPosition(barSeal as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((barSeal as HTMLElement).compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((threadMeter as HTMLElement).compareDocumentPosition(threadSeal as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows one vermilion mark in the header: the seal stands, the bell dot goes ink (code#14, UXME-07)", () => {
@@ -678,9 +730,20 @@ describe("AppHeader seal where you are", () => {
         }),
       ),
     );
+    /* Two seal dots exist in the DOM (bar and thread row) but their
+       visibility classes are complementary — the bar dot is
+       `hidden sm:block`, the thread row is `sm:hidden` — so exactly
+       one vermilion mark shows per viewport. */
     const marks = container.querySelectorAll(".bg-seal");
-    expect(marks).toHaveLength(1);
-    expect(marks[0]?.className).toContain("size-2");
+    expect(marks).toHaveLength(2);
+    for (const mark of marks) {
+      expect(mark.className).toContain("size-2");
+    }
+    const barSeal = [...marks].find((mark) => mark.closest("header") !== null);
+    const threadSeal = [...marks].find((mark) => mark.closest("header") === null);
+    expect(barSeal?.className).toContain("hidden");
+    expect(barSeal?.className).toContain("sm:block");
+    expect(threadSeal?.closest("[data-spool-thread-line]")?.className).toContain("sm:hidden");
     /* Unread stays glanceable beside the seal as an ink dot on the bell. */
     const bell = screen.getByRole("button", { name: "notifications, 1 unread" });
     expect(bell.querySelector("span.bg-ink")).toBeTruthy();
@@ -738,23 +801,98 @@ describe("AppHeader account", () => {
   });
 });
 
+describe("SpoolThreadLine (b2 phone spool row)", () => {
+  it("draws the caption, thread and popover for the signed-in home feed", async () => {
+    const { container } = renderHeader(makeClient(baseState()));
+    const row = container.querySelector("[data-spool-thread-line]");
+    expect(row).toBeTruthy();
+    expect(row?.className).toContain("sm:hidden");
+    const scoped = within(row as HTMLElement);
+    /* Caption carries the count with its period; the meter is the
+       thread across the row, read by assistive tech in words. */
+    expect(scoped.getByText("77 words left.")).toBeTruthy();
+    const meter = scoped.getByRole("meter", { name: "words left today" });
+    expect(meter.getAttribute("aria-valuenow")).toBe("77");
+    expect(meter.getAttribute("aria-valuetext")).toBe("77 words left today");
+    expect(meter.className).toContain("flex-1");
+    const spoolButton = scoped.getByRole("button", { name: "your spool. 77 words left today." });
+    expect(spoolButton.className).toContain("min-h-11");
+    expect(spoolButton.className).toContain("w-full");
+    expect(scoped.queryByRole("img", { name: "today is kept." })).toBeNull();
+
+    const user = userEvent.setup();
+    await user.click(spoolButton);
+    expect(await screen.findByText(/77 words left today\. a new spool arrives at midnight, and reading is free\./)).toBeTruthy();
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const labelId = dialog.getAttribute("aria-labelledby");
+    expect(labelId).toBeTruthy();
+    expect(document.getElementById(labelId ?? "")?.textContent).toBe("words left today.");
+  });
+
+  it("reads one word left with a singular caption", () => {
+    const { container } = renderHeader(makeClient(baseState({ me: makeMe({ wordsUsedToday: 99 }) })));
+    const scoped = within(container.querySelector("[data-spool-thread-line]") as HTMLElement);
+    expect(scoped.getByText("1 word left.")).toBeTruthy();
+    expect(scoped.getByRole("meter", { name: "words left today" }).getAttribute("aria-valuetext")).toBe("1 word left today");
+    expect(scoped.getByRole("button", { name: "your spool. 1 word left today." })).toBeTruthy();
+  });
+
+  it("puts the seal dot at the right end of the row on a kept day, and explains it in the popover", async () => {
+    const { container } = renderHeader(makeClient(baseState({ me: makeMe({ keptDates: ["2026-12-11"] }) })));
+    const row = container.querySelector("[data-spool-thread-line]") as HTMLElement;
+    const scoped = within(row);
+    const seal = scoped.getByRole("img", { name: "today is kept." });
+    expect(seal.className).toContain("bg-seal");
+    const meter = scoped.getByRole("meter", { name: "words left today" });
+    expect(meter.compareDocumentPosition(seal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(scoped.getByRole("button", { name: /your spool/ }));
+    expect(await screen.findByText(/77 words left today\. a new spool/)).toBeTruthy();
+    expect(screen.getAllByText("today is kept.").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("shows no thread row away from the home feed, and none signed out", () => {
+    window.history.pushState({}, "", "/me");
+    const { container } = renderHeader(makeClient(baseState()));
+    expect(container.querySelector("[data-spool-thread-line]")).toBeNull();
+    /* The desktop bar meter is untouched by the gate. */
+    expect(screen.getAllByRole("meter", { name: "words left today" })).toHaveLength(1);
+
+    cleanup();
+    window.history.pushState({}, "", "/");
+    const signedOut = renderHeader(makeClient(baseState({ me: null })));
+    expect(signedOut.container.querySelector("[data-spool-thread-line]")).toBeNull();
+    expect(screen.queryByRole("meter")).toBeNull();
+  });
+});
+
 describe("AppHeader narrow-width structure", () => {
   it("keeps every header piece inside phone widths structurally", () => {
     renderHeader(makeClient(baseState()));
-    const meter = screen.getByRole("meter", { name: "words left today" });
-    /* The meter stays a reading; the spool button around it is the tab
-       stop and the tap target (R7 popover). */
-    expect(meter.tabIndex).toBe(-1);
-    expect(screen.getByRole("button", { name: /your spool/ })).toBeTruthy();
-    /* Below sm the number alone; at sm+ the meter shows. */
-    expect(screen.getByRole("button", { name: /your spool/ }).querySelector("span.sm\\:hidden")?.textContent).toBe("77");
-    expect(meter.className).toContain("hidden");
-    expect(meter.className).toContain("sm:flex");
-    /* From xs (360px) the header mirrors the column's left padding so
+    const meters = screen.getAllByRole("meter", { name: "words left today" });
+    /* Both meters stay readings (tabIndex -1); the spool buttons around
+       them are the tab stops and tap targets (R7 popover). */
+    expect(meters).toHaveLength(2);
+    for (const meter of meters) {
+      expect(meter.tabIndex).toBe(-1);
+    }
+    /* b2 phone structure: below `sm` the bar spool wrapper is hidden
+       and the thread row under the hairline carries the count; at
+       `sm` and up the bar meter shows and the row is hidden. */
+    const spoolButtons = screen.getAllByRole("button", { name: /your spool/ });
+    expect(spoolButtons).toHaveLength(2);
+    const headerEl = screen.getByText("Stitched Thoughts").closest("header");
+    expect(headerEl?.querySelector("div.hidden.sm\\:block")).toBeTruthy();
+    const threadRow = headerEl?.parentElement?.querySelector("[data-spool-thread-line]");
+    expect(threadRow?.className).toContain("sm:hidden");
+    expect(screen.getByText("77 words left.")).toBeTruthy();
+    /* From xs (384px) the header mirrors the column's left padding so
        the wordmark shares the text edge with the threads below; under
-       360px it insets less so the one-line wordmark fits. */
+       384px it insets less (pl-2) so the one-line wordmark keeps at
+       least 8px of air from search at 320px with 44px targets (b2). */
     const bar = screen.getByText("Stitched Thoughts").parentElement;
-    expect(bar?.className).toContain("pl-4");
+    expect(bar?.className).toContain("pl-2");
     expect(bar?.className).toContain("xs:pl-10");
     expect(bar?.className).toContain("sm:pl-12");
     expect(bar?.className).toContain("wide:pl-6");
