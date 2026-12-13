@@ -1,15 +1,17 @@
 "use client";
 
-// The /me page (plan 14b): pen name, kept days, your threads (paged
-// profile cards), kept threads and anonymous threads (whole threads
-// fetched per-surface), hand mark, languages, following — plus the
-// http-only timezone, sessions and passkey controls, the sound
-// offer, and links to the safety/legal pages. Nothing reads the
+// The /me page (plan 14b; wave 2 W11 hierarchy): pen name first
+// with the hand mark beside it, then the kept-days calendar with
+// its per-day private record and the quiet yearly totals, then
+// your threads, your anonymous stitches, kept threads and
+// following, then settings (languages, sound, timezone, sessions
+// and passkeys) and the safety/legal links. Nothing reads the
 // whole-corpus snapshot: named threads come from useProfilePage,
 // keeps/anonymous from fetchThread / fetchMyAnonymousThreads, and
-// the counts from getMyStats (anonymous count null without recent
-// auth — the section then hides behind a re-auth prompt, never a
-// fabricated 0). Own-endpoint data only (P4).
+// the day record from getPrivateStats — owner-only, anonymous work
+// counted only under recent auth (its absence hides the anonymous
+// section behind a re-auth prompt, never a fabricated list).
+// Own-endpoint data only (P4).
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -23,7 +25,8 @@ import {
 } from "@/data/provider";
 import { errorCode } from "@/data/errors";
 import { keptDays, localDate } from "@/domain/rules";
-import type { MyStats, Thread } from "@/domain/types";
+import type { Thread } from "@/domain/types";
+import type { PrivateStats } from "@/data/client";
 import {
   Button,
   Select,
@@ -87,52 +90,6 @@ function ThreadList({ threads }: { threads: Thread[] }): ReactNode {
         <ThreadView key={thread.id} thread={thread} variant="card" />
       ))}
     </div>
-  );
-}
-
-function stitchWord(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
-/**
- * "your writing — only you see this.": my live counts, anonymous work
- * included when recent auth allows it, as quiet mono lines. No big
- * numbers. A failed fetch leaves a quiet line instead of numbers.
- */
-function YourWriting({ stats, failed }: { stats: MyStats | null; failed: boolean }): ReactNode {
-  const lines: string[] =
-    stats === null
-      ? []
-      : [
-          `${stitchWord(stats.threadsStitched, "thread", "threads")} stitched.`,
-          `${stitchWord(stats.namedStitches, "named stitch", "named stitches")}.`,
-          // Null without recent auth: the line simply stays home.
-          ...(stats.anonymousStitches !== null
-            ? [`${stitchWord(stats.anonymousStitches, "anonymous stitch", "anonymous stitches")}.`]
-            : []),
-          `kept ${stats.keptCount} ${stats.keptCount === 1 ? "time" : "times"}.`,
-        ];
-
-  return (
-    <section className="flex flex-col gap-6 border-t border-rule pt-8">
-      <Text as="h2" variant="micro">
-        your writing — only you see this.
-      </Text>
-      {lines.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          {lines.map((line) => (
-            <Text key={line} variant="meta" className="text-ink-soft">
-              {line}
-            </Text>
-          ))}
-        </div>
-      ) : null}
-      {failed ? (
-        <Text variant="meta" className="text-ink-faint">
-          your counts could not load. try again in a moment.
-        </Text>
-      ) : null}
-    </section>
   );
 }
 
@@ -211,11 +168,11 @@ function TimezoneControl(): ReactNode {
   };
 
   return (
-    <Section title="timezone" emptyText="" isEmpty={false}>
-      <div className="flex flex-col gap-3">
-        <Text variant="meta" className="text-ink-soft">
-          your spool day follows this timezone. it can change once a month.
-        </Text>
+    <div className="flex flex-col gap-3">
+      <Text variant="micro">timezone</Text>
+      <Text variant="meta" className="text-ink-soft">
+        your spool day follows this timezone. it can change once a month.
+      </Text>
         <div className="flex flex-wrap items-center gap-3">
           <Select value={timezone} onValueChange={(next) => setTimezoneValue(next ?? timezone)}>
             <SelectTrigger aria-label="timezone">
@@ -242,8 +199,7 @@ function TimezoneControl(): ReactNode {
             save
           </Button>
         </div>
-      </div>
-    </Section>
+    </div>
   );
 }
 
@@ -392,8 +348,8 @@ function SessionsControl(): ReactNode {
   };
 
   return (
-    <Section title="sessions and passkeys" emptyText="" isEmpty={false}>
-      <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
+      <Text variant="micro">sessions and passkeys</Text>
         {sessions === null || sessions.length === 0 ? (
           <Text variant="meta" className="text-ink-soft">
             your sessions could not load right now.
@@ -458,12 +414,11 @@ function SessionsControl(): ReactNode {
             </Button>
           </div>
         </div>
-      </div>
-    </Section>
+    </div>
   );
 }
 
-/** The /me page: pen name, kept days, your threads, kept threads, and who you follow. */
+/** The /me page: pen name first, then the day record, threads, and settings. */
 export function MePage(): ReactNode {
   const client = useClient();
   const mode = useClientMode();
@@ -479,9 +434,10 @@ export function MePage(): ReactNode {
 
   const myProfile = useProfilePage(me?.penName ?? "");
 
-  // Live own counts (code#19 shape): refetch when the writing behind
-  // them changes — keyed on spool, keeps and kept days, never on the
-  // ticking clock.
+  // My per-day record (W11; code#19 shape): refetch when the writing
+  // behind it changes — keyed on spool, keeps and kept days, never
+  // on the ticking clock. A client without the method reads as an
+  // empty (named-only) record rather than failing the page.
   const statsKey =
     me === null
       ? ""
@@ -493,7 +449,7 @@ export function MePage(): ReactNode {
           me.keeps.join(","),
           me.keptDates.join(","),
         ].join("|");
-  const [statsState, setStatsState] = useState<{ key: string; stats: MyStats } | null>(null);
+  const [statsState, setStatsState] = useState<{ key: string; stats: PrivateStats } | null>(null);
   const [statsFailedKey, setStatsFailedKey] = useState<string | null>(null);
   useEffect(() => {
     if (me === null || statsKey === "") {
@@ -501,8 +457,11 @@ export function MePage(): ReactNode {
     }
     let live = true;
     const key = statsKey;
-    client
-      .getMyStats()
+    const load = client.getPrivateStats;
+    (load === undefined
+      ? Promise.resolve({ days: [], includesAnonymous: false } satisfies PrivateStats)
+      : load.call(client)
+    )
       .then((mine) => {
         if (live) {
           setStatsState({ key, stats: mine });
@@ -522,6 +481,10 @@ export function MePage(): ReactNode {
   const stats =
     statsState !== null && statsState.key === statsKey ? statsState.stats : null;
   const statsFailed = statsFailedKey !== null && statsFailedKey === statsKey;
+  const statsByDate = useMemo(
+    () => new Map((stats?.days ?? []).map((day) => [day.date, day])),
+    [stats],
+  );
 
   // Kept threads: whole threads fetched per kept id, in keep order
   // (the corpus order the page always showed is creation order).
@@ -553,10 +516,10 @@ export function MePage(): ReactNode {
   const keptThreads =
     keptState !== null && keptState.key === keepsKey ? keptState.threads : [];
 
-  // Anonymous threads: only fetched once the count says recent auth
-  // allows it (non-null); without it the section is the re-auth
-  // prompt below, never a fabricated list.
-  const anonAllowed = stats !== null && stats.anonymousStitches !== null;
+  // Anonymous threads: only fetched once the day record says recent
+  // auth allows it; without it the section is the re-auth prompt
+  // below, never a fabricated list.
+  const anonAllowed = stats !== null && stats.includesAnonymous;
   const anonKey = anonAllowed ? `${me?.id ?? ""}|${statsKey}` : "";
   const [anonState, setAnonState] = useState<{ key: string; threads: Thread[] } | null>(null);
   useEffect(() => {
@@ -592,13 +555,14 @@ export function MePage(): ReactNode {
     }
   };
 
-  const languagesSection = (
-    <Section title="languages i read" emptyText="" isEmpty={false} id="languages">
+  const languagesBlock = (
+    <div id="languages" className="flex scroll-mt-20 flex-col gap-6">
+      <Text variant="micro">languages i read</Text>
       <ReadLanguagesControl
         value={readLanguages}
         onChange={(langs) => void saveReadLanguages(langs)}
       />
-    </Section>
+    </div>
   );
 
   if (me === null) {
@@ -657,6 +621,24 @@ export function MePage(): ReactNode {
   // row"); every stat line ends with its period like the rest of /me.
   const keptLine = `${kept.total} kept ${kept.total === 1 ? "day" : "days"}.`;
   const freezesText = `${kept.freezesLeftThisMonth} ${kept.freezesLeftThisMonth === 1 ? "freeze" : "freezes"} left this month.`;
+
+  // This year's quiet totals (W11): summed from the day record,
+  // kept days counted from the spool record itself. No run is ever
+  // named (no streaks); a failed record hides the line behind its
+  // failure line instead of showing zeros.
+  const yearPrefix = `${today.slice(0, 4)}-`;
+  const yearDays = (stats?.days ?? []).filter((day) => day.date.startsWith(yearPrefix));
+  const keptThisYear = me.keptDates.filter((date) => date.startsWith(yearPrefix)).length;
+  const yearWords = yearDays.reduce((sum, day) => sum + day.words, 0);
+  const yearStitches = yearDays.reduce((sum, day) => sum + day.stitches, 0);
+  const yearThreads = yearDays.reduce((sum, day) => sum + day.threadsOpened, 0);
+  const yearlyLine =
+    stats === null
+      ? null
+      : `this year: ${yearWords} ${yearWords === 1 ? "word" : "words"} · ` +
+        `${yearStitches} ${yearStitches === 1 ? "stitch" : "stitches"} · ` +
+        `${yearThreads} ${yearThreads === 1 ? "thread" : "threads"} opened · ` +
+        `${keptThisYear} kept ${keptThisYear === 1 ? "day" : "days"}.`;
   const fromDate = me.keptDates.length > 0 ? [...me.keptDates].sort()[0] : today;
 
   const removeHandMark = async (): Promise<void> => {
@@ -674,9 +656,14 @@ export function MePage(): ReactNode {
   return (
     <div className="flex flex-col gap-12">
       <div className="flex flex-col gap-8">
-        <Text as="h1" variant="display">
-          {me.penName}
-        </Text>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+          <Text as="h1" variant="display">
+            {me.penName}
+          </Text>
+          {me.handMark ? (
+            <HandMarkView mark={me.handMark} penName={me.penName} size="note" />
+          ) : null}
+        </div>
         <nav aria-label="on this page" className="flex flex-wrap gap-x-5">
           {[
             { href: "#kept", label: "kept days" },
@@ -693,36 +680,18 @@ export function MePage(): ReactNode {
             </Link>
           ))}
         </nav>
-        <div id="kept" className="flex flex-col gap-4">
-          <KeptDays month={kept.month} today={today} fromDate={fromDate} />
-          <div className="flex flex-col gap-2">
-            <Text variant="meta" className="text-ink-faint">
-              {freezesText}
-            </Text>
-            <Text variant="meta">{keptLine}</Text>
-            {kept.total === 0 ? (
-              <div>
-                <Link
-                  href="/"
-                  className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
-                >
-                  start a thread
-                </Link>
-              </div>
-            ) : null}
-          </div>
-        </div>
       </div>
-
-      <YourWriting stats={stats} failed={statsFailed} />
 
       <section id="hand" className="flex flex-col gap-6 border-t border-rule pt-8">
         <Text as="h2" variant="micro">
           your hand
         </Text>
+
         {me.handMark ? (
-          <>
-            <HandMarkView mark={me.handMark} penName={me.penName} size="profile" />
+          <div className="flex flex-col gap-3">
+            <Text variant="meta" className="text-ink-soft">
+              your hand mark signs your stitches.
+            </Text>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="sm" onClick={() => setHandOpen(true)}>
                 redraw
@@ -736,21 +705,49 @@ export function MePage(): ReactNode {
                 remove
               </Button>
             </div>
-          </>
+          </div>
         ) : (
-          <>
-            <Text variant="meta" className="font-serif italic text-ink-soft">
-              no hand mark yet. draw one if you like — it shows beside your named stitches.
+          <div className="flex flex-col gap-3">
+            <Text variant="meta" className="text-ink-soft">
+              your hand mark signs your stitches. draw one.
             </Text>
             <div>
               <Button variant="secondary" size="sm" onClick={() => setHandOpen(true)}>
-                make your hand mark
+                draw your hand mark
               </Button>
             </div>
-          </>
+          </div>
         )}
         <HandMarkDialog open={handOpen} onOpenChange={setHandOpen} />
       </section>
+
+      <div id="kept" className="flex flex-col gap-4">
+        <KeptDays month={kept.month} today={today} fromDate={fromDate} statsByDate={statsByDate} />
+        {yearlyLine !== null ? (
+          <Text variant="meta" className="text-ink-soft">
+            {yearlyLine}
+          </Text>
+        ) : null}
+        {statsFailed ? (
+          <Text variant="meta" className="text-ink-faint">
+            your counts could not load. try again in a moment.
+          </Text>
+        ) : null}
+        <Text variant="meta" className="text-ink-faint">
+          {freezesText}
+        </Text>
+        <Text variant="meta">{keptLine}</Text>
+        {kept.total === 0 ? (
+          <div>
+            <Link
+              href="/"
+              className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+            >
+              start a thread
+            </Link>
+          </div>
+        ) : null}
+      </div>
 
       {/* UXME-11/F-31: the sound offer sits below your hand, out of
           the kept-days and private-counts opening. The button's
@@ -775,7 +772,7 @@ export function MePage(): ReactNode {
         </div>
       </Section>
 
-      {stats !== null && stats.anonymousStitches === null ? (
+      {stats !== null && !stats.includesAnonymous ? (
         <Section
           title="your anonymous stitches — only you see these."
           emptyText=""
@@ -806,25 +803,16 @@ export function MePage(): ReactNode {
 
       <Section
         title="kept threads"
-        emptyText="threads you keep rest here."
+        emptyText="nothing kept yet."
         isEmpty={keptState !== null && keptState.key === keepsKey && keptThreads.length === 0}
       >
         <ThreadList threads={keptThreads} />
       </Section>
 
-      {languagesSection}
-
-      {mode === "http" ? (
-        <>
-          <TimezoneControl />
-          <SessionsControl />
-        </>
-      ) : null}
-
       <Section
         id="following"
         title="following"
-        emptyText="pen names you follow rest here."
+        emptyText="no pen names followed yet."
         isEmpty={me.following.length === 0}
       >
         {me.following.length === 0 ? null : (
@@ -840,6 +828,18 @@ export function MePage(): ReactNode {
       </Section>
 
       <LetterPreferences />
+
+      <Section title="settings" emptyText="" isEmpty={false}>
+        <div className="flex flex-col gap-10">
+          {languagesBlock}
+          {mode === "http" ? (
+            <>
+              <TimezoneControl />
+              <SessionsControl />
+            </>
+          ) : null}
+        </div>
+      </Section>
       <SafetyLinks />
     </div>
   );

@@ -47,14 +47,15 @@ beforeAll(() => {
 function makeClient(
   initial: ClientState,
   options: {
-    myStats?: { threadsStitched: number; keptCount: number; anonymousStitches: number; namedStitches: number };
-    getMyStats?: () => Promise<{ threadsStitched: number; keptCount: number; anonymousStitches: number; namedStitches: number }>;
+    privateStats?: { days: { date: string; words: number; stitches: number; threadsOpened: number }[]; includesAnonymous: boolean };
+    getPrivateStats?: () => Promise<{ days: { date: string; words: number; stitches: number; threadsOpened: number }[]; includesAnonymous: boolean }>;
   } = {},
 ) {
   // Plan 14b step 2: the shared fake harness over caller-held state
-  // (was a hand-rolled client literal). getMyStats stays a test
-  // override (zero default) because these tests assert exact count
-  // lines; toggleFollow/setReadLanguages wrap as spies.
+  // (was a hand-rolled client literal). getPrivateStats stays a test
+  // override (empty, anonymous-included default) because these tests
+  // assert exact yearly lines; toggleFollow/setReadLanguages wrap
+  // as spies.
   const client = makeFakeStitchedClient(initial);
   const baseToggleFollow = client.toggleFollow;
   const toggleFollow = vi.fn(async (penName: string) => {
@@ -66,16 +67,11 @@ function makeClient(
     await baseSetReadLanguages(langs);
   });
   client.setReadLanguages = setReadLanguages;
-  client.getMyStats =
-    options.getMyStats ??
+  client.getPrivateStats =
+    options.getPrivateStats ??
     vi.fn(
       async () =>
-        options.myStats ?? {
-          threadsStitched: 0,
-          keptCount: 0,
-          anonymousStitches: 0,
-          namedStitches: 0,
-        },
+        options.privateStats ?? { days: [], includesAnonymous: true },
     );
   const baseSetHandMark = client.setHandMark;
   client.setHandMark = vi.fn(async (mark: Parameters<typeof baseSetHandMark>[0]) => {
@@ -150,7 +146,8 @@ describe("KeptDays calendar", () => {
   ];
 
   function mark(container: HTMLElement, date: string): HTMLElement {
-    const found = container.querySelector(`[data-date="${date}"]`);
+    // The mark span inside the day button carries the state classes.
+    const found = container.querySelector(`span[data-date="${date}"]`);
     if (found === null) {
       throw new Error(`no mark for ${date}`);
     }
@@ -222,6 +219,27 @@ describe("KeptDays calendar", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText(/a dot is a kept day/)).toBeNull();
   });
+
+  it("settles the tapped day's private record under the grid", async () => {
+    const statsByDate = new Map([
+      ["2026-12-01", { date: "2026-12-01", words: 12, stitches: 2, threadsOpened: 1 }],
+    ]);
+    render(<KeptDays month={month} today="2026-12-05" statsByDate={statsByDate} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /December 1, kept/ }));
+    expect(
+      await screen.findByText("December 1, kept: 12 words written · 2 stitches · 1 thread opened."),
+    ).toBeTruthy();
+  });
+
+  it("settles a missed day on hover with nothing written", async () => {
+    render(<KeptDays month={month} today="2026-12-05" />);
+    const user = userEvent.setup();
+    await user.hover(screen.getByRole("button", { name: /December 3, not kept/ }));
+    expect(await screen.findByText("December 3: not kept. nothing written.")).toBeTruthy();
+    await user.hover(screen.getByRole("button", { name: /December 2, frozen/ }));
+    expect(await screen.findByText("December 2: frozen. nothing written.")).toBeTruthy();
+  });
 });
 
 describe("MePage", () => {
@@ -242,7 +260,7 @@ describe("MePage", () => {
     };
   }
 
-  it("shows the pen name and quiet kept-day counts", () => {
+  it("shows the pen name first and the quiet yearly line", async () => {
     const { client } = makeClient(baseState());
     render(
       <StitchedProvider client={client}>
@@ -259,9 +277,13 @@ describe("MePage", () => {
     /* The legend stays available after the first kept day. */
     expect(screen.getByText(/a dot is a kept day/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "what the marks mean." })).toBeTruthy();
+    /* W11: the quiet yearly totals from the private day record. */
+    expect(
+      await screen.findByText("this year: 0 words · 0 stitches · 0 threads opened · 10 kept days."),
+    ).toBeTruthy();
   });
 
-  it("shows no streak language for a fresh account and legends the grid", () => {
+  it("shows no streak language for a fresh account and legends the grid", async () => {
     const { client } = makeClient(
       baseState({ me: makeMe({ keptDates: [], following: [], keeps: [] }) }),
     );
@@ -273,6 +295,9 @@ describe("MePage", () => {
       </StitchedProvider>,
     );
     expect(screen.getByText("0 kept days.")).toBeTruthy();
+    expect(
+      await screen.findByText("this year: 0 words · 0 stitches · 0 threads opened · 0 kept days."),
+    ).toBeTruthy();
     expect(screen.queryByText(/in a row/)).toBeNull();
     expect(
       screen.getByText(/a dot is a kept day\. a hollow ring is a freeze, a day quietly bridged\. a dash is a day not kept\./),
@@ -282,7 +307,7 @@ describe("MePage", () => {
     expect(screen.queryByText(/December \d+, not kept/)).toBeNull();
   });
 
-  it("shows a single kept day without naming a run", () => {
+  it("uses the singular for a single kept day this year", async () => {
     const { client } = makeClient(
       baseState({ me: makeMe({ keptDates: dec([11]), following: [], keeps: [] }) }),
     );
@@ -294,11 +319,14 @@ describe("MePage", () => {
       </StitchedProvider>,
     );
     expect(screen.getByText("1 kept day.")).toBeTruthy();
+    expect(
+      await screen.findByText("this year: 0 words · 0 stitches · 0 threads opened · 1 kept day."),
+    ).toBeTruthy();
     expect(screen.queryByText(/in a row/)).toBeNull();
     expect(screen.getByText(/a dot is a kept day/)).toBeTruthy();
   });
 
-  it("seals today when today is kept", () => {
+  it("seals today when today is kept", async () => {
     const { client } = makeClient(
       baseState({ me: makeMe({ keptDates: dec([9, 10, 11]), following: [], keeps: [] }) }),
     );
@@ -309,9 +337,12 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const today = container.querySelector('[data-date="2026-12-11"]');
+    const today = container.querySelector('span[data-date="2026-12-11"]');
     expect(today?.className).toContain("bg-seal");
     expect(screen.getByText("3 kept days.")).toBeTruthy();
+    expect(
+      await screen.findByText("this year: 0 words · 0 stitches · 0 threads opened · 3 kept days."),
+    ).toBeTruthy();
   });
 
   it("lists your threads and kept threads as cards", async () => {
@@ -351,7 +382,7 @@ describe("MePage", () => {
     expect(screen.queryByRole("link", { name: "moth" })).toBeNull();
   });
 
-  it("your hand: empty state invites a first mark, with a make button and no redraw or remove", async () => {
+  it("hand mark by the pen name: missing invites a first mark with a draw call, no redraw or remove", async () => {
     const { client } = makeClient(baseState());
     render(
       <StitchedProvider client={client}>
@@ -362,16 +393,16 @@ describe("MePage", () => {
     );
     const section = screen.getByRole("heading", { name: "your hand" }).closest("section");
     if (section === null) throw new Error("missing your hand section");
-    expect(within(section).getByText("no hand mark yet. draw one if you like — it shows beside your named stitches.")).toBeTruthy();
+    expect(within(section).getByText("your hand mark signs your stitches. draw one.")).toBeTruthy();
     expect(within(section).queryByRole("img")).toBeNull();
     expect(within(section).queryByRole("button", { name: "redraw" })).toBeNull();
     expect(within(section).queryByRole("button", { name: "remove" })).toBeNull();
     const user = userEvent.setup();
-    await user.click(within(section).getByRole("button", { name: "make your hand mark" }));
+    await user.click(screen.getByRole("button", { name: "draw your hand mark" }));
     expect(await screen.findByText("your hand mark")).toBeTruthy();
   });
 
-  it("your hand: specimen with redraw and remove when a mark exists", async () => {
+  it("hand mark beside the pen name: specimen at note size with redraw and remove", async () => {
     const handMark = {
       id: "mine",
       width: 200,
@@ -395,20 +426,22 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const section = screen.getByRole("heading", { name: "your hand" }).closest("section");
-    if (section === null) throw new Error("missing your hand section");
-    const img = within(section).getByRole("img", { name: "late_ferry's hand mark" });
-    expect(img.getAttribute("class")).toContain("w-32");
-    expect(within(section).queryByText(/no hand mark yet/)).toBeNull();
+    const img = screen.getByRole("img", { name: "late_ferry's hand mark" });
+    expect(img.getAttribute("class")).toContain("w-22");
+    expect(screen.getByText("your hand mark signs your stitches.")).toBeTruthy();
+    expect(screen.queryByText(/draw one/)).toBeNull();
+    /* The specimen sits in the pen-name heading row. */
+    const heading = screen.getByRole("heading", { name: "late_ferry" });
+    expect(heading.parentElement?.contains(img)).toBe(true);
 
     const user = userEvent.setup();
-    await user.click(within(section).getByRole("button", { name: "remove" }));
+    await user.click(screen.getByRole("button", { name: "remove" }));
     expect(client.setHandMark).toHaveBeenCalledWith(null);
     expect(await screen.findByText("your hand mark is removed.")).toBeTruthy();
 
     // With the mark removed (the fake really removes it), the entry
-    // point is now "make your hand mark" — same dialog.
-    await user.click(within(section).getByRole("button", { name: "make your hand mark" }));
+    // point is now "draw your hand mark" — same dialog.
+    await user.click(await screen.findByRole("button", { name: "draw your hand mark" }));
     expect(await screen.findByText("your hand mark")).toBeTruthy();
   });
 
@@ -427,9 +460,16 @@ describe("MePage", () => {
     expect(await screen.findByText("choose a pen name")).toBeTruthy();
   });
 
-  it("shows live private counts including anonymous work, as quiet lines", async () => {
+  it("shows this year's totals from the day record and settles a day's record on tap", async () => {
     const { client } = makeClient(baseState(), {
-      myStats: { threadsStitched: 14, keptCount: 31, anonymousStitches: 3, namedStitches: 9 },
+      privateStats: {
+        includesAnonymous: true,
+        days: [
+          { date: "2025-12-31", words: 99, stitches: 9, threadsOpened: 3 },
+          { date: "2026-01-05", words: 5, stitches: 1, threadsOpened: 1 },
+          { date: "2026-12-10", words: 20, stitches: 2, threadsOpened: 1 },
+        ],
+      },
     });
     render(
       <StitchedProvider client={client}>
@@ -438,19 +478,27 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const section = screen.getByText("your writing — only you see this.").closest("section");
-    if (section === null) throw new Error("missing your writing section");
-    expect(await within(section).findByText("14 threads stitched.")).toBeTruthy();
-    expect(within(section).getByText("9 named stitches.")).toBeTruthy();
-    expect(within(section).getByText("3 anonymous stitches.")).toBeTruthy();
-    expect(within(section).getByText("kept 31 times.")).toBeTruthy();
-    expect(client.getMyStats).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText("this year: 25 words · 3 stitches · 2 threads opened · 10 kept days."),
+    ).toBeTruthy();
+    expect(client.getPrivateStats).toHaveBeenCalledTimes(1);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /December 10, kept/ }));
+    expect(
+      await screen.findByText("December 10, kept: 20 words written · 2 stitches · 1 thread opened."),
+    ).toBeTruthy();
   });
 
-  it("uses singulars in the private counts", async () => {
-    const { client } = makeClient(baseState(), {
-      myStats: { threadsStitched: 1, keptCount: 1, anonymousStitches: 1, namedStitches: 1 },
-    });
+  it("uses singulars in the yearly line", async () => {
+    const { client } = makeClient(
+      baseState({ me: makeMe({ keptDates: dec([11]), following: [], keeps: [] }) }),
+      {
+        privateStats: {
+          includesAnonymous: true,
+          days: [{ date: "2026-12-11", words: 1, stitches: 1, threadsOpened: 1 }],
+        },
+      },
+    );
     render(
       <StitchedProvider client={client}>
         <Toaster>
@@ -458,28 +506,23 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    expect(await screen.findByText("1 thread stitched.")).toBeTruthy();
-    expect(screen.getByText("1 named stitch.")).toBeTruthy();
-    expect(screen.getByText("1 anonymous stitch.")).toBeTruthy();
-    expect(screen.getByText("kept 1 time.")).toBeTruthy();
+    expect(
+      await screen.findByText("this year: 1 word · 1 stitch · 1 thread opened · 1 kept day."),
+    ).toBeTruthy();
   });
 
-  it("refetches the private counts when my writing changes, without remounting (code#19)", async () => {
-    const getMyStats = vi
+  it("refetches the day record when my writing changes, without remounting (code#19)", async () => {
+    const getPrivateStats = vi
       .fn()
       .mockResolvedValueOnce({
-        threadsStitched: 1,
-        keptCount: 1,
-        anonymousStitches: 0,
-        namedStitches: 1,
+        includesAnonymous: true,
+        days: [{ date: "2026-12-10", words: 1, stitches: 1, threadsOpened: 0 }],
       })
       .mockResolvedValue({
-        threadsStitched: 2,
-        keptCount: 4,
-        anonymousStitches: 1,
-        namedStitches: 2,
+        includesAnonymous: true,
+        days: [{ date: "2026-12-10", words: 2, stitches: 2, threadsOpened: 0 }],
       });
-    const { client, toggleKeep } = makeClient(baseState(), { getMyStats });
+    const { client, toggleKeep } = makeClient(baseState(), { getPrivateStats });
     render(
       <StitchedProvider client={client}>
         <Toaster>
@@ -487,20 +530,23 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    expect(await screen.findByText("1 thread stitched.")).toBeTruthy();
+    expect(
+      await screen.findByText("this year: 1 word · 1 stitch · 0 threads opened · 10 kept days."),
+    ).toBeTruthy();
     await act(async () => {
       await toggleKeep("t1");
     });
-    expect(await screen.findByText("2 threads stitched.")).toBeTruthy();
-    expect(screen.getByText("kept 4 times.")).toBeTruthy();
-    expect(getMyStats).toHaveBeenCalledTimes(2);
+    expect(
+      await screen.findByText("this year: 2 words · 2 stitches · 0 threads opened · 10 kept days."),
+    ).toBeTruthy();
+    expect(getPrivateStats).toHaveBeenCalledTimes(2);
   });
 
-  it("shows a quiet line instead of an empty section when the counts fail to load (code#19)", async () => {
-    const getMyStats = vi.fn(async () => {
+  it("shows a quiet line when the day record fails to load (code#19)", async () => {
+    const getPrivateStats = vi.fn(async () => {
       throw new Error("down");
     });
-    const { client } = makeClient(baseState(), { getMyStats });
+    const { client } = makeClient(baseState(), { getPrivateStats });
     render(
       <StitchedProvider client={client}>
         <Toaster>
@@ -508,11 +554,10 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const section = screen.getByText("your writing — only you see this.").closest("section");
-    if (section === null) throw new Error("missing your writing section");
     expect(
-      await within(section).findByText("your counts could not load. try again in a moment."),
+      await screen.findByText("your counts could not load. try again in a moment."),
     ).toBeTruthy();
+    expect(screen.queryByText(/this year:/)).toBeNull();
   });
 
   it("lists threads with my anonymous stitches, newest anonymous stitch first", async () => {
@@ -611,15 +656,21 @@ describe("MePage", () => {
         </Toaster>
       </StitchedProvider>,
     );
-    const section = screen.getByRole("heading", { name: "languages i read" }).closest("section");
-    if (section === null) throw new Error("missing languages section");
-    expect(section.id).toBe("languages");
-    expect(within(section).getByRole("checkbox", { name: "english" }).getAttribute("aria-checked")).toBe("true");
+    /* The page nav carries the same words; the block is the
+       #languages wrapper itself. */
+    const block =
+      screen
+        .getAllByText("languages i read")
+        .map((el) => el.parentElement)
+        .find((el) => el?.id === "languages") ?? null;
+    if (block === null) throw new Error("missing languages block");
+    expect(block.id).toBe("languages");
+    expect(within(block).getByRole("checkbox", { name: "english" }).getAttribute("aria-checked")).toBe("true");
 
     const user = userEvent.setup();
-    await user.click(within(section).getByRole("checkbox", { name: "spanish" }));
+    await user.click(within(block).getByRole("checkbox", { name: "spanish" }));
     expect(setReadLanguages).toHaveBeenCalledWith(["en", "es"]);
-    await user.click(within(section).getByRole("checkbox", { name: "all languages" }));
+    await user.click(within(block).getByRole("checkbox", { name: "all languages" }));
     expect(setReadLanguages).toHaveBeenLastCalledWith([]);
   });
 
