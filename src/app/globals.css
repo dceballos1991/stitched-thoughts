@@ -111,6 +111,16 @@
   [data-float-char][data-float-i="10"] { animation-delay: calc(var(--st-float-step) * 10); }
   [data-float-char][data-float-i="11"] { animation-delay: calc(var(--st-float-step) * 11); }
   [data-float-char][data-float-i="12"] { animation-delay: calc(var(--st-float-step) * 12); }
+
+  /* Keep ribbon pop (KeepRibbon in thread-view): on keep, the ribbon
+     fills over 180 ms (below) and scales 1 → 1.18 → 1 from its top
+     edge, transform only, so nothing around it moves. The global
+     reduced-motion rule above zeroes both durations. */
+  @keyframes keep-ribbon-pop {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.18); }
+    100% { transform: scale(1); }
+  }
 }
 
 /* the active stitch wash: alpha from --st-thread-wash per theme, so the
@@ -135,6 +145,27 @@
    its lift above the on-screen keyboard is set from visualViewport. */
 .garden-ground-band {
   bottom: var(--garden-ground-lift, 0px);
+}
+
+/* Verse lines (poem/lyric stitches): the wrapped continuation of a
+   long line indents ~1em under its first words, so verse stays
+   legible at phone width. Applied per explicit line in thread-body
+   (text-indent alone would only serve the paragraph's first line). */
+@utility hanging-indent {
+  padding-left: 1em;
+  text-indent: -1em;
+}
+
+/* Keep ribbon glyph (thread-view KeepRibbon): the fill sweeps in
+   over 180 ms; the pop animation is added only on the keep press. */
+.keep-ribbon-glyph {
+  transition-property: fill, color;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-ink);
+  transform-origin: top center;
+}
+.keep-ribbon-pop {
+  animation: keep-ribbon-pop 380ms var(--ease-ink);
 }
 
 /* fades a single-row overflow (card tags) into the paper at the right edge */

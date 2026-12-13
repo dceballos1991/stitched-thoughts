@@ -10,10 +10,12 @@
 import {
   AUTOKNOT_PLUCK_HZ,
   BRUSH_VOICE,
+  DORIAN_STEPS,
   KNOT_BODY_HZ,
   RANDOMIZATION,
   SOUND_TOKENS,
   THREAD_PITCHES,
+  midiToHz,
   snapToDorian,
   type BrushVoiceParams,
   type SoundName,
@@ -221,13 +223,17 @@ export function playRecipe(
       });
       tone({ freq: around(520, 40), freqEnd: around(430, 40), glideMs: 200, attackMs: 15, decayMs: 200, gainDb: -8 });
       break;
-    case "strand.draw":
-      /* Pen scratch as the map draws itself, with a soft twig rustle under
-         the forks: noise only, quiet, about as long as the drawing. */
-      noise({ type: "bandpass", freq: pct(2200, 15), freqEnd: pct(1500, 15), q: 1.2, attackMs: 60, decayMs: pct(520, 15), pan: panJitter(0.05) });
-      noise({ type: "bandpass", freq: pct(900, 12), q: 0.8, attackMs: 180, decayMs: 380, at: 160, gainDb: -8, pan: panJitter(0.06) });
-      noise({ type: "highpass", freq: 3200, q: 0.8, attackMs: 120, decayMs: 320, at: 240, gainDb: -10, pan: panJitter(0.08) });
+    case "strand.draw": {
+      /* One soft pluck per growth level as the map draws itself: the
+         pitch steps gently up the D Dorian scale from D4 (step comes
+         from the caller, clamped 0..6), over a short brush tick so the
+         pen is still in the sound. */
+      const step = Math.min(6, Math.max(0, Math.floor(opts.step ?? 0)));
+      const stepFreq = midiToHz(62 + (DORIAN_STEPS[step] ?? 0));
+      tone({ freq: stepFreq, type: "triangle", attackMs: 4, decayMs: 300, gainDb: -6 });
+      noise({ type: "bandpass", freq: pct(2400, 15), q: 1.1, attackMs: 8, decayMs: 130, gainDb: -11, pan: panJitter(0.04) });
       break;
+    }
     case "thread.open":
       noise({ type: "highpass", freq: 1200, q: 0.7, attackMs: 60, decayMs: around(380, 60), pan: panJitter(0.06) });
       noise({

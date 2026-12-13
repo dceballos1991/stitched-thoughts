@@ -73,6 +73,10 @@ export type ThreadDiagramProps = {
    * grows only once per session, so unfolding or switching strands
    * never replays it; set false to show the finished drawing. */
   animateDrawOn?: boolean;
+  /** Full only: identity of the current visit. A strands shape that
+   * already grew under this key shows finished; a new key grows
+   * again. The caller owns visits (mount, back/forward, re-entry). */
+  growKey?: string;
 };
 
 type DiagramEdge = {
@@ -123,10 +127,11 @@ function DiagramSvg({
   lit,
   grow,
   onPickBranch,
-  onGrowStart,
+  onGrowLevel,
 }: {
-  /** called once when the page-open growth actually begins */
-  onGrowStart?: () => void;
+  /** called as each growth level begins drawing (level 0 is the
+   * opening draw itself), so the caller can pluck one note per level */
+  onGrowLevel?: (level: number, levels: number) => void;
   strands: readonly DiagramStrand[];
   hands: ReadonlyMap<string, number>;
   activeEndId: string | null;
@@ -147,7 +152,6 @@ function DiagramSvg({
   const { drawn: grown, finished } = useDrawOn(grow, DRAW_ON_GROW_LATCH_MS, {
     target: svgRef,
     delayMs: DRAW_ON_START_DELAY_MS,
-    onStart: onGrowStart,
   });
   const drawing = grow && !finished;
   const [hotBranch, setHotBranch] = useState<string | null>(null);
@@ -228,6 +232,35 @@ function DiagramSvg({
   }, [layout]);
   const maxLevel = useMemo(() => Math.max(1, ...levels.values()), [levels]);
   const segmentMs = growSegmentMs(maxLevel);
+  /* One pluck per growth level as it begins (level 0 with the draw
+     itself, level n one segment later), so the sound walks up with
+     the branches. The callback rides a ref (it is recreated per
+     render) and the schedule runs once, when the draw begins. */
+  const onGrowLevelRef = useRef(onGrowLevel);
+  useEffect(() => {
+    onGrowLevelRef.current = onGrowLevel;
+  });
+  const levelSoundSpentRef = useRef(false);
+  useEffect(() => {
+    /* `grown` is already true when the growth is off (reduced motion,
+       strip, opted out), so the plucks schedule only on a real grow. */
+    if (!grow || !grown || levelSoundSpentRef.current) {
+      return;
+    }
+    levelSoundSpentRef.current = true;
+    const sound = () => onGrowLevelRef.current;
+    sound()?.(0, maxLevel);
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (let level = 1; level <= maxLevel; level += 1) {
+      const at = level;
+      timers.push(setTimeout(() => sound()?.(at, maxLevel), at * segmentMs));
+    }
+    return () => {
+      for (const timer of timers) {
+        clearTimeout(timer);
+      }
+    };
+  }, [grow, grown, maxLevel, segmentMs]);
   const growStyle = (stitchId: string, kind: "segment" | "mark"): CSSProperties | undefined => {
     if (!drawing) return undefined;
     const level = levels.get(stitchId) ?? 0;
@@ -594,11 +627,14 @@ function DiagramSvg({
 }
 
 /* Strands shapes (by array identity — callers memoise their model)
-   whose map has already grown this session. The growth plays once
-   per page open: unfolding the strip, or remounting for any reason,
-   re-shows the finished drawing instead of replaying it. A new
-   thread hands a new array and grows afresh. */
-const grownShapes = new WeakSet<readonly DiagramStrand[]>();
+   and the visits under which each already grew. The growth plays
+   once per visit: unfolding the strip within a visit re-shows the
+   finished drawing, but a new visit (the caller's growKey changes
+   and it remounts) grows afresh — a session-wide latch made every
+   return visit render the map already at 100%. Without a growKey
+   the visit is the session, as before. A new thread hands a new
+   array and grows afresh either way. */
+const grownVisits = new WeakMap<readonly DiagramStrand[], Set<string>>();
 
 export function ThreadDiagram({
   strands,
@@ -609,6 +645,7 @@ export function ThreadDiagram({
   onUnfold,
   onSkip,
   animateDrawOn = true,
+  growKey,
 }: ThreadDiagramProps) {
   const sound = useSoundOptional();
   const reduced = useReducedMotion();
@@ -617,34 +654,46 @@ export function ThreadDiagram({
     [strands],
   );
   /* The grow decision latches on first render (state initializer):
-     reduced motion, an opted-out caller, or a strands shape this
-     session already grew (unfolding re-shows the finished drawing)
-     turns it off for this mount; later prop flips never restart it. */
+     reduced motion, an opted-out caller, or a strands shape that
+     already grew under this visit (unfolding re-shows the finished
+     drawing) turns it off for this mount; later prop flips never
+     restart it. A new visit arrives as a remount under a new
+     growKey, which grows again. */
+  const visitKey = growKey ?? "session";
   const [grow] = useState(
-    () => animateDrawOn && !reduced && variant === "full" && !grownShapes.has(strands),
+    () =>
+      animateDrawOn &&
+      !reduced &&
+      variant === "full" &&
+      !(grownVisits.get(strands)?.has(visitKey) ?? false),
   );
-  /* The draw-on scratch: once per showing, only with sound on, never
-     under reduced motion (grow is already off then) and never on a
-     strand switch (picking does not touch this). The setting may
-     settle a beat after mount, so an off setting does not spend the
-     one play — the effect re-runs when the api resolves. */
-  const drawSoundRef = useRef(false);
   useEffect(() => {
     if (grow) {
-      grownShapes.add(strands);
+      let visits = grownVisits.get(strands);
+      if (visits === undefined) {
+        visits = new Set<string>();
+        grownVisits.set(strands, visits);
+      }
+      visits.add(visitKey);
     }
-  }, [grow, strands]);
+  }, [grow, strands, visitKey]);
+  /* The growth plucks: one soft `strand.draw` per level as it draws,
+     pitch stepping gently up across the whole growth (level mapped
+     onto steps 0..6), only with sound on, never under reduced motion
+     (grow is already off then) and never on a strand switch (picking
+     does not touch this). The setting is read fresh per pluck, so the
+     toggle always wins. */
   const soundRef = useRef(sound);
   useEffect(() => {
     soundRef.current = sound;
   });
-  const playGrowSound = () => {
+  const playGrowSound = (level: number, levels: number) => {
     const api = soundRef.current;
-    if (drawSoundRef.current || api === null || api.setting === "off") {
+    if (api === null || api.setting === "off") {
       return;
     }
-    drawSoundRef.current = true;
-    api.play("strand.draw");
+    const step = levels > 0 ? Math.round((level / levels) * 6) : 0;
+    api.play("strand.draw", { step });
   };
 
   const pick = (strand: DiagramStrand) => {
@@ -715,7 +764,7 @@ export function ThreadDiagram({
         metrics={FULL_METRICS}
         lit
         grow={grow}
-        onGrowStart={playGrowSound}
+        onGrowLevel={playGrowSound}
         onPickBranch={pickByEnd}
       />
 

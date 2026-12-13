@@ -25,7 +25,7 @@ export function ForkChooser({
     return null;
   }
   return (
-    <div data-fork-chooser="" className="flex flex-col gap-2">
+    <div data-fork-chooser="" className="flex flex-col gap-3">
       <p className="font-mono text-meta text-ink-soft">this thread splits here. choose a strand.</p>
       <div role="group" aria-label="strands" className="flex gap-2">
         {tabs.map((tab) => {
@@ -40,7 +40,7 @@ export function ForkChooser({
               {...(selected ? { "data-selected": "true" } : {})}
               aria-label={`strand ending ${tab.lead}: ${meta}`}
               className={cx(
-                "group h-auto min-h-11 min-w-0 flex-1 flex-col items-stretch justify-start gap-2 px-2 py-2 text-left pointer-coarse:h-auto",
+                "group h-auto min-h-11 min-w-0 flex-1 flex-col items-stretch justify-start gap-1.5 px-3 py-3 text-left pointer-coarse:h-auto",
                 selected ? "bg-paper-raised shadow-sheet hover:bg-paper-raised" : "hover:bg-ink-wash",
               )}
               onPressedChange={(pressed) => {

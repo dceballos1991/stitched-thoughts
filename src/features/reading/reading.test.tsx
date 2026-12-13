@@ -1051,7 +1051,7 @@ describe("the reveal", () => {
     });
     renderWith(makeState(), <ThreadView thread={poem} variant="full" />);
     const rendered = document.querySelector("[data-stitch-text] p");
-    expect(rendered?.textContent).toBe("first line\n\nsecond line");
+    expect(rendered?.textContent).toBe("first line\n\u00A0\nsecond line");
     expect(poem.stitches[0]?.text).toBe(text);
   });
 
@@ -1112,7 +1112,11 @@ describe("the reveal", () => {
     renderWith(makeState(), <ThreadView thread={poem} variant="full" />);
 
     const paragraph = document.querySelector("[data-stitch-text] p");
-    expect(paragraph?.className).toContain("whitespace-pre-line");
+    /* Each verse line is its own block with the hanging indent, so a
+       wrapped continuation steps in under its first words. */
+    const lines = paragraph?.querySelectorAll(".hanging-indent") ?? [];
+    expect(lines).toHaveLength(3);
+    expect(paragraph?.textContent).toBe("first line\nsecond line\nthird line");
   });
 });
 
@@ -1252,7 +1256,7 @@ describe("share placement", () => {
     expect(screen.queryByRole("button", { name: "share thread open-1" })).toBeNull();
   });
 
-  it("puts share next to keep in the full thread footer", () => {
+  it("puts share at the end of the full thread's meta row, beside keep in the header", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
     expect(screen.getByRole("button", { name: "share thread open-1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "keep The tide was turning" })).toBeTruthy();
@@ -1264,8 +1268,8 @@ describe("share placement", () => {
     expect(invite.className).toContain("min-h-11");
     expect(invite.className).toContain("px-0");
     const keep = screen.getByRole("button", { name: "keep Invite me in" });
-    expect(keep.className).toContain("min-h-11");
-    expect(keep.className).toContain("min-w-11");
+    expect(keep.className).toContain("h-12");
+    expect(keep.className).toContain("w-11");
   });
 });
 

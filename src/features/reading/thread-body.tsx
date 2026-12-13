@@ -570,7 +570,7 @@ export function ThreadBody({
 
             {/* The stitch itself, flowing as one text with the others. A
                 touch tap on the text switches or settles like a knot tap. */}
-            <div className={`min-w-0 flex-1 ${index > 0 ? "mt-2" : ""}`}>
+            <div className={`min-w-0 flex-1 ${index > 0 ? "mt-4" : ""}`}>
               <div
                 data-stitch-text=""
                 {...(isLandingWash ? { "data-landing-wash": "true" } : {})}
@@ -584,19 +584,40 @@ export function ThreadBody({
                 }}
               >
                 <p
-                  className={`font-serif text-piece wrap-anywhere ${isDimmed ? "text-ink-soft" : "text-ink"} ${preLine ? "whitespace-pre-line" : ""}`}
+                  className={`font-serif text-piece wrap-anywhere ${isDimmed ? "text-ink-soft" : "text-ink"}`}
                 >
-                  {ribbonReserveFirst && index === stitches[0]?.index ? (
-                    <span aria-hidden="true" data-ribbon-spacer="" className="float-right ml-2 h-12 w-14" />
-                  ) : null}
-                  {collapseBlankLines(original.text)}
+                  {preLine ? (
+                    /* Verse lines each carry the hanging indent, so a
+                       long line's wrapped continuation steps ~1em in
+                       under its first words. The newline stays in the
+                       text (tests and copy read it), whitespace
+                       collapsing inside each block line. */
+                    collapseBlankLines(original.text)
+                      .split("\n")
+                      .map((line, lineIndex, lines) => (
+                        <span key={lineIndex} className="block hanging-indent">
+                          {ribbonReserveFirst && index === stitches[0]?.index && lineIndex === 0 ? (
+                            <span aria-hidden="true" data-ribbon-spacer="" className="float-right ml-2 h-12 w-14" />
+                          ) : null}
+                          {line === "" ? "\u00A0" : line}
+                          {lineIndex < lines.length - 1 ? "\n" : null}
+                        </span>
+                      ))
+                  ) : (
+                    <>
+                      {ribbonReserveFirst && index === stitches[0]?.index ? (
+                        <span aria-hidden="true" data-ribbon-spacer="" className="float-right ml-2 h-12 w-14" />
+                      ) : null}
+                      {collapseBlankLines(original.text)}
+                    </>
+                  )}
                 </p>
               </div>
               {sideNote ? null : note}
             </div>
           </article>
           {forkSlot !== null && forkAfterIndex !== null && index === forkAfterIndex ? (
-            <div data-fork-slot="" className="mt-5 mb-2">
+            <div data-fork-slot="" className="my-6">
               {forkSlot}
             </div>
           ) : null}
@@ -613,7 +634,7 @@ export function ThreadBody({
           />
         </div>
       ) : showsSeamEnding ? (
-        <div aria-hidden="true" data-seam-ending={seamIsKnotted ? "knotted" : "open"} className="relative h-8">
+        <div aria-hidden="true" data-seam-ending={seamIsKnotted ? "knotted" : "open"} className="relative h-5">
           {seamIsKnotted ? (
             <>
               <span className="absolute top-0 -left-3 h-3 w-px -translate-x-1/2 bg-rule-strong sm:-left-6" />

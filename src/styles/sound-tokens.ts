@@ -204,10 +204,13 @@ export const SOUND_TOKENS: Record<SoundName, SoundToken> = {
   "type.erase": { gainDb: -17, sendDb: -34, priority: 20, minIntervalMs: 250, durationS: 0.5 },
   "type.limit": { gainDb: -12, sendDb: -30, priority: 35, minIntervalMs: 800, durationS: 0.55 },
   "stitch.publish": { gainDb: -11, sendDb: -20, priority: 80, minIntervalMs: 600, durationS: 1 },
-  /* The strand map drawing itself on a branched thread page: a quiet pen
-     scratch with a twig rustle, once per page open. Callers gate it on
-     the setting and reduced motion; the long rate limit is a backstop. */
-  "strand.draw": { gainDb: -20, sendDb: -30, priority: 30, minIntervalMs: 4000, durationS: 1 },
+  /* The strand map drawing itself on a branched thread page: one soft
+     pluck per growth level (pitch stepping gently up, see the `step`
+     play option), once per visit. Callers gate it on the setting and
+     reduced motion. Louder than the old scratch but still quiet beside
+     publish/seal; the short rate limit lets the level plucks through
+     (the scheduler's 80 ms coalesce still thins a deep tree). */
+  "strand.draw": { gainDb: -16, sendDb: -28, priority: 30, minIntervalMs: 80, durationS: 0.5 },
   "thread.open": { gainDb: -14, sendDb: null, priority: 55, minIntervalMs: 400, durationS: 0.95 },
   "thread.knot": { gainDb: -10, sendDb: -16, priority: 90, minIntervalMs: 600, group: "knot", durationS: 1.1 },
   "thread.autoknot": { gainDb: -10, sendDb: -16, priority: 90, minIntervalMs: 600, group: "knot", durationS: 1.4 },
@@ -297,6 +300,9 @@ export interface SoundPlayOptions {
   via?: "hover" | "focus" | "keyboard";
   /** knot.hover while the page is scrolling never plays */
   scrolling?: boolean;
+  /** strand.draw only: which growth level is sounding, 0..6 (pitch steps
+   *  gently up D-E-F-G-A-B-C over the growth; out-of-range clamps) */
+  step?: number;
   /**
    * Audition and toggle feedback only: skip rate limits, priority and the
    * reduced-motion hover gate. Never skips the setting, gesture or hidden

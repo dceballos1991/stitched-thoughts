@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { canAddStitch, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches, type StitchBlock } from "@/domain/rules";
+import { canAddStitch, canInvite, canKnot, colophon, firstUnseenStitchIndex, inReaderLanguages, keptToday, visibleStitches, type StitchBlock } from "@/domain/rules";
 import type { HandMark, Me, Stitch, Thread } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
 import { ThreadDiagram } from "@/ui/thread-diagram";
@@ -24,7 +24,6 @@ import {
   Text,
   Toggle,
   cx,
-  useMediaQuery,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -57,6 +56,7 @@ export function MetaLine({
   linkTime = false,
   showStrandCount = false,
   showDailyLineOrigin = true,
+  trailing = null,
 }: {
   thread: Thread;
   now: string;
@@ -64,6 +64,11 @@ export function MetaLine({
   /** The reader's languages (primary subtags; [] = all). */
   readLanguages: string[];
   linkTime?: boolean;
+  /** Quiet action riding at the end of the meta block (share on the
+   * full thread page): it closes the tags row, or the primary row
+   * when there are no tags, so the meta itself always sets at the
+   * full column width and never wraps around it. */
+  trailing?: ReactNode;
   /** The full thread page names the split count ("3 strands."); cards
    * stay as they were until ST3 renders it there (plan §6). */
   showStrandCount?: boolean;
@@ -80,8 +85,8 @@ export function MetaLine({
      decision 2). The language name shows only when the thread sits
      outside the reader's languages — reached by a link, since the feeds
      already filter those out (decision 3). Two groups (explore F-22):
-     what the thread is first, its tags behind a break that only
-     stands below sm, where the one-line flow became a dense block. */
+     what the thread is first, its tags always on their own row
+     underneath, dotless at the row's start. */
   type MetaPart = { text: string; href?: string; ariaLabel?: string };
   const primary: MetaPart[] = [
     { text: FORM_LABELS[thread.form] },
@@ -106,10 +111,11 @@ export function MetaLine({
       ? [{ text: "began with today's line." }]
       : []),
   ];
-  /* Each item never wraps mid-phrase; the line wraps only between
-     items, and the separator dot leads its item (F9) so a wrapped
-     line never ends dangling on "·". The first secondary item's dot
-     hides below sm, where the break already starts its row. */
+  /* Each item never wraps mid-phrase; a row wraps only between items,
+     and the separator dot leads its item (F9) so a wrapped row never
+     ends dangling on "·". The tags (the secondary group) always sit
+     on their own row under the primary parts, at every width, and
+     that row never opens with a dot: its first item is dotless. */
   const renderPart = (part: MetaPart, dotClassName: string, key: string) => (
     <span key={key} className="inline-flex items-center whitespace-nowrap">
       <span aria-hidden="true" className={dotClassName}>
@@ -129,23 +135,24 @@ export function MetaLine({
     </span>
   );
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-y-1 font-mono text-meta text-ink-faint">
-      {primary.map((part, index) =>
-        renderPart(part, index === 0 ? "hidden" : "mx-2", `primary-${index}`),
-      )}
+    <div className="flex min-w-0 flex-col gap-y-1.5">
+      <p className="flex min-w-0 flex-wrap items-center gap-y-1.5 font-mono text-meta text-ink-faint">
+        {primary.map((part, index) =>
+          renderPart(part, index === 0 ? "hidden" : "mx-2", `primary-${index}`),
+        )}
+        {secondary.length === 0 && trailing !== null ? (
+          <span className="ml-auto shrink-0 pl-3">{trailing}</span>
+        ) : null}
+      </p>
       {secondary.length > 0 ? (
-        <>
-          <span aria-hidden="true" className="basis-full sm:hidden" />
+        <p className="flex min-w-0 flex-wrap items-center gap-y-1.5 font-mono text-meta text-ink-faint">
           {secondary.map((part, index) =>
-            renderPart(
-              part,
-              index === 0 && primary.length > 0 ? "mx-2 hidden sm:inline" : "mx-2",
-              `secondary-${index}`,
-            ),
+            renderPart(part, index === 0 ? "hidden" : "mx-2", `secondary-${index}`),
           )}
-        </>
+          {trailing !== null ? <span className="ml-auto shrink-0 pl-3">{trailing}</span> : null}
+        </p>
       ) : null}
-    </p>
+    </div>
   );
 }
 
@@ -377,10 +384,10 @@ function hasTitle(thread: Thread): boolean {
 
 /**
  * Where the hanging ribbon (KeepRibbon below) needs its space held
- * clear of the text on a card. The ribbon is 44px wide at `right-3`
- * and hangs 36px unkept / 48px kept from the article top; a titled
- * card's title already reserves the right edge (`pr-12`), and the
- * kept ribbon's tail only just reaches the body below it. Untitled
+ * clear of the text on a card. The ribbon is a fixed 44×48px box at
+ * `right-3` in both states (only its fill changes — no layout ever
+ * shifts); a titled card's title reserves the right edge (`pr-12`)
+ * and the ribbon's tail only just reaches the body below it. Untitled
  * cards have no title row — the ribbon would sit on the first text
  * line — so the first text block carries a float spacer instead
  * (`data-ribbon-spacer`, h-12 × w-14 + ml-2: the first ~two lines
@@ -403,26 +410,53 @@ export function ribbonReservation(thread: Thread, me: Me | null, titled: boolean
  * a bookmark ribbon slips into a book — at the top right of the
  * title line on titled cards/threads, of the first line on untitled
  * ones. Unkept it is a pale outline tab (`fill-paper-raised`,
- * `text-rule-strong`); kept it fills with ink and hangs a little
- * lower, so kept threads stay visible as solid tabs while scanning.
- * Hidden signed out. The parent positions it (its article/header is
- * relative, reserves the title's right edge by `pr-12` and the first
- * text lines by a float spacer — see ribbonReservation — when signed
- * in) and owns the only placement: cards and the full thread header
- * carry it, the footers no longer do. The tooltip (`title`) repeats
+ * `text-rule-strong`); kept the fill sweeps to ink over ~180 ms with
+ * a small transform-only pop from the top edge, so kept threads stay
+ * visible as solid tabs while scanning and nothing around the ribbon
+ * ever shifts. Hover only deepens the outline ink a step; the box
+ * never changes background or opacity. Hidden signed out. By default
+ * the parent positions it absolute (cards: the article is relative,
+ * the title reserves the right edge by `pr-12`, and the first text
+ * lines by a float spacer — see ribbonReservation — when signed in);
+ * the full thread header passes a static position instead. The
+ * footers no longer carry it. The tooltip (`title`) repeats
  * the aria-label; the toggle sounds the existing keep.on/keep.off
  * recipes (the wrapper's own toggle sound stands down via
  * `sound={false}`, as the shipped footer toggle did).
  */
-export function KeepRibbon({ thread }: { thread: Thread }) {
+export function KeepRibbon({
+  thread,
+  className,
+}: {
+  thread: Thread;
+  /** Positioning override: by default the ribbon hangs absolute at
+   * the parent's top right (cards); the full thread header passes a
+   * static position so the ribbon stands in its first row. */
+  className?: string;
+}) {
   const client = useClient();
   const toast = useToast();
   const sound = useSoundOptional();
   const me = useStitched((state) => state.me);
+  const kept = me !== null && me.keeps.includes(thread.id);
+  /* The keep pop: scaling rides transform only (globals.css), the box
+     never changes size, so nothing around the ribbon shifts. Fires
+     on the unkept → kept press only, never on first mount and never
+     on un-keep (which just sweeps the fill back out). */
+  const [popping, setPopping] = useState(false);
+  const wasKeptRef = useRef(kept);
+  useEffect(() => {
+    const was = wasKeptRef.current;
+    wasKeptRef.current = kept;
+    if (kept && !was) {
+      setPopping(true);
+      const timer = setTimeout(() => setPopping(false), 420);
+      return () => clearTimeout(timer);
+    }
+  }, [kept]);
   if (me === null) {
     return null;
   }
-  const kept = me.keeps.includes(thread.id);
   const label = kept ? "kept" : `keep ${threadLabel(thread)}`;
   return (
     <Toggle
@@ -431,7 +465,10 @@ export function KeepRibbon({ thread }: { thread: Thread }) {
       title={label}
       variant="icon"
       pressed={kept}
-      className="absolute top-0 right-3 z-10 h-auto min-h-11 min-w-11 items-start justify-center px-0 hover:bg-transparent"
+      className={cx(
+        "group absolute top-0 right-3 z-10 h-12 w-11 shrink-0 items-start justify-center px-0 hover:bg-transparent active:bg-transparent",
+        className,
+      )}
       onPressedChange={async (next) => {
         try {
           await client.toggleKeep(thread.id);
@@ -445,8 +482,11 @@ export function KeepRibbon({ thread }: { thread: Thread }) {
         aria-hidden="true"
         viewBox="0 0 12 40"
         className={cx(
-          "shrink-0 transition-all duration-calm ease-ink motion-reduce:transition-none",
-          kept ? "h-12 fill-ink text-ink" : "h-9 fill-paper-raised text-rule-strong",
+          "keep-ribbon-glyph shrink-0",
+          popping && "keep-ribbon-pop",
+          kept
+            ? "h-12 fill-ink text-ink"
+            : "h-12 fill-paper-raised text-rule-strong group-hover:text-ink-soft",
         )}
       >
         <path d="M1 1h10v38L6 32 1 39Z" stroke="currentColor" strokeWidth="1.25" />
@@ -698,6 +738,10 @@ function CardThread({ thread }: { thread: Thread }) {
   );
 }
 
+/* Visit identities for the strand map's once-per-visit growth
+   (FullThread): each mount and each re-entry takes the next. */
+let visitCounter = 0;
+
 /** Delay before the knot sheet closes, so sheet.close waits out thread.knot's 350 ms foreground window and is heard (sound#5). */
 export const KNOT_CLOSE_DELAY_MS = 350;
 
@@ -898,8 +942,13 @@ function FullThread({ thread }: { thread: Thread }) {
      "skip to the writing.", and strip taps unfold. A revisit (below)
      returns the state to auto. */
   const [diagramOpen, setDiagramOpen] = useState<boolean | null>(null);
-  /* The map draws itself once per page open — the diagram owns that
-     guard (its draw-on latch), so unfolding never replays it. */
+  /* The map grows once per visit (the diagram's growKey latch): a
+     fresh visit — this mount, a pageshow/popstate return, or a
+     client-nav re-entry into a router-cached page — gets a new
+     visit id, and the diagram remounts under it below. A session-wide
+     latch instead made every return visit show the map at 100%. */
+  const [visitId, setVisitId] = useState(() => ++visitCounter);
+  const visitKey = `${thread.id}:${visitId}`;
   /* The stitch a deliberate split was started from, held for the
      composer (ST3 owns publish targeting; see the seam note at the
      composer below). Cleared on revisit and by its cancel. */
@@ -950,6 +999,7 @@ function FullThread({ thread }: { thread: Thread }) {
       setLandingWash(false);
       setDiagramOpen(null);
       setStrandTarget(null);
+      setVisitId(++visitCounter);
       setShowTick((tick) => tick + 1);
     };
     window.addEventListener("pageshow", revisit);
@@ -959,6 +1009,18 @@ function FullThread({ thread }: { thread: Thread }) {
       window.removeEventListener("popstate", revisit);
     };
   }, []);
+  /* A client-nav re-entry into this router-cached page is a fresh
+     visit too (no pageshow/popstate fires for a link tap back to a
+     cached thread): arriving on this thread's path from anywhere
+     else takes a new visit id, so the map grows again. */
+  const prevPathRef = useRef(pathname);
+  useEffect(() => {
+    const prev = prevPathRef.current;
+    prevPathRef.current = pathname;
+    if (prev !== activePath && pathname === activePath) {
+      setVisitId(++visitCounter);
+    }
+  }, [pathname, activePath]);
   /* The play is deferred one tick out of the navigation commit
      (perf-nav F9): with sound on, the first play builds the audio
      graph synchronously, and that work must never hold the thread's
@@ -1128,18 +1190,16 @@ function FullThread({ thread }: { thread: Thread }) {
   const wallLineId =
     dailyLine !== null && keptToday(me, now) && thread.dailyLineId === dailyLine.id ? dailyLine.id : null;
 
-  /* Share/keep/invite/wall row (explore F-23): one row, placed by
-     pointer type — in the meta area on coarse pointers so the composer
-     follows the thread directly on a phone, under the thread on fine
-     pointers as before. */
-  const coarsePointer = useMediaQuery("(pointer: coarse)");
-  const actionRow = (
+  /* Share stands quietly at the end of the meta row (below); the
+     invite/wall actions stand under the thread for every pointer, so
+     the composer follows the writing directly. */
+  const endActions = (
     <>
-      <ShareButton thread={thread} me={me} withLabel />
       <InviteControl thread={thread} />
       {wallLineId !== null ? <WallSheet lineId={wallLineId} headText={dailyLine?.text ?? null} /> : null}
     </>
   );
+  const hasEndActions = canInvite(thread, me) || wallLineId !== null;
 
   /* Entering the thread: remember that I have seen it up to now (the
      frozen capture above still rules this visit), and land a "#new"
@@ -1215,43 +1275,49 @@ function FullThread({ thread }: { thread: Thread }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread.id, pathname, showTick]);
 
+  /* The meta block (primary row, then tags on their own row) with
+     share quiet at its end. The daily-line naming stands beside the
+     head below (F10), not in this line, so it is said once (F9). */
+  const metaRow = (
+    <MetaLine
+      thread={thread}
+      now={now}
+      me={me}
+      readLanguages={readLanguages}
+      showStrandCount
+      showDailyLineOrigin={false}
+      trailing={
+        <ShareButton thread={thread} me={me} withLabel triggerClassName="min-h-11 px-2 text-meta" />
+      }
+    />
+  );
+
   return (
     <article ref={articleRef} {...threadLangAttrs(thread)}>
-      <IntentLink href="/" className={quietLink}>
-        <ArrowLeft className="size-4" strokeWidth={1.25} aria-hidden="true" />
-        back to all threads
-      </IntentLink>
-
-      {/* The keep ribbon (wave 2b) hangs from this header's top edge
-          at the right, over the title line's reserved right edge.
-          Untitled there is no title row to hold it, so this meta row
-          keeps the ribbon's full kept height (min-h-12) and the
-          writing below starts clear of its tail. */}
-      <div className={cx("relative mt-8", me !== null && !titled && "min-h-12")}>
-        <KeepRibbon thread={thread} />
-        <div className={me !== null ? "pr-12" : undefined}>
-          {/* The daily-line naming stands beside the head below (F10),
-              not in this line, so it is said once (F9). */}
-          <MetaLine
-            thread={thread}
-            now={now}
-            me={me}
-            readLanguages={readLanguages}
-            showStrandCount
-            showDailyLineOrigin={false}
-          />
-        </div>
+      {/* Row 1: the back arrow, then the title (wrapping under itself,
+          clear of the arrow), then the keep ribbon top-aligned to
+          the title's first line. Untitled threads carry their meta
+          in this row instead of a title. */}
+      <div className="flex items-start gap-2">
+        <IntentLink
+          href="/"
+          aria-label="back to all threads"
+          className="grid size-11 shrink-0 place-items-center rounded-full text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink"
+        >
+          <ArrowLeft className="size-5" strokeWidth={1.25} aria-hidden="true" />
+        </IntentLink>
+        {titled ? (
+          <h1 className="min-w-0 flex-1 font-serif text-title text-ink">{thread.title}</h1>
+        ) : (
+          <div className="min-w-0 flex-1">
+            <h1 className="sr-only">{openingWords(thread)}</h1>
+            {metaRow}
+          </div>
+        )}
+        <KeepRibbon thread={thread} className="relative shrink-0" />
       </div>
 
-      {coarsePointer ? (
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">{actionRow}</div>
-      ) : null}
-
-      {titled ? (
-        <h1 className={cx("mt-2 font-serif text-title text-ink", me !== null && "pr-12")}>{thread.title}</h1>
-      ) : (
-        <h1 className="sr-only">{openingWords(thread)}</h1>
-      )}
+      {titled ? <div className="mt-2">{metaRow}</div> : null}
 
       {/* Strands (ST2): only a split thread draws the shape of its
           splitting — the full diagram under the title (picking never
@@ -1265,12 +1331,14 @@ function FullThread({ thread }: { thread: Thread }) {
                 strand, no ending is elevated or lit as chosen. The
                 default strand still reads below the drawing. */}
             <ThreadDiagram
+              key={visitKey}
               strands={diagram.strands}
               hands={diagram.hands}
               activeEndId={paramValid !== null ? activeEndId : null}
               onPick={pickFromDiagram}
               variant="full"
               onSkip={skipToWriting}
+              growKey={visitKey}
             />
           </div>
         ) : (
@@ -1314,13 +1382,11 @@ function FullThread({ thread }: { thread: Thread }) {
 
       <Colophon thread={thread} variant="full" />
 
-      {/* Fine pointers: the action row stands under the thread. Coarse
-          pointers render the same single row up in the meta area instead
-          (above), so the composer follows the thread directly on a
-          phone (explore F-23). */}
-      {coarsePointer ? null : (
-        <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">{actionRow}</div>
-      )}
+      {/* The invite/wall actions stand under the thread (share rides
+          the meta row above), for every pointer. */}
+      {hasEndActions ? (
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">{endActions}</div>
+      ) : null}
       {shareOpen || justKnotted ? (
         <ShareButton
           thread={thread}
@@ -1370,7 +1436,7 @@ function FullThread({ thread }: { thread: Thread }) {
         </div>
       ) : null}
 
-      <div id="add" className="mt-12 scroll-mt-24">
+      <div id="add" className="mt-8 scroll-mt-24">
         {composerClosed ? (
           threadClosed ? (
             <p className="font-mono text-ui text-ink-soft">{STITCH_BLOCK_COPY.knotted}</p>

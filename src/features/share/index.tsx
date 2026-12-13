@@ -188,6 +188,9 @@ export type ShareButtonProps = {
   /** show the word "share" beside the glyph (the full thread's action
    * row, where text links stand beside icon toggles — F11) */
   withLabel?: boolean;
+  /** extra trigger classes (the thread header rides its meta row at
+   * meta size; the footer rows keep the shared 44px height) */
+  triggerClassName?: string;
 };
 
 export function ShareButton({
@@ -198,6 +201,7 @@ export function ShareButton({
   hideTrigger = false,
   justKnotted = false,
   withLabel = false,
+  triggerClassName,
 }: ShareButtonProps): React.ReactNode {
   const toast = useToast();
   const sound = useSoundOptional();
@@ -358,12 +362,12 @@ export function ShareButton({
           render={
             <IconButton
               aria-label="share this thread"
-              className={`min-h-11 min-w-11 ${withLabel ? "gap-2 px-3" : ""}`}
+              className={`min-h-11 min-w-11 ${withLabel ? "gap-2 px-3" : ""} ${triggerClassName ?? ""}`}
             >
               <Share2 className="size-4" strokeWidth={1.25} aria-hidden="true" />
               {withLabel ? (
-                <span aria-hidden="true" className="font-mono text-ui">
-                  share
+                <span aria-hidden="true" className="font-mono">
+                  share.
                 </span>
               ) : null}
             </IconButton>
