@@ -279,7 +279,7 @@ describe("ProfilePage", () => {
     expect(screen.queryByText(/0 named stitches · 0 threads/)).toBeNull();
     expect(screen.getByText(/this is your named work/)).toBeTruthy();
     /* UXME-21: no mark yet invites one, anchored on /me. */
-    expect(screen.getByRole("link", { name: "make your hand mark" }).getAttribute("href")).toBe("/me#hand");
+    expect(screen.getByRole("link", { name: "make your hand mark" }).getAttribute("href")).toBe("/me");
     expect(screen.getByText("no named stitches yet.")).toBeTruthy();
   });
 

@@ -1,34 +1,23 @@
 "use client";
 
-// The daily round on Open (daily line WP1, ruling T1; UX apply R1),
-// under the your-move lines and above the feed: one compact "today"
-// block — today's line quoted (its label on the first baseline, the
-// words in serif italic inside quiet quote marks, then the one
-// "continue it." door), then the seed word on one line. Seed rows and
-// the doors sit behind one remembered "more ways in." disclosure
-// (seed-strip.tsx), so the feed starts inside the first phone
-// viewport. After a first publish today, a quiet wall link ("see
-// other lines from today.") stands under the line. The seed keeps
-// working exactly as before for writers who ignore the line (ruling
-// T7), and a null line hides only the line part. At zero words left
-// (signed in) the continue door gives way to "no words left today."
+// The doors strip on Open (daily line WP1, ruling T2; standalone since
+// wave 2b): three compact rows under a quiet heading, one thread per
+// stretch from the domain's dailyDoors pick, first words clipped to
+// one line beside a quiet stretch label, no card chrome heavier than
+// the feed. Hidden when fewer than three doors are eligible.
+// Eligibility is stated per row in a quiet footer; stitching a door
+// refills its slot with the next waiting thread.
 //
-// The doors stay light (ruling T2): three compact rows under a quiet
-// heading, one thread per stretch from the domain's dailyDoors pick,
-// first words clipped to one line beside a quiet stretch label, no
-// card chrome heavier than the feed. Hidden when fewer than three
-// doors are eligible. Eligibility is stated per row in a quiet footer;
-// stitching a door refills its slot with the next waiting thread.
+// Wave 2b removed the today block that used to carry this strip (and
+// the seed strip inside it): today's line and seed now ride the home
+// hero entry's chips above the tabs (see hero-entry.tsx).
 import { useMemo } from "react";
-import { canAddStitch, dailyDoors, keptToday, openBucket, wordsLeftToday } from "@/domain/rules";
+import { canAddStitch, dailyDoors, openBucket } from "@/domain/rules";
 import type { OpenBucket } from "@/domain/rules";
 import type { Me, Thread } from "@/domain/types";
 import { useStitched } from "@/data/provider";
 import { IntentLink } from "@/ui";
-import { DailyLineButton } from "@/features/compose";
 import { STITCH_BLOCK_COPY } from "@/features/compose/controls";
-import { MoreWaysIn, SeedStrip } from "./seed-strip";
-import { WallSheet } from "./wall-sheet";
 
 /** The stretch labels on door rows (ruling T2) — the one place a stretch is ever named. */
 const STRETCH_LABELS: Record<OpenBucket, string> = {
@@ -36,94 +25,6 @@ const STRETCH_LABELS: Record<OpenBucket, string> = {
   moving: "moving.",
   "nearly-knotted": "nearly knotted.",
 };
-
-/** The block's first label (Opus taste round): today's line leads the block. */
-function LineLabel(): React.ReactNode {
-  return <p className="font-mono text-micro uppercase text-ink-faint">today&apos;s line</p>;
-}
-
-/**
- * Today's line under its label: the line quoted in serif italic (the
- * mid-sentence fragment reads as a given, not a truncation — the same
- * quotes the composer pins), then the block's one line action —
- * "continue it." opening the line composer with today's line pinned
- * as the head, never an ordinary headless sheet. After a first
- * publish today, the same wall sheet stands under the line as a quiet
- * text link. At zero words left (signed in) the door gives way to
- * "no words left today."; the wall link stays. The block's only other
- * door is the seed strip's own, behind "more ways in." below.
- */
-function LineBody(): React.ReactNode {
-  const state = useStitched((clientState) => clientState);
-  const line = state.dailyLine ?? null;
-  if (line === null || line.text.trim() === "") {
-    return null;
-  }
-  const spoolSpent = state.me !== null && wordsLeftToday(state.me) === 0;
-  const wallOpen = keptToday(state.me, state.now);
-  return (
-    <div data-daily-line="" className="flex flex-col gap-2 pb-6">
-      <p className="font-serif text-piece italic text-ink">&quot;{line.text}&quot;</p>
-      {spoolSpent ? (
-        <p className="font-mono text-ui text-ink-soft">no words left today.</p>
-      ) : (
-        <div>
-          <DailyLineButton />
-        </div>
-      )}
-      {wallOpen ? <WallSheet lineId={line.id} headText={line.text} /> : null}
-    </div>
-  );
-}
-
-/** The line alone (no seed): label over its body, with no collapse control. */
-function LinePart(): React.ReactNode {
-  return (
-    <div className="flex flex-col gap-2">
-      <LineLabel />
-      <LineBody />
-    </div>
-  );
-}
-
-/**
- * The one today block (ruling T1; R1 compact): the line first — its
- * label as the seed strip's heading — then the seed word on one line,
- * with seed rows and doors behind "more ways in."; a plain band with
- * just the line (and the same disclosure for its doors) when there is
- * no seed; nothing at all when neither is carried.
- */
-function TodayBlock(): React.ReactNode {
-  const state = useStitched((clientState) => clientState);
-  const line = state.dailyLine ?? null;
-  const hasLine = line !== null && line.text.trim() !== "";
-  const doors = useMemo(() => dailyDoors(state), [state]);
-  const hasDoors = doors.length >= 3;
-  if (state.seed === "" && !hasLine) {
-    return null;
-  }
-  if (state.seed === "") {
-    return (
-      <section data-today-block="" aria-label="today" className="border-b border-rule pb-6">
-        <LinePart />
-        <MoreWaysIn hasContent={hasDoors}>
-          <DoorsStrip threads={doors} />
-        </MoreWaysIn>
-      </section>
-    );
-  }
-  return (
-    <div data-today-block="">
-      <SeedStrip
-        heading={hasLine ? <LineLabel /> : undefined}
-        doors={hasDoors ? <DoorsStrip threads={doors} /> : undefined}
-        doorThreadIds={hasDoors ? doors.map((thread) => thread.id) : undefined}
-      >
-        {hasLine ? <LineBody /> : undefined}
-      </SeedStrip>
-    </div>
-  );
-}
 
 /**
  * One door row: the thread's opening words clipped to one line, the
@@ -185,9 +86,4 @@ export function DoorsStrip({ threads: given }: { threads?: Thread[] } = {}): Rea
       </div>
     </section>
   );
-}
-
-/** The daily round on Open: the one compact today block (doors inside it, R1). */
-export function DailyStrip(): React.ReactNode {
-  return <TodayBlock />;
 }

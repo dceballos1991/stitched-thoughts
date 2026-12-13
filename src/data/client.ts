@@ -4,7 +4,7 @@
 // period — the UI appends it when it shows the gloss
 // ("hoarfrost — white frost on grass."). A gloss that already ends with
 // a period would read with a double stop; strip it client-side.
-import type { ClientState, DailyWallCard, Draft, DraftKey, EmailPreferences, Form, HandMark, InviteCandidate, MyStats, PublicStats, SearchQuery, SearchResults, Signature, Stitch, Thread, HandId } from "@/domain/types";
+import type { ClientState, DailyWallCard, Draft, DraftKey, EmailPreferences, Form, HandMark, InviteCandidate, MyStats, PublicStats, SearchQuery, SearchResults, Signature, SignupLetters, Stitch, Thread, HandId } from "@/domain/types";
 import type { FeedKind, FeedPage, NotificationsPage, ProfilePage } from "./feed-card";
 
 /**
@@ -54,7 +54,7 @@ export type StitchedClient = {
    * flow below; this name never appears in the HTTP client and is
    * excluded from the conformance matrix.
    */
-  signIn(input: { penName: string }): Promise<void>;
+  signIn(input: { penName: string; letters?: SignupLetters }): Promise<void>;
   signOut(): Promise<void>;
   /** Sign out on every device (server plan 03; settings surface 14b). */
   signOutEverywhere(): Promise<void>;
@@ -77,6 +77,30 @@ export type StitchedClient = {
     acceptTerms: true;
     ageAttestation: true;
     turnstileToken: string;
+    /**
+     * The claim-screen letters boxes (G1 amended 2026-12-12):
+     * weekly starts pre-checked outside the EU/EEA, UK and
+     * Switzerland and unchecked inside them (W13), daily always
+     * unticked. Submitting the pen name records the chosen
+     * cadence through the consent ledger as source "signup"
+     * (both ticked is daily, which includes the weekly letter);
+     * neither ticked records nothing. Omitted behaves as
+     * neither ticked.
+     */
+    letters?: SignupLetters;
+    /**
+     * How the presented weekly default was decided (W13): the
+     * opening `defaultChecked` and its `regionBasis` ("ip" from
+     * the server country header, "timezone" from the browser
+     * fallback, "unknown" when neither signal existed). The
+     * server stamps both on the signup grant's ledger metadata;
+     * when its own country header resolves, that answer wins.
+     * Omitted stamps the unknown safe default.
+     */
+    region?: {
+      defaultChecked: boolean;
+      regionBasis: "ip" | "timezone" | "unknown";
+    };
   }): Promise<void>;
   /**
    * Is this pen name claimable right now? Server-side it requires a
@@ -270,7 +294,8 @@ export type StitchedClient = {
   getMyStats(): Promise<MyStats>;
   /**
    * My lifecycle email preferences (plan 21, D-54): every stream
-   * defaults off and is never preselected. Optional while clients
+   * defaults off; the weekly letter alone may already be ticked
+   * from signup (G1 amended 2026-12-12). Optional while clients
    * grow into it; the real arms implement it against WP-D's surface.
    * Signed out, resolves the all-off defaults.
    */

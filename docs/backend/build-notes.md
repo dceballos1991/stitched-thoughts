@@ -5302,3 +5302,99 @@ Verification (w2-me): `npm run check` exit 0, zero warnings;
 after Playwright captures at 390 and 1280, light and dark, under
 `wave2/w2-me/` (signed-in sim account with one published opening).
 No new tokens.
+
+## email-optin: letters boxes at pen-name claim (2026-12-12)
+
+G1 amended 2026-12-12 by founder: weekly pre-checked at signup.
+The claim screen now shows two light boxes — "a weekly letter."
+(pre-checked) and "a daily line." (unticked) — with the helper
+"words from the desk. change anytime on your page." Link-free, no
+cadence/window pickers, no digest box; the old WP-D claim offer
+(line tick + cadence + window + digest rows) is replaced by
+`ClaimLettersOffer` over `SignupLetters { weekly, daily }`.
+
+Choice recorded (single-cadence model): the boxes are a pair.
+Ticking daily keeps weekly ticked; unticking weekly unticks
+daily. Both ticked records cadence `daily` — daily includes the
+weekly letter, so the pair never sends two line letters and the
+ledger holds one line row. Neither ticked records nothing.
+
+Wiring: the boxes ride `claimPenName` (`letters`) in both modes.
+HTTP: `claim-action.ts` coerces them to literal booleans, maps
+them with `signupCadence`, resolves the grant HMAC through the
+my_email definer before the profile transaction, then — after
+the claim lands — writes through `consent.setPreferences` (the
+single writer for both stores) with source `signup` and metadata
+`{ signup, defaultCheckedWeekly, weekly, daily }` on the grant
+row (`email_consents.metadata`, new nullable jsonb; source CHECK
+gains `signup`). `defaultCheckedWeekly` marks that weekly arrived
+through the pre-checked box, so EU consent from that box can be
+treated differently later without rewriting history. The grant
+is windowless by design: the writer picks morning or evening on
+/me, whose centre already refuses windowless saves (the enqueue
+morning default for a null window is pre-existing send-jobs
+behaviour). Letters never block a claim: no HMAC or a failed
+ledger write skips the grant. The dialog's old post-claim
+`setEmailPreferences` save (which stamped source
+"preference-centre") is removed.
+Sim: the sim dialog shows the same boxes; `signIn`/`claimPenName`
+record the cadence into the writer's in-memory preferences on a
+first claim (a returning sim writer keeps held preferences),
+and /me reflects it through the same centre. The fake test
+client mirrors the mapping. `resolveGrantHmacForWriter` and
+`localeFromAcceptLanguage` moved from preferences/core.ts into
+consent.ts (core re-exports them) so the claim action resolves
+signup HMACs through the same single path.
+
+## email-optin-geo: weekly box unchecked in EU/EEA/UK/CH (W13, 2026-12-12)
+
+W13 (founder): at the pen-name step the weekly letter box is
+pre-checked EXCEPT for visitors in the EU/EEA, UK and
+Switzerland, where it starts unchecked (pre-ticked boxes are
+not valid consent there). Daily stays unchecked for everyone.
+Only the opening state changes; the pair still submits through
+`claimPenName` and records as before.
+
+Region resolution (`src/lib/email/signup-region.ts`, pure, one
+module for both sides): `prechecksWeeklyLetter(country)` reads
+the 27 EU states + IS/LI/NO + GB (+ UK alias) + CH as the
+no-pre-tick set — false inside it, true for every other known
+country, and false for an unknown country (the safe default;
+"XX", blank and non-alpha-2 all read as unknown via
+`normalizeCountryCode`). `resolveSignupWeeklyDefault(country,
+timeZone)` is the full call: a known country decides by ip;
+without one, a known browser timezone decides (`Europe/*` plus
+Atlantic/Reykjavik, Atlantic/Canary, Atlantic/Madeira and
+Atlantic/Faroe start unchecked, every other zone pre-checked);
+with neither signal, unchecked with basis `unknown`.
+
+Server read: the root layout's existing per-request hole
+(`ModeProviders`, inside Suspense — Cache Components/PPR, no
+route made dynamic) now also reads Vercel's
+`x-vercel-ip-country` header and passes the raw code down
+(`Providers` → `StitchedProvider` → `useSignupCountry()`). The
+dialog (both modes) opens its boxes through
+`presentedSignupDefault(country, browserTimezone())` in
+`features/letters/prefs.ts`; sim/local simply has no header and
+lands on the timezone fallback. No IP ever reaches the client —
+the country code only.
+
+Ledger: the HTTP claim now also sends `region { defaultChecked,
+regionBasis }` as presented, and `claim-action.ts` re-derives
+the verdict from its own request header before stamping — the
+server answer wins over the client copy, and the normalised
+country rides along on the ip basis. Metadata on the signup
+grant row is now `{ signup, defaultChecked, regionBasis,
+country?, weekly, daily }` (`defaultCheckedWeekly` retired —
+nothing read it; an EU writer who ticks the box themselves
+records `defaultChecked: false` with `weekly: true`, and a
+headerless claim without a region copy stamps the unknown safe
+default). `signupConsentMetadata` takes the verdict as its
+second argument. Sim has no ledger and records only the
+cadence, as before.
+
+Verification: `npm run check` exit 0; `npm run test:db` exit 0
+(new auth-integration cases pin the US ip stamp, the DE
+actively-ticked stamp and the headerless timezone stamp; the
+consent integration case pins the full metadata shape in DB).
+No new tokens.

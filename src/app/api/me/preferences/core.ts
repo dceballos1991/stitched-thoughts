@@ -6,14 +6,19 @@ import {
   emailStreamGranted,
 } from "@/domain/rules";
 import type { EmailPreferences, LifecycleStream } from "@/domain/types";
-import { setWriterGuc } from "@/lib/auth/require-writer";
 import {
   getPreferences,
+  localeFromAcceptLanguage,
+  resolveGrantHmacForWriter,
   setPreferences,
   type ConsentSource,
 } from "@/lib/email/consent";
-import { emailHmacFor, resolveEmailHmacKey } from "@/lib/email/suppression";
 import { trackAggregate } from "@/lib/analytics";
+
+// The grant-HMAC resolver and the ledger-locale helper live in
+// consent.ts (single path for every grant, claim included); this
+// core re-exports them so existing imports keep their home.
+export { localeFromAcceptLanguage, resolveGrantHmacForWriter };
 
 // Preference-centre server core (plan 21 WP-D, D-54). The HTTP route
 // (route.ts) and the re-homed Server Actions (src/data/actions.ts,
@@ -89,7 +94,10 @@ function isRealCalendarDate(value: string): boolean {
  * type-checked; a line cadence on without a chosen window is refused
  * (G1: the writer chooses, nothing is preselected or guessed), and a
  * cadence off normalises the window away exactly as the ledger does.
- * Throws PreferenceValidationError before anything is written.
+ * Throws PreferenceValidationError before anything is written. The
+ * one windowless grant is signup (G1 amended 2026-12-12): the claim
+ * action writes it through consent.setPreferences directly, never
+ * through this centre parse, and the writer picks a window on /me.
  */
 export function parseEmailPreferences(raw: unknown): EmailPreferences {
   const parsed = preferencesSchema.safeParse(raw);
@@ -149,17 +157,6 @@ export function parsePreferenceSaveBody(raw: unknown): {
   return { prefs, source };
 }
 
-/** The ledger locale: the primary subtag of the first language the
- * caller offered, defaulting to English. Never a full tag, never a
- * writer-supplied free string. */
-export function localeFromAcceptLanguage(
-  header: string | null | undefined,
-): string {
-  const first = header?.split(",")[0]?.split(";")[0]?.trim() ?? "";
-  const primary = first.split("-")[0]?.trim().toLowerCase() ?? "";
-  return /^[a-z]{2,3}$/.test(primary) ? primary : "en";
-}
-
 /** Which sentinels a save changed, in stream order, pause last. A
  * line-window change while granted counts as the line stream (the
  * ledger closes and reopens that row). */
@@ -200,36 +197,6 @@ function needsGrantHmac(
     }
   }
   return false;
-}
-
-/**
- * The grant HMAC for one writer, resolved inside the caller's
- * transaction through the my_email definer (D-04; the address itself
- * never leaves SQL). A stale session falls back to any HMAC already
- * on the ledger; a first-ever grant on a stale session returns null
- * and the caller refuses rather than storing a blank (WP-A rule).
- */
-export async function resolveGrantHmacForWriter(
-  sql: Sql,
-  writer: PreferenceWriterRef,
-): Promise<string | null> {
-  return sql.begin(async (tx) => {
-    await setWriterGuc(tx, writer.sessionTokenHash);
-    const rows = await tx<{ my_email: string | null }[]>`
-      select restricted.my_email() as my_email
-    `;
-    const email = rows[0]?.my_email ?? null;
-    if (email) {
-      return emailHmacFor(email, resolveEmailHmacKey());
-    }
-    const prior = await tx<{ email_hmac: string }[]>`
-      select email_hmac from email_consents
-      where user_id = ${writer.userId}
-      order by granted_at desc
-      limit 1
-    `;
-    return prior[0]?.email_hmac ?? null;
-  });
 }
 
 export type PreferenceCoreDeps = {

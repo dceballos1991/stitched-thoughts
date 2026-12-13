@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useClient, useStitched } from "@/data/provider";
 import {
   countWords,
@@ -76,15 +76,28 @@ import { usePublishSequelSounds } from "./sound-hooks";
 import { NewThreadForm, type OptionField } from "./new-thread-form";
 import { tryAddTag } from "./tag-field";
 
-type EntryVariant = "header" | "inline" | "seed" | "prompt" | "line";
+type EntryVariant = "header" | "inline" | "seed" | "line" | "hero";
 
-/*
- * The quiet serif prompt line at the top of the feed's Open tab, set like
- * the composer placeholder on a hairline. Opens the new-thread sheet; at
- * zero words left it is a still line naming the spool instead.
+/**
+ * What the home hero entry (wave 2b, `hero-entry.tsx`) asks the sheet
+ * to open with: the words typed on the home page, optionally
+ * continuing today's line (its id pins the head) or carrying today's
+ * seed inserted at the end. Applied to this entry point's own state
+ * in the same step that opens the sheet, so no store round-trip can
+ * race the sheet's draft adoption.
  */
-const PROMPT_LINE =
-  "min-h-11 w-full items-center pb-2 font-serif text-piece italic text-ink-faint";
+export type HeroOpenIntent = {
+  text: string;
+  dailyLineId: string | null;
+  insertSeed: boolean;
+  /**
+   * The hero words were typed in this live session (not merely
+   * restored from a resting draft): the sheet opens over them
+   * without the kept-aside banner, as one continuous piece of
+   * writing rather than a reopened draft.
+   */
+  liveSession?: boolean;
+};
 
 /**
  * The "start a thread" entry points (header, empty feed, seed strip, and
@@ -99,9 +112,12 @@ function NewThreadEntry({
   variant = "header",
   startWithSeed = false,
   continueDailyLine = false,
+  heroOpenRef,
 }: {
   variant?: EntryVariant;
   startWithSeed?: boolean;
+  /** Hero variant only: receives the imperative opener (see below). */
+  heroOpenRef?: RefObject<((intent: HeroOpenIntent) => void) | null>;
   /**
    * Open the sheet pinned to today's line (daily line round, WP2): the
    * head typesets above the textarea and the opening carries the line
@@ -458,6 +474,84 @@ function NewThreadEntry({
     }
   }
 
+  /* The hero entry's opener (wave 2b): adopt the resting draft's
+     fields exactly as `openSheet` does, then let the hero's own words
+     win over the resting text. A line chip pins today's line for
+     this opening; plain hero words that differ from the resting
+     draft open headless (they are a new opening, not a continuation
+     of the resting line draft), while hero words equal to the
+     resting text keep its pin. The seed chip inserts today's seed
+     at the end, the seed door's one behaviour. Typed state is
+     marked so the autosave rests the hero words even if the sheet
+     closes untouched. */
+  function openHeroSheet(intent: HeroOpenIntent): void {
+    if (spoolEmpty) {
+      toast(NO_WORDS_COPY);
+      return;
+    }
+    const resting = drafts.find(
+      (draft): draft is NewThreadDraft => draft.kind === "new-thread",
+    );
+    let baseText = text;
+    let lineId: string | null = null;
+    if (resting !== undefined) {
+      typedRef.current = false;
+      adoptedRef.current = resting.updatedAt;
+      setForm(resting.form);
+      setTitle(resting.title);
+      setText(resting.text);
+      setSignatureChoice(resting.signature);
+      setTags(restoredTags(resting));
+      setLangOverride(restoredLang(resting));
+      setTagInput(restoredTagInput(resting));
+      setDraftLineId(resting.dailyLineId ?? null);
+      setTagReason(null);
+      setRestored(true);
+      baseText = resting.text;
+      lineId = resting.dailyLineId ?? null;
+    }
+    if (intent.text.trim() !== "") {
+      if (intent.liveSession === true || intent.text !== baseText) {
+        lineId = null;
+        /* Fresh hero words are live words, not a restored draft: no
+           kept-aside banner over them. (The hero autosave may already
+           have rested the same words; that does not make this
+           opening a restore.) */
+        setRestored(false);
+        adoptedRef.current = null;
+      }
+      baseText = intent.text;
+    }
+    if (intent.dailyLineId !== null) {
+      lineId = intent.dailyLineId;
+    }
+    setDraftLineId(lineId);
+    let seedGuard: typeof seedGuardRef.current = null;
+    if (intent.insertSeed && seed !== "") {
+      const inserted = insertSeedAt(baseText, seed, baseText.length);
+      seedGuard = {
+        prefix: inserted.text.slice(0, inserted.cursor),
+        seedEnd: inserted.cursor,
+      };
+      baseText = inserted.text;
+    }
+    if (baseText !== text) {
+      changeText(baseText);
+    }
+    /* Arm the seed-door space guard after the text lands, so the
+       writer's first typed character cannot fuse into the seed. */
+    seedGuardRef.current = seedGuard;
+    setSheetOpen(true);
+  }
+
+  /* The hero opener is re-registered every render so it always closes
+     over the freshest draft and line state. */
+  useEffect(() => {
+    if (heroOpenRef !== undefined) {
+      heroOpenRef.current = openHeroSheet;
+    }
+  });
+
   /* What a landed publish still owes once any published sheet settles:
      the hand-mark offer (marked pending for the new thread, with this
      entry point's timer as the no-composer fallback), the quiet toast,
@@ -739,25 +833,7 @@ function NewThreadEntry({
 
   return (
     <>
-      {variant === "prompt" ? (
-        spoolEmpty ? (
-          <div className="border-b border-rule">
-            <p className={`flex ${PROMPT_LINE}`}>no words left today</p>
-          </div>
-        ) : (
-          <div className="border-b border-rule">
-            <Button
-              type="button"
-              variant="quiet"
-              aria-haspopup="dialog"
-              onClick={openSheet}
-              className={`${PROMPT_LINE} h-auto justify-start px-0 text-left hover:text-ink-soft hover:no-underline`}
-            >
-              start a thread...
-            </Button>
-          </div>
-        )
-      ) : variant === "line" ? (
+      {variant === "hero" ? null : variant === "line" ? (
         <Button
           type="button"
           variant="quiet"
@@ -874,7 +950,15 @@ export function DailyLineButton(): React.ReactNode {
   return <NewThreadEntry variant="line" continueDailyLine />;
 }
 
-/** The feed's quiet "start a thread..." prompt line (see PROMPT_LINE). */
-export function NewThreadPrompt(): React.ReactNode {
-  return <NewThreadEntry variant="prompt" />;
+/**
+ * The home hero entry's sheet (wave 2b): renders no trigger of its
+ * own; the hero calls `heroOpenRef.current(intent)` to open the
+ * ordinary new-thread sheet prefilled (see `openHeroSheet`).
+ */
+export function NewThreadHeroOpener({
+  heroOpenRef,
+}: {
+  heroOpenRef: RefObject<((intent: HeroOpenIntent) => void) | null>;
+}): React.ReactNode {
+  return <NewThreadEntry variant="hero" heroOpenRef={heroOpenRef} />;
 }

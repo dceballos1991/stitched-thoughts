@@ -1,5 +1,5 @@
 // Pure product rules from docs/CONCEPT.md. No React, no I/O.
-import type { ClientState, EmailPreferences, FeedCard, HandMark, LifecycleStream, Me, MyStats, PublicStats, SearchScope, Stitch, Thread, HandId, WriterProfile } from "./types";
+import type { ClientState, EmailPreferences, FeedCard, HandMark, LifecycleStream, LineCadence, Me, MyStats, PublicStats, SearchScope, SignupLetters, Stitch, Thread, HandId, WriterProfile } from "./types";
 import { LIMITS, unitForText, type CountUnit } from "./script-limits";
 import {
   MAX_CONTINUATIONS_PER_STITCH,
@@ -2240,9 +2240,14 @@ export const LIFECYCLE_STREAMS: readonly LifecycleStream[] = [
 ];
 
 /**
- * The all-off default (plan 21): no stream is ever preselected, at
- * claim or anywhere else. A fresh copy is returned by callers that
- * need to mutate; this constant is frozen shape, not shared state.
+ * The all-off default (plan 21): no stream is preselected anywhere
+ * except the weekly letter box at pen-name claim (G1 amended
+ * 2026-12-12 by founder: weekly pre-checked at signup — except
+ * in the EU/EEA, the UK and Switzerland, where W13 starts it
+ * unchecked; the region resolution lives in
+ * `src/lib/email/signup-region.ts`). A fresh copy is returned by
+ * callers that need to mutate; this constant is frozen shape,
+ * not shared state.
  */
 export const DEFAULT_EMAIL_PREFERENCES: EmailPreferences = {
   lineCadence: "off",
@@ -2261,6 +2266,25 @@ export const DEFAULT_EMAIL_PREFERENCES: EmailPreferences = {
  * consent (plan 21 §Frozen contracts). Pause is not consent state:
  * a paused writer still holds consent, sends merely defer.
  */
+/**
+ * The cadence the two claim-screen boxes record (G1 amended
+ * 2026-12-12): the domain holds one cadence, so both boxes ticked
+ * is `daily` — daily includes the weekly letter, and the pair
+ * never sends two line letters. Neither ticked is `off` and
+ * records no consent. Which box starts ticked is the W13 region
+ * call, not this function's: the dialog resolves it through
+ * `src/lib/email/signup-region.ts` and merely submits the pair.
+ */
+export function signupCadence(letters: SignupLetters): LineCadence {
+  if (letters.daily === true) {
+    return "daily";
+  }
+  if (letters.weekly === true) {
+    return "weekly";
+  }
+  return "off";
+}
+
 export function emailStreamGranted(
   prefs: EmailPreferences,
   stream: LifecycleStream,
