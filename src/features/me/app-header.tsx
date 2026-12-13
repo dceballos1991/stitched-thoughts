@@ -9,11 +9,13 @@ import { SPOOL_WORDS, keptToday, threadColors, visibleStitches, wordsLeftToday }
 import type { Me, Notification, Stitch, Thread } from "@/domain/types";
 import {
   Button,
+  Glyph,
   IconButton,
   IntentLink,
   Menu,
   MenuContent,
   MenuItem,
+  MenuItemIcon,
   MenuSeparator,
   MenuTrigger,
   Meter,
@@ -237,7 +239,7 @@ function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
             type="button"
             variant="quiet"
             aria-label={`your spool. ${wordsLeft} ${unit} left today.`}
-            className="min-h-11 shrink-0 px-2 hover:no-underline focus-visible:-outline-offset-2"
+            className="min-h-11 shrink-0 px-2 focus-visible:-outline-offset-2"
           >
             <Meter
               value={wordsLeft}
@@ -376,7 +378,7 @@ function NotificationList({
       </ul>
       {nextCursor !== null ? (
         <div className="flex justify-center">
-          <Button type="button" variant="quiet" size="sm" onClick={() => void loadMore()}>
+          <Button type="button" variant="muted" size="sm" glyph="chevron-down" onClick={() => void loadMore()}>
             more.
           </Button>
         </div>
@@ -476,7 +478,7 @@ function SpoolThreadLine({
                 type="button"
                 variant="quiet"
                 aria-label={`your spool. ${wordsLeft} ${unit} left today.`}
-                className="min-h-11 w-full justify-start gap-3 px-0 hover:no-underline focus-visible:-outline-offset-2"
+                className="min-h-11 w-full justify-start gap-3 px-0 focus-visible:-outline-offset-2"
               >
                 <span className="shrink-0 font-mono text-micro tracking-normal text-ink">
                   {`${wordsLeft} ${unit} left.`}
@@ -568,6 +570,9 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
       >
         <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
         <span className="hidden max-w-24 truncate sm:inline xl:max-w-32">{me.penName}</span>
+        <span className="hidden shrink-0 sm:inline-flex">
+          <Glyph name="chevron-down" />
+        </span>
       </MenuTrigger>
       <MenuContent align="end" sideOffset={8} className="w-64 p-0">
         <div className="flex items-center gap-3 border-b border-rule px-4 py-3">
@@ -591,11 +596,31 @@ function AccountMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }): Reac
           </div>
         </div>
         <div className="p-1">
-          <MenuItem render={<IntentLink href="/me" />}>your page</MenuItem>
-          <MenuItem render={<IntentLink href="/garden" />}>word garden</MenuItem>
-          <MenuItem render={<IntentLink href="/settings" />}>settings</MenuItem>
+          <MenuItem render={<IntentLink href="/me" />}>
+            <MenuItemIcon>
+              <Glyph name="arrow-right" />
+            </MenuItemIcon>
+            your page
+          </MenuItem>
+          <MenuItem render={<IntentLink href="/garden" />}>
+            <MenuItemIcon>
+              <Glyph name="leaf" />
+            </MenuItemIcon>
+            word garden
+          </MenuItem>
+          <MenuItem render={<IntentLink href="/settings" />}>
+            <MenuItemIcon>
+              <Glyph name="gear" />
+            </MenuItemIcon>
+            settings
+          </MenuItem>
           <MenuSeparator />
-          <MenuItem value="sign-out">sign out</MenuItem>
+          <MenuItem value="sign-out">
+            <MenuItemIcon>
+              <Glyph name="arrow-up-right" />
+            </MenuItemIcon>
+            sign out
+          </MenuItem>
         </div>
       </MenuContent>
     </Menu>
@@ -655,7 +680,7 @@ export function AppHeader(): ReactNode {
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
             <SearchEntry />
             <SoundToggle />
-            <Button variant="quiet" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
+            <Button variant="quiet" glyph="arrow-right" className="min-h-11 shrink-0 px-1.5 sm:px-4" onClick={() => setSignInOpen(true)}>
               sign in
             </Button>
           </div>

@@ -16,6 +16,7 @@ import {
 } from "react";
 import {
   Button,
+  Glyph,
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
@@ -1450,7 +1451,7 @@ export function Garden() {
 
       {words === 0 ? (
         <div>
-          <Button type="button" variant="quiet" size="sm" onClick={insertFirstLine}>
+          <Button type="button" variant="quiet" size="sm" glyph="plus" className="-ml-3 px-3" onClick={insertFirstLine}>
             a first line.
           </Button>
         </div>
@@ -1528,19 +1529,19 @@ export function Garden() {
             }}
           >
             <SegmentedControlIndicator />
-            <SegmentedControlItem value="feed" casing="none">post</SegmentedControlItem>
-            <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
-            <SegmentedControlItem value="print" casing="none">print</SegmentedControlItem>
+            <SegmentedControlItem value="feed" casing="none" className="gap-1.5"><Glyph name="image" />post</SegmentedControlItem>
+            <SegmentedControlItem value="story" casing="none" className="gap-1.5"><Glyph name="phone" />story</SegmentedControlItem>
+            <SegmentedControlItem value="print" casing="none" className="gap-1.5"><Glyph name="printer" />print</SegmentedControlItem>
           </SegmentedControl>
-          <Button type="button" variant="quiet" onClick={newSheet}>
+          <Button type="button" variant="muted" glyph={confirmClear ? "x" : "plus"} onClick={newSheet}>
             {confirmClear ? "clear for certain." : "new sheet"}
           </Button>
           {canShare ? (
-            <Button type="button" variant="secondary" disabled={busy || words === 0} onClick={() => void shareImage()}>
+            <Button type="button" variant="secondary" glyph="share" disabled={busy || words === 0} onClick={() => void shareImage()}>
               share
             </Button>
           ) : null}
-          <Button type="button" variant="primary" disabled={busy || words === 0} onClick={() => void saveImage()}>
+          <Button type="button" variant="primary" glyph="download" disabled={busy || words === 0} onClick={() => void saveImage()}>
             {busy ? "making the image..." : "save as image"}
           </Button>
         </div>

@@ -76,9 +76,9 @@ describe("branded 404 pages", () => {
     expect(screen.getByRole("link", { name: "Stitched Thoughts" }).getAttribute("href")).toBe("/");
     const home = screen.getByRole("link", { name: "back to all threads" });
     expect(home.getAttribute("href")).toBe("/");
-    /* F-06: the recovery link is underlined at rest, not hover-only. */
-    expect(home.className).toContain("underline");
-    expect(home.className).not.toContain("hover:underline");
+    /* btn-c: the recovery link is glyph-led at rest, never underlined. */
+    expect(home.querySelector('[data-glyph="arrow-left"]')).toBeTruthy();
+    expect(home.className).not.toContain("underline");
   });
 
   it("thread not-found has one h1", () => {

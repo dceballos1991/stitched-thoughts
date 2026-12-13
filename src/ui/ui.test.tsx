@@ -131,12 +131,27 @@ describe("Button", () => {
         <Button variant="primary">Add a stitch</Button>
         <Button variant="secondary">Keep</Button>
         <Button variant="quiet">Report</Button>
+        <Button variant="muted">Close</Button>
+        <Button variant="quiet" glyph="arrow-right">
+          Read
+        </Button>
       </>,
     );
     expect(screen.getByRole("button", { name: "Add a stitch" }).className).toContain("bg-ink");
     expect(screen.getByRole("button", { name: "Add a stitch" }).className).toContain("h-9");
     expect(screen.getByRole("button", { name: "Keep" }).className).toContain("border-rule-strong");
-    expect(screen.getByRole("button", { name: "Report" }).className).toContain("underline-offset-4");
+    /* btn-c (GLYPH-LED): quiet is the ink text-action tier and never
+       underlines; muted is the ink-soft tertiary tier. */
+    const quiet = screen.getByRole("button", { name: "Report" });
+    expect(quiet.className.split(" ")).toContain("text-ink");
+    expect(quiet.className.split(" ")).not.toContain("text-ink-soft");
+    expect(quiet.className).not.toContain("underline");
+    expect(screen.getByRole("button", { name: "Close" }).className.split(" ")).toContain("text-ink-soft");
+    /* The glyph leads the label, aria-hidden, so the accessible name
+       stays exactly the label. */
+    const read = screen.getByRole("button", { name: "Read" });
+    expect(read.querySelector('[data-glyph="arrow-right"]')).toBeTruthy();
+    expect(read.textContent?.trim()).toBe("Read");
   });
 
   it("IconButton takes its name from aria-label", () => {

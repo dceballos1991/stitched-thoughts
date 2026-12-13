@@ -11,13 +11,13 @@
 // and a link that lands on the composer. A knot note can share one stitch
 // as a narrow slip: its words, its byline as authored, "stitch 3 of 7".
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Share2 } from "lucide-react";
 import { isFull, threadColors, visibleStitches } from "@/domain/rules";
 import type { Me, Stitch, Thread } from "@/domain/types";
 import {
   Button,
   Checkbox,
   CheckboxIndicator,
+  Glyph,
   IconButton,
   Input,
   ResponsiveDialog,
@@ -199,6 +199,7 @@ function SharePrimaryFooter({
       <div className={narrow ? undefined : "flex justify-end"}>
         <Button
           variant="primary"
+          glyph="download"
           className={narrow ? "w-full" : undefined}
           disabled={busy}
           aria-busy={busy}
@@ -401,7 +402,7 @@ export function ShareButton({
               aria-label="share this thread"
               className={`min-h-11 min-w-11 ${withLabel ? "gap-2 px-3" : ""} ${triggerClassName ?? ""}`}
             >
-              <Share2 className="size-4" strokeWidth={1.25} aria-hidden="true" />
+              <Glyph name="share" />
               {withLabel ? (
                 <span aria-hidden="true" className="font-mono">
                   share.
@@ -417,7 +418,7 @@ export function ShareButton({
         <div className="flex items-center justify-between gap-4">
           <ResponsiveDialogTitle>share</ResponsiveDialogTitle>
           <div className="flex items-center justify-end">
-            <ResponsiveDialogClose variant="quiet" className="min-h-11">
+            <ResponsiveDialogClose variant="muted" glyph="x" className="min-h-11">
               close
             </ResponsiveDialogClose>
           </div>
@@ -460,11 +461,12 @@ export function ShareButton({
           </Checkbox>
           include hand marks
         </label>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Button
             variant="quiet"
             size="sm"
-            className="px-0 pointer-coarse:min-h-11"
+            glyph="link"
+            className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
             onClick={handleCopyLink}
           >
@@ -474,7 +476,8 @@ export function ShareButton({
             <Button
               variant="quiet"
               size="sm"
-              className="px-0 pointer-coarse:min-h-11"
+              glyph="share"
+              className="-ml-3 px-3 pointer-coarse:min-h-11"
               disabled={busy}
               onClick={handleNativeShare}
             >
@@ -484,7 +487,8 @@ export function ShareButton({
           <Button
             variant="quiet"
             size="sm"
-            className="px-0 pointer-coarse:min-h-11"
+            glyph="copy"
+            className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
             onClick={handleCopyText}
           >
@@ -516,11 +520,11 @@ export function ShareButton({
               className="mask-fade-r font-mono text-meta text-ink-soft selection:bg-ink-wash selection:text-ink"
             />
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" className="justify-start" disabled={busy} onClick={handleCopyInvite}>
+              <Button variant="secondary" glyph="copy" className="justify-start" disabled={busy} onClick={handleCopyInvite}>
                 copy invite
               </Button>
               {canNativeShare ? (
-                <Button variant="secondary" className="justify-start" disabled={busy} onClick={handleShareInvite}>
+                <Button variant="secondary" glyph="share" className="justify-start" disabled={busy} onClick={handleShareInvite}>
                   share invite...
                 </Button>
               ) : null}
@@ -659,7 +663,8 @@ export function ShareStitchButton({
             type="button"
             variant="quiet"
             size="sm"
-            className="px-0 pointer-coarse:min-h-11"
+            glyph="share"
+            className="-ml-3 px-3 pointer-coarse:min-h-11"
             aria-label={`share this stitch, stitch ${position} of ${total}`}
           >
             share this stitch
@@ -680,19 +685,20 @@ export function ShareStitchButton({
         <div className="flex items-center justify-between gap-4">
           <ResponsiveDialogTitle>share this stitch</ResponsiveDialogTitle>
           <div className="flex items-center justify-end">
-            <ResponsiveDialogClose variant="quiet" className="min-h-11">
+            <ResponsiveDialogClose variant="muted" glyph="x" className="min-h-11">
               close
             </ResponsiveDialogClose>
           </div>
         </div>
         <ResponsiveDialogDescription>a narrow slip, with only these words.</ResponsiveDialogDescription>
         <StitchSlipPreview thread={visibleThread} stitch={stitch} position={position} total={total} />
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           {canNativeShare ? (
             <Button
               variant="quiet"
               size="sm"
-              className="px-0 pointer-coarse:min-h-11"
+              glyph="share"
+              className="-ml-3 px-3 pointer-coarse:min-h-11"
               disabled={busy}
               onClick={handleNativeShare}
             >
@@ -702,7 +708,8 @@ export function ShareStitchButton({
           <Button
             variant="quiet"
             size="sm"
-            className="px-0 pointer-coarse:min-h-11"
+            glyph="copy"
+            className="-ml-3 px-3 pointer-coarse:min-h-11"
             disabled={busy}
             onClick={handleCopyText}
           >

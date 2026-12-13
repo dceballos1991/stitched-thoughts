@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useClient, useStitched } from "@/data/provider";
-import { cx, Toggle, useSoundOptional, useToast } from "@/ui";
+import { Glyph, cx, Toggle, useSoundOptional, useToast } from "@/ui";
 import { errorToastCopy } from "@/features/reading/format";
 
 /**
@@ -43,7 +43,7 @@ export function FollowButton(props: { penName: string }): ReactNode {
   return (
     <Toggle
       sound={false}
-      className="-ml-3 underline decoration-rule-strong underline-offset-4 hover:underline data-pressed:border-transparent data-pressed:bg-transparent data-pressed:text-ink data-pressed:hover:text-ink"
+      className="-ml-3 px-3 data-pressed:border-transparent data-pressed:bg-transparent data-pressed:text-ink data-pressed:hover:text-ink"
       pressed={following}
       onPressedChange={async (next) => {
         try {
@@ -54,6 +54,7 @@ export function FollowButton(props: { penName: string }): ReactNode {
         }
       }}
     >
+      <Glyph name={following ? "check" : "plus"} />
       {following ? "following" : "follow"}
     </Toggle>
   );

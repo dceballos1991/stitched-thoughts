@@ -29,11 +29,15 @@ export { Text, type TextProps, type TextTag, type TextVariant } from "./text";
 export {
   Button,
   IconButton,
+  proseLinkClass,
+  textActionClass,
+  textActionMutedClass,
   type ButtonProps,
   type ButtonSize,
   type ButtonVariant,
   type IconButtonProps,
 } from "./button";
+export { Glyph, type GlyphName } from "./glyph";
 
 export {
   Field,

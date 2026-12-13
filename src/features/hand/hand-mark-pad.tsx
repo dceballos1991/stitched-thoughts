@@ -752,7 +752,7 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
               aria-describedby={initialsHint !== null ? `${initialsId}-hint` : undefined}
             />
           </div>
-          <Button variant="secondary" size="md" disabled={currentPoints !== null} onClick={makeFromInitials}>
+          <Button variant="secondary" size="md" glyph="pencil" disabled={currentPoints !== null} onClick={makeFromInitials}>
             make a mark
           </Button>
         </div>
@@ -766,16 +766,16 @@ export function HandMarkPad({ onSave, onCancel, cancelLabel = "cancel", initial 
       {/* One action row (audit H2): quiet actions left, the primary
           save right on the same line, never orphaned below. */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="quiet" size="sm" onClick={onCancel}>
+        <Button variant="muted" size="sm" glyph="x" onClick={onCancel}>
           {cancelLabel}
         </Button>
-        <Button variant="quiet" size="sm" disabled={currentPoints !== null || done.length === 0} onClick={undo}>
+        <Button variant="muted" size="sm" glyph="undo" disabled={currentPoints !== null || done.length === 0} onClick={undo}>
           undo stroke
         </Button>
-        <Button variant="quiet" size="sm" disabled={currentPoints === null && done.length === 0} onClick={startOver}>
+        <Button variant="muted" size="sm" glyph="undo" disabled={currentPoints === null && done.length === 0} onClick={startOver}>
           start over
         </Button>
-        <Button variant="primary" size="sm" className="ml-auto" disabled={keepDisabled} onClick={keep}>
+        <Button variant="primary" size="sm" glyph="check" className="ml-auto" disabled={keepDisabled} onClick={keep}>
           use this mark
         </Button>
       </div>

@@ -28,7 +28,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { ArrowRight } from "lucide-react";
 import { wordsLeftToday } from "@/domain/rules";
 import type { Draft, NewThreadDraft } from "@/domain/types";
 import { useClient, useStitched } from "@/data/provider";
@@ -332,13 +331,13 @@ export function HeroEntry(): ReactNode {
                 type="button"
                 variant="quiet"
                 size="sm"
+                glyph="arrow-right"
                 disabled={!hasWords}
                 onClick={() => openHero()}
                 aria-label="open a new thread sheet with these words"
                 className="min-h-11 shrink-0 sm:min-h-0"
               >
                 open thread
-                <ArrowRight className="size-4" strokeWidth={1.25} aria-hidden="true" />
               </Button>
             </div>
           </div>

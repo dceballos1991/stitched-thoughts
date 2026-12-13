@@ -58,6 +58,7 @@ export function SoundOffer({
         type="button"
         variant="secondary"
         size="sm"
+        glyph="check"
         onClick={() => {
           accept();
           onAccept?.();
@@ -67,8 +68,9 @@ export function SoundOffer({
       </Button>
       <Button
         type="button"
-        variant="quiet"
+        variant="muted"
         size="sm"
+        glyph="x"
         onClick={() => {
           dismiss();
           onDismiss?.();

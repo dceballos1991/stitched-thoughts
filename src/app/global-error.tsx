@@ -12,7 +12,7 @@
 // bar stands in for the app header, and `reset` is wired as a
 // retry button beside the way home.
 import Link from "next/link";
-import { Button } from "@/ui";
+import { Button, Glyph, textActionMutedClass } from "@/ui";
 import "./globals.css";
 
 export default function GlobalError({
@@ -39,15 +39,16 @@ export default function GlobalError({
           <p className="mt-6 text-ui">try again in a moment.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             {reset !== undefined ? (
-              <Button type="button" variant="secondary" onClick={reset}>
+              <Button type="button" variant="secondary" glyph="arrow-right" onClick={reset}>
                 try again
               </Button>
             ) : null}
             <Link
               href="/"
-              className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline decoration-rule-strong underline-offset-4 transition-colors duration-calm ease-ink hover:text-ink"
+              className={textActionMutedClass}
             >
-              back to all threads
+            <Glyph name="arrow-left" />
+            back to all threads
             </Link>
           </div>
         </main>

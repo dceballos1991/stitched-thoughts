@@ -53,6 +53,7 @@ import {
   SelectItemIndicator,
   SelectTrigger,
   SelectValue,
+  proseLinkClass,
   useSoundOptional,
   useToast,
 } from "@/ui";
@@ -278,10 +279,11 @@ function SimSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) =
       </Field>
       <ClaimLettersOffer value={letters} onChange={setLetters} />
       <div className="flex items-center justify-end gap-2">
-        <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
+        <ResponsiveDialogClose variant="muted" glyph="x">cancel</ResponsiveDialogClose>
         <Button
           type="submit"
           variant="primary"
+          glyph="arrow-right"
           className="data-disabled:border-rule-strong"
           disabled={!canSubmit}
         >
@@ -588,7 +590,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
         ) : null}
         <FieldDescription>
           we will send a sign-in link. no password, ever. links last five minutes. the{" "}
-          <Link href="/sign-in" className="underline-offset-4 decoration-rule-strong hover:text-ink hover:underline">
+          <Link href="/sign-in" className={proseLinkClass}>
             sign-in page
           </Link>{" "}
           does the same.
@@ -598,14 +600,15 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
       <div className="flex items-center justify-between gap-2">
         <Button
           type="button"
-          variant="quiet"
+          variant="muted"
+          glyph="arrow-right"
           onClick={() => setStep("claim")}
         >
           i already have a link
         </Button>
         <div className="flex items-center gap-2">
-          <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
-          <Button type="submit" variant="primary" className="data-disabled:border-rule-strong" disabled={busy || email.trim() === ""}>
+          <ResponsiveDialogClose variant="muted" glyph="x">cancel</ResponsiveDialogClose>
+          <Button type="submit" variant="primary" glyph="arrow-right" className="data-disabled:border-rule-strong" disabled={busy || email.trim() === ""}>
             send a sign-in link
           </Button>
         </div>
@@ -620,14 +623,14 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
         dialog to claim your pen name.
       </p>
       <div className="flex items-center justify-between gap-2">
-        <Button type="button" variant="quiet" onClick={() => setStep("claim")}>
+        <Button type="button" variant="muted" glyph="arrow-right" onClick={() => setStep("claim")}>
           i have continued
         </Button>
         <div className="flex items-center gap-2">
-          <Button type="button" variant="quiet" onClick={() => setStep("email")}>
+          <Button type="button" variant="muted" glyph="arrow-right" onClick={() => setStep("email")}>
             send another
           </Button>
-          <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
+          <ResponsiveDialogClose variant="muted" glyph="x">cancel</ResponsiveDialogClose>
         </div>
       </div>
     </div>
@@ -699,7 +702,7 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
           <a
             href="/terms"
             onClick={(event) => event.stopPropagation()}
-            className="underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
+            className={proseLinkClass}
           >
             terms
           </a>
@@ -715,8 +718,8 @@ function HttpSignInDialog(props: { open: boolean; onOpenChange: (open: boolean) 
       <p className="font-mono text-meta text-ink-faint">writers here are 16 or older.</p>
 
       <div className="flex items-center justify-end gap-2">
-        <ResponsiveDialogClose variant="quiet">cancel</ResponsiveDialogClose>
-        <Button type="submit" variant="primary" className="data-disabled:border-rule-strong" disabled={!canClaim}>
+        <ResponsiveDialogClose variant="muted" glyph="x">cancel</ResponsiveDialogClose>
+        <Button type="submit" variant="primary" glyph="arrow-right" className="data-disabled:border-rule-strong" disabled={!canClaim}>
           claim your pen name
         </Button>
       </div>

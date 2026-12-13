@@ -13,7 +13,7 @@ import { memo, type ReactNode } from "react";
 import Link from "next/link";
 import { foldForSearch, parseSearch } from "@/domain/rules";
 import type { SearchResults } from "@/domain/types";
-import { Text } from "@/ui";
+import { Glyph, Text } from "@/ui";
 import { HandMarkView } from "@/features/hand";
 
 export type SearchResultKind = "writer" | "tag" | "thread";
@@ -310,8 +310,9 @@ export function ResultsGroups({
         key={`see-all-${groupKey}`}
         href={seeAllHref}
         onClick={onNavigate}
-        className="inline-flex min-h-11 items-center px-3 font-mono text-meta text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+        className="inline-flex min-h-11 items-center gap-1.5 px-3 font-mono text-meta text-ink-soft transition-colors duration-quick ease-ink hover:text-ink active:text-ink"
       >
+        <Glyph name="arrow-right" />
         see all.
       </Link>
     ) : null;

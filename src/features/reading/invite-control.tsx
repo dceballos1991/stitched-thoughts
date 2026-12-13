@@ -167,7 +167,7 @@ function InviteSheet({
           </div>
         )}
         <div className="flex items-center justify-end">
-          <ResponsiveDialogClose variant="quiet">close</ResponsiveDialogClose>
+          <ResponsiveDialogClose variant="muted" glyph="x">close</ResponsiveDialogClose>
         </div>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
@@ -187,7 +187,7 @@ export function InviteControl({ thread }: { thread: Thread }): React.ReactNode {
       open={open}
       onOpenChange={setOpen}
       trigger={
-        <ResponsiveDialogTrigger variant="quiet" className="min-h-11 px-0">
+        <ResponsiveDialogTrigger variant="muted" glyph="plus" className="min-h-11 px-0">
           invite a writer
         </ResponsiveDialogTrigger>
       }
@@ -236,9 +236,10 @@ export function InviteAuthorButton({
           render={
             <Button
               type="button"
-              variant="quiet"
+              variant="muted"
               size="sm"
-              className="-ml-3 px-0 pointer-coarse:min-h-11"
+              glyph="plus"
+              className="-ml-3 px-3 pointer-coarse:min-h-11"
               aria-label="invite a writer"
             >
               invite a writer

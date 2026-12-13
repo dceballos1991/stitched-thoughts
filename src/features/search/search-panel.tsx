@@ -302,7 +302,7 @@ export function SearchPanel({
       )}
       {showMore ? (
         <div className="flex justify-center pt-1">
-          <Button type="button" variant="secondary" onClick={onLoadMore}>
+          <Button type="button" variant="secondary" glyph="chevron-down" onClick={onLoadMore}>
             more.
           </Button>
         </div>

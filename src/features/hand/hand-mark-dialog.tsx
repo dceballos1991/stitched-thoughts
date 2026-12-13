@@ -119,7 +119,7 @@ export function HandMarkDialog({
         ) : null}
         {existing !== null ? (
           <div className="flex justify-center">
-            <Button variant="quiet" size="sm" disabled={removing} onClick={() => void remove()}>
+            <Button variant="muted" size="sm" glyph="x" disabled={removing} onClick={() => void remove()}>
               remove hand mark
             </Button>
           </div>

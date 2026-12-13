@@ -1267,7 +1267,9 @@ describe("share placement", () => {
     renderWith(makeState(), <ThreadView thread={openThread} variant="full" />);
     const endShare = screen.getByRole("button", { name: "share this thread." });
     expect(endShare.className).toContain("min-h-11");
-    expect(endShare.className).toContain("px-0");
+    /* btn-c colophon share: glyph-led, optically flush via -ml-3/px-3. */
+    expect(endShare.className).toContain("px-3");
+    expect(endShare.querySelector('[data-glyph="share"]')).toBeTruthy();
     const lastStitch = screen.getByText("Something answered from further out, patient as stone.");
     expect(lastStitch.compareDocumentPosition(endShare) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(endShare);
