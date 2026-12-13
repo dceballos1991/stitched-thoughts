@@ -3654,7 +3654,7 @@ export function createSimClient(): SimClient {
     },
 
     async getPrivateStats() {
-      return computePrivateStats(snap(state));
+      return computePrivateStats(snap(state), state.keepsBy ?? {});
     },
 
     async toggleFollow(penName) {

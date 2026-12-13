@@ -10,16 +10,22 @@ import { countWords, localDate } from "@/domain/rules";
 import type { ClientState } from "@/domain/types";
 import type { PrivateDayStats, PrivateStats } from "@/data/client";
 
-export function computePrivateStats(state: ClientState): PrivateStats {
+export function computePrivateStats(
+  state: ClientState,
+  keepsBy: Readonly<Record<string, readonly string[]>> = {},
+): PrivateStats {
   if (state.me === null) {
-    return { days: [], includesAnonymous: false };
+    return { days: [], includesAnonymous: false, keptByReaders: 0 };
   }
   const byDate = new Map<string, PrivateDayStats>();
+  const readers = new Set<string>();
   for (const thread of state.threads) {
+    let mine = false;
     for (const stitch of thread.stitches) {
       if (!stitch.isMine) {
         continue;
       }
+      mine = true;
       const date = localDate(stitch.createdAt);
       const day = byDate.get(date) ?? { date, words: 0, stitches: 0, threadsOpened: 0 };
       day.words += countWords(stitch.text);
@@ -29,9 +35,17 @@ export function computePrivateStats(state: ClientState): PrivateStats {
       }
       byDate.set(date, day);
     }
+    if (mine) {
+      for (const keeper of keepsBy[thread.id] ?? []) {
+        if (keeper !== state.me.penName) {
+          readers.add(keeper);
+        }
+      }
+    }
   }
   return {
     days: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
     includesAnonymous: true,
+    keptByReaders: readers.size,
   };
 }

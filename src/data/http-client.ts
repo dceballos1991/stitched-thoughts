@@ -1214,7 +1214,7 @@ export function makeHttpClient(deps: HttpClientDeps = {}): HttpStitchedClient {
     getPrivateStats: async () => {
       const transportFetch = transport.getPrivateStats;
       if (transportFetch === undefined || !(await transportReady())) {
-        return { days: [], includesAnonymous: false };
+        return { days: [], includesAnonymous: false, keptByReaders: 0 };
       }
       return guard(() => transportFetch());
     },
