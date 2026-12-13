@@ -14,7 +14,16 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Button, Text, Textarea, useSoundOptional, useToast } from "@/ui";
+import {
+  Button,
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+  Text,
+  Textarea,
+  useSoundOptional,
+  useToast,
+} from "@/ui";
 import { useTypingSound } from "@/features/compose/sound-hooks";
 import { useGardenSound } from "./garden-sound";
 import {
@@ -29,12 +38,13 @@ import {
 } from "./draw";
 import { speciesForWord, wordFeatures } from "./grow/p8-border";
 import { drawWeavePlan, type WeaveLayout } from "./grow/weave";
+import { readGardenFonts, readGardenPalette } from "./export-png";
 import {
-  gardenPngFileName,
-  readGardenFonts,
-  readGardenPalette,
-  renderGardenPngBlob,
-} from "./export-png";
+  plateFileName,
+  readPlatePalette,
+  renderPlateBlobs,
+  type PlateFormatId,
+} from "./postcard";
 import {
   formatGardenTimer,
   gardenTimerActivity,
@@ -113,8 +123,7 @@ export function Garden() {
   const pauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const blobRef = useRef<Blob | null>(null);
-  const blobPlantsRef = useRef(0);
+  const [plateFormat, setPlateFormat] = useState<PlateFormatId>("feed");
   const timerRef = useRef(newGardenTimer());
   const firstLineIndexRef = useRef(0);
   const driftRef = useRef<DriftSeed[]>([]);
@@ -648,7 +657,6 @@ export function Garden() {
     }
     if (fresh.length > 0) {
       plantsRef.current = [...plantsRef.current, ...fresh];
-      blobRef.current = null;
       invalidateBake();
       setPlants(plantsRef.current);
       gardenSound.onPlantsPlanted(fresh);
@@ -1177,8 +1185,7 @@ export function Garden() {
       }
       if (changed) {
         plantsRef.current = combined;
-        blobRef.current = null;
-        invalidateBake();
+          invalidateBake();
         setPlants(combined);
         if (fresh.length > 0) {
           gardenSound.onPlantsPlanted(fresh);
@@ -1217,7 +1224,6 @@ export function Garden() {
       });
       invalidateBake();
       setPlants([...plantsRef.current]);
-      blobRef.current = null;
       // Growth sounds grown (wave 6): one bloom for the batch, only
       // when sound is on (the engine itself stays silent otherwise).
       gardenSound.onBudsOpened(buds);
@@ -1241,7 +1247,6 @@ export function Garden() {
       const prev = textRef.current;
       textRef.current = next;
       setText(next);
-      blobRef.current = null;
       // Text growth shifts the sheet below the caret: retire the bake
       // (it rebuilds after the pause) and draw everything live meanwhile.
       invalidateBake();
@@ -1336,44 +1341,37 @@ export function Garden() {
     });
   };
 
-  const makeBlob = useCallback(async (): Promise<Blob> => {
-    if (blobRef.current !== null && blobPlantsRef.current === plantsRef.current.length) {
-      return blobRef.current;
-    }
+  const makePlates = useCallback(async (): Promise<Blob[]> => {
     const { serifFamily, monoFamily } = readGardenFonts();
-    const currentText = textRef.current;
-    const blob = await renderGardenPngBlob({
-      text: currentText,
-      plants: plantsRef.current,
-      palette: readGardenPalette(),
+    return renderPlateBlobs({
+      text: textRef.current,
+      format: plateFormat,
+      palette: readPlatePalette(),
       serifFamily,
       monoFamily,
       at: new Date(),
-      wordCount: currentText.trim() === "" ? 0 : currentText.trim().split(/\s+/).length,
       timerLabel: formatGardenTimer(gardenTimerElapsed(timerRef.current, Date.now())),
-      weave: !weaveOffRef.current,
-      tendrils: !tendrilsOffRef.current,
-      vines: !vinesOffRef.current,
     });
-    blobRef.current = blob;
-    blobPlantsRef.current = plantsRef.current.length;
-    return blob;
-  }, []);
+  }, [plateFormat]);
 
   const saveImage = async () => {
     setBusy(true);
     try {
-      const blob = await makeBlob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = gardenPngFileName(new Date());
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      const blobs = await makePlates();
+      const at = new Date();
+      for (let i = 0; i < blobs.length; i += 1) {
+        const blob = blobs[i] as Blob;
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = plateFileName(at, plateFormat, i + 1, blobs.length);
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+      }
       sound?.play("share");
-      toast("saved. a print of your garden.");
+      toast(blobs.length === 1 ? "saved. a print of your garden." : `saved. ${blobs.length} plates.`);
     } catch {
       sound?.play("error");
       toast("couldn't make the image. try again.");
@@ -1385,10 +1383,13 @@ export function Garden() {
   const shareImage = async () => {
     setBusy(true);
     try {
-      const blob = await makeBlob();
-      const file = new File([blob], gardenPngFileName(new Date()), { type: "image/png" });
-      if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: "word garden." });
+      const blobs = await makePlates();
+      const at = new Date();
+      const files = blobs.map(
+        (blob, i) => new File([blob], plateFileName(at, plateFormat, i + 1, blobs.length), { type: "image/png" }),
+      );
+      if (typeof navigator.canShare === "function" && navigator.canShare({ files })) {
+        await navigator.share({ files, title: "word garden." });
       } else if ("share" in navigator) {
         await navigator.share({ title: "word garden.", text: textRef.current.slice(0, 280) });
       }
@@ -1427,7 +1428,6 @@ export function Garden() {
     const fresh = starterPlants(Date.now());
     plantsRef.current = fresh;
     setPlants(fresh);
-    blobRef.current = null;
     invalidateBake();
     sound?.play("sheet.close");
     toast("a fresh sheet.");
@@ -1518,6 +1518,18 @@ export function Garden() {
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <GardenClock words={words} elapsedMs={elapsedMs} animated={!reducedMotion} />
         <div className="flex flex-wrap gap-2">
+          <SegmentedControl
+            aria-label="image shape"
+            value={plateFormat}
+            onValueChange={(next) => {
+              if (next === "feed" || next === "story" || next === "print") setPlateFormat(next);
+            }}
+          >
+            <SegmentedControlIndicator />
+            <SegmentedControlItem value="feed" casing="none">plate</SegmentedControlItem>
+            <SegmentedControlItem value="story" casing="none">story</SegmentedControlItem>
+            <SegmentedControlItem value="print" casing="none">print</SegmentedControlItem>
+          </SegmentedControl>
           <Button type="button" variant="quiet" onClick={newSheet}>
             {confirmClear ? "clear for certain." : "new sheet"}
           </Button>
