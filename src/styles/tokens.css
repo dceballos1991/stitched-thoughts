@@ -140,6 +140,8 @@
 
   --container-column: 38rem;
   --container-sheet: 30rem;
+  /* the garden session timer keeps its m:ss width while digits roll */
+  --min-width-garden-clock: 5ch;
 
   /* Dimmed stale search rows while a revalidation is pending (perf item 4). */
   --opacity-stale: 0.45;

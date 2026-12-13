@@ -123,6 +123,21 @@ function SafetyLinks(): ReactNode {
   );
 }
 
+/** A quiet door to the word garden: practice writing that is never posted. */
+function GardenLink(): ReactNode {
+  return (
+    <p>
+      <Link
+        href="/garden"
+        className="inline-flex min-h-11 items-center font-mono text-ui text-ink-soft underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:text-ink hover:underline"
+      >
+        word garden.
+      </Link>{" "}
+      <span className="font-mono text-meta text-ink-faint">write for practice. it is never posted.</span>
+    </p>
+  );
+}
+
 function browserTimezone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -641,6 +656,7 @@ export function MePage(): ReactNode {
             </Button>
           </div>
         </div>
+        <GardenLink />
         <SafetyLinks />
         <section className="flex flex-col gap-6 border-t border-rule pt-8">
           <div>
@@ -894,6 +910,7 @@ export function MePage(): ReactNode {
           ) : null}
         </div>
       </Section>
+      <GardenLink />
       <SafetyLinks />
     </div>
   );
