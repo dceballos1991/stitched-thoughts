@@ -57,7 +57,55 @@ export type GardenGeom = {
    * (exports, specimens) keeps the composed border heights.
    */
   tall?: boolean;
+  /**
+   * Legibility (garden-gl): absolute ink alpha cap applied where a
+   * fragment sits inside a glyph row of the text column, so stems
+   * rising behind the writing never compete with the glyphs. Full
+   * strength remains in the leading gaps, the margins and below the
+   * text block. Absent = no cap.
+   */
+  rowCap?: number;
 };
+
+/** Glyph-row ink caps: light paper takes the weaker cap, dark the stronger. */
+export const ROW_CAP_LIGHT = 0.22;
+export const ROW_CAP_DARK = 0.28;
+
+/**
+ * How deep inside a glyph row a point sits (0..1): 1 across the glyph
+ * body of a text line (ascender tops ~0.18 lh to descender feet
+ * ~0.88 lh at this leading), 0 in the leading gap between lines,
+ * outside the text column, above the first line, or below the text
+ * block (the foot band). Smooth ramps keep stems from banding.
+ */
+export function glyphRowWeight(x: number, y: number, geom: GardenGeom): number {
+  const lh = geom.lh;
+  if (lh <= 0 || geom.rowCap === undefined) return 0;
+  const unit = geom.unit > 0 ? geom.unit : 1;
+  const colW =
+    smoothstep01(geom.textLeft - 6 * unit, geom.textLeft + 6 * unit, x) *
+    (1 - smoothstep01(geom.textRight - 6 * unit, geom.textRight + 6 * unit, x));
+  if (colW <= 0) return 0;
+  let yGate = smoothstep01(geom.textTop - 2 * unit, geom.textTop + 4 * unit, y);
+  if (yGate <= 0) return 0;
+  if (geom.textBottom !== undefined) {
+    yGate *= 1 - smoothstep01(geom.textBottom - 4 * unit, geom.textBottom + 4 * unit, y);
+    if (yGate <= 0) return 0;
+  }
+  const rel = (y - geom.textTop) / lh;
+  const phase = rel - Math.floor(rel);
+  const band = smoothstep01(0.06, 0.2, phase) * (1 - smoothstep01(0.76, 0.92, phase));
+  return colW * yGate * band;
+}
+
+/** Ink alpha after the glyph-row cap (identity without a cap). */
+export function cappedInkAlpha(alpha: number, x: number, y: number, geom: GardenGeom): number {
+  const cap = geom.rowCap;
+  if (cap === undefined || alpha <= cap) return alpha;
+  const w = glyphRowWeight(x, y, geom);
+  if (w <= 0) return alpha;
+  return alpha * (1 - w) + cap * w;
+}
 
 const OPEN_MS = 2400;
 
@@ -841,6 +889,8 @@ export type BorderDrawOptions = {
   stretchY?: number;
   /** garden-tall ink fade by height above the soil, 0..1; 0 = none */
   fadeTop?: number;
+  /** glyph-row legibility geometry (garden-gl); absent = uncapped ink */
+  glyphGeom?: GardenGeom;
 };
 
 function partProgress(order: number, growth: number): number {
@@ -1036,6 +1086,7 @@ function drawBrushStem(
   fadeTop = 0,
   fadeHeight = 0,
   widthScale = 1,
+  capAlpha?: (x: number, y: number, alpha: number) => number,
 ): void {
   if (pts.length < 2 || stemLp <= 0) {
     return;
@@ -1114,6 +1165,9 @@ function drawBrushStem(
       a *= 1 - dryness * 0.45 * h;
       wMul *= 1 - dryness * 0.25 * h;
     }
+    if (capAlpha !== undefined) {
+      a = capAlpha(p0.x, p0.y, a);
+    }
     let dx = p1.x - p0.x;
     let dy = p1.y - p0.y;
     const m = Math.hypot(dx, dy) || 1;
@@ -1154,6 +1208,7 @@ function drawGrownVector(
   look: GardenLook = lookById(),
   stretchY = 1,
   fadeTop = 0,
+  glyphGeom?: GardenGeom,
 ): void {
   // While the plant grows, the brush runs coarse (fewer spine steps, no
   // edge, vein or breakup detail); the settled plant redraws full-size
@@ -1173,6 +1228,11 @@ function drawGrownVector(
   const stemWScale = fadeTop > 0 ? Math.min(1, 110 / Math.max(1, unitPx)) : 1;
   const fadeAt = (vUnits: number): number =>
     grown.height > 0 ? heightFadeFor(vUnits / grown.height, fadeTop) : 1;
+  // glyph-row legibility (garden-gl): cap ink where parts cross a
+  // text line inside the column; stems cap per segment (below),
+  // smaller parts at their centre.
+  const capAt = (px: number, py: number, alpha: number): number =>
+    glyphGeom === undefined ? alpha : cappedInkAlpha(alpha, px, py, glyphGeom);
   const isFlower =
     grown.species === "flower" ||
     grown.species === "herb" ||
@@ -1187,7 +1247,7 @@ function drawGrownVector(
     switch (part.type) {
       case "wash": {
         if (cheap || look.wash <= 0) break;
-        withAlpha(ctx, part.alpha * inkScale * look.wash, () => {
+        withAlpha(ctx, capAt(sx(part.x, part.y), sy(part.x, part.y), part.alpha * inkScale * look.wash), () => {
           ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.ellipse(sx(part.x, part.y), sy(part.x, part.y), Math.max(1, part.rx * unitPx * squashX), Math.max(0.8, part.ry * unitPx), 0, 0, Math.PI * 2);
@@ -1199,24 +1259,27 @@ function drawGrownVector(
         // stems lead the growth: the tip arrives well before the leaves
         const stemLp = growth >= 1 ? 1 : clamp01(growth * 1.35 - part.order * 0.25);
         void lp;
-        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp, look, cheap, fadeTop, grown.height, stemWScale);
+        drawBrushStem(ctx, palette, part.points, part.w, part.alpha * inkScale, part.order, det, sx, sy, unitPx, stemLp, look, cheap, fadeTop, grown.height, stemWScale, glyphGeom === undefined ? undefined : capAt);
         break;
       }
       case "leaf":
       case "blade": {
         const e = 1 - Math.pow(1 - lp, 2);
         const baseYpx = sy(part.base[0], part.base[1]);
+        const lbx = sx(part.base[0], part.base[1]);
+        const ltx = sx(part.tip[0], part.tip[1]);
+        // leaf body stretches less than the stem spacing does
+        const lty = baseYpx - (part.tip[1] - part.base[1]) * unitPx * leafStretch;
         drawWashLeaf(
           ctx,
           palette,
-          sx(part.base[0], part.base[1]),
+          lbx,
           baseYpx,
-          sx(part.tip[0], part.tip[1]),
-          // leaf body stretches less than the stem spacing does
-          baseYpx - (part.tip[1] - part.base[1]) * unitPx * leafStretch,
+          ltx,
+          lty,
           part.width * unitPx * squashX,
           part.curve * unitPx,
-          part.alpha * inkScale * fadeAt(part.base[1]),
+          capAt((lbx + ltx) / 2, (baseYpx + lty) / 2, part.alpha * inkScale * fadeAt(part.base[1])),
           part.type === "blade",
           e,
           small,
@@ -1230,12 +1293,12 @@ function drawGrownVector(
         const len = part.len * unitPx * (0.5 + 0.55 * open) * lp;
         const pcx = sx(part.cx, part.cy);
         const pcy = sy(part.cx, part.cy);
-        withAlpha(ctx, part.alpha * (0.5 + 0.4 * open) * lp * inkScale * look.petalFill * fadeAt(part.cy), () => {
+        withAlpha(ctx, capAt(sx(part.cx, part.cy), sy(part.cx, part.cy), part.alpha * (0.5 + 0.4 * open) * lp * inkScale * look.petalFill * fadeAt(part.cy)), () => {
           ctx.fillStyle = palette.ink;
           brushPetal(ctx, pcx, pcy, part.angle, len, part.wid * unitPx * (0.5 + 0.5 * open));
         });
         if (cheap) break;
-        withAlpha(ctx, 0.2 * open * lp * inkScale * look.petalVein * fadeAt(part.cy), () => {
+        withAlpha(ctx, capAt(pcx, pcy, 0.2 * open * lp * inkScale * look.petalVein * fadeAt(part.cy)), () => {
           ctx.strokeStyle = palette.ink;
           ctx.lineWidth = Math.max(0.7, unitPx * 0.012);
           ctx.beginPath();
@@ -1249,7 +1312,7 @@ function drawGrownVector(
         if (!isFlower || open >= 0.62) break;
         const r = lp;
         const arrived = growth >= 1 ? 1 : clamp01((growth - 0.52) / 0.22);
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * r) * arrived * inkScale * look.budAlpha * fadeAt(part.cy), () => {
+        withAlpha(ctx, capAt(sx(part.cx, part.cy), sy(part.cx, part.cy), part.alpha * (0.4 + 0.6 * r) * arrived * inkScale * look.budAlpha * fadeAt(part.cy)), () => {
           ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.ellipse(sx(part.cx, part.cy), sy(part.cx, part.cy), Math.max(0.8, part.rx * unitPx * (0.5 + 0.5 * r)), Math.max(1, part.ry * unitPx * r), part.lean, 0, Math.PI * 2);
@@ -1258,7 +1321,7 @@ function drawGrownVector(
         break;
       }
       case "bell": {
-        withAlpha(ctx, part.alpha * (0.4 + 0.6 * lp) * inkScale * 0.85 * look.bellAlpha * fadeAt(part.cy), () => {
+        withAlpha(ctx, capAt(sx(part.cx, part.cy), sy(part.cx, part.cy), part.alpha * (0.4 + 0.6 * lp) * inkScale * 0.85 * look.bellAlpha * fadeAt(part.cy)), () => {
           ctx.fillStyle = palette.ink;
           const bx = sx(part.cx, part.cy);
           const by = sy(part.cx, part.cy);
@@ -1275,7 +1338,7 @@ function drawGrownVector(
       }
       case "dot": {
         if (isFlower && part.order >= 0.72 && open < 0.45) break;
-        withAlpha(ctx, part.alpha * (0.35 + 0.5 * lp) * inkScale * look.dotAlpha * fadeAt(part.y), () => {
+        withAlpha(ctx, capAt(sx(part.x, part.y), sy(part.x, part.y), part.alpha * (0.35 + 0.5 * lp) * inkScale * look.dotAlpha * fadeAt(part.y)), () => {
           ctx.fillStyle = palette.ink;
           ctx.beginPath();
           ctx.arc(sx(part.x, part.y), sy(part.x, part.y), Math.max(0.7, part.r * unitPx), 0, Math.PI * 2);
@@ -1319,6 +1382,7 @@ export function drawBorderPlant(
     lookById(opts.look),
     opts.stretchY ?? 1,
     opts.fadeTop ?? 0,
+    opts.glyphGeom,
   );
   ctx.restore();
 }
@@ -1857,7 +1921,15 @@ export function drawPlant(
   const gustPx = still ? 0 : gust * fullH * 0.16 * gustDirection(now);
   const displayUnitPx = unitPx * plantDisplayScale(plant, now);
   const windTime = now > 1e12 ? undefined : now;
-  if (growth >= 0.999) {
+  // Glyph-row cap (garden-gl): a settled bitmap is position-blind, so
+  // a plant whose canopy crosses the text column draws as vector
+  // instead, where the cap can follow its stems across the rows.
+  const canopyW = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2;
+  const crossesText =
+    geom.rowCap !== undefined &&
+    drawX + canopyW / 2 > geom.textLeft &&
+    drawX - canopyW / 2 < geom.textRight;
+  if (growth >= 0.999 && !crossesText) {
     const openBucket =
       grown.species !== "flower" && grown.species !== "herb" ? 2 : open < 0.45 ? 0 : open < 0.85 ? 1 : 2;
     const bmp = bitmapFor(
@@ -1901,6 +1973,7 @@ export function drawPlant(
     look: lookObj,
     stretchY,
     fadeTop,
+    glyphGeom: geom,
   });
   if (atFoot) {
     drawRoots(ctx, palette, drawX, y, rootLen, plant.seed, unit, growth);

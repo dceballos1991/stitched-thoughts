@@ -38,6 +38,8 @@ import {
   plantBase,
   plantIsAnimating,
   rawGrowthOf,
+  ROW_CAP_DARK,
+  ROW_CAP_LIGHT,
   type DriftSeed,
   type GardenGeom,
   type GardenPalette,
@@ -183,6 +185,9 @@ export function Garden() {
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  // Colour scheme for the glyph-row ink cap (garden-gl): light paper
+  // caps plant ink behind glyphs at ROW_CAP_LIGHT, dark at ROW_CAP_DARK.
+  const darkSchemeRef = useRef(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   // Web Share differs per browser; the server snapshot stays silent.
   const canShare = useSyncExternalStore(
@@ -374,6 +379,19 @@ export function Garden() {
 
   const words = text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
 
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") {
+      return;
+    }
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      darkSchemeRef.current = query.matches;
+    };
+    apply();
+    query.addEventListener("change", apply);
+    return () => query.removeEventListener("change", apply);
+  }, []);
+
   // Reduced motion: plants simply appear, buds already open, digits still.
   useEffect(() => {
     if (typeof window.matchMedia !== "function") {
@@ -522,6 +540,7 @@ export function Garden() {
         unit: 1,
         topPad: 26,
         tall: true,
+        rowCap: darkSchemeRef.current ? ROW_CAP_DARK : ROW_CAP_LIGHT,
       };
     }
     return {
@@ -533,6 +552,7 @@ export function Garden() {
       lh: 29.6,
       unit: 1,
       tall: true,
+      rowCap: darkSchemeRef.current ? ROW_CAP_DARK : ROW_CAP_LIGHT,
     };
   }, []);
 
@@ -1318,17 +1338,38 @@ export function Garden() {
         mainCtx.clearRect(0, 0, canvasRect.width, canvasRect.height);
       }
     }
-    const geom: GardenGeom = {
-      w: canvasRect.width,
-      h: canvasRect.height,
-      textLeft: canvasRect.width,
-      textRight: canvasRect.width,
-      textTop: 0,
-      lh: 29.6,
-      unit: 1,
-      ground: true,
-      tall: true,
-    };
+    // Glyph-row cap (garden-gl): the band canvas rises behind the
+    // sheet's last lines, so its text box is the sheet's, shifted by
+    // the canvas top offset — band stems fade inside glyph rows and
+    // keep full ink in the leading gaps and the band itself.
+    const sheetEl = sheetRef.current;
+    let geom: GardenGeom;
+    if (sheetEl !== null) {
+      const sheetRect = sheetEl.getBoundingClientRect();
+      const sg = sheetGeom(sheetRect);
+      const offY = canvasRect.top - sheetRect.top;
+      geom = {
+        ...sg,
+        w: canvasRect.width,
+        h: canvasRect.height,
+        textTop: sg.textTop - offY,
+        textBottom: sg.textBottom !== undefined ? sg.textBottom - offY : undefined,
+        ground: true,
+        tall: true,
+      };
+    } else {
+      geom = {
+        w: canvasRect.width,
+        h: canvasRect.height,
+        textLeft: canvasRect.width,
+        textRight: canvasRect.width,
+        textTop: 0,
+        lh: 29.6,
+        unit: 1,
+        ground: true,
+        tall: true,
+      };
+    }
     const at = reducedRef.current ? Number.MAX_SAFE_INTEGER : now;
     // Tall back row first, low front row over it: one composed border
     // on the band's single soil line (depth class is seed % 3).
@@ -1362,7 +1403,7 @@ export function Garden() {
     if (!reducedRef.current) {
       drawDriftSeeds(inkCtx, palette, driftRef.current, plantsRef.current, geom, now);
     }
-  }, [ensureRenderer]);
+  }, [ensureRenderer, sheetGeom]);
 
   /**
    * Rebuild the settled bake in idle slices (wave 8): fully grown,

@@ -85,6 +85,7 @@ out float vKind;
 out float vArc;
 out float vPhase;
 out vec2 vPx;
+out vec2 vCss;
 const float PI = 3.14159265;
 float partProgress(float order, float growth) {
   if (growth >= 1.0) return 1.0;
@@ -201,6 +202,7 @@ void main() {
   vArc = arc;
   vPhase = phase;
   vPx = worldPx * uDpr;
+  vCss = worldPx;
   gl_Position = vec4(
     (worldPx.x / uCanvasPx.x) * 2.0 - 1.0,
     1.0 - (worldPx.y / uCanvasPx.y) * 2.0,
@@ -216,8 +218,14 @@ in float vKind;
 in float vArc;
 in float vPhase;
 in vec2 vPx;
+in vec2 vCss;
 uniform vec3 uInk;
 uniform float uDry;
+// glyph-row legibility (garden-gl): cap ink inside glyph rows of
+// the text column (css px); mirrors glyphRowWeight in draw.ts
+uniform float uRowCap;
+uniform vec4 uTextBox; // left, right, top, bottom (css px)
+uniform float uTextLh;
 out vec4 outColor;
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -240,6 +248,16 @@ void main() {
     float h = hash(vec2(segId + vPhase * 913.0, segId * 1.31 + vPhase * 91.0));
     if (h < dry * 0.3) discard;
     a *= 1.0 - dry * 0.45 * h;
+  }
+  if (uRowCap > 0.001 && uTextLh > 0.5 && a > uRowCap) {
+    float colW = smoothstep(uTextBox.x - 6.0, uTextBox.x + 6.0, vCss.x)
+      * (1.0 - smoothstep(uTextBox.y - 6.0, uTextBox.y + 6.0, vCss.x));
+    float yGate = smoothstep(uTextBox.z - 2.0, uTextBox.z + 4.0, vCss.y)
+      * (1.0 - smoothstep(uTextBox.w - 4.0, uTextBox.w + 4.0, vCss.y));
+    float phase = fract((vCss.y - uTextBox.z) / uTextLh);
+    float band = smoothstep(0.06, 0.20, phase) * (1.0 - smoothstep(0.76, 0.92, phase));
+    float wgt = colW * yGate * band;
+    a = mix(a, uRowCap, wgt);
   }
   outColor = vec4(uInk, a);
 }
@@ -585,6 +603,22 @@ class WebGlGardenRenderer implements GardenRenderer {
     uniform2f("uSheetPx", Math.max(1, frame.sheetW), Math.max(1, frame.sheetH));
     uniform1f("uDpr", this.dpr);
     uniform1f("uDry", frame.look.dryness);
+    // glyph-row cap (garden-gl): frame geometry text box in canvas
+    // css px (live sheet unit is 1; exports build geom in output px)
+    uniform1f("uRowCap", frame.geom.rowCap ?? 0);
+    uniform1f("uTextLh", frame.geom.lh);
+    {
+      const loc4 = gl.getUniformLocation(this.program, "uTextBox");
+      if (loc4 !== null) {
+        gl.uniform4f(
+          loc4,
+          frame.geom.textLeft,
+          frame.geom.textRight,
+          frame.geom.textTop,
+          frame.geom.textBottom ?? frame.sheetH,
+        );
+      }
+    }
     const inkLoc = gl.getUniformLocation(this.program, "uInk");
     if (inkLoc !== null) gl.uniform3f(inkLoc, this.inkRgb[0], this.inkRgb[1], this.inkRgb[2]);
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
