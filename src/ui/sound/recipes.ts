@@ -20,6 +20,10 @@ import {
   type SoundName,
   type SoundPlayOptions,
 } from "@/styles/sound-tokens";
+import { bloomParams, sproutParams, type GardenWindHandle } from "./garden";
+import { createSeededRng } from "./music-theory";
+
+export type { GardenWindHandle };
 
 function dbToLin(db: number): number {
   return Math.pow(10, db / 20);
@@ -440,6 +444,95 @@ export function playRecipe(
       noise({ type: "lowpass", freq: 220, q: 0.8, attackMs: 6, decayMs: 100, at: spacing, gainDb: -5 });
       break;
     }
+    /* Word garden (wave 6, ./garden): grown, not typed. Given
+       opts.garden { species, seed } the pitch and timbre are
+       deterministic for that plant (sproutParams/bloomParams); without
+       them a fresh seed is drawn per play, like every other event. */
+    case "garden.sprout": {
+      const species = opts.garden?.species ?? "herb";
+      const seed = opts.garden?.seed ?? (Math.floor(Math.random() * 4294967296) >>> 0);
+      const p = sproutParams(species, seed);
+      noise({ type: "bandpass", freq: p.tickHz, q: p.tickQ, attackMs: 2, decayMs: p.tickDecayMs, pan: p.pan });
+      if (p.hz !== null && p.bodyHz !== null) {
+        tone({ freq: p.hz, type: "triangle", attackMs: 3, decayMs: p.decayMs, gainDb: p.pluckGainDb, pan: p.pan * 0.6 });
+        tone({ freq: p.bodyHz, attackMs: 4, decayMs: Math.round(p.decayMs * 0.55), gainDb: p.bodyGainDb, pan: p.pan * 0.6 });
+      }
+      break;
+    }
+    case "garden.rustle": {
+      const rng =
+        opts.garden?.seed !== undefined
+          ? createSeededRng(((opts.garden.seed >>> 0) ^ 0x52555354) >>> 0)
+          : Math.random;
+      /* The merged burst: one soft leaf-shift swell carrying the ticks
+         that arrived too fast to sound one by one. */
+      noise({
+        type: "bandpass",
+        freq: 900 + rng() * 250,
+        freqEnd: 1500 + rng() * 400,
+        q: 1.1,
+        glideMs: 260,
+        attackMs: 65,
+        decayMs: 340,
+        gainDb: -5,
+        pan: (rng() * 2 - 1) * 0.1,
+      });
+      const ticks = 3 + Math.floor(rng() * 3);
+      for (let i = 0; i < ticks; i += 1) {
+        noise({
+          type: "bandpass",
+          freq: 2300 + rng() * 900,
+          q: 2,
+          attackMs: 2,
+          decayMs: 40 + rng() * 25,
+          at: 25 + i * (35 + rng() * 45),
+          gainDb: -8 - i * 1.5,
+        });
+      }
+      break;
+    }
+    case "garden.bloom": {
+      const seed = opts.garden?.seed ?? (Math.floor(Math.random() * 4294967296) >>> 0);
+      const p = bloomParams(seed);
+      /* Airy swell with a soft chime heart: fundamental, octave ghost,
+         late fifth, and breath over the top. Rare, so it gets the room. */
+      tone({ freq: p.hz, type: "sine", attackMs: p.attackMs, decayMs: p.decayMs, gainDb: -7, pan: p.pan });
+      tone({ freq: p.hz * 2, type: "sine", attackMs: p.attackMs + 60, decayMs: Math.round(p.decayMs * 0.7), gainDb: -19, pan: p.pan });
+      tone({ freq: p.fifthHz, type: "sine", attackMs: p.attackMs + 140, decayMs: Math.round(p.decayMs * 0.85), gainDb: -15, pan: p.pan * 0.5 });
+      noise({
+        type: "bandpass",
+        freq: 2300,
+        freqEnd: 2900,
+        q: 0.9,
+        glideMs: p.attackMs + 300,
+        attackMs: p.attackMs,
+        decayMs: Math.round(p.decayMs * 0.8),
+        gainDb: -17,
+        pan: p.pan,
+      });
+      break;
+    }
+    case "garden.seeds": {
+      const rng =
+        opts.garden?.seed !== undefined
+          ? createSeededRng(((opts.garden.seed >>> 0) ^ 0x53454544) >>> 0)
+          : Math.random;
+      /* The pause puff: held breath letting go, two seed motes in it. */
+      noise({
+        type: "bandpass",
+        freq: 1250 + rng() * 250,
+        freqEnd: 2100 + rng() * 500,
+        q: 1.1,
+        glideMs: 520,
+        attackMs: 150,
+        decayMs: 500,
+        gainDb: -6,
+        pan: (rng() * 2 - 1) * 0.14,
+      });
+      noise({ type: "highpass", freq: 3400, q: 0.9, attackMs: 3, decayMs: 36, at: 90 + rng() * 60, gainDb: -20 });
+      noise({ type: "highpass", freq: 3600, q: 0.9, attackMs: 3, decayMs: 32, at: 240 + rng() * 80, gainDb: -23 });
+      break;
+    }
     case "seed.reveal":
       noise({ type: "highpass", freq: 1500, q: 0.9, attackMs: 3, decayMs: 60 });
       noise({ type: "bandpass", freq: 1000, freqEnd: pct(2200, 10), q: 1.7, glideMs: 180, attackMs: 15, decayMs: 160, at: 40, gainDb: -5 });
@@ -725,4 +818,178 @@ export function startBrushVoice(
   };
 
   return { update, stop };
+}
+
+/* ------------------------------------------------------------------ */
+/* The breeze bed (garden): filtered pink noise breathing under the    */
+/* writing, almost inaudible at rest. Two click-free looped layers     */
+/* (the brush buffer, crossfaded at its loop point) through a lowpass  */
+/* body and a bandpass leaf hiss, both wandering on slow LFOs. A gust  */
+/* swells gain and opens the filter over ~1 s, holds a breath, and     */
+/* settles back over ~3 s. fadeOut/stop release every node; nothing    */
+/* loops audibly because the sources stop, they are not just muted.    */
+/* ------------------------------------------------------------------ */
+
+const WIND_REST = 0.016; /* body gain at rest (linear, re the UI bus) */
+const WIND_HISS_REST = 0.0064; /* leaf hiss at rest: 0.4 x body */
+const WIND_FILTER_HZ = 420;
+const WIND_FADE_IN_S = 2.2;
+const WIND_SEND_DB = -28;
+
+export function startGardenWind(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  room: AudioNode | null,
+  startAt?: number,
+): GardenWindHandle {
+  const t0 = startAt ?? ctx.currentTime;
+  const clamp01Wind = (v: number): number =>
+    Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
+
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(0, t0);
+  master.gain.linearRampToValueAtTime(1, t0 + WIND_FADE_IN_S);
+  master.connect(dest);
+  if (room) {
+    const send = ctx.createGain();
+    send.gain.value = dbToLin(WIND_SEND_DB);
+    master.connect(send);
+    send.connect(room);
+  }
+
+  const bodyGain = ctx.createGain();
+  bodyGain.gain.setValueAtTime(WIND_REST, t0);
+  bodyGain.connect(master);
+  const bodyFilter = ctx.createBiquadFilter();
+  bodyFilter.type = "lowpass";
+  bodyFilter.frequency.setValueAtTime(WIND_FILTER_HZ, t0);
+  bodyFilter.Q.setValueAtTime(0.7, t0);
+  bodyFilter.connect(bodyGain);
+  const bodySource = ctx.createBufferSource();
+  bodySource.buffer = brushBuffer(ctx);
+  bodySource.loop = true;
+  bodySource.playbackRate.value = 0.85;
+  bodySource.connect(bodyFilter);
+  bodySource.start(t0, Math.random() * 1.5);
+
+  const hissFilter = ctx.createBiquadFilter();
+  hissFilter.type = "bandpass";
+  hissFilter.frequency.setValueAtTime(850, t0);
+  hissFilter.Q.setValueAtTime(0.6, t0);
+  const hissGain = ctx.createGain();
+  hissGain.gain.setValueAtTime(WIND_HISS_REST, t0);
+  hissFilter.connect(hissGain);
+  hissGain.connect(master);
+  const hissSource = ctx.createBufferSource();
+  hissSource.buffer = brushBuffer(ctx);
+  hissSource.loop = true;
+  hissSource.playbackRate.value = 0.62;
+  hissSource.connect(hissFilter);
+  hissSource.start(t0, 0.9 + Math.random());
+
+  /* Slow wander: gain breathes ±35% at 0.07 Hz, the filter drifts
+     ±90 Hz at 0.05 Hz, so the bed never settles into a loop you can hear. */
+  const gainLfo = ctx.createOscillator();
+  gainLfo.type = "sine";
+  gainLfo.frequency.setValueAtTime(0.07, t0);
+  const gainLfoDepth = ctx.createGain();
+  gainLfoDepth.gain.setValueAtTime(WIND_REST * 0.35, t0);
+  gainLfo.connect(gainLfoDepth);
+  gainLfoDepth.connect(bodyGain.gain);
+  gainLfo.start(t0);
+
+  const filterLfo = ctx.createOscillator();
+  filterLfo.type = "sine";
+  filterLfo.frequency.setValueAtTime(0.05, t0);
+  const filterLfoDepth = ctx.createGain();
+  filterLfoDepth.gain.setValueAtTime(90, t0);
+  filterLfo.connect(filterLfoDepth);
+  filterLfoDepth.connect(bodyFilter.frequency);
+  filterLfo.start(t0);
+
+  let stopped = false;
+  let trackedBody = WIND_REST;
+  let trackedHiss = WIND_HISS_REST;
+
+  const masterLevelAt = (t: number): number => {
+    if (t <= t0) {
+      return 0;
+    }
+    return clamp01Wind((t - t0) / WIND_FADE_IN_S);
+  };
+
+  const disconnectAll = (): void => {
+    for (const node of [
+      bodySource, bodyFilter, bodyGain, hissSource, hissFilter, hissGain,
+      gainLfo, gainLfoDepth, filterLfo, filterLfoDepth, master,
+    ] as AudioNode[]) {
+      try {
+        node.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+  };
+  bodySource.onended = disconnectAll;
+
+  const release = (at: number, fadeS: number): void => {
+    const cur = masterLevelAt(at);
+    master.gain.cancelScheduledValues(at);
+    master.gain.setValueAtTime(cur, at);
+    master.gain.linearRampToValueAtTime(0, at + fadeS);
+    const stopAt = at + fadeS + 0.15;
+    for (const src of [bodySource, hissSource, gainLfo, filterLfo]) {
+      try {
+        src.stop(stopAt);
+      } catch {
+        // already stopped
+      }
+    }
+  };
+
+  const handle: GardenWindHandle = {
+    get stopped(): boolean {
+      return stopped;
+    },
+    gust(strength: number, atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      const s = clamp01Wind(strength);
+      const t = atTime ?? ctx.currentTime;
+      const bodyPeak = WIND_REST * (1 + s * 3.4);
+      const hissPeak = WIND_HISS_REST * (1 + s * 3);
+      const freqPeak = WIND_FILTER_HZ + s * 240;
+      const swell = (param: AudioParam, cur: number, peak: number): void => {
+        param.cancelScheduledValues(t);
+        param.setValueAtTime(cur, t);
+        param.linearRampToValueAtTime(peak, t + 1.15);
+        param.setValueAtTime(peak, t + 1.75);
+        param.linearRampToValueAtTime(
+          param === bodyGain.gain ? WIND_REST : param === hissGain.gain ? WIND_HISS_REST : WIND_FILTER_HZ,
+          t + 4.65,
+        );
+      };
+      swell(bodyGain.gain, trackedBody, bodyPeak);
+      swell(hissGain.gain, trackedHiss, hissPeak);
+      swell(bodyFilter.frequency, WIND_FILTER_HZ, freqPeak);
+      trackedBody = WIND_REST;
+      trackedHiss = WIND_HISS_REST;
+    },
+    fadeOut(atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      stopped = true;
+      release(atTime ?? ctx.currentTime, 1.6);
+    },
+    stop(atTime?: number): void {
+      if (stopped) {
+        return;
+      }
+      stopped = true;
+      release(atTime ?? ctx.currentTime, 0.28);
+    },
+  };
+  return handle;
 }

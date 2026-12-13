@@ -21,7 +21,9 @@ import {
   type VoiceName,
 } from "@/styles/sound-tokens";
 import type { MusicHandle } from "./music";
-import { playRecipe, startBrushVoice, type BrushVoiceHandle } from "./recipes";
+import { playRecipe, startBrushVoice, startGardenWind, type BrushVoiceHandle } from "./recipes";
+import { GardenScheduler, type GardenWindHandle } from "./garden";
+import { createSeededRng } from "./music-theory";
 
 export type { BrushVoiceHandle };
 
@@ -190,6 +192,8 @@ export class SoundEngine {
   private focusOnlyHover = false;
   private disposed = false;
   private activeBrushVoice: BrushVoiceHandle | null = null;
+  private readonly gardenScheduler = new GardenScheduler();
+  private gardenWind: GardenWindHandle | null = null;
   private musicLoading = false;
   private musicTimer: ReturnType<typeof setTimeout> | null = null;
   private musicStopUntil = 0;
@@ -228,6 +232,8 @@ export class SoundEngine {
     this.scheduler.setEnabled(setting !== "off");
     if (setting === "off") {
       this.stopBrushVoice();
+      this.stopGardenWind(300);
+      this.gardenScheduler.reset();
       this.music?.stop(300);
       this.music = null;
       /* A restart inside the 300 ms fade waits it out, so two pedals never overlap (sound#13). */
@@ -321,6 +327,127 @@ export class SoundEngine {
     this.activeBrushVoice = null;
   }
 
+  /*
+    Word garden (wave 6): organic growth cues behind the garden
+    scheduler (./garden). The master gates are the same as every other
+    play — setting on, gesture seen, tab visible — via play() and
+    scheduler.isOpen(); the scheduler merges fast sprouts into one
+    rustle and rare-limits bloom, seeds and gust swells. The breeze
+    bed starts lazily with the first garden sound and stops with the
+    setting, a hidden tab, or dispose.
+  */
+  gardenSprout(species: string, seed: number): boolean {
+    if (this.disposed) {
+      return false;
+    }
+    const cue = this.gardenScheduler.trySprout();
+    if (cue === null) {
+      return false;
+    }
+    const sounded = this.play(cue, { garden: { species, seed } });
+    if (sounded) {
+      this.ensureGardenWind();
+    }
+    return sounded;
+  }
+
+  gardenBloom(seed: number): boolean {
+    if (this.disposed || !this.gardenScheduler.tryBloom()) {
+      return false;
+    }
+    const sounded = this.play("garden.bloom", { garden: { seed } });
+    if (sounded) {
+      this.ensureGardenWind();
+    }
+    return sounded;
+  }
+
+  gardenSeeds(): boolean {
+    if (this.disposed || !this.gardenScheduler.trySeeds()) {
+      return false;
+    }
+    const sounded = this.play("garden.seeds");
+    if (sounded) {
+      this.ensureGardenWind();
+    }
+    return sounded;
+  }
+
+  gardenGust(strength: number): boolean {
+    if (this.disposed) {
+      return false;
+    }
+    const swell = this.gardenScheduler.tryGust(strength);
+    if (swell <= 0) {
+      return false;
+    }
+    const wind = this.ensureGardenWind();
+    if (wind === null) {
+      return false;
+    }
+    wind.gust(swell);
+    this.devLog(`garden.gust:${swell.toFixed(2)}`);
+    return true;
+  }
+
+  /** Wake the breeze bed while the writer writes; let it fade out at rest. */
+  gardenActivity(active: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+    if (active) {
+      this.ensureGardenWind();
+    } else {
+      this.stopGardenWind(1600);
+    }
+  }
+
+  private ensureGardenWind(): GardenWindHandle | null {
+    if (this.disposed) {
+      return null;
+    }
+    if (this.gardenWind !== null && !this.gardenWind.stopped) {
+      /* A live bed under a closed gate (off, hidden) stops at once: the
+         visibility and setting paths stop it too, this is the backstop. */
+      if (!this.scheduler.isOpen()) {
+        this.stopGardenWind(300);
+        return null;
+      }
+      return this.gardenWind;
+    }
+    this.gardenWind = null;
+    if (!this.scheduler.isOpen()) {
+      return null;
+    }
+    if (!this.ctx || !this.graph) {
+      if (!this.unlock()) {
+        return null;
+      }
+    }
+    if (!this.ctx || !this.graph || this.ctx.state === "closed") {
+      return null;
+    }
+    if (this.ctx.state === "suspended") {
+      void this.ctx.resume().catch(() => {});
+    }
+    this.gardenWind = startGardenWind(this.ctx, this.graph.uiBus, this.graph.roomIn);
+    this.devLog("garden.wind");
+    return this.gardenWind;
+  }
+
+  private stopGardenWind(fadeMs: number): void {
+    const wind = this.gardenWind;
+    if (wind === null) {
+      return;
+    }
+    this.gardenWind = null;
+    if (fadeMs > 300) {
+      wind.fadeOut();
+    } else {
+      wind.stop();
+    }
+  }
+
   /** Play one event. Returns whether it sounded. */
   play(name: SoundName, opts: SoundPlayOptions = {}): boolean {
     if (this.disposed) {
@@ -408,6 +535,7 @@ export class SoundEngine {
     this.scheduler.setHidden(hidden);
     if (hidden) {
       this.stopBrushVoice();
+      this.stopGardenWind(300);
     }
     this.music?.setHidden(hidden);
     if (!this.ctx) {
@@ -433,6 +561,7 @@ export class SoundEngine {
       document.removeEventListener("visibilitychange", this.visibilityHandler);
     }
     this.stopBrushVoice();
+    this.stopGardenWind(0);
     this.music?.stop(0);
     this.music = null;
     if (this.ctx) {
@@ -494,4 +623,88 @@ export async function renderBrushOffline(
   }
   voice.stop(Math.max(0, durationS - 0.05));
   return ctx.startRendering();
+}
+
+/**
+ * Render the breeze bed offline through the same graph (buses,
+ * limiter, room): rest level with one gust swell, fading out at the
+ * end. Used by the garden WAV audition script; defaults mirror the
+ * renders in ~/projects/stitched-workers/wave6/garden-sound/.
+ */
+export async function renderGardenWindOffline(
+  durationS: number,
+  gustAtS?: number,
+  gustStrength?: number,
+): Promise<AudioBuffer> {
+  const OfflineAudioContextCtor = globalThis.OfflineAudioContext;
+  if (typeof OfflineAudioContextCtor === "undefined") {
+    throw new Error("renderGardenWindOffline needs OfflineAudioContext, which this environment lacks.");
+  }
+  const sampleRate = 44100;
+  const ctx = new OfflineAudioContextCtor(2, Math.ceil(durationS * sampleRate), sampleRate);
+  const graph = buildGraph(ctx);
+  const wind = startGardenWind(ctx, graph.uiBus, graph.roomIn, 0);
+  wind.gust(gustStrength ?? 0.7, gustAtS ?? durationS * 0.45);
+  wind.fadeOut(Math.max(0, durationS - 1.6));
+  return ctx.startRendering();
+}
+
+/**
+ * A 20 s garden typing session, offline through the same graph: the
+ * breeze bed under soft typing, sprouts as words land, one merged
+ * rustle for a fast burst, a bloom in the pause, the seed puff with
+ * its gust, a stronger gust, late sprouts, then the bed fading out.
+ * The timeline is scripted (seeded typing bed) so the audition file
+ * is the same shape every render; see NOTES.md beside the WAVs.
+ */
+export async function renderGardenSessionOffline(): Promise<AudioBuffer> {
+  const OfflineAudioContextCtor = globalThis.OfflineAudioContext;
+  if (typeof OfflineAudioContextCtor === "undefined") {
+    throw new Error("renderGardenSessionOffline needs OfflineAudioContext, which this environment lacks.");
+  }
+  const sampleRate = 44100;
+  const durationS = 20;
+  const ctx = new OfflineAudioContextCtor(2, Math.ceil(durationS * sampleRate), sampleRate);
+  const graph = buildGraph(ctx);
+  const wind = startGardenWind(ctx, graph.uiBus, graph.roomIn, 0);
+  const rng = createSeededRng(0x6a17de11);
+  let t = 0.8;
+  while (t < 7.0) {
+    playRecipe(ctx, graph.uiBus, graph.roomIn, rng() < 0.16 ? "type.space" : "type.letter", {}, t);
+    t += 0.38 + rng() * 0.46;
+  }
+  const cue = (name: SoundName, at: number, opts: SoundPlayOptions = {}): void => {
+    playRecipe(ctx, graph.uiBus, graph.roomIn, name, opts, at);
+  };
+  cue("garden.sprout", 1.4, { garden: { species: "herb", seed: 7411 } });
+  cue("garden.sprout", 2.9, { garden: { species: "grass", seed: 90210 } });
+  cue("garden.sprout", 4.4, { garden: { species: "reed", seed: 1234 } });
+  cue("garden.rustle", 6.05, { garden: { species: "grass", seed: 90210 } });
+  cue("garden.bloom", 9.5, { garden: { seed: 555 } });
+  cue("garden.seeds", 12.5);
+  wind.gust(0.45, 12.5);
+  wind.gust(0.8, 15.5);
+  cue("garden.sprout", 16.8, { garden: { species: "tree", seed: 777 } });
+  cue("garden.sprout", 18.2, { garden: { species: "flower", seed: 31337 } });
+  wind.fadeOut(18.4);
+  return ctx.startRendering();
+}
+
+/*
+  Dev-only render hooks for the garden WAV audition script (the kit
+  page keeps its own __stRenderSound; these live here so no other
+  surface changes). Production builds never register them.
+*/
+interface GardenRenderHooks {
+  cue(name: SoundName, opts?: SoundPlayOptions): Promise<AudioBuffer>;
+  wind(durationS?: number): Promise<AudioBuffer>;
+  session(): Promise<AudioBuffer>;
+}
+
+if (typeof window !== "undefined" && process.env.NODE_ENV !== "production") {
+  (window as unknown as { __stGardenRender?: GardenRenderHooks }).__stGardenRender = {
+    cue: (name, opts) => renderSoundOffline(name, opts),
+    wind: (durationS) => renderGardenWindOffline(durationS ?? 10),
+    session: () => renderGardenSessionOffline(),
+  };
 }

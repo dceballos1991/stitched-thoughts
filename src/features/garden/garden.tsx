@@ -16,6 +16,7 @@ import {
 } from "react";
 import { Button, Text, Textarea, useSoundOptional, useToast } from "@/ui";
 import { useTypingSound } from "@/features/compose/sound-hooks";
+import { useGardenSound } from "./garden-sound";
 import {
   drawDriftSeeds,
   drawPlant,
@@ -83,6 +84,7 @@ export function Garden() {
   const toast = useToast();
   const sound = useSoundOptional();
   const typingSound = useTypingSound();
+  const gardenSound = useGardenSound();
 
   const [text, setText] = useState("");
   const [plants, setPlants] = useState<Plant[]>([]);
@@ -649,8 +651,9 @@ export function Garden() {
       blobRef.current = null;
       invalidateBake();
       setPlants(plantsRef.current);
+      gardenSound.onPlantsPlanted(fresh);
     }
-  }, [invalidateBake]);
+  }, [invalidateBake, gardenSound]);
 
   const kick = useCallback(() => {
     // Paused while the tab is hidden or the sheet is off-screen: no
@@ -776,11 +779,12 @@ export function Garden() {
             landFracX: Math.min(0.95, Math.max(0.05, candidate.fracX + (rand() - 0.35) * 0.3)),
           });
         }
+        gardenSound.onSeedsReleased();
         kick();
         return;
       }
     },
-    [kick],
+    [kick, gardenSound],
   );
 
 
@@ -1176,10 +1180,13 @@ export function Garden() {
         blobRef.current = null;
         invalidateBake();
         setPlants(combined);
+        if (fresh.length > 0) {
+          gardenSound.onPlantsPlanted(fresh);
+        }
         kick();
       }
     },
-    [invalidateBake, kick],
+    [invalidateBake, kick, gardenSound],
   );
 
   const openBudsNear = useCallback(
@@ -1211,12 +1218,12 @@ export function Garden() {
       invalidateBake();
       setPlants([...plantsRef.current]);
       blobRef.current = null;
-      // A gentle sound on growth, only when sound is on (the engine
-      // itself stays silent otherwise).
-      sound?.play("seed.reveal");
+      // Growth sounds grown (wave 6): one bloom for the batch, only
+      // when sound is on (the engine itself stays silent otherwise).
+      gardenSound.onBudsOpened(buds);
       kick();
     },
-    [invalidateBake, kick, releaseSeeds, sound],
+    [invalidateBake, kick, releaseSeeds, gardenSound],
   );
 
   const schedulePauseOpen = useCallback(
@@ -1244,6 +1251,7 @@ export function Garden() {
       caretLineRef.current = at.line;
       keepCaretAboveBand(at.bottom);
       schedulePauseOpen(at.line);
+      gardenSound.onTyping();
       if (next.length <= prev.length) {
         return;
       }
@@ -1296,7 +1304,7 @@ export function Garden() {
         }
       }
     },
-    [addPlants, invalidateBake, keepCaretAboveBand, measureCaret, schedulePauseOpen],
+    [addPlants, gardenSound, invalidateBake, keepCaretAboveBand, measureCaret, schedulePauseOpen],
   );
 
   const onInput = (event: FormEvent<HTMLTextAreaElement>) => {

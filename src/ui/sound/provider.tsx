@@ -39,6 +39,7 @@ import {
 } from "@/styles/sound-tokens";
 import { useMediaQuery } from "../media-query";
 import { SoundEngine, type BrushVoiceHandle } from "./engine";
+import type { GardenApi } from "./garden";
 
 export interface SoundApi {
   /**
@@ -57,6 +58,10 @@ export interface SoundApi {
    * Null where silence is required, or while a brush voice already runs.
    */
   startVoice(name: VoiceName): BrushVoiceHandle | null;
+  /** Word-garden voices (wave 6): deterministic sprout/bloom/seeds
+   *  cues and the breeze bed, behind the garden rate limiter and the
+   *  same master gates as play() (off, no gesture yet, hidden tab). */
+  garden: GardenApi;
   setting: SoundSetting;
   setSetting(setting: SoundSetting): void;
   musicDuck(reason: "typing" | "sheet", active: boolean): void;
@@ -289,6 +294,19 @@ export function SoundProvider({
     [getEngine],
   );
 
+  const garden = useMemo<GardenApi>(
+    () => ({
+      sprout: (species: string, seed: number): boolean => getEngine()?.gardenSprout(species, seed) ?? false,
+      bloom: (seed: number): boolean => getEngine()?.gardenBloom(seed) ?? false,
+      seeds: (): boolean => getEngine()?.gardenSeeds() ?? false,
+      gust: (strength: number): boolean => getEngine()?.gardenGust(strength) ?? false,
+      activity: (active: boolean): void => {
+        getEngine()?.gardenActivity(active);
+      },
+    }),
+    [getEngine],
+  );
+
   const musicDuck = useCallback((reason: "typing" | "sheet", active: boolean) => {
     engineRef.current?.musicDuck(reason, active);
   }, []);
@@ -304,6 +322,7 @@ export function SoundProvider({
       hasExplicitSetting,
       play,
       startVoice,
+      garden,
       setting,
       setSetting,
       musicDuck,
@@ -317,6 +336,7 @@ export function SoundProvider({
       hasExplicitSetting,
       play,
       startVoice,
+      garden,
       setting,
       setSetting,
       musicDuck,
