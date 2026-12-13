@@ -3692,6 +3692,49 @@ describe("sim lifecycle preferences stub", () => {
     });
   });
 
+  // G1 amended 2026-12-12: the claim-screen boxes ride the sim
+  // sign-in; a first claim records the mapped cadence.
+  it("records the default weekly box at first sign-in", async () => {
+    const client = makeClient();
+    await client.signIn({
+      penName: "weekly writer",
+      letters: { weekly: true, daily: false },
+    });
+    expect(await client.getEmailPreferences()).toEqual({
+      ...DEFAULT_EMAIL_PREFERENCES,
+      lineCadence: "weekly",
+    });
+    expect(client.getSnapshot().emailPreferences).toMatchObject({
+      lineCadence: "weekly",
+      lineWindow: null,
+    });
+  });
+
+  it("records nothing when both boxes are unticked at sign-in", async () => {
+    const client = makeClient();
+    await client.signIn({
+      penName: "quiet writer",
+      letters: { weekly: false, daily: false },
+    });
+    expect(await client.getEmailPreferences()).toEqual(DEFAULT_EMAIL_PREFERENCES);
+  });
+
+  it("records daily when the daily box is ticked at claim", async () => {
+    const client = makeClient();
+    await client.claimPenName({
+      penName: "daily writer",
+      timezone: "Europe/London",
+      readLanguages: [],
+      acceptTerms: true,
+      ageAttestation: true,
+      turnstileToken: "",
+      letters: { weekly: true, daily: true },
+    });
+    expect(await client.getEmailPreferences()).toMatchObject({
+      lineCadence: "daily",
+    });
+  });
+
   it("round-trips preferences signed in and mirrors them in the snapshot", async () => {
     const client = makeClient();
     await client.signIn({ penName: "letter writer" });

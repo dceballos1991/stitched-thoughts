@@ -1,7 +1,7 @@
 "use client";
 
 // The garden clock (W12): session timer and live word count with
-// rolling digits, mono and faint, beside the controls. The timer is
+// rolling digits, mono, micro and faint, beside the controls. The timer is
 // two NumberFlow values (minutes, seconds padded to two digits); the
 // count is a plain integer. Reduced motion stops the roll. One
 // baseline-aligned row carries digits and labels at the same size, so
@@ -22,7 +22,7 @@ export function GardenClock({
   const { minutes, seconds } = gardenTimerParts(elapsedMs);
   return (
     <span
-      className="inline-flex items-baseline font-mono text-meta leading-meta tabular-nums text-ink-faint"
+      className="inline-flex items-baseline font-mono text-micro leading-micro tabular-nums text-ink-faint"
       aria-label={`${formatGardenTimer(elapsedMs)}, ${words} ${words === 1 ? "word" : "words"}`}
     >
       <span aria-hidden="true" className="inline-flex min-w-garden-clock shrink-0 items-baseline tabular-nums">

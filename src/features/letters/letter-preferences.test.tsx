@@ -76,7 +76,6 @@ function saveButton(): HTMLButtonElement {
 describe("LetterPreferences", () => {
   it("renders the all-off defaults unticked, with no window offered", async () => {
     await renderCentre(prefs());
-    expect(isChecked(checkbox("today's line letter."))).toBe(false);
     expect(isChecked(checkbox("a thread you are in moved."))).toBe(false);
     expect(isChecked(checkbox("you were invited to add a stitch."))).toBe(false);
     expect(isChecked(checkbox("your month, bound."))).toBe(false);
@@ -90,10 +89,23 @@ describe("LetterPreferences", () => {
     expect(document.body.textContent).not.toContain("!");
   });
 
-  it("ticking the line letter takes weekly and demands a chosen window before saving", async () => {
+  it("reflects a weekly letter ticked at signup, window still to choose", async () => {
+    // G1 amended 2026-12-12: the claim recorded weekly with no
+    // window; /me shows it ticked and asks for the window.
+    await renderCentre(prefs({ lineCadence: "weekly" }));
+    expect(isChecked(radio("weekly"))).toBe(true);
+    expect(isChecked(radio("daily"))).toBe(false);
+    expect(isChecked(radio("morning"))).toBe(false);
+    expect(isChecked(radio("evening"))).toBe(false);
+    expect(
+      screen.getByText("choose morning or evening to save the line letter."),
+    ).toBeTruthy();
+  });
+
+  it("choosing weekly for the line letter and demands a chosen window before saving", async () => {
     const { save } = await renderCentre(prefs());
     const user = userEvent.setup();
-    await user.click(checkbox("today's line letter."));
+    await user.click(radio("weekly"));
     expect(isChecked(radio("weekly"))).toBe(true);
     expect(isChecked(radio("morning"))).toBe(false);
     expect(isChecked(radio("evening"))).toBe(false);
@@ -147,7 +159,7 @@ describe("LetterPreferences", () => {
     await user.click(screen.getByRole("button", { name: "pause for a month" }));
     expect(
       screen.getByText(
-        `letters are paused until ${expected}. pausing is not withdrawing consent — your ticks stay as they are.`,
+        `letters are paused until ${expected}. your ticks stay as they are.`,
       ),
     ).toBeTruthy();
     await user.click(saveButton());

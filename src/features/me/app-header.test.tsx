@@ -778,10 +778,15 @@ describe("AppHeader account", () => {
 
     const yourPage = await screen.findByText("your page");
     expect(yourPage.closest("a")?.getAttribute("href")).toBe("/me");
-    /* UXME-31: identity first, then anchors for the /me sections. */
+    /* Identity first: hand mark or initial, pen name, kept-days count. */
     expect(screen.getAllByText("late_ferry").length).toBeGreaterThanOrEqual(2);
-    expect((await screen.findByText("kept days")).closest("a")?.getAttribute("href")).toBe("/me#kept");
-    expect((await screen.findByText("your hand")).closest("a")?.getAttribute("href")).toBe("/me#hand");
+    expect(screen.getByText("no days kept yet.")).toBeTruthy();
+    expect((await screen.findByText("word garden")).closest("a")?.getAttribute("href")).toBe("/garden");
+    expect((await screen.findByText("settings")).closest("a")?.getAttribute("href")).toBe("/settings");
+    /* Nothing else competes: no section jumps remain. */
+    expect(screen.queryByText("kept days")).toBeNull();
+    expect(screen.queryByText("your hand")).toBeNull();
+    expect(screen.queryByText("languages i read")).toBeNull();
     /* W1: sound lives in the header bar, never inside the account
        menu — no sound choices here, and no "sound" heading at all. */
     expect(screen.queryByRole("menuitemradio", { name: "no sound." })).toBeNull();
@@ -974,12 +979,13 @@ describe("AppHeader narrow-width structure", () => {
     expect(screen.getByRole("button", { name: "sound: sound effects." }).textContent).toContain("sound.");
   });
 
-  it("links to the languages section from the account menu", async () => {
-    renderHeader(makeClient(baseState()));
+  it("counts kept days in the account menu header", async () => {
+    renderHeader(
+      makeClient(baseState({ me: makeMe({ keptDates: ["2026-12-10", "2026-12-11"] }) })),
+    );
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "late_ferry" }));
-    const item = await screen.findByText("languages i read");
-    const link = item.closest("a") ?? (item as unknown as HTMLElement).closest("[href]");
-    expect(link?.getAttribute("href")).toBe("/me#languages");
+    expect(await screen.findByText("2 kept days.")).toBeTruthy();
+    expect((await screen.findByText("settings")).closest("a")?.getAttribute("href")).toBe("/settings");
   });
 });

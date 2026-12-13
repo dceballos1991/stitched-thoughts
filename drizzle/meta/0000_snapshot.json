@@ -4119,6 +4119,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "granted_at": {
           "name": "granted_at",
           "type": "timestamp with time zone",
@@ -4230,7 +4236,7 @@
         },
         "email_consents_source_shape": {
           "name": "email_consents_source_shape",
-          "value": "\"email_consents\".\"source\" IN ('claim', 'preference-centre', 'unsubscribe-link', 'one-click')"
+          "value": "\"email_consents\".\"source\" IN ('claim', 'signup', 'preference-centre', 'unsubscribe-link', 'one-click')"
         },
         "email_consents_window_shape": {
           "name": "email_consents_window_shape",

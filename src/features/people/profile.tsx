@@ -185,7 +185,7 @@ export function ProfilePage(props: {
               <>
                 {" · "}
                 <Link
-                  href="/me#hand"
+                  href="/me"
                   className="whitespace-nowrap underline-offset-4 decoration-rule-strong transition-colors duration-calm ease-ink hover:underline"
                 >
                   make your hand mark
