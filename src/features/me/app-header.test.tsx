@@ -153,9 +153,10 @@ describe("AppHeader words left", () => {
     expect(meter.getAttribute("aria-valuemax")).toBe("100");
     expect(meter.getAttribute("aria-valuetext")).toBe("77 words left today");
     expect(meter.textContent).toContain("77");
-    /* R7: the number carries its unit below sm, and the desktop meter
-       carries its caption; tapping the spool explains it (no hover). */
-    expect(screen.getByText("77 words.")).toBeTruthy();
+    /* Below sm the spool shows its number only (one-line wordmark,
+       2026-12-12); the button's name and the popover carry the unit. The
+       desktop meter carries its caption; tapping explains it (no hover). */
+    expect(screen.getByRole("button", { name: /your spool/ }).querySelector("span.sm\\:hidden")?.textContent).toBe("77");
     expect(screen.getByText("words left")).toBeTruthy();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /your spool/ }));
@@ -168,8 +169,7 @@ describe("AppHeader words left", () => {
     const meter = screen.getByRole("meter", { name: "words left today" });
     expect(meter.getAttribute("aria-valuetext")).toBe("1 word left today");
     expect(meter.textContent).toContain("1");
-    expect(screen.getByText("1 word.")).toBeTruthy();
-    expect(screen.queryByText("1 words.")).toBeNull();
+    expect(screen.getByRole("button", { name: "your spool. 1 word left today." })).toBeTruthy();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /your spool/ }));
     expect(await screen.findByText(/1 word left today\. a new spool/)).toBeTruthy();
@@ -182,7 +182,7 @@ describe("AppHeader words left", () => {
     expect(meter.getAttribute("aria-valuetext")).toBe("0 words left today");
     expect(meter.textContent).toContain("0");
     expect(meter.className).toContain("text-ink-faint");
-    expect(screen.getByText("0 words.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "your spool. 0 words left today." })).toBeTruthy();
   });
 
   it("has no write button in the header", () => {
@@ -746,29 +746,38 @@ describe("AppHeader narrow-width structure", () => {
        stop and the tap target (R7 popover). */
     expect(meter.tabIndex).toBe(-1);
     expect(screen.getByRole("button", { name: /your spool/ })).toBeTruthy();
-    /* Below sm the unit rides with the number; at sm+ the meter shows. */
-    expect(screen.getByText("77 words.")).toBeTruthy();
+    /* Below sm the number alone; at sm+ the meter shows. */
+    expect(screen.getByRole("button", { name: /your spool/ }).querySelector("span.sm\\:hidden")?.textContent).toBe("77");
     expect(meter.className).toContain("hidden");
     expect(meter.className).toContain("sm:flex");
-    /* The header mirrors the column's left padding at every width, so
-       the wordmark shares the text edge with the threads below. */
+    /* From xs (360px) the header mirrors the column's left padding so
+       the wordmark shares the text edge with the threads below; under
+       360px it insets less so the one-line wordmark fits. */
     const bar = screen.getByText("Stitched Thoughts").parentElement;
-    expect(bar?.className).toContain("pl-10");
+    expect(bar?.className).toContain("pl-5");
+    expect(bar?.className).toContain("xs:pl-10");
     expect(bar?.className).toContain("sm:pl-12");
     expect(bar?.className).toContain("wide:pl-6");
     /* Signed in at 320px the right padding steps down so the account
        button keeps breathing room instead of touching the edge (flows#7). */
     expect(bar?.className).toContain("pr-1");
     expect(bar?.className).toContain("sm:pr-6");
-    /* R8: the wordmark holds text-ui below sm (never meta size) and
-       title size from sm up. */
+    /* The wordmark is always one line; it holds text-ui below sm
+       (never meta size) and title size from sm up. */
     const wordmark = screen.getByText("Stitched Thoughts");
+    expect(wordmark.className).toContain("whitespace-nowrap");
+    expect(wordmark.className).not.toContain("flex-wrap");
     expect(wordmark.className).toContain("text-ui");
     expect(wordmark.className).not.toContain("text-meta");
     expect(wordmark.className).toContain("sm:text-title");
-    /* UXME-30: the pen name itself rides in the trigger at every width. */
+    /* The trigger is named by the pen name at every width; the name
+       shows from sm, an account mark below it. */
     const accountTrigger = screen.getByRole("button", { name: "late_ferry" });
-    expect(accountTrigger.textContent).toContain("late_ferry");
+    const nameLabel = accountTrigger.querySelector("span");
+    expect(nameLabel?.textContent).toBe("late_ferry");
+    expect(nameLabel?.className).toContain("hidden");
+    expect(nameLabel?.className).toContain("sm:inline");
+    expect(accountTrigger.querySelector("svg")?.getAttribute("class")).toContain("sm:hidden");
     /* The sound control sits in the header bar at every width,
        signed in or out (W1): icon only below sm, short label at sm. */
     const soundButton = screen.getByRole("button", { name: "sound: no sound." });

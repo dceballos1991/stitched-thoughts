@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell } from "lucide-react";
+import { Bell, CircleUserRound } from "lucide-react";
 import { useClient, useNotificationsPage, useStitched } from "@/data/provider";
 import { SPOOL_WORDS, keptToday, threadColors, visibleStitches, wordsLeftToday } from "@/domain/rules";
 import type { Me, Notification, Stitch, Thread } from "@/domain/types";
@@ -235,7 +235,7 @@ function SpoolMeter({ wordsLeft }: { wordsLeft: number }): ReactNode {
             className="min-h-11 shrink-0 px-1 hover:no-underline focus-visible:-outline-offset-2"
           >
             <span className="font-mono text-micro tracking-normal text-ink sm:hidden">
-              {`${wordsLeft} ${unit}.`}
+              {`${wordsLeft}`}
             </span>
             <Meter
               value={wordsLeft}
@@ -414,13 +414,14 @@ export function AppHeader(): ReactNode {
       {/* Below sm the right padding steps down (flows#7): signed in, the
           cluster otherwise runs flush to the 320px edge with no breathing
           room; at sm and up the header keeps its full padding. */}
-      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-0 pl-10 pr-1 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
-        {/* Below sm the wordmark wraps to two stacked lines at the same
-            text-ui size (R8) instead of shrinking or pushing the
-            signed-in cluster off a 320px header (UXME-30). */}
+      <div className="mx-auto flex h-14 w-full max-w-column items-center justify-between gap-1 pl-5 pr-1 xs:pl-10 sm:gap-4 sm:pl-12 sm:pr-6 wide:pl-6">
+        {/* The wordmark is always one line (founder, 2026-12-12; replaces
+            R8's two-line wrap). Below sm the cluster makes room instead:
+            the spool shows its number only and the pen name becomes an
+            account mark. */}
         <Link
           href="/"
-          className="flex min-h-11 max-w-16 flex-wrap items-center font-serif text-ui text-ink focus-visible:-outline-offset-2 sm:max-w-none sm:flex-nowrap sm:whitespace-nowrap sm:text-title"
+          className="flex min-h-11 shrink-0 items-center whitespace-nowrap font-serif text-ui text-ink focus-visible:-outline-offset-2 sm:text-title"
         >
           Stitched Thoughts
         </Link>
@@ -464,7 +465,8 @@ export function AppHeader(): ReactNode {
                 }}
               >
                 <MenuTrigger variant="quiet" aria-label={me.penName} className="min-h-11 min-w-8 shrink-0 px-0.5 pointer-coarse:min-w-11 focus-visible:-outline-offset-2 sm:min-w-11 sm:px-2">
-                  <span className="max-w-12 truncate sm:max-w-32">{me.penName}</span>
+                  <CircleUserRound aria-hidden="true" className="size-4 sm:hidden" />
+                  <span className="hidden max-w-32 truncate sm:inline">{me.penName}</span>
                 </MenuTrigger>
                 <MenuContent align="end" sideOffset={8}>
                   <div className="px-2 pb-1 pt-1.5 font-mono text-micro text-ink-faint">{me.penName}</div>
