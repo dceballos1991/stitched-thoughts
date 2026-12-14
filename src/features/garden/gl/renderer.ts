@@ -42,6 +42,9 @@ export type GardenFrame = {
   /** sheet size in css px (gust extent) */
   sheetW: number;
   sheetH: number;
+  /** visible band in canvas css px (scissor for clear+draw); absent = full canvas */
+  viewTop?: number;
+  viewBottom?: number;
   /** css ink token value (parsed to RGB for the GL backend) */
   ink: string;
   palette: GardenPalette;
@@ -319,9 +322,21 @@ function cacheFor(
   return entry;
 }
 
+/**
+ * Tessellation size bucket (css px quantum). Coarse on purpose: the
+ * shader rescales by unitPx/bucket exactly, and maturation drifts
+ * unitPx ~16% over a minute — fine buckets rebuilt every plant's
+ * geometry (and re-uploaded every buffer) every few seconds.
+ */
+export const UNIT_BUCKET_PX = 12;
+
+export function unitBucketFor(unitPx: number): number {
+  return Math.max(UNIT_BUCKET_PX, Math.round(unitPx / UNIT_BUCKET_PX) * UNIT_BUCKET_PX);
+}
+
 function plantKey(plant: ScenePlant, frame: GardenFrame, unitBucketPx: number): string {
   const p = plant.placement;
-  const unitBucket = Math.round(unitBucketPx / 4);
+  const unitBucket = unitBucketPx;
   const squashBucket = Math.round(p.squashX * 20);
   const stretchBucket = Math.round(p.stretchY * 20);
   const fadeBucket = Math.round(p.fadeTop * 20);
@@ -506,7 +521,7 @@ class WebGlGardenRenderer implements GardenRenderer {
     let indexCount = 0;
     const entries: CacheEntry[] = [];
     for (const plant of capped) {
-      const unitBucketPx = Math.max(4, Math.round(plant.placement.unitPx / 4) * 4);
+      const unitBucketPx = unitBucketFor(plant.placement.unitPx);
       const entry = cacheFor(plant, frame, unitBucketPx, plantKey(plant, frame, unitBucketPx));
       entries.push(entry);
       vertCount += entry.vertices.length / STRIDE;
@@ -553,7 +568,7 @@ class WebGlGardenRenderer implements GardenRenderer {
     const capped = plants.slice(0, MAX_GL_PLANTS);
     const signature = capped
       .map((plant) => {
-        const unitBucketPx = Math.max(4, Math.round(plant.placement.unitPx / 4) * 4);
+        const unitBucketPx = unitBucketFor(plant.placement.unitPx);
         return plantKey(plant, frame, unitBucketPx);
       })
       .join(";");
@@ -561,9 +576,25 @@ class WebGlGardenRenderer implements GardenRenderer {
       this.rebuild(capped, frame);
       this.builtSignature = signature;
     }
+    // Visible-band scissor (garden-gl perf): the sheet canvas can be
+    // thousands of px tall; clearing and rasterising only the band
+    // in view keeps software-GL fill off the frame budget.
+    const banded = frame.viewTop !== undefined && frame.viewBottom !== undefined;
+    if (banded) {
+      const top = Math.max(0, Math.min(this.cssH, frame.viewTop as number));
+      const bot = Math.max(top, Math.min(this.cssH, frame.viewBottom as number));
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(
+        0,
+        Math.round((this.cssH - bot) * this.dpr),
+        Math.max(1, Math.round(this.cssW * this.dpr)),
+        Math.max(1, Math.round((bot - top) * this.dpr)),
+      );
+    }
     if (this.indexCount === 0) {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
+      if (banded) gl.disable(gl.SCISSOR_TEST);
       return;
     }
     // per-plant uniforms for this frame (roots, growth, opening, scale)
@@ -622,6 +653,7 @@ class WebGlGardenRenderer implements GardenRenderer {
     const inkLoc = gl.getUniformLocation(this.program, "uInk");
     if (inkLoc !== null) gl.uniform3f(inkLoc, this.inkRgb[0], this.inkRgb[1], this.inkRgb[2]);
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+    if (banded) gl.disable(gl.SCISSOR_TEST);
   }
 
   destroy(): void {

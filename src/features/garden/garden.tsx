@@ -1253,6 +1253,8 @@ export function Garden() {
       motion: !reducedRef.current,
       sheetW: geom.w,
       sheetH: geom.h,
+      viewTop: visibleTop,
+      viewBottom: visibleBottom,
       ink: palette.ink,
       palette,
       geom,
