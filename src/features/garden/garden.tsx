@@ -813,28 +813,28 @@ export function Garden() {
       if (vineKeyRef.current === vkey) {
         return;
       }
-      let canvas = vineCanvasRef.current;
-      if (canvas === null) {
-        canvas = document.createElement("canvas");
-        vineCanvasRef.current = canvas;
-      }
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
       const vines = planVines(layout);
       if (vines.length === 0) {
+        // No vines left (cleared sheet, deleted words): drop the cache so
+        // the blit draws nothing, instead of the last vines forever.
+        vineCanvasRef.current = null;
         vineKeyRef.current = vkey;
         return;
       }
+      // Build into a fresh canvas and swap it in when every vine is
+      // drawn: the old strips keep showing meanwhile (no flicker) and
+      // nothing is ever painted over stale ink (which darkened vines).
+      const canvas = document.createElement("canvas");
+      canvas.width = targetW;
+      canvas.height = targetH;
       vineIdleRef.current = true;
       const words =
         textRef.current.trim() === "" ? 0 : textRef.current.trim().split(/\s+/).length;
       let index = 0;
       const step = () => {
-        const c = vineCanvasRef.current;
-        const wctx = c?.getContext("2d") ?? null;
-        if (c === null || wctx === null || c.width !== targetW) {
+        const c = canvas;
+        const wctx = c.getContext("2d");
+        if (wctx === null) {
           vineIdleRef.current = false;
           return;
         }
@@ -852,6 +852,7 @@ export function Garden() {
           scheduleIdle(step);
         } else {
           vineIdleRef.current = false;
+          vineCanvasRef.current = canvas;
           vineKeyRef.current = vkey;
         }
       };
