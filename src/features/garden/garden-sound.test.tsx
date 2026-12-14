@@ -6,6 +6,8 @@ import {
   GARDEN_DUCK_RELEASE_MS,
   GARDEN_SEED_GUST,
   GARDEN_WIND_IDLE_MS,
+  GARDEN_WITHER_GUST,
+  GARDEN_WITHER_MIN_MS,
   isFastGardenTyping,
   speciesForPlant,
   useGardenSound,
@@ -41,6 +43,7 @@ describe("useGardenSound", () => {
       result.current.onPlantsPlanted([{ kind: "grass", seed: 7 }]);
       result.current.onBudsOpened([{ seed: 5 }]);
       result.current.onSeedsReleased();
+      result.current.onWithered([{ seed: 5 }]);
     });
     expect(fake.gardenCalls).toEqual([]);
   });
@@ -75,6 +78,30 @@ describe("useGardenSound", () => {
       { method: "enterGarden", args: [] },
       { method: "bloom", args: [5] },
     ]);
+  });
+
+  it("rustles once softly per wither batch, rate-limited, and never for an empty one", () => {
+    vi.useFakeTimers();
+    const fake = makeFakeSound();
+    const { result } = renderGardenSound(fake);
+    act(() => {
+      result.current.onWithered([]);
+      result.current.onWithered([{ seed: 5 }, { seed: 6 }]);
+      result.current.onWithered([{ seed: 7 }]);
+    });
+    expect(fake.gardenCalls).toEqual([
+      { method: "enterGarden", args: [] },
+      { method: "gust", args: [GARDEN_WITHER_GUST] },
+    ]);
+    act(() => {
+      vi.advanceTimersByTime(GARDEN_WITHER_MIN_MS + 1);
+      result.current.onWithered([{ seed: 9 }]);
+    });
+    expect(fake.gardenCalls.filter((call) => call.method === "gust")).toEqual([
+      { method: "gust", args: [GARDEN_WITHER_GUST] },
+      { method: "gust", args: [GARDEN_WITHER_GUST] },
+    ]);
+    expect(GARDEN_WITHER_GUST).toBeLessThan(GARDEN_SEED_GUST);
   });
 
   it("puffs the seeds and stirs a gust when seeds drift", () => {

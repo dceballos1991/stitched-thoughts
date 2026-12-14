@@ -8,9 +8,12 @@ import {
   type DriftSeed,
   type GardenGeom,
 } from "./draw";
+import { wordFeatures } from "./grow/p8-border";
 import {
+  cleanWordKey,
   firstLineAt,
   growDurationMs,
+  isStarterPlant,
   matureNearestPlant,
   maturationOf,
   mulberry32,
@@ -18,14 +21,22 @@ import {
   narrowClusterSide,
   narrowKind,
   narrowMarginOpen,
+  partitionPlantsBySurvival,
   plantForNewline,
   plantForPunct,
   plantForWord,
+  plantSurvives,
   plantsForParagraphGap,
   plantsForPaste,
   sanitizePlants,
   seedFromString,
   starterPlants,
+  survivingPlantsForStorage,
+  witherDroopOf,
+  witherDurationMs,
+  witherFadeOf,
+  witherFinished,
+  wordCountsInText,
   type Plant,
 } from "./plants";
 
@@ -434,5 +445,126 @@ describe("word garden growth", () => {
       expect(marginHeadLean(makePlant({ side: "left", kind: "stone", seed }), narrowGeom, 6, h)).toBe(0);
       expect(marginHeadLean(makePlant({ side: "ground", kind: "seedhead", seed }), narrowGeom, 6, h)).toBe(0);
     }
+  });
+});
+
+describe("garden-wither survival", () => {
+  const willow0 = () => makePlant({ id: "w0", word: "willow", occurrence: 0 });
+  const willow1 = () => makePlant({ id: "w1", word: "willow", occurrence: 1 });
+
+  it("keys words by the same clean normalisation planting uses", () => {
+    for (const token of ["Willow", "willow.", "WILLOW!", "yesterday's", "well-known", "—", "123", "ask?"]) {
+      expect(cleanWordKey(token)).toBe(wordFeatures(token).clean);
+    }
+    const counts = wordCountsInText("Willow willow. WILLOW! river\nwillow");
+    expect(counts.get("willow")).toBe(4);
+    expect(counts.get("river")).toBe(1);
+    expect(wordCountsInText("").size).toBe(0);
+    expect(wordCountsInText("— … 42").size).toBe(0);
+  });
+
+  it("keeps the first plant of a repeated pair and withers the second when one copy goes", () => {
+    const pair = [willow0(), willow1()];
+    const both = partitionPlantsBySurvival(pair, wordCountsInText("willow willow"));
+    expect(both.kept.map((p) => p.id)).toEqual(["w0", "w1"]);
+    expect(both.doomed).toEqual([]);
+    const oneLeft = partitionPlantsBySurvival(pair, wordCountsInText("willow"));
+    expect(oneLeft.kept.map((p) => p.id)).toEqual(["w0"]);
+    expect(oneLeft.doomed.map((p) => p.id)).toEqual(["w1"]);
+    // case and trailing punctuation do not change the count
+    const punctLeft = partitionPlantsBySurvival(pair, wordCountsInText("Willow."));
+    expect(punctLeft.kept.map((p) => p.id)).toEqual(["w0"]);
+    expect(punctLeft.doomed.map((p) => p.id)).toEqual(["w1"]);
+  });
+
+  it("withers every plant of a word when all copies are deleted", () => {
+    const plants = [willow0(), willow1(), makePlant({ id: "r0", word: "river", occurrence: 0 })];
+    const { kept, doomed } = partitionPlantsBySurvival(plants, wordCountsInText("river"));
+    expect(kept.map((p) => p.id)).toEqual(["r0"]);
+    expect(doomed.map((p) => p.id)).toEqual(["w0", "w1"]);
+    const cleared = partitionPlantsBySurvival(plants, wordCountsInText(""));
+    expect(cleared.kept).toEqual([]);
+    expect(cleared.doomed).toHaveLength(3);
+  });
+
+  it("never withers the three starters, worded or not", () => {
+    const starters = starterPlants(1000);
+    expect(starters.every(isStarterPlant)).toBe(true);
+    // two starters carry words ("quietly", "rain") that need not
+    // appear in the text; the stone carries none. All three stay.
+    for (const text of ["", "some other words entirely"]) {
+      const { kept, doomed } = partitionPlantsBySurvival(starters, wordCountsInText(text));
+      expect(kept).toHaveLength(3);
+      expect(doomed).toEqual([]);
+    }
+    expect(plantSurvives(makePlant({ id: "jungle-1" }), wordCountsInText(""))).toBe(true);
+    // a worded plant with no recorded occurrence reads as the first
+    expect(plantSurvives(makePlant({ id: "p", word: "willow" }), wordCountsInText("willow"))).toBe(true);
+    expect(plantSurvives(makePlant({ id: "p", word: "willow" }), wordCountsInText(""))).toBe(false);
+  });
+
+  it("leaves plants already withering out of the partition", () => {
+    const dying = { ...willow1(), witherStartAt: 1000, witherDurationMs: 2000 };
+    const { kept, doomed } = partitionPlantsBySurvival([willow0(), dying], wordCountsInText("willow"));
+    expect(kept.map((p) => p.id)).toEqual(["w0"]);
+    expect(doomed).toEqual([]);
+  });
+
+  it("restores an undo by planting anew at the freed occurrence", () => {
+    // willow typed twice, second copy deleted: occ1 withers away.
+    const afterDelete = [willow0()];
+    // undo brings the second copy back; the garden plants anew, and
+    // the new plant's occurrence is the living count of the word.
+    const living = afterDelete.filter((p) => cleanWordKey(p.word ?? "") === "willow").length;
+    const replanted = makePlant({ id: "w1-new", word: "willow", occurrence: living });
+    const garden = [...afterDelete, replanted];
+    const { kept, doomed } = partitionPlantsBySurvival(garden, wordCountsInText("willow willow"));
+    expect(doomed).toEqual([]);
+    expect(kept.map((p) => p.id).sort()).toEqual(["w0", "w1-new"]);
+    // and deleting the copy again withers the replant, not the first
+    const again = partitionPlantsBySurvival(garden, wordCountsInText("willow"));
+    expect(again.doomed.map((p) => p.id)).toEqual(["w1-new"]);
+  });
+
+  it("stores only surviving plants, never a plant mid-wither", () => {
+    const dying = { ...willow1(), witherStartAt: 1000, witherDurationMs: 2000 };
+    const starters = starterPlants(0);
+    const stored = survivingPlantsForStorage(
+      [willow0(), dying, makePlant({ id: "gone", word: "river", occurrence: 0 }), ...starters],
+      "willow river",
+    );
+    // river's plant is stored here because the text still holds
+    // "river"; drop it from the text and it leaves storage too
+    expect(stored.map((p) => p.id)).toContain("gone");
+    expect(stored.some((p) => p.id === "w1")).toBe(false);
+    const stored2 = survivingPlantsForStorage(
+      [willow0(), makePlant({ id: "gone", word: "river", occurrence: 0 }), ...starters],
+      "willow",
+    );
+    expect(stored2.map((p) => p.id)).toEqual(["w0", ...starters.map((p) => p.id)]);
+  });
+
+  it("runs the wither clock over 1.8–2.6 s, seeded, fade before droop", () => {
+    for (let seed = 0; seed < 500; seed += 1) {
+      const duration = witherDurationMs(seed * 7919);
+      expect(duration).toBeGreaterThanOrEqual(1800);
+      expect(duration).toBeLessThanOrEqual(2600);
+    }
+    const plant = {
+      ...willow0(),
+      seed: 42,
+      witherStartAt: 1000,
+      witherDurationMs: witherDurationMs(42),
+      witherDroopStartAt: 1200,
+    };
+    expect(witherFadeOf(plant, 1000)).toBe(0);
+    expect(witherFadeOf(plant, 1000 + plant.witherDurationMs)).toBe(1);
+    expect(witherFinished(plant, 1000 + plant.witherDurationMs)).toBe(true);
+    expect(witherFinished(plant, 1000 + plant.witherDurationMs - 1)).toBe(false);
+    // droop waits for its own start; fade-only plants never droop
+    expect(witherDroopOf(plant, 1100)).toBe(0);
+    expect(witherDroopOf(plant, 1200 + plant.witherDurationMs)).toBeGreaterThan(0);
+    expect(witherDroopOf({ ...plant, witherDroopStartAt: undefined }, 99999)).toBe(0);
+    expect(witherFadeOf(willow0(), 99999)).toBe(0);
   });
 });

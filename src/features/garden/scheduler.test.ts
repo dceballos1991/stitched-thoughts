@@ -8,7 +8,7 @@ import {
   startGapMs,
   tierBoostFor,
 } from "./plants";
-import { GrowthScheduler, type PlantLookup } from "./scheduler";
+import { GrowthScheduler, WitherScheduler, witherCapForWidth, type PlantLookup } from "./scheduler";
 
 function makePlant(overrides: Partial<Plant> & { id: string }): Plant {
   return {
@@ -384,5 +384,88 @@ describe("growth scheduler", () => {
     expect(stalls / samples).toBeLessThan(0.05);
     // and no single frame leaps (the old at-target shrink-back was 0.12).
     expect(maxJump).toBeLessThan(0.04);
+  });
+});
+
+describe("wither scheduler (garden-wither)", () => {
+  it("caps simultaneous droops at the width cap; the rest fade together", () => {
+    const plants = Array.from({ length: 40 }, (_, i) =>
+      makePlant({ id: `w${i}`, seed: 5000 + i * 7919 }),
+    );
+    const scheduler = new WitherScheduler({ maxConcurrent: witherCapForWidth(390) });
+    const lookup = world(plants);
+    scheduler.enqueueBatch(plants, 1000);
+    // every plant starts fading at once, droop or not
+    for (const plant of plants) {
+      expect(plant.witherStartAt).toBe(1000);
+      expect(plant.witherDurationMs).toBeGreaterThanOrEqual(1800);
+      expect(plant.witherDurationMs).toBeLessThanOrEqual(2600);
+    }
+    let maxActive = 0;
+    const started: string[] = [];
+    for (let now = 1000; now <= 6000; now += 16) {
+      started.push(...scheduler.tick(now, lookup).started);
+      maxActive = Math.max(maxActive, scheduler.activeCount);
+      expect(scheduler.activeCount).toBeLessThanOrEqual(witherCapForWidth(390));
+    }
+    expect(maxActive).toBe(witherCapForWidth(390));
+    // the cap binds simultaneously, not in total: later waves may
+    // droop as slots free, but most of the batch faded in place
+    // while waiting and left the queue unpromoted
+    const drooping = plants.filter((plant) => plant.witherDroopStartAt !== undefined);
+    expect(drooping).toHaveLength(started.length);
+    expect(drooping.length).toBeLessThan(plants.length);
+    expect(drooping.length).toBeGreaterThanOrEqual(witherCapForWidth(390));
+    expect(plants.every((plant) => plant.witherDroopStartAt === undefined || plant.witherStartAt === 1000)).toBe(true);
+  });
+
+  it("staggers droop starts and frees slots as droops finish", () => {
+    const plants = Array.from({ length: 6 }, (_, i) =>
+      makePlant({ id: `w${i}`, seed: 900 + i * 104729 }),
+    );
+    const scheduler = new WitherScheduler({ maxConcurrent: 2 });
+    const lookup = world(plants);
+    scheduler.enqueueBatch(plants, 0);
+    const starts: Array<{ at: number; id: string }> = [];
+    for (let now = 0; now <= 20_000; now += 10) {
+      for (const id of scheduler.tick(now, lookup).started) {
+        starts.push({ at: now, id });
+      }
+    }
+    expect(starts.length).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < starts.length; i += 1) {
+      const prev = starts[i - 1] as { at: number; id: string };
+      const curr = starts[i] as { at: number; id: string };
+      expect(curr.at).toBeGreaterThan(prev.at);
+    }
+    // the second start waits out the second plant's stagger gap
+    // (within one 10 ms tick step), like growth starts
+    const second = plants.find((p) => p.id === (starts[1] as { id: string }).id) as Plant;
+    const firstAt = (starts[0] as { at: number }).at;
+    const secondAt = (starts[1] as { at: number }).at;
+    expect(secondAt - firstAt).toBeGreaterThanOrEqual(startGapMs(second.seed) - 10);
+    expect(scheduler.hasWork()).toBe(false);
+  });
+
+  it("ignores plants already withering and forgets removed ones", () => {
+    const plant = makePlant({ id: "w", seed: 77 });
+    const scheduler = new WitherScheduler({ maxConcurrent: 2 });
+    const lookup = world([plant]);
+    scheduler.enqueue(plant, 1000);
+    scheduler.enqueue(plant, 2000);
+    expect(plant.witherStartAt).toBe(1000);
+    expect(scheduler.queueLength).toBe(1);
+    scheduler.drop("w");
+    expect(scheduler.queueLength).toBe(0);
+    scheduler.enqueue(plant, 3000);
+    expect(plant.witherStartAt).toBe(1000);
+    scheduler.tick(4000, () => undefined);
+    expect(scheduler.activeCount).toBe(0);
+    expect(scheduler.queueLength).toBe(0);
+  });
+
+  it("matches the growth width caps", () => {
+    expect(witherCapForWidth(390)).toBe(4);
+    expect(witherCapForWidth(1280)).toBe(5);
   });
 });

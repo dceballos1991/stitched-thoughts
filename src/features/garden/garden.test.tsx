@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSoundProvider, makeFakeSound } from "@/test/fake-sound";
@@ -65,6 +65,43 @@ function renderGarden() {
     </FakeSoundProvider>,
   );
   return { sound, ...result };
+}
+
+function storedPlant(overrides: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: "p0",
+    kind: "grass",
+    side: "left",
+    line: 0,
+    frac: 0.5,
+    fracX: 0.4,
+    tier: 1,
+    seed: 42,
+    accent: false,
+    openedAt: null,
+    bornAt: 0,
+    ...overrides,
+  };
+}
+
+function seedStoredGarden(text: string, plants: Record<string, unknown>[]): void {
+  localStorage.setItem("st-garden", JSON.stringify({ text, plants }));
+}
+
+function storedGarden(): { text: string; plants: Array<{ id: string }> } {
+  const raw = localStorage.getItem("st-garden");
+  if (raw === null) {
+    return { text: "", plants: [] };
+  }
+  return JSON.parse(raw) as { text: string; plants: Array<{ id: string }> };
+}
+
+function storedIds(): string[] {
+  return storedGarden().plants.map((plant) => plant.id);
+}
+
+function storedText(): string {
+  return storedGarden().text;
 }
 
 async function readyTextarea(): Promise<HTMLTextAreaElement> {
@@ -137,6 +174,53 @@ describe("word garden", () => {
     expect(clock.className).toContain("items-baseline");
     expect(clock.className).toContain("tabular-nums");
     expect(clock.className).toContain("text-micro");
+  }, 15000);
+
+  it("withers the second plant of a repeated word when one copy is deleted", async () => {
+    seedStoredGarden("willow willow ", [
+      storedPlant({ id: "w0", word: "willow", occurrence: 0 }),
+      storedPlant({ id: "w1", word: "willow", occurrence: 1 }),
+    ]);
+    renderGarden();
+    const area = await readyTextarea();
+    expect(area.value).toBe("willow willow ");
+    fireEvent.input(area, { target: { value: "willow " } });
+    // the withering plant leaves storage at once; the survivor stays
+    await waitFor(
+      () => {
+        expect(storedIds()).toEqual(["w0"]);
+        expect(storedText()).toBe("willow ");
+      },
+      { timeout: 5000 },
+    );
+  }, 15000);
+
+  it("withers every word plant on clear-all and keeps only the starters", async () => {
+    seedStoredGarden("thunderstorm ", [
+      storedPlant({ id: "starter-grass", kind: "grass", side: "ground", word: "quietly" }),
+      storedPlant({ id: "t0", kind: "seedhead", word: "thunderstorm", occurrence: 0 }),
+    ]);
+    renderGarden();
+    const area = await readyTextarea();
+    await userEvent.clear(area);
+    await waitFor(
+      () => {
+        expect(storedIds()).toEqual(["starter-grass"]);
+        expect(storedText()).toBe("");
+      },
+      { timeout: 5000 },
+    );
+  }, 15000);
+
+  it("prunes stored plants the restored text no longer holds on reload", async () => {
+    seedStoredGarden("willow ", [
+      storedPlant({ id: "w0", word: "willow", occurrence: 0 }),
+      storedPlant({ id: "w1", word: "willow", occurrence: 1 }),
+      storedPlant({ id: "r0", word: "river", occurrence: 0 }),
+    ]);
+    renderGarden();
+    await readyTextarea();
+    await waitFor(() => expect(storedIds()).toEqual(["w0"]), { timeout: 5000 });
   }, 15000);
 
   it("does not roll digits under reduced motion", async () => {
