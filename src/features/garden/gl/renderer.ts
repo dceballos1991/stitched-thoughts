@@ -66,6 +66,15 @@ export interface GardenRenderer {
 
 export const MAX_GL_PLANTS = 1024;
 
+/**
+ * Shader clock wrap (ms). uTimeMs is a float32 uniform: epoch ms
+ * (~1.8e12) quantise to ~262 s steps there, which froze breathing
+ * solid. Wrapping at 110 s (10 gust cycles of 11 s, so cycle parity
+ * and the gust sweep survive) keeps full float precision; the wrap
+ * lands at gust strength 0, so no visible jump.
+ */
+export const TIME_WRAP_MS = 110_000;
+
 const VERTEX_SHADER = /* glsl */ `#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aPos;
@@ -629,7 +638,7 @@ class WebGlGardenRenderer implements GardenRenderer {
       if (loc !== null) gl.uniform2f(loc, x, y);
     };
     uniform2f("uCanvasPx", Math.max(1, this.cssW), Math.max(1, this.cssH));
-    uniform1f("uTimeMs", frame.motion ? frame.timeMs : 0);
+    uniform1f("uTimeMs", frame.motion ? frame.timeMs % TIME_WRAP_MS : 0);
     uniform1f("uMotion", frame.motion ? 1 : 0);
     uniform2f("uSheetPx", Math.max(1, frame.sheetW), Math.max(1, frame.sheetH));
     uniform1f("uDpr", this.dpr);
