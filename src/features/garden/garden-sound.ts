@@ -71,7 +71,13 @@ export interface GardenSoundHandlers {
   onGrow(plant: { species?: string; kind: string; seed: number }): void;
   onBudsOpened(buds: readonly { seed: number }[]): void;
   onSeedsReleased(): void;
+  onWithered(plants: readonly { seed: number }[]): void;
 }
+
+/** Quietest gap between wither rustles, ms: one soft swell per batch. */
+export const GARDEN_WITHER_MIN_MS = 3000;
+/** Breeze swell a wither batch earns: a dry-leaf whisper, well under seeds. */
+export const GARDEN_WITHER_GUST = 0.22;
 
 export function useGardenSound(): GardenSoundHandlers {
   const sound = useSoundOptional();
@@ -88,6 +94,7 @@ export function useGardenSound(): GardenSoundHandlers {
   const duckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const baselineRef = useRef<string | null>(null);
   const pendingKeyAtRef = useRef<number | null>(null);
+  const lastWitherAtRef = useRef<number | null>(null);
 
   const live = useCallback((): SoundApi | null => {
     const api = soundRef.current;
@@ -273,6 +280,28 @@ export function useGardenSound(): GardenSoundHandlers {
     api.garden.gust(GARDEN_SEED_GUST);
   }, [live]);
 
+  /* A wither batch (deleted words): one soft dry-leaf swell for the
+     whole batch, rate-limited here so a deletion spree stays a
+     whisper, never a rustle per plant. */
+  const onWithered = useCallback(
+    (plants: readonly { seed: number }[]): void => {
+      if (plants.length === 0) {
+        return;
+      }
+      const api = live();
+      if (api === null) {
+        return;
+      }
+      const now = Date.now();
+      if (lastWitherAtRef.current !== null && now - lastWitherAtRef.current < GARDEN_WITHER_MIN_MS) {
+        return;
+      }
+      lastWitherAtRef.current = now;
+      api.garden.gust(GARDEN_WITHER_GUST);
+    },
+    [live],
+  );
+
   /* Garden mode (garden-sound3): entering rests the page music in the
      engine; leaving brings it back. Entered once, the first time the
      setting is on while mounted, so an off-by-default visit stays
@@ -315,7 +344,8 @@ export function useGardenSound(): GardenSoundHandlers {
       onGrow,
       onBudsOpened,
       onSeedsReleased,
+      onWithered,
     }),
-    [wake, onKeyDown, onInput, onPlantsPlanted, onGrow, onBudsOpened, onSeedsReleased],
+    [wake, onKeyDown, onInput, onPlantsPlanted, onGrow, onBudsOpened, onSeedsReleased, onWithered],
   );
 }

@@ -7,10 +7,13 @@
 // small variants that still grow alongside the lines in view.
 import {
   growDurationMs,
+  isWithering,
   maturationBucket,
   maturationOf,
   mulberry32,
   seedFromString,
+  witherDroopOf,
+  witherFadeOf,
   type Plant,
 } from "./plants";
 import {
@@ -249,6 +252,17 @@ function easeInOutCubic(p: number): number {
 export function easeSegment(p: number): number {
   const c = clamp01(p);
   return 0.65 * c + 0.35 * easeInOutCubic(c);
+}
+
+/**
+ * Ink retained while withering (garden-wither): full ink for the
+ * first stretch while the plant droops, then an eased fade to
+ * nothing. Shared by the 2D brush and the GL fragment path (mirrored
+ * in the vertex shader's alpha).
+ */
+export function witherAlphaOf(fade: number): number {
+  const t = clamp01((fade - 0.3) / 0.7);
+  return 1 - t * t * (3 - 2 * t);
 }
 
 /** easeOutBack: rises past 1 near the end, then settles (stem tip overshoot). */
@@ -1569,6 +1583,10 @@ export type PlantPlacement = {
   /** full rest height in px (grown.height * unitPx * stretchY) */
   fullH: number;
   growth: number;
+  /** wither fade progress 0..1 at placement (0 = living) */
+  witherFade: number;
+  /** wither droop progress 0..1 at placement (0 = fade-only or living) */
+  witherDroop: number;
   matureBucket: number;
   mature: boolean;
   hasWord: boolean;
@@ -1848,6 +1866,8 @@ export function placePlant(
     rootLen,
     fullH,
     growth,
+    witherFade: witherFadeOf(plant, now),
+    witherDroop: witherDroopOf(plant, now),
     matureBucket,
     mature,
     hasWord,
@@ -1878,10 +1898,44 @@ export function drawPlant(
 ): void {
   const lookObj = lookById(look);
   const lookId = lookIdOf(look);
+  // Withering (garden-wither): the Canvas2D approximation of the GL
+  // droop — an eased extra sway that tips the plant over about its
+  // base (seeded direction) under the same fade the shader applies.
+  const witherFade = witherFadeOf(plant, now);
+  const witherDroop = witherDroopOf(plant, now);
+  const witherAlpha = witherFade > 0 ? witherAlphaOf(witherFade) : 1;
   if (plant.kind === "stone" || plant.kind === "pebbles") {
-    drawLegacyPlant(ctx, palette, plant, geom, now, forceOpen);
+    if (witherAlpha < 1) {
+      ctx.save();
+      ctx.globalAlpha *= witherAlpha;
+      drawLegacyPlant(ctx, palette, plant, geom, now, forceOpen);
+      ctx.restore();
+    } else {
+      drawLegacyPlant(ctx, palette, plant, geom, now, forceOpen);
+    }
     return;
   }
+  if (witherAlpha < 1) {
+    ctx.save();
+    ctx.globalAlpha *= witherAlpha;
+    drawPlantWither(ctx, palette, plant, geom, now, forceOpen, lookObj, lookId, witherDroop);
+    ctx.restore();
+    return;
+  }
+  drawPlantWither(ctx, palette, plant, geom, now, forceOpen, lookObj, lookId, witherDroop);
+}
+
+function drawPlantWither(
+  ctx: CanvasRenderingContext2D,
+  palette: GardenPalette,
+  plant: Plant,
+  geom: GardenGeom,
+  now: number,
+  forceOpen: boolean,
+  lookObj: GardenLook,
+  lookId: GardenLookId,
+  witherDroop: number,
+): void {
   const placed = placePlant(plant, geom, now, forceOpen);
   if (placed === null) {
     return;
@@ -1919,6 +1973,12 @@ export function drawPlant(
   const gust = still ? 0 : gustStrengthAt(drawX, placed.baseY, geom.w, geom.h, now);
   const gustBend = still ? 0 : gust * 0.05 * gustDirection(now);
   const gustPx = still ? 0 : gust * fullH * 0.16 * gustDirection(now);
+  // Wither droop (2D approximation): tip over about the base along a
+  // seeded direction as the droop eases in; living motion stills.
+  const droopEase = witherDroop * witherDroop * (3 - 2 * witherDroop);
+  const droopSway = (plant.seed % 2 === 0 ? 1 : -1) * droopEase * 1.35;
+  const totalSway = sway * (1 - droopEase) + droopSway;
+  const totalGustBend = gustBend * (1 - droopEase);
   const displayUnitPx = unitPx * plantDisplayScale(plant, now);
   const windTime = now > 1e12 ? undefined : now;
   // Glyph-row cap (garden-gl): a settled bitmap is position-blind, so
@@ -1929,7 +1989,7 @@ export function drawPlant(
     geom.rowCap !== undefined &&
     drawX + canopyW / 2 > geom.textLeft &&
     drawX - canopyW / 2 < geom.textRight;
-  if (growth >= 0.999 && !crossesText) {
+  if (growth >= 0.999 && !crossesText && !isWithering(plant)) {
     const openBucket =
       grown.species !== "flower" && grown.species !== "herb" ? 2 : open < 0.45 ? 0 : open < 0.85 ? 1 : 2;
     const bmp = bitmapFor(
@@ -1950,7 +2010,7 @@ export function drawPlant(
       const wPx = grown.width * unitPx * squashX * 1.25 + unitPx * 0.2;
       ctx.save();
       ctx.translate(drawX, y);
-      ctx.rotate(sway + tilt + gustBend);
+      ctx.rotate(totalSway + tilt + totalGustBend);
       ctx.drawImage(bmp, -pad - wPx / 2, -(bmp.height - pad));
       ctx.restore();
       if (atFoot) {
@@ -1967,7 +2027,7 @@ export function drawPlant(
     open,
     squashX,
     inkScale,
-    sway: sway + tilt + gustBend,
+    sway: totalSway + tilt + totalGustBend,
     windTime,
     gustPx,
     look: lookObj,
@@ -2104,8 +2164,11 @@ function drawLegacyPlant(
   }
 }
 
-/** True while anything is still growing or unfolding at `now`. */
+/** True while anything is still growing, unfolding or withering at `now`. */
 export function plantIsAnimating(plant: Plant, now: number): boolean {
+  if (isWithering(plant) && witherFadeOf(plant, now) < 1) {
+    return true;
+  }
   if (plant.animStartAt !== undefined && plant.animDurationMs !== undefined) {
     if (now < plant.animStartAt + plant.animDurationMs) {
       return true;

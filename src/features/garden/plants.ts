@@ -60,6 +60,17 @@ export type Plant = {
   growthTarget?: number;
   /** a pause asked this bud to bloom once it has grown enough */
   bloomPending?: boolean;
+  /**
+   * Wither segment (garden-wither): set when the seeding word's count
+   * in the text no longer covers this plant's occurrence. The plant
+   * droops and fades over `witherDurationMs` from `witherStartAt`,
+   * then the garden removes it. `witherDroopStartAt` is set only for
+   * the capped set that earns the full droop; the rest fade in place.
+   * Absent on living plants; never stored.
+   */
+  witherStartAt?: number;
+  witherDurationMs?: number;
+  witherDroopStartAt?: number;
 };
 
 export type BorderSpeciesName =
@@ -424,7 +435,7 @@ export const GARDEN_BOTTOM_DENSE = 12;
  */
 function pickGrowIndex(plants: Plant[], line: number, side: PlantSide): number {
   const suitable = (plant: Plant): boolean =>
-    plant.kind !== "stone" && plant.kind !== "pebbles";
+    plant.kind !== "stone" && plant.kind !== "pebbles" && plant.witherStartAt === undefined;
   const rank = (plant: Plant): [number, number, number] => [
     plant.side === side ? 0 : 1,
     Math.abs(plant.line - line),
@@ -492,6 +503,146 @@ export const FIRST_LINES: string[] = [
 export function firstLineAt(index: number): string {
   const i = ((index % FIRST_LINES.length) + FIRST_LINES.length) % FIRST_LINES.length;
   return FIRST_LINES[i] as string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Wither survival (garden-wither): a word plant lives only while     */
+/* the text still holds enough copies of its word. Every plant       */
+/* carries `word` (the token that seeded it) and `occurrence` (how   */
+/* many plants of that word came before it). A plant with word w and  */
+/* occurrence k survives only while count(w) > k; otherwise it       */
+/* withers. The three starters never wither from deletion, and a     */
+/* plant with no word (the wordless starter stone) never withers     */
+/* either. Counts use the same normalisation as planting: the        */
+/* word's clean form (see cleanWordKey).                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Normalised key for a word token: lowercase letters only. This is
+ * exactly `wordFeatures(token).clean` in grow/p8-border.ts (trailing
+ * punctuation is stripped there, and the letter filter removes it
+ * here), kept local so plants.ts stays free of a circular import.
+ */
+export function cleanWordKey(word: string): string {
+  return word.toLowerCase().replace(/[^a-z]/g, "");
+}
+
+/** How often each word occurs in `text`, by clean key. Empty keys rest. */
+export function wordCountsInText(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const token of text.split(/\s+/)) {
+    if (token === "") {
+      continue;
+    }
+    const key = cleanWordKey(token);
+    if (key === "") {
+      continue;
+    }
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** The three quiet starters never wither from deletion. */
+export function isStarterPlant(plant: Pick<Plant, "id">): boolean {
+  return plant.id.startsWith("starter-");
+}
+
+/**
+ * Whether a plant still belongs to the text: starters and wordless
+ * plants always survive; a word plant survives only while its word
+ * occurs more often than its occurrence.
+ */
+export function plantSurvives(
+  plant: Pick<Plant, "id" | "word" | "occurrence">,
+  counts: ReadonlyMap<string, number>,
+): boolean {
+  if (isStarterPlant(plant)) {
+    return true;
+  }
+  if (plant.word === undefined) {
+    return true;
+  }
+  const key = cleanWordKey(plant.word);
+  if (key === "") {
+    return true;
+  }
+  return (counts.get(key) ?? 0) > (plant.occurrence ?? 0);
+}
+
+/**
+ * Split living plants into those the text still holds and those that
+ * must wither. Plants already withering are in neither list: their
+ * fade simply runs out.
+ */
+export function partitionPlantsBySurvival(
+  plants: readonly Plant[],
+  counts: ReadonlyMap<string, number>,
+): { kept: Plant[]; doomed: Plant[] } {
+  const kept: Plant[] = [];
+  const doomed: Plant[] = [];
+  for (const plant of plants) {
+    if (plant.witherStartAt !== undefined) {
+      continue;
+    }
+    if (plantSurvives(plant, counts)) {
+      kept.push(plant);
+    } else {
+      doomed.push(plant);
+    }
+  }
+  return { kept, doomed };
+}
+
+/**
+ * Plants worth storing alongside `text`: only survivors, and never a
+ * plant mid-wither, so a reload shows the garden that matches the
+ * text instead of resurrecting what already faded.
+ */
+export function survivingPlantsForStorage(plants: readonly Plant[], text: string): Plant[] {
+  const counts = wordCountsInText(text);
+  return plants.filter(
+    (plant) => plant.witherStartAt === undefined && plantSurvives(plant, counts),
+  );
+}
+
+/** Wither duration per plant (garden-wither, ~1.8–2.6 s, seeded). */
+export function witherDurationMs(seed: number): number {
+  return 1800 + (seed % 800);
+}
+
+/** True while a plant is drooping/fading away. */
+export function isWithering(plant: Pick<Plant, "witherStartAt">): boolean {
+  return plant.witherStartAt !== undefined;
+}
+
+/** Fade progress 0..1 of a wither at `now` (0 when not withering). */
+export function witherFadeOf(plant: Plant, now: number): number {
+  if (plant.witherStartAt === undefined) {
+    return 0;
+  }
+  const duration = plant.witherDurationMs ?? witherDurationMs(plant.seed);
+  if (duration <= 0) {
+    return 1;
+  }
+  return clamp01Plant((now - plant.witherStartAt) / duration);
+}
+
+/** Droop progress 0..1 at `now` (0 for fade-only plants and growers). */
+export function witherDroopOf(plant: Plant, now: number): number {
+  if (plant.witherDroopStartAt === undefined) {
+    return 0;
+  }
+  const duration = plant.witherDurationMs ?? witherDurationMs(plant.seed);
+  if (duration <= 0) {
+    return 1;
+  }
+  return clamp01Plant((now - plant.witherDroopStartAt) / duration);
+}
+
+/** True when a wither's fade has run out and the plant should be removed. */
+export function witherFinished(plant: Plant, now: number): boolean {
+  return plant.witherStartAt !== undefined && witherFadeOf(plant, now) >= 1;
 }
 
 /** A stored plant with light validation: anything malformed is dropped, never thrown. */

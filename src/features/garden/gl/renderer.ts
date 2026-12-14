@@ -90,6 +90,7 @@ uniform float uDpr;
 layout(std140) uniform Plants {
   vec4 uPA[${MAX_GL_PLANTS}]; // rootX, rootY, growth, open
   vec4 uPB[${MAX_GL_PLANTS}]; // phase, scaleFix, tilt, fullH
+  vec4 uPC[${MAX_GL_PLANTS}]; // witherFade, witherDroop, 0, 0
 };
 out float vAlpha;
 out float vAcross;
@@ -139,6 +140,12 @@ void main() {
   float bendT = aMisc.x;
   float arc = aMisc.y;
   float along = aMisc.w;
+  // wither (garden-wither): fade runs for every doomed plant; the
+  // droop eases in only for the capped set the scheduler promoted
+  vec4 pc = uPC[pid];
+  float wFade = pc.x;
+  float wDroop = pc.y;
+  float wE = wDroop * wDroop * (3.0 - 2.0 * wDroop);
   float lp = partProgress(order, growth);
   vec2 pos = aPos;
   vec2 attach = aAttach;
@@ -159,7 +166,7 @@ void main() {
     } else {
       alphaMul = (e > 0.45 ? 1.0 : 0.0) * e;
     }
-    float fl = 0.09 * along * uMotion * smoothstep(0.3, 1.0, lp)
+    float fl = 0.09 * along * uMotion * (1.0 - wE) * smoothstep(0.3, 1.0, lp)
       * sin(uTimeMs * 0.0017 + phase * 39.0 + pb.x * 3.0);
     pos = attach + rot(pos - attach, fl);
     if (lp <= 0.01) alphaMul = 0.0;
@@ -194,21 +201,35 @@ void main() {
   } else {
     alphaMul = clamp(growth * 1.4, 0.0, 1.0);
   }
+  // wither leaf curl: leaves draw in toward their stem and slip a
+  // short way down as the droop deepens (pre-scale local space)
+  if (wE > 0.001 && kind > 0.5 && kind < 3.5) {
+    pos = attach + (pos - attach) * (1.0 - 0.45 * wE);
+    pos.y -= wE * wE * along * 0.18;
+  }
   // plant scale (bucket fix + growth overshoot), then tilt about the root
   pos *= pb.y;
   attach *= pb.y;
   pos = rot(pos, -pb.z);
+  // wither droop: bend the whole plant over about its root, more
+  // toward the tip (bendT^2 along the arc) — never a reverse rewind
+  if (wE > 0.001) {
+    float wdir = fract(pb.x * 7.13) < 0.5 ? 1.0 : -1.0;
+    float wshape = bendT * bendT;
+    pos = rot(pos, wdir * wE * 1.85 * wshape);
+  }
   // breathing bend: progressive along the arc, slow per-plant period
   float shape = bendT * bendT;
   float period = 4.0 + 3.0 * fract(pb.x * 0.15915);
   float w = 6.28318 / period;
   float breathe = sin(uTimeMs * 0.001 * w + pb.x)
     + 0.35 * sin(uTimeMs * 0.001 * w * 2.63 + pb.x * 1.7 + 1.3);
-  float bendAmp = 0.035 * pb.w * clamp(growth * 1.4, 0.0, 1.0) * uMotion;
+  float bendAmp = 0.035 * pb.w * clamp(growth * 1.4, 0.0, 1.0) * uMotion * (1.0 - wFade);
   float bendX = bendAmp * shape * breathe * 0.74;
-  bendX += gustStrength(pa.xy) * pb.w * 0.16 * gustDir() * shape * uMotion;
+  bendX += gustStrength(pa.xy) * pb.w * 0.16 * gustDir() * shape * uMotion * (1.0 - wFade);
   vec2 worldPx = pa.xy + vec2(pos.x + bendX, -pos.y);
-  vAlpha = aPart.y * alphaMul;
+  // wither fade mirrors witherAlphaOf in draw.ts
+  vAlpha = aPart.y * alphaMul * (1.0 - smoothstep(0.3, 1.0, wFade));
   vAcross = aMisc.z;
   vKind = kind;
   vArc = arc;
@@ -472,7 +493,7 @@ class WebGlGardenRenderer implements GardenRenderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
     // per-plant uniforms: two vec4 arrays in one block
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.ubo);
-    gl.bufferData(gl.UNIFORM_BUFFER, MAX_GL_PLANTS * 32, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.UNIFORM_BUFFER, MAX_GL_PLANTS * 48, gl.DYNAMIC_DRAW);
     const blockIndex = gl.getUniformBlockIndex(program, "Plants");
     if (blockIndex >= 0) gl.uniformBlockBinding(program, blockIndex, 0);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.ubo);
@@ -606,14 +627,15 @@ class WebGlGardenRenderer implements GardenRenderer {
       if (banded) gl.disable(gl.SCISSOR_TEST);
       return;
     }
-    // per-plant uniforms for this frame (roots, growth, opening, scale)
-    const uboData = new Float32Array(MAX_GL_PLANTS * 8);
+    // per-plant uniforms for this frame (roots, growth, opening, scale, wither)
+    const uboData = new Float32Array(MAX_GL_PLANTS * 12);
     capped.forEach((plant, i) => {
       const p = plant.placement;
       const bucket = this.builtPlants[i]?.bucketUnitPx ?? p.unitPx;
       const displayScale = plant.plant ? plantDisplayScale(plant.plant, frame.now) : 1;
       const a = i * 4;
       const bIdx = MAX_GL_PLANTS * 4 + i * 4;
+      const cIdx = MAX_GL_PLANTS * 8 + i * 4;
       uboData[a] = p.x;
       uboData[a + 1] = p.y;
       uboData[a + 2] = p.growth;
@@ -622,6 +644,10 @@ class WebGlGardenRenderer implements GardenRenderer {
       uboData[bIdx + 1] = (p.unitPx * displayScale) / Math.max(1, bucket);
       uboData[bIdx + 2] = p.tilt;
       uboData[bIdx + 3] = p.fullH * displayScale;
+      uboData[cIdx] = p.witherFade;
+      uboData[cIdx + 1] = p.witherDroop;
+      uboData[cIdx + 2] = 0;
+      uboData[cIdx + 3] = 0;
     });
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.ubo);
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, uboData);

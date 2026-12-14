@@ -49,7 +49,7 @@ import {
   type GardenRenderer,
   type ScenePlant,
 } from "./gl/renderer";
-import { speciesForWord, wordFeatures } from "./grow/p8-border";
+import { speciesForWord } from "./grow/p8-border";
 import { drawWeavePlan, type WeaveLayout } from "./grow/weave";
 import { planVines } from "./grow/vines";
 import { readGardenFonts, readGardenPalette } from "./palette";
@@ -67,11 +67,14 @@ import {
 } from "./garden-timer";
 import { GardenClock } from "./garden-clock";
 import { footRootX, marginRootFracX } from "./placement";
-import { GrowthScheduler, growthCapForWidth } from "./scheduler";
+import { GrowthScheduler, growthCapForWidth, WitherScheduler, witherCapForWidth } from "./scheduler";
 import {
   GARDEN_BOTTOM_DENSE,
   GARDEN_GROUND_DENSE,
+  cleanWordKey,
   firstLineAt,
+  isStarterPlant,
+  isWithering,
   growDurationMs,
   growStepFor,
   mulberry32,
@@ -85,8 +88,12 @@ import {
   plantsForParagraphGap,
   plantsForPaste,
   sanitizePlants,
+  partitionPlantsBySurvival,
   seedFromString,
   starterPlants,
+  survivingPlantsForStorage,
+  witherFinished,
+  wordCountsInText,
   type Plant,
   type PlantSide,
   type PlantSpec,
@@ -146,6 +153,9 @@ type CaretLine = { line: number; frac: number; lh: number; bottom: number };
 export type GardenPerfStats = {
   animating: number;
   maxAnimating: number;
+  /** plants mid-wither right now (garden-wither harness) */
+  withering: number;
+  maxWithering: number;
   queueLength: number;
   plants: number;
   lagSamples: number[];
@@ -258,6 +268,8 @@ export function Garden() {
   const perfStatsRef = useRef<GardenPerfStats>({
     animating: 0,
     maxAnimating: 0,
+    withering: 0,
+    maxWithering: 0,
     queueLength: 0,
     plants: 0,
     lagSamples: [],
@@ -280,6 +292,7 @@ export function Garden() {
   // Growth scheduler (wave 8): typing enqueues SPROUT/GROW events into
   // refs only — no React state per keystroke for garden growth.
   const schedulerRef = useRef<GrowthScheduler | null>(null);
+  const witherSchedulerRef = useRef<WitherScheduler | null>(null);
   const plantsVersionRef = useRef(0);
   const bakeSigRef = useRef<string | null>(null);
   const wakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -346,7 +359,9 @@ export function Garden() {
           STORAGE_KEY,
           JSON.stringify({
             text: textRef.current,
-            plants: plantsRef.current.map((plant) => ({
+            // garden-wither: storage holds only plants the text still
+            // holds — a withering plant never resurrects on reload
+            plants: survivingPlantsForStorage(plantsRef.current, textRef.current).map((plant) => ({
               ...plant,
               bornAt: 0,
               openedAt: plant.openedAt === null ? null : 0,
@@ -674,6 +689,15 @@ export function Garden() {
     return scheduler;
   }, [gardenSound, repairBakeAround, saveSoon]);
 
+  const getWitherScheduler = useCallback((): WitherScheduler => {
+    let scheduler = witherSchedulerRef.current;
+    if (scheduler === null) {
+      scheduler = new WitherScheduler({ maxConcurrent: 4 });
+      witherSchedulerRef.current = scheduler;
+    }
+    return scheduler;
+  }, []);
+
   /** Advance growth segments; cap and queue depth follow the sheet width. */
   const tickScheduler = useCallback(
     (now: number) => {
@@ -686,13 +710,56 @@ export function Garden() {
       scheduler.setReducedMotion(reducedRef.current);
       scheduler.tick(now, plantLookup);
       perfStatsRef.current.queueLength = scheduler.queueLength;
+      // Withers tick beside growth: droop slots follow the same width
+      // cap, and the withering counters feed the perf harness.
+      const witherScheduler = getWitherScheduler();
+      witherScheduler.setCap(witherCapForWidth(width));
+      witherScheduler.setReducedMotion(reducedRef.current);
+      witherScheduler.tick(now, plantLookup);
+      let withering = 0;
+      for (const plant of plantsRef.current) {
+        if (isWithering(plant)) {
+          withering += 1;
+        }
+      }
+      perfStatsRef.current.withering = withering;
+      if (withering > perfStatsRef.current.maxWithering) {
+        perfStatsRef.current.maxWithering = withering;
+      }
     },
-    [getScheduler, plantLookup],
+    [getScheduler, getWitherScheduler, plantLookup],
+  );
+
+  /** Remove plants whose wither fade has run out (garden-wither). */
+  const sweepWithered = useCallback(
+    (now: number) => {
+      let changed = false;
+      const kept: Plant[] = [];
+      for (const plant of plantsRef.current) {
+        if (witherFinished(plant, now)) {
+          changed = true;
+          pendingVisibleRef.current.delete(plant.id);
+          bakeIdsRef.current.delete(plant.id);
+          witherSchedulerRef.current?.drop(plant.id);
+        } else {
+          kept.push(plant);
+        }
+      }
+      if (changed) {
+        plantsRef.current = kept;
+        plantsVersionRef.current += 1;
+        saveSoon();
+      }
+    },
+    [saveSoon],
   );
 
   /** Settled enough for the static bake: grown, matured, nothing pending. */
   const settledForBake = useCallback(
     (plant: Plant, now: number, scheduler: GrowthScheduler): boolean => {
+      if (isWithering(plant)) {
+        return false;
+      }
       if (scheduler.hasPendingFor(plant.id)) {
         return false;
       }
@@ -1211,6 +1278,8 @@ export function Garden() {
           }
         }
         prevGrowthRef.current.set(plant.id, g);
+      } else if (isWithering(plant)) {
+        animCount += 1;
       }
       // Last growth is kept while the plant rests between segments, so a
       // segment that starts from a different value (a shrink-back) still
@@ -1231,7 +1300,8 @@ export function Garden() {
         baked !== null &&
         baked.has(plant.id) &&
         base.y <= bakeHcss + 100 &&
-        !scheduler.hasPendingFor(plant.id)
+        !scheduler.hasPendingFor(plant.id) &&
+        !isWithering(plant)
       ) {
         continue;
       }
@@ -1533,12 +1603,20 @@ export function Garden() {
     const fresh: Plant[] = [];
     for (const seed of landed) {
       const source = seed.source;
-      const clean = source.word !== undefined ? wordFeatures(source.word).clean : "";
+      // A source that has withered (or gone) takes its seeds with it.
+      const sourceNow = plantsRef.current.find((plant) => plant.id === source.id);
+      if (sourceNow === undefined || isWithering(sourceNow)) {
+        continue;
+      }
+      const clean = source.word !== undefined ? cleanWordKey(source.word) : "";
       const occurrence =
         clean === ""
           ? 0
           : [...plantsRef.current, ...fresh].filter(
-              (plant) => plant.word !== undefined && wordFeatures(plant.word).clean === clean,
+              (plant) =>
+                plant.word !== undefined &&
+                !isWithering(plant) &&
+                cleanWordKey(plant.word) === clean,
             ).length;
       fresh.push({
         id: `${seed.id}-sprout`,
@@ -1586,6 +1664,7 @@ export function Garden() {
       // one staggered step per wake, then a still draw.
       landSeeds(now);
       tickScheduler(now);
+      sweepWithered(now);
       drawNow(now);
       drawGroundNow(now);
       const wake = getScheduler().nextWakeAt(now);
@@ -1603,6 +1682,7 @@ export function Garden() {
     if (rafRef.current !== null) {
       landSeeds(now);
       tickScheduler(now);
+      sweepWithered(now);
       drawNow(now);
       drawGroundNow(now);
       return;
@@ -1618,6 +1698,7 @@ export function Garden() {
       const tickNow = Date.now();
       landSeeds(tickNow);
       tickScheduler(tickNow);
+      sweepWithered(tickNow);
       drawNow(tickNow);
       drawGroundNow(tickNow);
       // Grown plants keep breathing and gusts keep passing, so the
@@ -1627,13 +1708,46 @@ export function Garden() {
       const animating =
         !reducedRef.current ||
         getScheduler().hasWork() ||
+        getWitherScheduler().hasWork() ||
         plantsRef.current.some((plant) => plantIsAnimating(plant, tickNow));
       if (animating && !pausedRef.current) {
         rafRef.current = requestAnimationFrame(step);
       }
     };
     rafRef.current = requestAnimationFrame(step);
-  }, [drawNow, drawGroundNow, getScheduler, landSeeds, tickScheduler]);
+  }, [drawNow, drawGroundNow, getScheduler, getWitherScheduler, landSeeds, sweepWithered, tickScheduler]);
+
+  /**
+   * Garden-wither reconcile: after every text change, plants whose
+   * word no longer occurs often enough in the text wither together
+   * (one rustle per batch). Baked plants lift out of the settle
+   * layer first so no ghost ink lingers; a batch too large to
+   * repair one by one retires the bake to rebuild on idle.
+   */
+  const reconcileWithText = useCallback(
+    (nextText: string) => {
+      const { doomed } = partitionPlantsBySurvival(
+        plantsRef.current,
+        wordCountsInText(nextText),
+      );
+      if (doomed.length === 0) {
+        return;
+      }
+      if (doomed.length > 24) {
+        invalidateBake();
+      } else {
+        for (const plant of doomed) {
+          repairBakeAround(plant);
+        }
+      }
+      const now = Date.now();
+      getWitherScheduler().enqueueBatch(doomed, now);
+      gardenSound.onWithered(doomed);
+      saveSoon();
+      kick();
+    },
+    [gardenSound, getWitherScheduler, invalidateBake, kick, repairBakeAround, saveSoon],
+  );
 
   // Pause the animation loop when the tab hides or the sheet scrolls
   // wholly off-screen; resume (the bake signature check in drawNow
@@ -1695,6 +1809,7 @@ export function Garden() {
       const mature = plantsRef.current
         .filter(
           (plant) =>
+            !isWithering(plant) &&
             (plant.bornAt <= 0 || now - plant.bornAt > 1600) &&
             (plant.kind === "seedhead" || plant.species === "seedhead"),
         )
@@ -1745,7 +1860,9 @@ export function Garden() {
           if (typeof parsed.text === "string") {
             loadedText = parsed.text;
           }
-          loadedPlants = sanitizePlants(parsed.plants);
+          // Garden-wither: a reload shows only the plants the
+          // restored text still holds (older saves may carry more).
+          loadedPlants = survivingPlantsForStorage(sanitizePlants(parsed.plants), loadedText);
         }
       } catch {
         loadedPlants = [];
@@ -1839,6 +1956,7 @@ export function Garden() {
         clearTimeout(wakeTimerRef.current);
       }
       schedulerRef.current?.clear();
+      witherSchedulerRef.current?.clear();
     };
   }, []);
 
@@ -1941,14 +2059,21 @@ export function Garden() {
       // something is always visible while typing.
       const narrow = (sheetRef.current?.clientWidth ?? NARROW_SHEET_CSS_PX + 1) < NARROW_SHEET_CSS_PX;
       const fresh: Plant[] = [];
-      const wordClean = place.word !== undefined ? wordFeatures(place.word).clean : "";
+      const wordClean = place.word !== undefined ? cleanWordKey(place.word) : "";
       const wordSpecies = place.word !== undefined ? speciesForWord(place.word) : undefined;
+      // Occurrence counts living plants of the word only: a plant
+      // already withering has vacated its occurrence, so a retyped
+      // word plants anew at the freed index (garden-wither).
       const baseOccurrence =
         wordClean === ""
           ? 0
           : plantsRef.current.filter(
-              (plant) => plant.word !== undefined && wordFeatures(plant.word).clean === wordClean,
+              (plant) =>
+                plant.word !== undefined &&
+                !isWithering(plant) &&
+                cleanWordKey(plant.word) === wordClean,
             ).length;
+      let wordIndex = 0;
       const groundCount = () =>
         [...plantsRef.current, ...fresh].filter((plant) => plant.side === "ground").length;
       const crowdedOn = (side: PlantSide, window = 1) =>
@@ -2091,6 +2216,14 @@ export function Garden() {
         } else {
           fracX = marginRootFracX(seed, side, narrow);
         }
+        // Every plant of the cluster carries the seeding word and
+        // its own occurrence, so each withers exactly when the
+        // text stops holding it (garden-wither).
+        const occurrence =
+          place.word !== undefined && wordClean !== "" ? baseOccurrence + wordIndex : undefined;
+        if (occurrence !== undefined) {
+          wordIndex += 1;
+        }
         fresh.push({
           id: `${now.toString(36)}-${Math.floor(rand() * 4294967296).toString(36)}`,
           kind: placed.kind,
@@ -2104,10 +2237,9 @@ export function Garden() {
           tier: placed.tier,
           seed,
           accent: placed.accent,
-          // the first plant of a cluster carries the word that seeded it
-          word: fresh.length === 0 ? place.word : undefined,
-          species: fresh.length === 0 ? wordSpecies : undefined,
-          occurrence: fresh.length === 0 && place.word !== undefined ? baseOccurrence : undefined,
+          word: place.word,
+          species: wordSpecies,
+          occurrence,
           bornAt: 0,
           animFrom: 0,
           animTo: 0,
@@ -2168,14 +2300,26 @@ export function Garden() {
         Math.abs(a.line - caretLine) - Math.abs(b.line - caretLine);
       const narrow = (sheetRef.current?.clientWidth ?? NARROW_SHEET_CSS_PX + 1) < NARROW_SHEET_CSS_PX;
       const marginBuds = plantsRef.current
-        .filter((plant) => plant.kind === "bud" && plant.openedAt === null && plant.side !== "ground")
+        .filter(
+          (plant) =>
+            plant.kind === "bud" &&
+            plant.openedAt === null &&
+            plant.side !== "ground" &&
+            !isWithering(plant),
+        )
         .sort(byDistance)
         .slice(0, narrow ? 2 : 3);
       // On a phone the pause also reaches the band: its nearest closed
       // bud opens, so a bloom appears under the writer's hands.
       const groundBud = narrow
         ? plantsRef.current
-            .filter((plant) => plant.kind === "bud" && plant.openedAt === null && plant.side === "ground")
+            .filter(
+              (plant) =>
+                plant.kind === "bud" &&
+                plant.openedAt === null &&
+                plant.side === "ground" &&
+                !isWithering(plant),
+            )
             .sort(byDistance)[0]
         : undefined;
       const buds = groundBud === undefined ? marginBuds : [...marginBuds, groundBud];
@@ -2234,6 +2378,9 @@ export function Garden() {
       keepCaretAboveBand(at.bottom);
       schedulePauseOpen(at.line);
       gardenSound.onTyping();
+      // Garden-wither: every text change (type, delete, cut, paste,
+      // undo) re-checks which plants the text still holds.
+      reconcileWithText(next);
       if (next.length <= prev.length) {
         recordInput();
         return;
@@ -2248,7 +2395,7 @@ export function Garden() {
         const pasted = next.slice(Math.max(0, caret - delta), caret).trim().split(/\s+/).pop();
         addPlants(here, at, { word: pasted });
         if (foot.length > 0) {
-          addPlants(foot, at, { bottom: true });
+          addPlants(foot, at, { bottom: true, word: pasted });
         }
         recordInput();
         return;
@@ -2259,11 +2406,14 @@ export function Garden() {
         const narrowSheet =
           (sheetRef.current?.clientWidth ?? NARROW_SHEET_CSS_PX + 1) < NARROW_SHEET_CSS_PX;
         if (paragraph && narrowSheet) {
-          // A low row in the blank line itself, anchored on the gap line.
+          // A low row in the blank line itself, anchored on the gap
+          // line. The row is seeded by the word before the gap, so
+          // deleting that word withers the row (garden-wither).
+          const gapWord = wordBefore(next, caret - 1);
           addPlants(
             plantsForParagraphGap(rand),
             { line: Math.max(0, at.line - 1), frac: 0.35, lh: at.lh, bottom: at.bottom },
-            { paragraph: true },
+            { paragraph: true, word: gapWord === "" ? undefined : gapWord },
           );
         } else {
           const spec = plantForNewline(paragraph, rand);
@@ -2289,7 +2439,7 @@ export function Garden() {
       }
       recordInput();
     },
-    [addPlants, gardenSound, keepCaretAboveBand, measureCaret, schedulePauseOpen],
+    [addPlants, gardenSound, keepCaretAboveBand, measureCaret, reconcileWithText, schedulePauseOpen],
   );
 
   const onInput = (event: FormEvent<HTMLTextAreaElement>) => {
@@ -2409,6 +2559,24 @@ export function Garden() {
     layoutCacheRef.current = null;
     schedulerRef.current?.clear();
     pendingVisibleRef.current.clear();
+    // Garden-wither: every word plant withers together (staggered
+    // droops over one shared fade); only the starters remain, and
+    // fresh starters sprout beside the drooping garden. The old
+    // starters leave with the sheet, replaced by the fresh ones.
+    const doomed = plantsRef.current.filter(
+      (plant) => !isStarterPlant(plant) && !isWithering(plant),
+    );
+    if (doomed.length > 24) {
+      invalidateBake();
+    } else {
+      for (const plant of doomed) {
+        repairBakeAround(plant);
+      }
+    }
+    getWitherScheduler().enqueueBatch(doomed, Date.now());
+    if (doomed.length > 0) {
+      gardenSound.onWithered(doomed);
+    }
     plantsVersionRef.current += 1;
     const fresh = starterPlants(Date.now()).map((plant) => ({
       ...plant,
@@ -2416,8 +2584,8 @@ export function Garden() {
       animFrom: 0,
       animTo: 0,
     }));
-    plantsRef.current = fresh;
-    setPlants(fresh);
+    plantsRef.current = [...doomed, ...fresh];
+    setPlants(plantsRef.current);
     const scheduler = getScheduler();
     for (const plant of fresh) {
       scheduler.enqueue(
@@ -2430,7 +2598,18 @@ export function Garden() {
     toast("a fresh sheet.");
     kick();
     document.getElementById("garden-write")?.focus();
-  }, [confirmClear, getScheduler, invalidateBake, kick, plantLookup, sound, toast]);
+  }, [
+    confirmClear,
+    gardenSound,
+    getScheduler,
+    getWitherScheduler,
+    invalidateBake,
+    kick,
+    plantLookup,
+    repairBakeAround,
+    sound,
+    toast,
+  ]);
 
   const handlePlateFormat = useCallback((next: string | null) => {
     if (next === "feed" || next === "story" || next === "print") {

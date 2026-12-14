@@ -23,11 +23,14 @@ import { growthOf } from "./draw";
 import {
   autoGrowDelayMs,
   growStepFor,
+  isWithering,
   segmentDurationMs,
   sproutTargetFor,
   startGapMs,
   targetOf,
   tierBoostFor,
+  witherDurationMs,
+  witherFinished,
   type Plant,
 } from "./plants";
 
@@ -464,5 +467,116 @@ export class GrowthScheduler {
       return;
     }
     this.onPlantGrown?.(plant);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Wither scheduler (garden-wither): deleting words withers their    */
+/* plants. Every doomed plant starts fading at once (the batch       */
+/* share one clock, so select-all + delete on a full sheet stays     */
+/* smooth), but only a capped few at a time earn the full droop,     */
+/* staggered like growth starts. The rest fade together in place.    */
+/* Deterministic from plant seeds, like growth: same batch, same     */
+/* garden. The garden removes each plant when its fade runs out;     */
+/* this scheduler only hands out droop slots.                         */
+/* ------------------------------------------------------------------ */
+
+/** How many plants may droop at once on a sheet this wide. */
+export function witherCapForWidth(sheetWidthPx: number): number {
+  return growthCapForWidth(sheetWidthPx);
+}
+
+export class WitherScheduler {
+  private queue: string[] = [];
+  private active = new Map<string, number>();
+  private lastStartAt: number | null = null;
+  private reduced = false;
+
+  constructor(private opts: { maxConcurrent: number }) {}
+
+  setCap(maxConcurrent: number): void {
+    this.opts.maxConcurrent = Math.max(1, Math.floor(maxConcurrent));
+  }
+
+  setReducedMotion(reduced: boolean): void {
+    this.reduced = reduced;
+  }
+
+  get queueLength(): number {
+    return this.queue.length;
+  }
+
+  get activeCount(): number {
+    return this.active.size;
+  }
+
+  hasWork(): boolean {
+    return this.queue.length > 0 || this.active.size > 0;
+  }
+
+  /**
+   * Mark a plant withering: its fade clock starts now. It joins the
+   * droop queue; `tick` promotes it when a droop slot frees.
+   */
+  enqueue(plant: Plant, now: number): void {
+    if (isWithering(plant)) {
+      return;
+    }
+    plant.witherStartAt = now;
+    plant.witherDurationMs = this.reduced ? 0 : witherDurationMs(plant.seed);
+    this.queue.push(plant.id);
+  }
+
+  enqueueBatch(plants: readonly Plant[], now: number): void {
+    for (const plant of plants) {
+      this.enqueue(plant, now);
+    }
+  }
+
+  /** Forget a plant (removed by another path); its slot frees next tick. */
+  drop(plantId: string): void {
+    this.queue = this.queue.filter((id) => id !== plantId);
+    this.active.delete(plantId);
+  }
+
+  clear(): void {
+    this.queue = [];
+    this.active.clear();
+    this.lastStartAt = null;
+  }
+
+  /**
+   * Advance to `now`: retire finished droops, then promote queued
+   * plants into free droop slots, staggered by each plant's gap.
+   * Plants whose fade already finished leave the queue unpromoted:
+   * they faded in place while waiting, which is the batch rule.
+   */
+  tick(now: number, lookup: PlantLookup): { started: string[] } {
+    const started: string[] = [];
+    for (const [plantId, endsAt] of [...this.active.entries()]) {
+      if (now >= endsAt || lookup(plantId) === undefined) {
+        this.active.delete(plantId);
+      }
+    }
+    while (this.active.size < this.opts.maxConcurrent && this.queue.length > 0) {
+      const plantId = this.queue[0] as string;
+      const plant = lookup(plantId);
+      if (plant === undefined || !isWithering(plant) || witherFinished(plant, now)) {
+        this.queue.shift();
+        continue;
+      }
+      if (this.lastStartAt !== null && now < this.lastStartAt + startGapMs(plant.seed)) {
+        break;
+      }
+      this.queue.shift();
+      plant.witherDroopStartAt = now;
+      this.active.set(plantId, now + (plant.witherDurationMs ?? witherDurationMs(plant.seed)));
+      this.lastStartAt = now;
+      started.push(plantId);
+      if (this.reduced) {
+        this.active.delete(plantId);
+      }
+    }
+    return { started };
   }
 }

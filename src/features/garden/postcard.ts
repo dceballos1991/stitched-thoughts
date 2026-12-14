@@ -775,6 +775,8 @@ function drawPlatePlants(
             rootLen: 0,
             fullH: p.slot.plant.height * p.unitPx,
             growth: 1,
+            witherFade: 0,
+            witherDroop: 0,
             matureBucket: 1,
             mature: true,
             hasWord: true,
