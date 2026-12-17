@@ -549,8 +549,8 @@ export function isStarterPlant(plant: Pick<Plant, "id">): boolean {
 }
 
 /**
- * Whether a plant still belongs to the text: starters and wordless
- * plants always survive; a word plant survives only while its word
+ * Whether a plant still belongs to the text: starters always survive;
+ * on an empty sheet nothing else does; wordless plants otherwise survive; a word plant survives only while its word
  * occurs more often than its occurrence.
  */
 export function plantSurvives(
@@ -559,6 +559,11 @@ export function plantSurvives(
 ): boolean {
   if (isStarterPlant(plant)) {
     return true;
+  }
+  // An empty sheet keeps only the starters: wordless plants (a bare
+  // newline, a paste with no last word) go with everything else.
+  if (counts.size === 0) {
+    return false;
   }
   if (plant.word === undefined) {
     return true;

@@ -1608,16 +1608,9 @@ export function Garden() {
       if (sourceNow === undefined || isWithering(sourceNow)) {
         continue;
       }
-      const clean = source.word !== undefined ? cleanWordKey(source.word) : "";
-      const occurrence =
-        clean === ""
-          ? 0
-          : [...plantsRef.current, ...fresh].filter(
-              (plant) =>
-                plant.word !== undefined &&
-                !isWithering(plant) &&
-                cleanWordKey(plant.word) === clean,
-            ).length;
+      // A sprout belongs to its source's copy of the word: it withers
+      // with the plant that dropped it.
+      const occurrence = source.occurrence ?? 0;
       fresh.push({
         id: `${seed.id}-sprout`,
         kind: "grass",
@@ -1765,6 +1758,7 @@ export function Garden() {
           rafRef.current = null;
         }
       } else {
+        reconcileWithText(textRef.current);
         kick();
       }
     };
@@ -1788,7 +1782,7 @@ export function Garden() {
       document.removeEventListener("visibilitychange", onVisibility);
       observer?.disconnect();
     };
-  }, [kick]);
+  }, [kick, reconcileWithText]);
 
   /**
    * After a pause, the nearest mature seed head releases 1-3 seeds on
@@ -2061,19 +2055,15 @@ export function Garden() {
       const fresh: Plant[] = [];
       const wordClean = place.word !== undefined ? cleanWordKey(place.word) : "";
       const wordSpecies = place.word !== undefined ? speciesForWord(place.word) : undefined;
-      // Occurrence counts living plants of the word only: a plant
-      // already withering has vacated its occurrence, so a retyped
-      // word plants anew at the freed index (garden-wither).
-      const baseOccurrence =
+      // Occurrence is which copy of the word in the text seeded this
+      // growth: every plant a single copy seeds (its word plant, the
+      // punctuation after it, a newline or paragraph row) shares the
+      // index, so all of them live exactly while the text still holds
+      // that many copies (garden-wither).
+      const occurrenceNow =
         wordClean === ""
-          ? 0
-          : plantsRef.current.filter(
-              (plant) =>
-                plant.word !== undefined &&
-                !isWithering(plant) &&
-                cleanWordKey(plant.word) === wordClean,
-            ).length;
-      let wordIndex = 0;
+          ? undefined
+          : Math.max(0, (wordCountsInText(textRef.current).get(wordClean) ?? 0) - 1);
       const groundCount = () =>
         [...plantsRef.current, ...fresh].filter((plant) => plant.side === "ground").length;
       const crowdedOn = (side: PlantSide, window = 1) =>
@@ -2216,14 +2206,9 @@ export function Garden() {
         } else {
           fracX = marginRootFracX(seed, side, narrow);
         }
-        // Every plant of the cluster carries the seeding word and
-        // its own occurrence, so each withers exactly when the
-        // text stops holding it (garden-wither).
-        const occurrence =
-          place.word !== undefined && wordClean !== "" ? baseOccurrence + wordIndex : undefined;
-        if (occurrence !== undefined) {
-          wordIndex += 1;
-        }
+        // Every plant of the cluster carries the seeding word and the
+        // copy's occurrence, so all of them wither when that copy goes.
+        const occurrence = occurrenceNow;
         fresh.push({
           id: `${now.toString(36)}-${Math.floor(rand() * 4294967296).toString(36)}`,
           kind: placed.kind,
@@ -2417,7 +2402,9 @@ export function Garden() {
           );
         } else {
           const spec = plantForNewline(paragraph, rand);
-          const lastWord = wordBefore(next, caret - 1);
+          // A paragraph break reads past both newlines; a single newline
+          // past just itself (caret - 1 would drop the word's last letter).
+          const lastWord = wordBefore(next, paragraph ? caret - 1 : caret);
           addPlants(
             [spec],
             { line: Math.max(0, at.line - 1), frac: 0.85, lh: at.lh, bottom: at.bottom },
@@ -2433,7 +2420,9 @@ export function Garden() {
       } else if (/^[.!?,;:…—]$/.test(ch)) {
         const spec = plantForPunct(ch, rand);
         if (spec !== null) {
-          const token = `${wordBefore(next, caret - 1)}${ch}`;
+          // wordBefore(text, caret) reads up to the char before the caret,
+          // which is this mark itself: the whole word precedes it.
+          const token = `${wordBefore(next, caret)}${ch}`;
           addPlants([spec], at, { word: token });
         }
       }
@@ -2448,6 +2437,10 @@ export function Garden() {
   };
 
   const onBlur = () => {
+    // A second look when the writer leaves the sheet: any change that
+    // slipped past the input path (an OS edit menu, dictation) still
+    // withers what the text no longer holds.
+    reconcileWithText(textRef.current);
     if (pauseTimerRef.current !== null) {
       const at = measureCaret(textRef.current, textRef.current.length);
       openBudsNear(at.line);

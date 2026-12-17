@@ -96,6 +96,10 @@ function storedGarden(): { text: string; plants: Array<{ id: string }> } {
   return JSON.parse(raw) as { text: string; plants: Array<{ id: string }> };
 }
 
+function storedPlants(): Array<{ id: string; word?: string; occurrence?: number }> {
+  return storedGarden().plants;
+}
+
 function storedIds(): string[] {
   return storedGarden().plants.map((plant) => plant.id);
 }
@@ -207,6 +211,36 @@ describe("word garden", () => {
       () => {
         expect(storedIds()).toEqual(["starter-grass"]);
         expect(storedText()).toBe("");
+      },
+      { timeout: 5000 },
+    );
+  }, 15000);
+
+  it("clears wordless plants too when every word is selected and deleted", async () => {
+    seedStoredGarden("thunderstorm\n\n", [
+      storedPlant({ id: "starter-grass", kind: "grass", side: "ground", word: "quietly" }),
+      storedPlant({ id: "t0", kind: "seedhead", word: "thunderstorm", occurrence: 0 }),
+      storedPlant({ id: "nl", kind: "grass" }),
+    ]);
+    renderGarden();
+    const area = await readyTextarea();
+    fireEvent.input(area, { target: { value: "" } });
+    await waitFor(() => expect(storedIds()).toEqual(["starter-grass"]), { timeout: 5000 });
+  }, 15000);
+
+  it("keeps every plant one copy of a word seeds while that copy stays", async () => {
+    renderGarden();
+    const area = await readyTextarea();
+    // "thunderstorm." seeds a punctuation plant, then the word plant
+    // on space: all belong to the one copy of the word; none withers.
+    for (const value of ["thunderstorm", "thunderstorm.", "thunderstorm. "]) {
+      fireEvent.input(area, { target: { value, selectionStart: value.length } });
+    }
+    await waitFor(
+      () => {
+        const roofs = storedPlants().filter((p) => p.word?.startsWith("thunderstorm"));
+        expect(roofs.length).toBeGreaterThan(0);
+        expect(roofs.every((p) => p.occurrence === 0)).toBe(true);
       },
       { timeout: 5000 },
     );

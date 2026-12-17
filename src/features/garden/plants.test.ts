@@ -497,7 +497,11 @@ describe("garden-wither survival", () => {
       expect(kept).toHaveLength(3);
       expect(doomed).toEqual([]);
     }
-    expect(plantSurvives(makePlant({ id: "jungle-1" }), wordCountsInText(""))).toBe(true);
+    // a wordless plant survives while the sheet holds words, and an
+    // empty sheet (select all, delete) keeps only the starters
+    expect(plantSurvives(makePlant({ id: "jungle-1" }), wordCountsInText("some words"))).toBe(true);
+    expect(plantSurvives(makePlant({ id: "jungle-1" }), wordCountsInText(""))).toBe(false);
+    expect(plantSurvives(makePlant({ id: "jungle-1" }), wordCountsInText("  \n\n "))).toBe(false);
     // a worded plant with no recorded occurrence reads as the first
     expect(plantSurvives(makePlant({ id: "p", word: "willow" }), wordCountsInText("willow"))).toBe(true);
     expect(plantSurvives(makePlant({ id: "p", word: "willow" }), wordCountsInText(""))).toBe(false);
