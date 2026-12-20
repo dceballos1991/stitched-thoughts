@@ -95,9 +95,21 @@ export function HeroEntry(): ReactNode {
   }, [drafts]);
   /* Words kept aside in the sheet flow back into the untouched hero;
      words typed here are never overwritten by that flow. */
+  const prevRestingRef = useRef(restingText);
   useEffect(() => {
+    const prevResting = prevRestingRef.current;
+    prevRestingRef.current = restingText;
     if (!dirtyRef.current) {
       setTextValue(restingText);
+      return;
+    }
+    /* The resting draft vanished while the line still holds words:
+       the sheet spent them (opened the thread) or cleared them. The
+       hero only discards an empty line itself, so these words are
+       gone, and the line empties instead of saving them back. */
+    if (prevResting !== "" && restingText === "") {
+      dirtyRef.current = false;
+      setTextValue("");
     }
   }, [restingText]);
 

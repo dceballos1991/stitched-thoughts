@@ -172,6 +172,25 @@
   translate: none !important;
 }
 
+/* The drawer host is a top-layer popover: pin it to the screen's
+   width so no wide child (a long unbroken word, a nowrap chip row)
+   can widen it, and no sideways scroll can shift the sheet off the
+   left edge (seen on a Pixel 7: the sheet sat 12px right and its
+   right side was cut). */
+[data-slot="drawer-viewport"] {
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-width: 100vw;
+  margin: 0;
+  overflow-x: clip;
+}
+
+[data-slot="drawer-viewport"] > * {
+  max-width: min(var(--container-sheet), 100vw);
+  min-width: 0;
+}
+
 /* Bottom placement for the toast region: the safe-area floor, lifted
    above any open sheet by --toast-lift when one is open (audit G2). */
 @utility toast-lift {

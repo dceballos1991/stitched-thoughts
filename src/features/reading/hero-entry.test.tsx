@@ -280,6 +280,33 @@ describe("hero writing and the sheet", () => {
     expect(saved.tags).toEqual(["harbour"]);
   });
 
+  it("empties the line once its resting draft is spent, and never saves it back", async () => {
+    const user = userEvent.setup();
+    const resting: NewThreadDraft = {
+      kind: "new-thread",
+      form: "fragment",
+      title: "",
+      text: "words to post",
+      signature: null,
+      tags: [],
+      lang: null,
+      dailyLineId: null,
+      updatedAt: NOW,
+    };
+    const fake = renderHero(makeState({ drafts: [resting] }));
+    const box = heroTextarea();
+    await user.click(box);
+    await user.type(box, " now");
+    await waitFor(() => expect(fake.saveDraft).toHaveBeenCalled());
+    const saves = fake.saveDraft.mock.calls.length;
+    // the sheet opens the thread and discards the draft: the store
+    // loses it while the line still holds the typed words
+    act(() => fake.replace(makeState({ drafts: [] })));
+    await waitFor(() => expect(heroTextarea().value).toBe(""));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(fake.saveDraft.mock.calls.length).toBe(saves);
+  });
+
   it("Enter opens the sheet prefilled, signed out, with no kept-aside banner over live words", async () => {
     const user = userEvent.setup();
     renderHero(makeState({ me: null }));
