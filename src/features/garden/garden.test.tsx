@@ -246,6 +246,20 @@ describe("word garden", () => {
     );
   }, 15000);
 
+  it("plants a word ended by WebKit's trailing no-break space", async () => {
+    renderGarden();
+    const area = await readyTextarea();
+    // Safari and every iOS browser type a space at the end of the
+    // text as U+00A0 until the next letter lands.
+    for (const value of ["thunderstorm", "thunderstorm\u00a0"]) {
+      fireEvent.input(area, { target: { value, selectionStart: value.length } });
+    }
+    await waitFor(
+      () => expect(storedPlants().some((p) => p.word === "thunderstorm")).toBe(true),
+      { timeout: 5000 },
+    );
+  }, 15000);
+
   it("prunes stored plants the restored text no longer holds on reload", async () => {
     seedStoredGarden("willow ", [
       storedPlant({ id: "w0", word: "willow", occurrence: 0 }),

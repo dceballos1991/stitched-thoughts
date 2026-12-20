@@ -10,6 +10,7 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { stopIosFocusZoom } from "./ios-focus-zoom";
 import { StitchedProvider, useStitched } from "@/data/provider";
 import type { ClientMode } from "@/data/client-mode";
 import { makeHttpClient } from "@/data/http-client";
@@ -99,6 +100,12 @@ export function Providers({
   if (mode !== "http") {
     preloadSimModule();
   }
+
+  // iOS zooms in on focusing a field under 16px and stays zoomed,
+  // pushing every dialog off the right edge: cap it at the root.
+  useEffect(() => {
+    stopIosFocusZoom();
+  }, []);
 
   useEffect(() => {
     if (mode === "http") {

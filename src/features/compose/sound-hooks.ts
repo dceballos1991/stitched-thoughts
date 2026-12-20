@@ -61,7 +61,7 @@ export function inputSoundForDelta(previous: string, next: string): SoundName | 
   if (inserted === "\n") {
     return "type.newline";
   }
-  if (inserted === " ") {
+  if (inserted === " " || inserted === "\u00a0") {
     return "type.space";
   }
   return /[\p{L}\p{N}]/u.test(inserted) ? "type.letter" : "type.punct";

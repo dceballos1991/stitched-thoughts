@@ -2411,7 +2411,10 @@ export function Garden() {
             { paragraph, word: lastWord === "" ? undefined : lastWord },
           );
         }
-      } else if (ch === " ") {
+      } else if (ch === " " || ch === "\u00a0") {
+        // WebKit (Safari, every iOS browser) types a trailing space as a
+        // no-break space (U+00A0) until the next letter lands; it still
+        // completes the word.
         const completed = wordBefore(next, caret);
         const spec = plantForWord(completed.length, rand);
         if (spec !== null) {
@@ -2453,7 +2456,7 @@ export function Garden() {
     firstLineIndexRef.current += 1;
     const current = textRef.current;
     const next =
-      current === "" || current.endsWith("\n") || current.endsWith(" ")
+      current === "" || /\s$/.test(current)
         ? current + line
         : `${current} ${line}`;
     handleValue(next, next.length);
